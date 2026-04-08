@@ -20,6 +20,8 @@ const platforms = [
 const { Service, Services } = require('ee-core');
 const { fetchIpGeo: runFetchIpGeo } = require('../utils/NetGetIpGeo');
 const FingerprintProfile = require('../utils/buildFingerprintProfile');
+const { createGostProxyChain, getSystemProxyForUrl, buildProxyNodeUrl } = require('../utils/TwoLevelProxyChain');
+
 /**
  * 示例服务（service层为单例）
  * @class
