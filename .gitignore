@@ -1,3 +1,8 @@
+0.old_project
+0.planning
+0.project_v4_demo
+0.update
+
 node_modules
 out/
 logs/
@@ -8,3 +13,7 @@ data/
 .vscode/launch.json
 public/electron/
 pnpm-lock.yaml
+
+frontend/node_modules/
+
+Z_start.bat

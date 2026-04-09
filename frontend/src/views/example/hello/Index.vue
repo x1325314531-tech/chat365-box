@@ -1,71 +1,44 @@
 <template>
-  <section id="hero">
-    <h1 class="tagline">
-      <span class="accent">Electron-Egg</span>
-    </h1>
-    <p class="description">
-      A fast, desktop software development framework
-    </p>
-    <p class="actions">
-      <a class="setup" href="https://www.kaka996.com/" target="_blank">Get Started</a>
-    </p>
-  </section>
+  <div class="common-layout">
+    <el-container>
+      <el-aside width="200px" style="background-color: antiquewhite;height: 100%">
+        <el-button type="primary" @click="test">测试Renderer</el-button>
+        <el-button type="primary" @click="createWindow">打开新窗口</el-button>
+      </el-aside>
+      <el-main style="background-color: aliceblue">
+        <el-empty description="No Data" />
+      </el-main>
+    </el-container>
+  </div>
 </template>
+
 <script setup>
-console.log("hello")
+import {ipc} from "@/utils/ipcRenderer";
+// # 定义通信频道，即路由
+const ipcApiRoute = {
+  test: 'controller.example.test',
+  addWindow: 'controller.example.addWindow',
+}
+const test = ()=>{
+  ipc.invoke(ipcApiRoute.test, {name:'张三'}).then(r => {
+    // r为返回的数据
+    console.log(r);
+  })
+}
+
+const createWindow = () => {
+  ipc.invoke(ipcApiRoute.addWindow, {
+    type: 'vue', // 类型可以为 'html'、'web'、或 'vue'
+    content: '/path/to/page', // Vue 路由路径
+    windowName: 'newWindow', // 窗口名称
+    windowTitle: '新窗口', // 窗口标题
+  }).then(response => {
+    console.log(response); // 打印返回值，如窗口的内容 ID
+  });
+}
+
+
 </script>
 <style scoped>
-section {
-  padding: 42px 32px;
-}
 
-#hero {
-  padding: 150px 32px;
-  text-align: center;
-  height: 100%;
-}
-
-.tagline {
-  font-size: 52px;
-  line-height: 1.25;
-  font-weight: bold;
-  letter-spacing: -1.5px;
-  max-width: 960px;
-  margin: 0px auto;
-}
-html:not(.dark) .accent,
-.dark .tagline {
-  background: -webkit-linear-gradient(315deg, #42d392 25%, #647eff);
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.description {
-  max-width: 960px;
-  line-height: 1.5;
-  color: var(--vt-c-text-2);
-  transition: color 0.5s;
-  font-size: 22px;
-  margin: 24px auto 40px;
-}
-.actions a {
-  font-size: 16px;
-  display: inline-block;
-  background-color: var(--vt-c-bg-mute);
-  padding: 8px 18px;
-  font-weight: 500;
-  border-radius: 8px;
-  transition: background-color 0.5s, color 0.5s;
-  text-decoration:none;
-}
-.actions .setup {
-  color: var(--vt-c-text-code);
-  background: -webkit-linear-gradient(315deg, #42d392 25%, #647eff);
-}
-.actions .setup:hover {
-  background-color: var(--vt-c-gray-light-4);
-  transition-duration: 0.2s;
-}
 </style>
-  

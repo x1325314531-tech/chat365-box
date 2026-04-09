@@ -3,44 +3,62 @@
 const { logger } = require('ee-core/log');
 const { getConfig } = require('ee-core/config');
 const { getMainWindow } = require('ee-core/electron');
+const Chat365Index = require('../chat365/legacyApp');
+
+let chat365;
 
 class Lifecycle {
 
-  /**
-   * core app have been loaded
-   */
   async ready() {
     logger.info('[lifecycle] ready');
+    chat365 = new Chat365Index();
+    await chat365.ready();
   }
 
-  /**
-   * electron app ready
-   */
   async electronAppReady() {
     logger.info('[lifecycle] electron-app-ready');
+    if (chat365) {
+      await chat365.electronAppReady();
+    }
   }
 
-  /**
-   * main window have been loaded
-   */
   async windowReady() {
     logger.info('[lifecycle] window-ready');
-    // 延迟加载，无白屏
     const { windowsOption } = getConfig();
     if (windowsOption.show == false) {
       const win = getMainWindow();
       win.once('ready-to-show', () => {
         win.show();
         win.focus();
-      })
+      });
+    }
+
+    const mainWin = getMainWindow();
+    if (mainWin) {
+      mainWin.on('maximize', () => {
+        mainWin.webContents.send('window-maximize-change', { isMaximized: true });
+      });
+      mainWin.on('unmaximize', () => {
+        mainWin.webContents.send('window-maximize-change', { isMaximized: false });
+      });
+      mainWin.on('enter-full-screen', () => {
+        mainWin.webContents.send('window-maximize-change', { isMaximized: true });
+      });
+      mainWin.on('leave-full-screen', () => {
+        mainWin.webContents.send('window-maximize-change', { isMaximized: false });
+      });
+    }
+
+    if (chat365) {
+      await chat365.windowReady();
     }
   }
 
-  /**
-   * before app close
-   */  
   async beforeClose() {
     logger.info('[lifecycle] before-close');
+    if (chat365) {
+      await chat365.beforeClose();
+    }
   }
 }
 Lifecycle.toString = () => '[class Lifecycle]';

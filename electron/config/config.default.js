@@ -3,35 +3,31 @@
 const path = require('path');
 const { getBaseDir } = require('ee-core/ps');
 
-/**
- * 默认配置
- */
 module.exports = () => {
   return {
     openDevTools: false,
     singleLock: true,
     windowsOption: {
-      title: 'electron-egg',
-      width: 980,
-      height: 650,
-      minWidth: 400,
-      minHeight: 300,
+      title: 'Chat365',
+      width: 1400,
+      height: 780,
+      minWidth: 1200,
+      minHeight: 780,
       webPreferences: {
-        //webSecurity: false,
-        contextIsolation: false, // false -> 可在渲染进程中使用electron的api，true->需要bridge.js(contextBridge)
+        contextIsolation: false,
         nodeIntegration: true,
-        //preload: path.join(getElectronDir(), 'preload', 'bridge.js'),
+        devTools: true,
       },
-      frame: true,
-      show: true,
-      icon: path.join(getBaseDir(), 'public', 'images', 'logo-32.png'),
+      frame: false,
+      show: false,
+      icon: path.join(getBaseDir(), 'public', 'images', 'chat365-logo-32.png'),
     },
     logger: {
       level: 'INFO',
       outputJSON: false,
       appLogName: 'ee.log',
       coreLogName: 'ee-core.log',
-      errorLogName: 'ee-error.log' 
+      errorLogName: 'ee-error.log'
     },
     remote: {
       enable: false,
@@ -54,7 +50,7 @@ module.exports = () => {
     httpServer: {
       enable: false,
       https: {
-        enable: false, 
+        enable: false,
         key: '/public/ssl/localhost+1.key',
         cert: '/public/ssl/localhost+1.pem'
       },
@@ -63,7 +59,40 @@ module.exports = () => {
     },
     mainServer: {
       indexPath: '/public/dist/index.html',
-      channelSeparator: '/',
-    }
-  }
-}
+      // 与前端 ipc.invoke('controller.login.xxx') 一致；'/' 会导致频道变为 controller/login/xxx 而无法匹配
+      channelSeparator: '.',
+    },
+    jobs: {
+      messageLog: true
+    },
+    addons: {
+      window: {
+        enable: true,
+      },
+      tray: {
+        enable: true,
+        title: 'Chat365',
+        icon: 'public/images/chat365-tray.png'
+      },
+      security: {
+        enable: true,
+      },
+      awaken: {
+        enable: true,
+        protocol: 'ee',
+        args: []
+      },
+      autoUpdater: {
+        enable: true,
+        windows: false,
+        macOS: false,
+        linux: false,
+        options: {
+          provider: 'generic',
+          url: 'http://kodo.qiniu.com/'
+        },
+        force: false,
+      }
+    },
+  };
+};
