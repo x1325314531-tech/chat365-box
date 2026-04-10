@@ -3,7 +3,7 @@
 const { logger } = require('ee-core/log');
 const { getConfig } = require('ee-core/config');
 const { getMainWindow } = require('ee-core/electron');
-const Chat365Index = require('../chat365/legacyApp');
+const Chat365Index = require('../chat365/index');
 
 let chat365;
 

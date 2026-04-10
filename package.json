@@ -18,7 +18,10 @@
     "build-we": "ee-bin build --cmds=win_e",
     "build-m": "ee-bin build --cmds=mac",
     "build-m-arm64": "ee-bin build --cmds=mac_arm64",
-    "build-l": "ee-bin build --cmds=linux"
+    "build-l": "ee-bin build --cmds=linux",
+    "verify:build": "npm run build-frontend && npm run build-electron",
+    "debug-dev": "cross-env DEBUG=ee-* ee-bin dev",
+    "debug-electron": "cross-env DEBUG=ee-* ee-bin dev --serve=electron"
   },
   "repository": "https://github.com/dromara/electron-egg.git",
   "keywords": [
@@ -30,7 +33,9 @@
   "license": "Apache",
   "devDependencies": {
     "@electron/rebuild": "^3.7.1",
+    "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.19.1",
+    "cross-env": "^7.0.3",
     "debug": "^4.4.0",
     "ee-bin": "^4.2.0",
     "electron": "^39.2.6",
