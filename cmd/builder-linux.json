@@ -1,7 +1,7 @@
 {
-  "productName": "ee",
-  "appId": "com.bilibili.ee",
-  "copyright": "© 2025 duola Technology Co., Ltd.",
+  "productName": "Chat365",
+  "appId": "com.chat365.app",
+  "copyright": "© 2025 fluent Technology Co., Ltd.",
   "directories": {
     "output": "out"
   },

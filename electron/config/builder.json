@@ -39,13 +39,13 @@
   ],
   "mac": {
     "icon": "build/icons/icon.icns",
-    "artifactName": "${productName}-${os}-${version}-${arch}.${ext}",
+    "artifactName": "Chat365-${os}-${version}-${arch}.${ext}",
     "darkModeSupport": true,
     "hardenedRuntime": false
   },
   "win": {
     "icon": "build/icons/icon.ico",
-    "artifactName": "${productName}-${os}-${version}-${arch}.${ext}",
+    "artifactName": "Chat365-${os}-${version}-${arch}.${ext}",
     "target": [
       {
         "target": "nsis"
@@ -54,7 +54,7 @@
   },
   "linux": {
     "icon": "build/icons/icon.icns",
-    "artifactName": "${productName}-${os}-${version}-${arch}.${ext}",
+    "artifactName": "Chat365-${os}-${version}-${arch}.${ext}",
     "target": [
       "deb"
     ],

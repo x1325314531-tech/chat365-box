@@ -1,7 +1,7 @@
 {
-  "productName": "ee",
-  "appId": "com.electron.ee",
-  "copyright": "© 2025 duola Technology Co., Ltd.",
+  "productName": "Chat365",
+  "appId": "com.chat365.app",
+  "copyright": "© 2025 fluent Technology Co., Ltd.",
   "directories": {
     "output": "out"
   },
@@ -30,7 +30,7 @@
     "installerHeaderIcon": "build/icons/icon.ico",
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "ee"
+    "shortcutName": "Chat365"
   },
   "publish": [
     {

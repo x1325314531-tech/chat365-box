@@ -1,6 +1,6 @@
 {
   "name": "Chat365",
-  "version": "2.1.0",
+  "version": "2.0.7",
   "description": "Chat365 多账号管理工具（electron-egg V4.2）",
   "main": "./public/electron/main.js",
   "scripts": {
@@ -15,6 +15,7 @@
     "icon": "ee-bin icon",
     "re-sqlite": "electron-rebuild -f -w better-sqlite3",
     "build-w": "ee-bin build --cmds=win64",
+    "build-w-64": "ee-bin build --cmds=win64",
     "build-we": "ee-bin build --cmds=win_e",
     "build-m": "ee-bin build --cmds=mac",
     "build-m-arm64": "ee-bin build --cmds=mac_arm64",
@@ -35,7 +36,8 @@
     "debug": "^4.4.0",
     "ee-bin": "^4.2.0",
     "electron": "^39.2.6",
-    "electron-builder": "^26.3.5"
+    "electron-builder": "^26.3.5",
+    "icon-gen": "^5.0.0"
   },
   "dependencies": {
     "axios": "^1.7.9",

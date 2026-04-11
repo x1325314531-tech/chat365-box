@@ -2,6 +2,7 @@
   <div class="title-bar">
     <div class="drag-area">
       <div class="app-info">
+        <img class="app-logo" src="@/assets/images/logo.png" />
         <span class="app-name">Chat 365</span>
         <span class="app-version">{{ appVersion || '1.0.4' }}</span>
       </div>
@@ -109,8 +110,14 @@ onUnmounted(() => {
 
 .app-info {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+}
+
+.app-logo {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
 }
 
 .app-name {
