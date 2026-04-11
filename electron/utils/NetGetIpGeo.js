@@ -39,7 +39,8 @@ const IPGEO_ENDPOINTS = [
 const DEFAULT_RACE_COUNT = 2;
 
 /** 单次请求超时时间（毫秒），传给 axios / 代理底层 */
-const DEFAULT_TIMEOUT_MS = 20000;
+const DEFAULT_TIMEOUT_MS = 1000*12;
+const GOST_TIMEOUT_MSG = '连接失败，请检查系统网络或重试！';
 
 /** HTTPS 代理 CONNECT 场景下 TLS 校验选项（与项目其它代理工具一致） */
 const TLS_INSECURE = { rejectUnauthorized: false };
@@ -301,6 +302,22 @@ async function raceEndpoints(picked, ctx) {
     }
 }
 
+function normalizeProbeFailureMessage(rawMessage, ctx) {
+    const raw = String(rawMessage || '').trim();
+    if (!raw) {
+        return '全部线路失败';
+    }
+    const parts = raw
+        .split('；')
+        .map((s) => String(s || '').trim())
+        .filter(Boolean);
+    const uniq = [...new Set(parts)];
+    if (uniq.length > 0 && uniq.every((m) => /^HTTP\s*503\b/i.test(m))) {
+        return ctx && ctx.useProxy ? GOST_TIMEOUT_MSG : '线路服务暂时不可用（HTTP 503）';
+    }
+    return uniq.join('；');
+}
+
 /**
  * 对外主函数：从探测池随机抽 raceCount 条 → raceEndpoints 竞速 → 成功返回 IP/地区/source/耗时；失败返回 status:false 与 message
  *
@@ -368,9 +385,11 @@ async function fetchIpGeo(opts = {}) {
         };
     } catch (e) {
         const elapsedMs = Date.now() - startedAt;
+        const messageRaw = e && e.message ? e.message : String(e);
+        const message = normalizeProbeFailureMessage(messageRaw, ctx);
          result= {
             status: false,
-            message: e && e.message ? e.message : String(e),
+            message,
             elapsedMs,
             elapsedSec: formatElapsedSec(elapsedMs),
              direct: !ctx.useProxy && ctx._usedSystemProxy !== true,

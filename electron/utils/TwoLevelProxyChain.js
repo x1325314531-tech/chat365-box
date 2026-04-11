@@ -1,9 +1,24 @@
 'use strict';
 
+/**
+ * 二级代理链（TwoLevelProxyChain）
+ *
+ * 场景：Windows 上系统代理（IE 设置）与用户在应用里填的「自定义代理」需要串联时，用本地 gost 进程：
+ *   监听 127.0.0.1:随机端口 → -F 系统代理 → -F 自定义代理，上游请求通过该本地代理发出。
+ *
+ * 典型调用方：NetGetIpGeo（fetchIpGeo）在 ctx.useProxy 且存在系统代理时走 ensureGostProxyChain。
+ *
+ * ctx 上由本文件维护的字段（与一次探测/请求生命周期绑定）：
+ *   _gostProc      ChildProcess，当前 gost 子进程
+ *   _gostProxyUrl  形如 http://127.0.0.1:port，本地监听地址
+ *   _gostPromise   正在进行的启动 Promise，避免并发重复 spawn
+ */
+
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
+const { logger } = require('ee-core/log');
 const {
     buildProxyAuthUrl,
     buildSocksAuthUrl,
@@ -11,8 +26,16 @@ const {
     fetchTextViaSocksProxy,
 } = require('./proxyFetch');
 
+/** HTTPS 经代理拉取时 TLS 校验选项（与项目其它代理一致） */
 const TLS_INSECURE = { rejectUnauthorized: false };
+/** 对外统一错误提示（ensureGostProxyChain 失败时抛给上层） */
+const GOST_TIMEOUT_MSG = '系统采用代理，连接失败！请检查网络或重试！';
+/** 单次 waitForTcpOpen 最多等多久（秒级切片，便于总时限内再试一轮） */
+const GOST_SINGLE_WAIT_MS = 5000;
+/** 端口未就绪时最多额外重试几轮（不含首轮） */
+const GOST_MAX_RETRY = 1;
 
+/** 执行系统命令并返回 stdout+stderr 文本（Windows 隐藏窗口） */
 function execFileText(file, args, timeoutMs) {
     return new Promise((resolve, reject) => {
         execFile(file, args, { windowsHide: true, timeout: timeoutMs }, (err, stdout, stderr) => {
@@ -25,6 +48,7 @@ function execFileText(file, args, timeoutMs) {
     });
 }
 
+/** 将「host:port」或已有 scheme 的字符串规范成完整代理 URL（http/socks5） */
 function normalizeProxyNodeUrl(kind, raw) {
     const s = String(raw || '').trim();
     if (!s) {
@@ -39,6 +63,7 @@ function normalizeProxyNodeUrl(kind, raw) {
     return `http://${s}`;
 }
 
+/** 解析注册表 ProxyServer 字符串为 { http, https, socks5? } */
 function parseWindowsProxyServerString(raw) {
     const t = String(raw || '').trim();
     if (!t) {
@@ -71,6 +96,7 @@ function parseWindowsProxyServerString(raw) {
     return map;
 }
 
+/** 读 Windows 当前用户 IE 代理开关与 ProxyServer，返回代理映射（未开启则 {}） */
 async function getWindowsSystemProxyMap() {
     if (process.platform !== 'win32') {
         return {};
@@ -91,6 +117,7 @@ async function getWindowsSystemProxyMap() {
     return parseWindowsProxyServerString(raw);
 }
 
+/** 按目标 URL 协议（http/https）从映射里选一条系统代理 URL */
 function pickSystemProxyForUrl(targetUrl, proxyMap) {
     const u = String(targetUrl || '').trim().toLowerCase();
     const isHttps = u.startsWith('https:');
@@ -100,12 +127,14 @@ function pickSystemProxyForUrl(targetUrl, proxyMap) {
     return proxyMap.http || proxyMap.https || proxyMap.socks5 || '';
 }
 
+/** 对外：根据目标 URL 获取当前系统代理节点 URL（无则 null），供二级链上游 -F 使用 */
 async function getSystemProxyForUrl(targetUrl) {
     const proxyMap = await getWindowsSystemProxyMap().catch(() => ({}));
     const picked = pickSystemProxyForUrl(targetUrl, proxyMap || {});
     return String(picked || '').trim() || null;
 }
 
+/** 将应用内填写的代理类型/主机/端口/账号转为标准 proxy URL（与 proxyFetch 一致） */
 function buildProxyNodeUrl(opts) {
     const pType = String(opts && opts.proxyType ? opts.proxyType : 'http').toLowerCase();
     const h = String(opts && opts.host ? opts.host : '').trim();
@@ -122,6 +151,7 @@ function buildProxyNodeUrl(opts) {
     return buildProxyAuthUrl(scheme, h, pt, u, p);
 }
 
+/** 在 127.0.0.1 上临时 listen 0 拿到空闲端口，用于 gost -L */
 async function pickFreeLocalPort() {
     return new Promise((resolve, reject) => {
         const srv = net.createServer();
@@ -135,6 +165,10 @@ async function pickFreeLocalPort() {
     });
 }
 
+/**
+ * 轮询 TCP 是否可连（用于判断 gost 是否已在本机端口监听）。
+ * 超时则打日志并抛 GOST_TIMEOUT_MSG。
+ */
 async function waitForTcpOpen(host, port, timeoutMs) {
     const deadline = Date.now() + Math.max(300, Number(timeoutMs) || 20000);
     while (Date.now() <= deadline) {
@@ -155,17 +189,25 @@ async function waitForTcpOpen(host, port, timeoutMs) {
         }
         await new Promise((r) => setTimeout(r, 120));
     }
-    throw new Error('gost 启动超时');
+    const budget = Math.max(300, Number(timeoutMs) || 20000);
+    logger.warn(
+        `[TwoLevelProxyChain] ${GOST_TIMEOUT_MSG} ${host}:${port} 在 ${budget}ms 内未连通`
+    );
+    throw new Error(GOST_TIMEOUT_MSG);
 }
 
+/** 总时限内剩余时间不足该值则不再重试 gost，避免无意义空转 */
+const GOST_RETRY_MIN_REMAIN_MS = 1500;
+
+/** 打包/开发环境下解析 gost.exe 路径（按候选路径依次 exists） */
 function resolveGostExePath() {
     const candidates = [];
     if (process.resourcesPath) {
-        candidates.push(path.join(process.resourcesPath, 'gost', 'gost.exe'));
-        candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'electron', 'resources', 'gost', 'gost.exe'));
-        candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'resources', 'gost', 'gost.exe'));
+        candidates.push(path.join(process.resourcesPath, 'tunnel', 'tunnel.exe'));
+        candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'electron', 'resources', 'tunnel', 'tunnel.exe'));
+        candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'resources', 'tunnel', 'tunnel.exe'));
     }
-    candidates.push(path.join(__dirname, '..', 'resources', 'gost', 'gost.exe'));
+    candidates.push(path.join(__dirname, '..', 'resources', 'tunnel', 'tunnel.exe'));
     for (const p of candidates) {
         try {
             if (fs.existsSync(p)) {
@@ -176,6 +218,7 @@ function resolveGostExePath() {
     return candidates[candidates.length - 1];
 }
 
+/** 结束 gost 子进程并清空 ctx 上的 _gost* 状态（探测结束或需重建链时调用） */
 function stopGostProxyChain(ctx) {
     const proc = ctx && ctx._gostProc;
     if (proc && !proc.killed) {
@@ -190,9 +233,16 @@ function stopGostProxyChain(ctx) {
     }
 }
 
+/**
+ * 确保本机 gost 二级代理链已启动并返回本地监听 URL（http://127.0.0.1:port）。
+ * @param ctx 调用方传入的上下文对象，用于挂载 _gostProc / _gostProxyUrl / _gostPromise
+ * @param systemProxyNodeUrl gost -F 第一跳（系统代理 URL）
+ * @param customProxyNodeUrl gost -F 第二跳（用户配置的代理 URL）
+ * @param timeoutMs 整次启动的总时间上限（毫秒）
+ */
 async function ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl, timeoutMs) {
     if (!ctx) {
-        throw new Error('ctx 是必须的');
+        throw new Error(GOST_TIMEOUT_MSG);
     }
     if (ctx._gostProxyUrl && ctx._gostProc && !ctx._gostProc.killed) {
         return ctx._gostProxyUrl;
@@ -205,36 +255,85 @@ async function ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl,
     if (ctx._gostPromise) {
         return ctx._gostPromise;
     }
+    const overallMs = Math.max(300, Number(timeoutMs) || 20000);
+    const startedAt = Date.now();
+    let retryCount = 0;
     ctx._gostPromise = (async () => {
-        const port = await pickFreeLocalPort();
-        const listenUrl = `http://127.0.0.1:${port}`;
-        const exe = resolveGostExePath();
-        const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
-        const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
-        ctx._gostProc = proc;
-        ctx._gostProxyUrl = listenUrl;
-        proc.once('exit', () => {
-            if (ctx._gostProc === proc) {
-                ctx._gostProc = null;
-                ctx._gostProxyUrl = null;
-                ctx._gostPromise = null;
-            }
-        });
-        const ready = waitForTcpOpen('127.0.0.1', port, Math.min(3000, Number(timeoutMs) || 20000));
-        const failed = new Promise((_, reject) => {
-            proc.once('error', reject);
-            proc.once('exit', (code) => {
-                if (code && Number(code) !== 0) {
-                    reject(new Error(`gost 退出 code=${code}`));
+        try {
+            while (true) {
+                const elapsed = Date.now() - startedAt;
+                const remain = overallMs - elapsed;
+                if (remain < 300) {
+                    logger.warn(`[TwoLevelProxyChain] ${GOST_TIMEOUT_MSG} 已超过总时限，不再重试`);
+                    throw new Error(GOST_TIMEOUT_MSG);
                 }
-            });
-        });
-        await Promise.race([ready, failed]);
-        return listenUrl;
+                const attemptNo = retryCount + 1;
+                const waitMs = Math.min(GOST_SINGLE_WAIT_MS, Math.max(300, remain));
+                const port = await pickFreeLocalPort();
+                const listenUrl = `http://127.0.0.1:${port}`;
+                const exe = resolveGostExePath();
+                const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
+                logger.info(
+                    `[TwoLevelProxyChain] gost 启动尝试 #${attemptNo}，wait=${waitMs}ms，remain=${Math.round(remain)}ms`
+                );
+                const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+                ctx._gostProc = proc;
+                ctx._gostProxyUrl = listenUrl;
+                proc.once('exit', () => {
+                    if (ctx._gostProc === proc) {
+                        ctx._gostProc = null;
+                        ctx._gostProxyUrl = null;
+                        ctx._gostPromise = null;
+                    }
+                });
+                try {
+                    const ready = waitForTcpOpen('127.0.0.1', port, waitMs);
+                    const failed = new Promise((_, reject) => {
+                        proc.once('error', reject);
+                        proc.once('exit', (code) => {
+                            if (code && Number(code) !== 0) {
+                                reject(new Error(`gost 退出 code=${code}`));
+                            }
+                        });
+                    });
+                    await Promise.race([ready, failed]);
+                    const totalCost = Date.now() - startedAt;
+                    logger.info(
+                        `[TwoLevelProxyChain] gost 启动成功，累计重试 ${retryCount} 次，总耗时 ${totalCost}ms`
+                    );
+                    return listenUrl;
+                } catch (e) {
+                    try {
+                        proc.kill();
+                    } catch (_) {}
+                    if (ctx._gostProc === proc) {
+                        ctx._gostProc = null;
+                        ctx._gostProxyUrl = null;
+                    }
+                    const isTimeout = e && e.message === GOST_TIMEOUT_MSG;
+                    const left = overallMs - (Date.now() - startedAt);
+                    if (isTimeout && retryCount < GOST_MAX_RETRY && left >= GOST_RETRY_MIN_REMAIN_MS) {
+                        retryCount += 1;
+                        logger.warn(
+                            `[TwoLevelProxyChain] ${GOST_TIMEOUT_MSG} 触发第 ${retryCount} 次重试，剩余 ${Math.round(left)}ms`
+                        );
+                        continue;
+                    }
+                    throw new Error(GOST_TIMEOUT_MSG);
+                }
+            }
+        } catch (e) {
+            logger.warn(`[TwoLevelProxyChain] gost 启动失败，累计重试 ${retryCount} 次`);
+            ctx._gostPromise = null;
+            throw new Error(GOST_TIMEOUT_MSG);
+        }
     })();
     return ctx._gostPromise;
 }
 
+/**
+ * 使用「单个代理节点 URL」拉取目标 URL 文本（直连系统代理或单跳代理时用 proxyFetch）。
+ */
 async function fetchTextViaProxyNode(targetUrl, proxyNodeUrl) {
     const u = String(proxyNodeUrl || '').trim().toLowerCase();
     if (!u) {
@@ -249,94 +348,7 @@ async function fetchTextViaProxyNode(targetUrl, proxyNodeUrl) {
     return fetchTextViaProxyUrl(targetUrl, proxyNodeUrl);
 }
 
-function toElectronProxyRulesFromUrl(proxyUrl) {
-    const u = new URL(String(proxyUrl));
-    const host = u.hostname;
-    const port = u.port ? parseInt(String(u.port), 10) : 0;
-    if (!host || !port) {
-        return '';
-    }
-    return `http=${host}:${port};https=${host}:${port}`;
-}
-
-class GostProxyChain {
-    constructor(opts = {}) {
-        this.timeoutMs = opts.timeoutMs != null ? opts.timeoutMs : 20000;
-        this.exePath = opts.exePath || null;
-        this.proc = null;
-        this.localProxyUrl = null;
-        this._startPromise = null;
-    }
-
-    async start(systemProxyNodeUrl, customProxyNodeUrl) {
-        if (this.localProxyUrl && this.proc && !this.proc.killed) {
-            return this.localProxyUrl;
-        }
-        if (this.localProxyUrl && (!this.proc || this.proc.killed)) {
-            this.localProxyUrl = null;
-            this._startPromise = null;
-            this.proc = null;
-        }
-        if (this._startPromise) {
-            return this._startPromise;
-        }
-        this._startPromise = (async () => {
-            const port = await pickFreeLocalPort();
-            const listenUrl = `http://127.0.0.1:${port}`;
-            const exe = this.exePath || resolveGostExePath();
-            const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
-            const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
-            this.proc = proc;
-            this.localProxyUrl = listenUrl;
-            proc.once('exit', () => {
-                if (this.proc === proc) {
-                    this.proc = null;
-                    this.localProxyUrl = null;
-                    this._startPromise = null;
-                }
-            });
-            const ready = waitForTcpOpen('127.0.0.1', port, Math.min(3000, Number(this.timeoutMs) || 20000));
-            const failed = new Promise((_, reject) => {
-                proc.once('error', reject);
-                proc.once('exit', (code) => {
-                    if (code && Number(code) !== 0) {
-                        reject(new Error(`gost 退出 code=${code}`));
-                    }
-                });
-            });
-            await Promise.race([ready, failed]);
-            return listenUrl;
-        })();
-        return this._startPromise;
-    }
-
-    stop() {
-        if (this.proc && !this.proc.killed) {
-            try {
-                this.proc.kill();
-            } catch (_) {}
-        }
-        this.proc = null;
-        this.localProxyUrl = null;
-        this._startPromise = null;
-    }
-
-    getElectronProxyRules() {
-        if (!this.localProxyUrl) {
-            return '';
-        }
-        try {
-            return toElectronProxyRulesFromUrl(this.localProxyUrl);
-        } catch (_) {
-            return '';
-        }
-    }
-}
-
-function createGostProxyChain(opts) {
-    return new GostProxyChain(opts);
-}
-
+/** 对外导出：系统代理探测、自定义代理 URL 构建、gost 链生命周期、经代理拉取正文 */
 module.exports = {
     TLS_INSECURE,
     getSystemProxyForUrl,
@@ -344,7 +356,4 @@ module.exports = {
     ensureGostProxyChain,
     stopGostProxyChain,
     fetchTextViaProxyNode,
-    toElectronProxyRulesFromUrl,
-    GostProxyChain,
-    createGostProxyChain,
 };
