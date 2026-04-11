@@ -1,10 +1,35 @@
 'use strict';
 
 /**
- *  coverage config.default.js
+ * 生产环境配置，覆盖 config.default.js
  */
-module.exports = () => {
+module.exports = (appInfo) => {
+  const config = {};
+
+  /**
+   * 开发者工具
+   */
+  config.openDevTools = false;
+
+  /**
+   * 应用程序顶部菜单
+   */
+  config.openAppMenu = false;
+
+  /**
+   * jobs
+   */
+  config.jobs = {
+    messageLog: false
+  };
+
+  /**
+   * 生产环境URL
+   */
+  //config.baseUrl = 'http://18.143.17.49:38080/box'
+
+
   return {
-    openDevTools: false,
+    ...config
   };
 };

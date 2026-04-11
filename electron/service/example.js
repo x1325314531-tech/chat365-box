@@ -1,12 +1,16 @@
 'use strict';
 
-const { logger } = require('ee-core/log');
+const { Service } = require('ee-core');
 
 /**
- * 示例服务
+ * 示例服务（service层为单例）
  * @class
  */
-class ExampleService {
+class ExampleService extends Service {
+
+  constructor(ctx) {
+    super(ctx);
+  }
 
   /**
    * test
@@ -17,14 +21,9 @@ class ExampleService {
       params: args
     }
 
-    logger.info('ExampleService obj:', obj);
-
     return obj;
   }
 }
-ExampleService.toString = () => '[class ExampleService]';
 
-module.exports = {
-  ExampleService,
-  exampleService: new ExampleService()
-};
+ExampleService.toString = () => '[class ExampleService]';
+module.exports = ExampleService;

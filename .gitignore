@@ -8,3 +8,14 @@ data/
 .vscode/launch.json
 public/electron/
 pnpm-lock.yaml
+
+0.old_project/
+0.project_v4_demo/
+0.update/
+0.planning/
+frontend/node_modules/
+
+ 
+dist/
+build/
+.env

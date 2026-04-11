@@ -3,11 +3,17 @@ import { defineConfig } from 'vite'
 
 import path from 'path'
 // https://vitejs.dev/config/
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
   return {
     // 项目插件
     plugins: [
-      vue(),
+      vue({
+        template: {
+          compilerOptions: {
+            isCustomElement: (tag) => tag === 'webview' // 将 <webview> 视为原生元素
+          }
+        }
+      }),
     ],
     // 基础配置
     base: './',
@@ -16,6 +22,19 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, 'src'),
       },
+    },
+    server: {
+      port: 8080,
+      proxy: {
+        '/box': {
+          // 本地联调：与本机/局域网后端一致（无后端时请改为可访问的 API 根地址）
+          target: 'http://192.168.3.18:38080/box',
+          // target: 'https://chat365.cc/api/box',
+          changeOrigin: true,
+          ws: true,
+          rewrite: (path) => path.replace(/^\/box/, ''),
+        },
+      }
     },
     css: {
       preprocessorOptions: {
@@ -30,7 +49,7 @@ export default defineConfig(() => {
     build: {
       outDir: 'dist',
       assetsDir: 'assets',
-      assetsInlineLimit: 4096,
+      assetsInlineLimit: 15360,
       cssCodeSplit: true,
       brotliSize: false,
       sourcemap: false,

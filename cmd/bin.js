@@ -147,7 +147,7 @@ module.exports = {
     electron: {
       type: 'confusion',
       files: [
-        './public/electron/**/*.(js|json)',
+        './public/electron/**/*.js',
       ],
       cleanFiles: ['./public/electron'],
       specificFiles: [
