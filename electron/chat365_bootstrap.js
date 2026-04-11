@@ -7,7 +7,6 @@ const request = require('./utils/request'); // 导入工具类
 const path = require('path');
 const fs = require('fs');
 const {translateText,getLanguages,checkSensitiveContent,translateImage,translateVoice,getTenantSetting, syncNewFan, batchAddFans, getHeavyFans, agentChat, agentChatTranslate, getDictData} = require('./api/index')
-const Addon = require("ee-core/addon");
 const Storage = require("ee-core/storage");
 const Database = require('./utils/DatabaseUtils');
 
@@ -264,12 +263,7 @@ class Chat365App {
         const { message = '', type = 'is-info', duration = 4500 } = opts;
         Log.info(`[show-overlay-notification] received: type=${type}, message=${message}`);
         
-        // 尝试多种方式获取主窗口
         let mainWin = getMainWindow();
-        if (!mainWin || mainWin.isDestroyed()) {
-           const mainId = Addon.get('window').getMWCid();
-           mainWin = BrowserWindow.fromId(mainId);
-        }
         if (!mainWin || mainWin.isDestroyed()) {
           mainWin = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.isVisible());
         }
@@ -839,8 +833,7 @@ class Chat365App {
       // 获取发送消息的渲染进程的 webContents 对象
       const senderWebContents = event.sender;
       const processId = senderWebContents.id;
-      const mainId = Addon.get('window').getMWCid();
-      const mainWin = BrowserWindow.fromId(mainId);
+      const mainWin = getMainWindow();
       if (mainWin && mainWin.webContents) {
         let card = await app.sdb.selectOne('cards', { window_id: processId });
         
@@ -904,8 +897,7 @@ class Chat365App {
         const processId = senderWebContents?.id;
         const data = payload && typeof payload === 'object' ? payload : {};
 
-        const mainId = Addon.get('window').getMWCid();
-        const mainWin = BrowserWindow.fromId(mainId);
+        const mainWin = getMainWindow();
         if (!mainWin || !mainWin.webContents) {
           Log.warn('[open-ai-drawer] main window not found');
           return;
@@ -947,8 +939,7 @@ class Chat365App {
         const processId = senderWebContents?.id;
         const data = payload && typeof payload === 'object' ? payload : {};
 
-        const mainId = Addon.get('window').getMWCid();
-        const mainWin = BrowserWindow.fromId(mainId);
+        const mainWin = getMainWindow();
         if (!mainWin || !mainWin.webContents) {
           return;
         }
@@ -1019,8 +1010,7 @@ class Chat365App {
       const {cardId,phoneNumber,platform,result:{ phone_status, message }} = data;
       // 写入数据库
       app.sdb.insert('number_record',{card_id:cardId,phone_number:phoneNumber,platform:platform,phone_status:phone_status,message:message,status:'true'});
-      const mainId = Addon.get('window').getMWCid();
-      const mainWin = BrowserWindow.fromId(mainId);
+      const mainWin = getMainWindow();
       if (mainWin && mainWin.webContents) {
         mainWin.webContents.send('number_filter-notify',data)
         Log.info('号码过滤消息推送成功：')
@@ -1053,8 +1043,7 @@ class Chat365App {
       // 更新该卡片的未读数（即便是活跃卡片也更新数据库，以便切换时保留数字）
       await app.sdb.update('cards', updateData, { card_id: card.card_id });
       
-      const mainId = Addon.get('window').getMWCid();
-      const mainWin = BrowserWindow.fromId(mainId);
+      const mainWin = getMainWindow();
       if (mainWin && mainWin.webContents) {
         mainWin.webContents.send('new-message-notify', {cardId:card.card_id,platform:card.platform})
         Log.info('新消息提醒推送成功：')
@@ -1069,8 +1058,7 @@ class Chat365App {
       const processId = senderWebContents.id;
       const card = app.sdb.selectOne('cards', {window_id: processId, platform: platform})
       if (!card) return;
-      const mainId = Addon.get('window').getMWCid();
-      const mainWin = BrowserWindow.fromId(mainId);
+      const mainWin = getMainWindow();
       if (mainWin && mainWin.webContents) {
         //构建数据
         const args = {card_id: card.card_id, platform: card.platform,phone_number:phone_number};
@@ -1080,9 +1068,12 @@ class Chat365App {
     });
 
     // 从后端刷新并解析租户配置
-    ipcMain.handle('fetch-tenant-setting', async (event) => {
+    ipcMain.handle('fetch-tenant-setting', async (event, args = {}) => {
       try {
         Log.info('📡 IPC: fetch-tenant-setting 被调用');
+        if (args && args.token) {
+          app.boxToken = args.token;
+        }
         const response = await getTenantSetting();
         if (response && response.code === 401) {
           Log.info('fetch-tenant-setting: 未登录或 token 失效，不拉取租户配置');
@@ -1121,8 +1112,7 @@ class Chat365App {
       Log.info(`📇 [Contacts] 收到 ${totalCount} 条 WhatsApp 联系人, myPhone: ${myPhone}`);
       
       try {
-        const mainId = Addon.get('window').getMWCid();
-        const mainWin = BrowserWindow.fromId(mainId);
+        const mainWin = getMainWindow();
         if (mainWin && mainWin.webContents) {
           mainWin.webContents.send('whatsapp-contacts-update', {
             platform,

@@ -286,7 +286,7 @@ const confirmLogout = async () => {
 //前往充值
 const topUp=()=> { 
    const isDev = import.meta.env.MODE === 'development'
-   const url = isDev ? 'http://192.168.3.18/logion' : 'https://chat365.cc/chat365admin'
+   const url = isDev ? 'http://192.168.3.18/login' : 'https://chat365.cc/chat365admin'
    ipc.invoke('open-external-url', url)
 }
 

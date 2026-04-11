@@ -184,9 +184,10 @@ module.exports = (appInfo) => {
   };
 
   /**
-   * 本地开发环境URL
+   * 主进程 axios 根地址（须与前端 VITE_BASE_API / vite 代理一致）
+   * 生产环境由 config.prod.js 覆盖为线上 API
    */
-  // config.baseUrl = 'http://192.168.3.18:38080/box';
+  config.apiBaseUrl = 'http://192.168.3.18:38080/box';
 
   return {
     ...config

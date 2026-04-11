@@ -23,11 +23,8 @@ module.exports = (appInfo) => {
     messageLog: false
   };
 
-  /**
-   * 生产环境URL
-   */
-  //config.baseUrl = 'http://18.143.17.49:38080/box'
-
+  /** 生产环境主进程 HTTP 根路径 */
+  config.apiBaseUrl = 'https://chat365.cc/api/box';
 
   return {
     ...config

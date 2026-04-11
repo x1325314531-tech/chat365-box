@@ -64,7 +64,15 @@ class LoginService extends Service {
         mainWin.setTitle(`授权有效期:${date}`);
     }
 
-    async saveAuthToken(token) {
+    async saveAuthToken(tokenOrPayload) {
+        const token =
+            typeof tokenOrPayload === 'string'
+                ? tokenOrPayload
+                : tokenOrPayload && tokenOrPayload.token;
+        if (!token) {
+            Log.warn('[login] saveAuthToken: 未收到有效 token');
+            return;
+        }
         app.boxToken = token;
         Log.info('Token saved to app.boxToken');
     }

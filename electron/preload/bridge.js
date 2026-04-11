@@ -157,8 +157,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getTenantConfig:()=> { 
     return ipcRenderer.invoke('get-tenant-config')
   },
-  fetchTenantSetting: () => {
-    return ipcRenderer.invoke('fetch-tenant-setting');
+  fetchTenantSetting: (payload) => {
+    return ipcRenderer.invoke('fetch-tenant-setting', payload || {});
   },
   saveTenantConfig: (args) => {
     return ipcRenderer.invoke('save-tenant-config', args);
