@@ -105,6 +105,7 @@ async function deleteCard(args, { app, destroyView, Log }) {
 async function selectCard(args, { app, createWebView, loadConfig, addListener, Log }) {
   const { cardId, platform, accountId } = args;
   Log.info('卡片切换：', args);
+  // 2026041315: 读取“显示许可”快照，避免会话加载中用户已切到 Home 时仍被异步回调重新显示。
   const canDisplaySessionView = app.allowSessionViewDisplay !== false;
 
   const cardInfo = await app.sdb.selectOne('cards', { card_id: cardId, platform, account_id: accountId });
@@ -132,6 +133,7 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
   await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform });
   await loadConfig(cardId);
   await view.webContents.loadURL(cardInfo.platform_url);
+  // 2026041315: 二次校验显示许可（加载完成后再判断一次），彻底拦截竞态导致的遮挡问题。
   if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
     view.setVisible(false);
     return { status: true, message: '加载新会话成功（当前页面不展示）' };

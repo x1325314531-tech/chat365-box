@@ -151,10 +151,12 @@ watch(() => route.path, () => {
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
   const isPlatformPage = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram'].includes(activeMenu.value);
   if (!isPlatformPage) {
+    // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });
     console.log('检测到进入非平台页面，自动隐藏 Web 视图');
     ipc.invoke(ipcApiRoute.hideWindow, {});
   } else {
+    // 2026041315: 回到平台页面后恢复会话视图可展示状态。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: true });
   }
 });
@@ -222,6 +224,7 @@ onUnmounted(() => {
 function handleMenuSelect(id) {
   if (activeMenu.value === id) return;
   const isPlatformTarget = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram'].includes(id);
+  // 2026041315: 菜单切换前先同步目标页面的显示许可，减少“点击过快”时的显示竞态。
   ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: isPlatformTarget });
   ipc.invoke(ipcApiRoute.hideWindow, { platform: id });
   ipc.invoke(ipcApiRoute.changeSidebarWidth, { isShrunk: false });

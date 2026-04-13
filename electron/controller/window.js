@@ -235,6 +235,8 @@ class WindowController extends Controller {
     }
 
     async setSessionViewDisplayAllowed(args, event) {
+        // 2026041315: 会话视图显示许可开关（修复“切到 Home 时会话 WebView 反向盖住页面”的竞态问题）
+        // allowed=false 时立即隐藏所有会话视图；allowed=true 时仅恢复“可显示”状态，由后续业务按需展示。
         const allowed = args?.allowed !== false;
         app.allowSessionViewDisplay = allowed;
         if (!allowed) {
