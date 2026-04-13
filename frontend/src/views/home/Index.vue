@@ -151,8 +151,11 @@ watch(() => route.path, () => {
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
   const isPlatformPage = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram'].includes(activeMenu.value);
   if (!isPlatformPage) {
+    ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });
     console.log('检测到进入非平台页面，自动隐藏 Web 视图');
     ipc.invoke(ipcApiRoute.hideWindow, {});
+  } else {
+    ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: true });
   }
 });
 
@@ -218,6 +221,8 @@ onUnmounted(() => {
 // 处理菜单点击
 function handleMenuSelect(id) {
   if (activeMenu.value === id) return;
+  const isPlatformTarget = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram'].includes(id);
+  ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: isPlatformTarget });
   ipc.invoke(ipcApiRoute.hideWindow, { platform: id });
   ipc.invoke(ipcApiRoute.changeSidebarWidth, { isShrunk: false });
   const item = menuItems.value.find(item => item.id === id);

@@ -105,6 +105,7 @@ async function deleteCard(args, { app, destroyView, Log }) {
 async function selectCard(args, { app, createWebView, loadConfig, addListener, Log }) {
   const { cardId, platform, accountId } = args;
   Log.info('卡片切换：', args);
+  const canDisplaySessionView = app.allowSessionViewDisplay !== false;
 
   const cardInfo = await app.sdb.selectOne('cards', { card_id: cardId, platform, account_id: accountId });
   if (!cardInfo) {
@@ -113,10 +114,14 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
 
   const currentView = app.viewsMap.get(cardId);
   if (currentView && !currentView.webContents.isDestroyed()) {
-    addListener(currentView);
+    if (canDisplaySessionView) {
+      addListener(currentView);
+    } else {
+      currentView.setVisible(false);
+    }
     await app.sdb.update('cards', { active_status: 'false' }, { platform });
     await app.sdb.update('cards', { active_status: 'true', show_badge: 'false' }, { card_id: cardId, platform });
-    return { status: true, message: '切换会话成功' };
+    return { status: true, message: canDisplaySessionView ? '切换会话成功' : '切换会话成功（当前页面不展示）' };
   }
 
   Log.info('创建新会话：', cardId);
@@ -127,6 +132,10 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
   await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform });
   await loadConfig(cardId);
   await view.webContents.loadURL(cardInfo.platform_url);
+  if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
+    view.setVisible(false);
+    return { status: true, message: '加载新会话成功（当前页面不展示）' };
+  }
   addListener(view);
   return { status: true, message: '加载新会话成功' };
 }

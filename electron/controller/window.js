@@ -234,6 +234,19 @@ class WindowController extends Controller {
         }
     }
 
+    async setSessionViewDisplayAllowed(args, event) {
+        const allowed = args?.allowed !== false;
+        app.allowSessionViewDisplay = allowed;
+        if (!allowed) {
+            app.viewsMap.forEach((view) => {
+                if (view && !view.webContents.isDestroyed()) {
+                    view.setVisible(false);
+                }
+            });
+        }
+        return { status: true, allowed };
+    }
+
     async showConfirmDialog(args, event) {
         const { title, message, type = 'question' } = args;
         const win = BrowserWindow.getFocusedWindow();
