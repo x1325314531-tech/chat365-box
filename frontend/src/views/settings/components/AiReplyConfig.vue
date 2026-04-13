@@ -7,8 +7,8 @@
 
     <div class="config-body">
       <!-- 左侧平台列表 -->
-      <div class="platform-list">
-        <div class="platform-title">{{ $t('settings.aiPlatform') }}</div>
+      <div class="platform-list" v-if="!isMaximized">
+        <!-- <div class="platform-title">{{ $t('settings.aiPlatform') }}</div>
         <div 
           class="platform-item"
           :class="{ active: activeAiPlatform === 'whatsapp' }"
@@ -16,7 +16,7 @@
         >
           <img src="@/assets/svgs/whatsapp.svg" class="platform-icon" />
           <span>WhatsApp</span>
-        </div>
+        </div> -->
       </div>
 
       <!-- 右侧配置表单 -->
@@ -105,9 +105,9 @@
         </div>
 
         <!-- 应用按钮 -->
-        <div class="form-actions">
+        <!-- <div class="form-actions">
           <el-button type="primary" class="apply-btn" @click="applyConfig">{{ $t('settings.apply') }}</el-button>
-        </div>
+        </div> -->
       </div>
     </div>
   </div>
@@ -124,6 +124,13 @@ import {get} from '@/utils/request'
 const { t } = useI18n()
 const router = useRouter()
 
+const props = defineProps({
+  isMaximized: {
+    type: Boolean,
+    default: false
+  },
+
+});
 const expandedSections = reactive({
   aiBasic: true,
   aiStyle: true
@@ -302,6 +309,10 @@ onMounted(async() => {
   await getagentToneDict()
  await getAgentThemeDict()
  await getAgentRoleDict()
+})
+
+defineExpose({
+  applyConfig
 })
 </script>
 

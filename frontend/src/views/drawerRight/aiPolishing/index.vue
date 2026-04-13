@@ -28,9 +28,12 @@ const activeTab = ref('polish');
 const originalText = ref(props.initialText);
 const polishedText = ref('');
 const translatedText = ref('');
+const aiTranslationText = ref('')
 const isLoading = ref(false);
 const isTranslationEnabled = ref(false);
-
+const aiTranslationenToZhText = ref('')
+const aiTranslationenToZhEnabled = ref(false)
+const isEditingTranslation = ref(false) // 控制是否处于编辑模式
 // AI 润色推荐列表状态
 const suggestions = ref([]);
 const selectedIndex = ref(-1);
@@ -55,7 +58,9 @@ const historyOptions = computed(() => [
   { label: t('aiPolish.historyCount', { n: 5 }), value: 5 },
   { label: t('aiPolish.historyCount', { n: 10 }), value: 10 }
 ]);
-
+const isAiTranslateAiPolishText = computed  (()=> {
+  return polishedText.value ?  polishedText.value :aiTranslationText.value 
+})
 const config = ref({
   ...defaultLocalConfig
 });
@@ -76,7 +81,16 @@ const globalConfig = ref({
   themeName: t('aiPolish.default'),
   roleName: t('aiPolish.default')
 });
-
+const globalAiTranslationConfig = ref({ 
+    aiTranslationToggle: false,
+    aiTranslationPreview: false,
+    model: 'Gemini',
+    historyCountToggle: true,
+    historyCount: 3,
+    aiTranslationTargetLang: '',
+    enTargetLang: '',
+    validationLevel: 'rules'
+})
 const translateConfig = ref({
   sendTargetLang: 'zh'
 });
@@ -111,8 +125,9 @@ onMounted(async () => {
   await loadGlobalAiConfig();
   await loadTranslateConfig();
   await loadSessionConfig();
+  await loadGlobalAiTranslationsConfig()
   if (hasActiveConversation.value && originalText.value) {
-    handlePolish();
+    handleAiTranslationAndPolishing();
   }
 });
 
@@ -122,7 +137,7 @@ watch(
     // 允许空值赋值以支持重置，但在有值时强制更新
     originalText.value = newVal || '';
     if (newVal && hasActiveConversation.value) {
-      handlePolish();
+      handleAiTranslationAndPolishing();
     }
   },
   { immediate: true }
@@ -188,7 +203,24 @@ async function loadGlobalAiConfig() {
     console.error('loadGlobalAiConfig failed', e);
   }
 }
-
+//AI翻译
+ async function loadGlobalAiTranslationsConfig() {
+     try {
+    const res = await ipc.invoke('get-ai-translate-config');
+    console.log('AICONFIG', res)
+    const whatsappConfig = res?.whatsapp || res;
+    if (whatsappConfig && typeof whatsappConfig === 'object') {
+      globalAiTranslationConfig.value = {
+        ...globalAiTranslationConfig.value,
+        ...whatsappConfig,
+        historyCount: Number(whatsappConfig.historyCount) || 3,
+        model: whatsappConfig.model || 'Gemini'
+      };
+    }
+  } catch (e) {
+    console.error('loadGlobalAiConfig failed', e);
+  }
+ }
 async function loadTranslateConfig() {
   try {
     const res = await ipc.invoke('get-translate-config');
@@ -226,7 +258,72 @@ async function saveConfig() {
     args: [configPayload]
   });
 }
+// AI翻译和AI润色
+async function  handleAiTranslationAndPolishing() {
+  if(globalAiTranslationConfig.value.aiTranslationToggle) { 
+     await  handleAiTranslation()
+     
 
+    
+  }else {
+    handlePolish()
+  }
+
+
+}
+ // AI翻译接口
+async function handleAiTranslation() { 
+   if (!hasActiveConversation.value) return;
+  if (!originalText.value) return;
+
+  isLoading.value = true;
+  polishedText.value = '';
+  translatedText.value = '';
+
+  try {
+      const resolvedHistoryCount = globalAiTranslationConfig.value.historyCountToggle&&globalAiTranslationConfig.value.historyCount>0? Number(globalAiTranslationConfig.value.historyCount):0;
+    const historyRes = await ipc.invoke('controller.window.getChatHistory', {
+      chatId: String(props.chatId || '').trim(),
+      count: resolvedHistoryCount
+    });
+    console.log('historyRes', historyRes)
+    const history = Array.isArray(historyRes?.data)
+      ? historyRes.data
+      : (Array.isArray(historyRes) ? historyRes : []);
+    const config= globalAiTranslationConfig.value
+    const params = {
+      content: originalText.value,
+      targetLanguage: config.aiTranslationTargetLang || 'en',
+      validationLevel: config.validationLevel || 'full',
+      englishDialect: config.enTargetLang || 'british',
+       modelName: config.model || 'Gemini',
+       history: history
+    };
+    console.log('params', params)
+    const res = await post('/app/agentChat/translate', params, { showError: false });
+    if (res && res.code === 200) {
+     
+        aiTranslationText.value = res.data.translatedContent;
+          isEditingTranslation.value = false;
+       if(globalConfig.value.aiReplyToggle&&originalText.value) {
+           handlePolish()
+       }
+      if (aiTranslationenToZhEnabled.value&&aiTranslationText.value) {
+        handleTranslate(aiTranslationText.value);
+      }
+       console.log('aiTranslationText', aiTranslationText.value);
+    }
+  } catch (e) {
+    
+    if (!e.isHandled) {
+      if (messageTipRef.value) {
+        messageTipRef.value.show(`${t('aiPolish.polishFailed')}: ${e.message}`, 'error');
+      }
+    }
+  } finally {
+    isLoading.value = false;
+  }
+}
 async function handlePolish() {
   if (!hasActiveConversation.value) return;
   if (!originalText.value) return;
@@ -284,11 +381,10 @@ console.log('params', params)
       }
 
       if (isTranslationEnabled.value && polishedText.value) {
-        handleTranslate();
+        handleTranslate(polishedText.value);
       }
     }
   } catch (e) {
-    console.log('wwwwwww');
     
     if (!e.isHandled) {
       if (messageTipRef.value) {
@@ -300,40 +396,58 @@ console.log('params', params)
   }
 }
 
-function selectSuggestion(index) {
-  if (index === selectedIndex.value) return;
+ async function selectSuggestion(index) {
+  if (index === selectedIndex.value)  {
+      selectedIndex.value = ''
+      polishedText.value= ''
+      return
+  };
   selectedIndex.value = index;
   polishedText.value = suggestions.value[index] || '';
   
   if (isTranslationEnabled.value && polishedText.value) {
-    handleTranslate();
+     const res=  await handleTranslate(polishedText.value);
+     translatedText.value = res
   }
 }
 
-async function handleTranslate() {
-  if (!polishedText.value) return;
+async function handleTranslate(text) {
+  if (!text) return;
   try {
     const res = await post('/app/translate', {
-      text: polishedText.value,
+      text: text,
      targetLang: "zh",
       fromLang: "en"
 
     }, { showError: false });
     if (res && res.code === 200) {
-      translatedText.value = res.data;
+      return res.data||''
     }
   } catch (e) {
     console.error('handleTranslate failed', e);
   }
 }
-
+//AI翻译开关英文翻译中文
+async function  handleAiTranslationToggle(enabled) { 
+  aiTranslationenToZhEnabled.value = enabled
+  if(!aiTranslationenToZhEnabled.value) { 
+     aiTranslationenToZhText.value= ''
+      return;
+  }
+  if(!aiTranslationText.value) return
+  const res=  await handleTranslate(aiTranslationText.value)
+   aiTranslationenToZhText.value = res;
+}
+//润色翻译开关
 async function handleTranslationToggle(enabled) {
   if (!enabled) {
     translatedText.value = '';
     return;
   }
   if (!polishedText.value) return;
-  await handleTranslate();
+  const res= await handleTranslate(polishedText.value);
+  translatedText.value = res;
+
 }
 
 async function applyToDraft() {
@@ -352,8 +466,13 @@ async function applyToDraft() {
     );
   }
 }
-
+ //AI翻译预览 双击编辑
+ 
+ async function finishTranslationEdit() { 
+  finishTranslationEdit.value =false
+ }
 async function sendImmediate() {
+   polishedText.value =  polishedText.value ? polishedText.value : aiTranslationText.value
   if (!polishedText.value) return;
 
   const result = await ipc.invoke('controller.window.sendToWv', {
@@ -370,6 +489,7 @@ async function sendImmediate() {
   }
   originalText.value = '';
   polishedText.value = '';
+  aiTranslationText.value = '';
   suggestions.value = [];
   selectedIndex.value = -1;
 }
@@ -399,11 +519,60 @@ async function sendImmediate() {
                 :rows="9"
                 resize="none"
                 :placeholder="$t('aiPolish.originalPlaceholder')"
-                @blur="handlePolish"
+                @blur="handleAiTranslationAndPolishing"
               />
             </div>
-
-            <div class="right-col">
+                  <div class="right-col">
+              <div class="block-label suggest-label">
+                <div class="suggest-label-left">
+                  <span class="star">✦</span>
+                  <span>{{ $t('aiTranslation.suggestions') }}</span>
+                </div>
+                <div class="suggest-tools">
+                  <span class="translate-text">{{ $t('aiPolish.translateToZh') }}</span>
+                  <el-switch
+                    v-model="aiTranslationenToZhEnabled"
+                    class="translate-switch"
+                    style="--el-switch-on-color: #22C55E; --el-switch-off-color: #bfbfbf"
+                    @change="handleAiTranslationToggle"
+                  />
+                </div>
+              </div>
+              
+              <div class="suggestion-box" :class="{ 'is-empty': !isLoading && ! aiTranslationText }" v-loading="isLoading">
+                <template v-if="aiTranslationText">
+                      <template v-if="globalAiTranslationConfig.aiTranslationPreview">
+                        <el-input
+                     v-if="isEditingTranslation"
+                       v-model="aiTranslationText"
+                      type="textarea"
+                       autosize
+                       class="edit-translation-input"
+                      @blur="finishTranslationEdit"
+                     @keyup.enter.ctrl="finishTranslationEdit"
+                     />
+               <div v-else class="suggestion-text preview-mode"  @dblclick="isEditingTranslation = true" title="双击进行编辑">
+                  {{ aiTranslationText }}
+                     </div>
+                      </template>
+                      <template v-else>
+                        <div class="suggestion-text">{{ aiTranslationText }}</div>
+                       </template>
+              
+                  <div v-if="aiTranslationenToZhText" class="translation-text">{{ aiTranslationenToZhText }}</div>
+                </template>
+                <div v-else class="suggestion-empty">
+                  <div class="empty-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M12 3L13.9 8.1L19 10L13.9 11.9L12 17L10.1 11.9L5 10L10.1 8.1L12 3Z" fill="currentColor" />
+                    </svg>
+                  </div>
+                  <div class="empty-title">{{ $t('aiTranslation.noSuggestions') }}</div>
+                  <div class="empty-tip">{{ $t('aiTranslation.noSuggestionsDesc') }}</div>
+                </div>
+              </div>
+            </div>
+            <div class="right-col" v-if="globalConfig.aiReplyToggle">
               <div class="block-label suggest-label">
                 <div class="suggest-label-left">
                   <span class="star">✦</span>
@@ -419,6 +588,7 @@ async function sendImmediate() {
                   />
                 </div>
               </div>
+              
               <div class="suggestion-box" :class="{ 'is-empty': !isLoading && !polishedText }" v-loading="isLoading">
                 <template v-if="polishedText">
                   <div class="suggestion-text">{{ polishedText }}</div>
@@ -437,7 +607,7 @@ async function sendImmediate() {
             </div>
           </div>
 
-          <div class="ai-polish-recommend-body">
+          <div class="ai-polish-recommend-body" v-if="globalConfig.aiReplyToggle">
             <div class="ai-polist-recommend--title"> AI润色推荐</div>
             <div class="ai-polish-list" v-loading="isLoading" element-loading-background="rgba(238, 240, 239, 0.8)">
               <template v-if="suggestions.length > 0">
@@ -461,7 +631,7 @@ async function sendImmediate() {
             </div>
           </div>
         
-          <div class="style-panel">
+          <div class="style-panel" v-if="globalConfig.aiReplyToggle">
             <div class="style-title">{{ $t('aiPolish.replyStyle') }}</div>
 
             <div class="style-inline-row">
@@ -482,7 +652,7 @@ async function sendImmediate() {
         </div>
 
         <div class="bottom-actions">
-          <el-button class="action-btn  action-primary" :disabled="!polishedText" @click="sendImmediate">
+          <el-button class="action-btn  action-primary" :disabled="!isAiTranslateAiPolishText" @click="sendImmediate">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
             {{ $t('aiPolish.sendChat') }}
           </el-button>
@@ -736,7 +906,27 @@ async function sendImmediate() {
   color: #3a423d;
   font-size: 14px;
 }
+.preview-mode {
+  cursor: text;
+  padding: 4px;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
 
+.preview-mode:hover {
+  background: rgba(34, 197, 94, 0.05); /* 淡淡的绿色提示可操作 */
+}
+
+/* 编辑输入框样式定制 */
+.edit-translation-input :deep(.el-textarea__inner) {
+  background: #ffffff;
+  border: 1px solid #22C55E;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #3f4a43;
+  padding: 4px;
+  box-shadow: 0 2px 8px rgba(34, 197, 94, 0.1);
+}
 .suggestion-box {
   height: 168px;
   border: 1px solid #71c88f;

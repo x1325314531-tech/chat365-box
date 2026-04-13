@@ -1651,7 +1651,8 @@ async function handleKeyDown(event) {
                     event.preventDefault();
                     event.stopPropagation();
                     event.stopImmediatePropagation();
-                    confirmPreviewAndSend();
+                    showPdrPanel(inputText);  
+                    // confirmPreviewAndSend(); //如果当前输入框内容是上次生成预览的原文，第二次按下 Enter 则发送预览内容
                     return;
                 }
             }
@@ -1661,7 +1662,8 @@ async function handleKeyDown(event) {
             event.preventDefault();
             event.stopPropagation();
             event.stopImmediatePropagation();
-            performAiTranslate(inputText);
+            // performAiTranslate(inputText); // Enter 键触发 AI 翻译模式
+            showPdrPanel(inputText);  
             return;
         }
 

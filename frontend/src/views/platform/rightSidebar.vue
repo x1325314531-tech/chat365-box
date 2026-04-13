@@ -21,22 +21,37 @@ const emits = defineEmits(['open-drawer']);
 
 const handleAiClick = async () => {
   let aiConfig = await ipc.invoke('get-ai-config');
+  let aiTranslateConfig = await ipc.invoke('get-ai-translate-config')
   if (!aiConfig) {
     const localAiConfig = localStorage.getItem('aiConfig');
     if (localAiConfig) {
       aiConfig = JSON.parse(localAiConfig);
     }
   }
-
-  if (aiConfig && aiConfig.whatsapp && aiConfig.whatsapp.aiReplyToggle === false) {
+  if(!aiTranslateConfig) { 
+      const localAiConfig = localStorage.getItem('aiTranslateConfig');
+    if (localAiConfig) {
+     aiTranslateConfig = JSON.parse(localAiConfig);
+    }
+  }
+       
+  if (aiTranslateConfig && aiTranslateConfig.whatsapp && aiTranslateConfig.whatsapp.aiTranslationToggle === false) {
     Notification.message({
       message: t('settings.aiPolishNotEnabled'),
       type: 'warning'
     });
     return;
   }
+      emits('open-drawer', 'ai');
+  // if (aiConfig && aiConfig.whatsapp && aiConfig.whatsapp.aiReplyToggle === false) {
+  //   Notification.message({
+  //     message: t('settings.aiPolishNotEnabled'),
+  //     type: 'warning'
+  //   });
+  //   return;
+  // }
   
-  emits('open-drawer', 'ai');
+ 
 };
 
 const handlePersonaClick = () => {

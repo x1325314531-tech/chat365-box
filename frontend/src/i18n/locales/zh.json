@@ -383,6 +383,12 @@
     "sendFailed": "发送失败",
     "suggestionNum": "建议 {n}"
   },
+  "aiTranslation": {
+     "suggestions":"AI翻译建议",
+     "translateToZh": "翻译中文",
+      "noSuggestions": "暂无AI翻译",
+    "noSuggestionsDesc": "输入原文后，系统会自动生成AI翻译结果"
+  },
   "update": {
     "currentVersion": "当前版本:",
     "newVersion": "有新版本:",

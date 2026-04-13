@@ -22,13 +22,21 @@
 
       <!-- 右侧内容�?-->
       <div class="settings-main">
+        <el-tabs v-model="activeTab" class="translate-tabs" >
+         <el-tab-pane label="普通翻译" name="translate">
+                <TranslateConfig  />
+         </el-tab-pane>
+         <el-tab-pane label="AI翻译" name="aiTranslation">
+         <AiTranslationParent />
+         </el-tab-pane>
+        </el-tabs>
         <!-- 翻译配置 -->
-        <TranslateConfig v-if="activeMenu === 'translate'" />
+        <!-- <TranslateConfig v-if="activeMenu === 'translate'" /> -->
         
         <!-- AI润色设置 -->
-        <AiReplyConfig v-if="activeMenu === 'aiReply'" />
+        <!-- <AiReplyConfig v-if="activeMenu === 'aiReply'" /> -->
         <!--AI翻译设置-->
-        <AiTraslateConfig v-if="activeMenu=== 'aiTranslation'" />
+        <!-- <AiTraslateConfig v-if="activeMenu=== 'aiTranslation'" /> -->
       </div>
     </div>
   </div>
@@ -41,6 +49,7 @@ import { useI18n } from 'vue-i18n'
 import TranslateConfig from './components/TranslateConfig.vue'
 import AiReplyConfig from './components/AiReplyConfig.vue'
 import AiTraslateConfig from './components/AiTraslateConfig.vue'
+import AiTranslationParent from './components/AiTranslationParent.vue'
 import { useRoute } from 'vue-router'
 import { ipc } from '@/utils/ipcRenderer'
 // 导入图标
@@ -50,14 +59,18 @@ import aiTranslationIcon from '@/assets/home/ai-translate.svg'
 
 const { t } = useI18n()
 const route = useRoute()
-
+const activeTab = ref('translate')
 // 左侧导航菜单
 const sidebarMenus = ref([
   { id: 'translate', title: t('settings.translateSettings'), icon: translateIcon },
-  { id: 'aiReply', title: t('settings.aiReplySettings'), icon: aiReplyIcon },
-  {id:'aiTranslation', title:t('settings.aiTranslationSetting'), icon:aiTranslationIcon}
+  // { id: 'aiReply', title: t('settings.aiReplySettings'), icon: aiReplyIcon },
+  // {id:'aiTranslation', title:t('settings.aiTranslationSetting'), icon:aiTranslationIcon}
 ])
+const handleClick=(tab)=> { 
+  console.log('tab', tab);
+  
 
+}
 const activeMenu = ref(route.query.activeMenu || 'translate')
 
 onMounted(async () => {
@@ -131,4 +144,48 @@ onMounted(async () => {
   overflow-y: auto;
   padding: 20px;
 }
+.translate-tabs {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0; /* 移除全局 padding，改为内部精确控制 */
+  min-height: 0;
+  background-color: #fff;
+  border-radius: 8px;
+}
+
+.translate-tabs :deep(.el-tabs__header) {
+  margin: 0 0 10px;
+  padding: 0 22px; /* 单独为 header 设置内边距 */
+}
+
+.translate-tabs :deep(.el-tabs__item.is-active) {
+  color: #22C55E;
+}
+
+.translate-tabs :deep(.el-tabs__item:hover) {
+  color: #22C55E;
+}
+
+.translate-tabs :deep(.el-tabs__active-bar) {
+  background-color: #22C55E;
+}
+
+.translate-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* 改为 hidden，内部自滚动 */
+  min-height: 0; /* 关键，允许内部容器溢出并滚动 */
+  padding-bottom: 0;
+}
+
+.translate-tabs :deep(.el-tab-pane) {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 </style>

@@ -384,6 +384,7 @@
     "sendFailed": "Send failed",
     "suggestionNum": "Suggestion {n}"
   },
+  
   "update": {
     "currentVersion": "Current Version:",
     "newVersion": "New version available:",

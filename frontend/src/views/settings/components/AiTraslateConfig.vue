@@ -102,9 +102,9 @@
         </div>
 
         <!-- 应用按钮 -->
-        <div class="form-actions">
+        <!-- <div class="form-actions">
           <el-button type="primary" class="apply-btn" @click="applyConfig">{{ $t('settings.apply') }}</el-button>
-        </div>
+        </div> -->
       </div>
     </div>
   </div>
@@ -299,8 +299,12 @@ onMounted(async() => {
     }
   })
   await getModelOptions()
- await  fetchLanguageList()
- 
+  await  fetchLanguageList()
+  
+})
+
+defineExpose({
+  applyConfig
 })
 </script>
 

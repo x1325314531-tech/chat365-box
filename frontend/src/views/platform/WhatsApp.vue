@@ -54,7 +54,7 @@
     <div
       v-if="aiDrawerVisible"
       :class="!isMaximized?'ai-polish-drawer-auto':''"
-      class="ai-polish-drawer-container"
+      class="ai-polish-drawer-container ai-polish-drawer-auto"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
       <aiPolishing

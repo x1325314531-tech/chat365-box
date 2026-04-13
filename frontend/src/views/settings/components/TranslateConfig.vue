@@ -221,7 +221,7 @@
 </template>
 
 <script setup>
-import { reactive, ref, onMounted } from 'vue'
+import { reactive, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import Notification from "@/utils/notification"
@@ -260,7 +260,7 @@ const translateConfig = reactive({
 })
 
 const languageList = ref([])
-
+ 
 const fetchLanguageList = () => {
   get('/app/languageList/languageList').then(res => {
     if (res.code === 200) {
@@ -270,7 +270,23 @@ const fetchLanguageList = () => {
     console.error('获取语言列表失败:', error)
   })
 }
-
+ watch(
+  () => translateConfig.sendAutoNotTranslate,
+  (newVal, oldVal) => {
+    console.log('sendAutoNotTranslate changed:', newVal, oldVal)
+    if (newVal) {
+      // 开启自动不翻译逻辑
+       translateConfig.blockChineseMessage =true
+    } else {
+      // 关闭自动不翻译逻辑
+      translateConfig.blockChineseMessage =false
+    }
+  },
+  {
+    immediate: true, // 是否初始化立即执行一次
+    deep: false       // 布尔值无需 deep
+  }
+)
 const toggleSection = (section) => {
   expandedSections[section] = !expandedSections[section]
 }
@@ -278,6 +294,7 @@ const toggleSection = (section) => {
 const handleSendAutoTranslate = (val) => {
   if (val) {
     translateConfig.sendAutoNotTranslate = false
+    translateConfig.blockChineseMessage = false
     // 互斥逻辑：开启自动翻译时，关闭 AI 润色
     ipc.invoke('get-ai-config').then(aiRes => {
       if (aiRes && aiRes.whatsapp) {
