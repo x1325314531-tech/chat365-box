@@ -1,0 +1,321 @@
+'use strict';
+
+/**
+ * 应用级 IPC 注册入口。
+ * 该文件在 `electronAppReady` 阶段执行，注册的是偏“应用外壳/主窗口/全局配置”能力，
+ * 例如覆盖层通知、配置读写、外链打开、渲染日志上报等。这类通道通常不强依赖具体 WebView
+ * 或会话上下文，更适合作为启动早期即可生效的全局 IPC；后续若迁移到 controller，也应优先
+ * 保留这里作为兼容层，而不是直接承载越来越多业务逻辑。
+ */
+
+function broadcastConfigUpdated(webContents, type) {
+  if (!webContents) {
+    return;
+  }
+  webContents.getAllWebContents().forEach((wc) => {
+    if (!wc.isDestroyed()) {
+      wc.send('config-updated', { type });
+    }
+  });
+}
+
+function registerElectronAppIpc({
+  Log,
+  app,
+  BrowserWindow,
+  webContents,
+  ipcMain,
+  shell,
+  getMainWindow,
+  getWindowService,
+  getConfigJsonStorage,
+}) {
+  ipcMain.handle('show-overlay-notification', async (event, opts = {}) => {
+    try {
+      const { message = '', type = 'is-info', duration = 4500 } = opts;
+      Log.info(`[show-overlay-notification] received: type=${type}, message=${message}`);
+
+      let mainWin = getMainWindow();
+      if (!mainWin || mainWin.isDestroyed()) {
+        mainWin = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible());
+      }
+
+      Log.info(`[show-overlay-notification] target mainWin resolved: ${!!mainWin}`);
+
+      const typeStyles = {
+        success: { color: '#67c23a', bg: '#f0f9eb', border: '#e1f3d8', icon: '<svg viewBox="0 0 1024 1024" width="18" height="18" style="vertical-align: middle;"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm-55.808 536.384-99.52-99.584a38.4 38.4 0 1 0-54.336 54.336l126.72 126.72a38.4 38.4 0 0 0 54.336 0l262.4-262.464a38.4 38.4 0 1 0-54.272-54.336L456.192 600.384z"></path></svg>' },
+        warning: { color: '#e6a23c', bg: '#fdf6ec', border: '#faecd8', icon: '<svg viewBox="0 0 1024 1024" width="18" height="18" style="vertical-align: middle;"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm0 192a58.432 58.432 0 0 0-58.24 63.744l23.36 256.384a35.072 35.072 0 0 0 69.76 0l23.296-256.384A58.432 58.432 0 0 0 512 256zm0 512a51.2 51.2 0 1 0 0-102.4 51.2 51.2 0 0 0 0 102.4z"></path></svg>' },
+        info: { color: '#909399', bg: '#f4f4f5', border: '#e9e9eb', icon: '<svg viewBox="0 0 1024 1024" width="18" height="18" style="vertical-align: middle;"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm0 480a48 48 0 0 0-48 48v160a48 48 0 1 0 96 0V592a48 48 0 0 0-48-48zm0-240a56 56 0 1 0 0 112 56 56 0 0 0 0-112z"></path></svg>' },
+        error: { color: '#f56c6c', bg: '#fef0f0', border: '#fde2e2', icon: '<svg viewBox="0 0 1024 1024" width="18" height="18" style="vertical-align: middle;"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm165.12 497.12L622.848 512l54.272-54.272a38.4 38.4 0 1 0-54.336-54.336L568.512 457.664l-54.272-54.272a38.4 38.4 0 1 0-54.336 54.336L514.176 512l-54.272 54.272a38.4 38.4 0 1 0 54.336 54.336l54.272-54.272 54.272 54.272a38.4 38.4 0 1 0 54.336-54.336z"></path></svg>' },
+      };
+      typeStyles['is-success'] = typeStyles.success;
+      typeStyles['is-warning'] = typeStyles.warning;
+      typeStyles['is-info'] = typeStyles.info;
+      typeStyles['is-danger'] = typeStyles.error;
+      typeStyles['is-error'] = typeStyles.error;
+
+      const style = typeStyles[type] || typeStyles.info;
+      const textColor = style.color;
+
+      const notifWin = new BrowserWindow({
+        width: 420,
+        height: 90,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        resizable: false,
+        focusable: false,
+        hasShadow: false,
+        show: false,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+        }
+      });
+
+      if (process.platform === 'darwin') {
+        notifWin.setAlwaysOnTop(true, 'floating');
+      } else {
+        notifWin.setAlwaysOnTop(true, 'screen-saver');
+      }
+
+      if (mainWin && !mainWin.isDestroyed()) {
+        const bounds = mainWin.getNormalBounds ? mainWin.getNormalBounds() : mainWin.getBounds();
+        const x = Math.round(bounds.x + (bounds.width - 420) / 2);
+        const y = Math.round(bounds.y + 70);
+        notifWin.setPosition(x, y);
+        Log.info(`[show-overlay-notification] set position: x=${x}, y=${y} (main bounds: ${JSON.stringify(bounds)})`);
+      } else {
+        notifWin.center();
+        Log.info('[show-overlay-notification] mainWin not found, using screen center');
+      }
+
+      const safeMsg = String(message)
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { background: transparent; overflow: hidden; height: 100%; }
+  .box {
+    width: 420px; min-height: 48px;
+    background: ${style.bg};
+    border-radius: 4px;
+    border: 1px solid ${style.border};
+    box-shadow: 0 2px 12px 0 rgba(0,0,0,0.1);
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 15px 15px 15px 20px;
+    font-family: "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+    font-size: 14px; color: ${textColor};
+    animation: slideDown 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+    word-break: break-all;
+    overflow: hidden;
+  }
+  .icon {
+    display: flex; align-items: center; justify-content: center;
+    color: ${textColor}; flex-shrink: 0; margin-top: 1px;
+  }
+  .msg { flex: 1; line-height: 1.4; }
+  @keyframes slideDown {
+    from { opacity:0; transform: translateY(-20px); }
+    to { opacity:1; transform: translateY(0); }
+  }
+</style>
+</head><body>
+<div class="box">
+  <div class="icon">${style.icon}</div>
+  <div class="msg">${safeMsg}</div>
+</div>
+</body></html>`;
+
+      await notifWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+
+      notifWin.once('ready-to-show', () => {
+        notifWin.showInactive();
+      });
+
+      setTimeout(() => {
+        if (!notifWin.isDestroyed()) {
+          notifWin.webContents.executeJavaScript(
+            `document.querySelector('.box').style.cssText += '; transition: opacity 0.5s, transform 0.5s; opacity:0; transform: translateY(-20px);'`
+          ).catch(() => {});
+          setTimeout(() => {
+            if (!notifWin.isDestroyed()) notifWin.close();
+          }, 500);
+        }
+      }, duration);
+
+      return { status: true };
+    } catch (err) {
+      Log.error('[show-overlay-notification] error:', err);
+      return { status: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('simulate-typing', async (event, args) => {
+    const { text, clearFirst } = args;
+    const senderWebContents = event.sender;
+
+    try {
+      Log.info('开始模拟键盘输入:', text.substring(0, 20) + '...');
+
+      if (clearFirst) {
+        senderWebContents.sendInputEvent({ type: 'keyDown', keyCode: 'A', modifiers: ['control'] });
+        senderWebContents.sendInputEvent({ type: 'keyUp', keyCode: 'A', modifiers: ['control'] });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        senderWebContents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
+        senderWebContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      for (const char of text) {
+        senderWebContents.sendInputEvent({ type: 'char', keyCode: char });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      Log.info('键盘输入模拟完成');
+      return { success: true };
+    } catch (error) {
+      Log.error('模拟键盘输入失败:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('get-ip-info-backend', async (event, args) => {
+    Log.info('IPC handle get-ip-info-backend called');
+    return getWindowService().getIPInfo(args);
+  });
+
+  ipcMain.handle('save-translate-config', async (event, args) => {
+    try {
+      Log.info('保存翻译配置到 config.json:', args);
+      const configStorage = getConfigJsonStorage();
+      configStorage.setItem('translateConfig', args);
+      app.translateConfig = args;
+      broadcastConfigUpdated(webContents, 'translateConfig');
+      return { success: true };
+    } catch (err) {
+      Log.error('保存翻译配置失败:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('save-tenant-config', async (event, args) => {
+    try {
+      Log.info('保存租户配置到 config.json:', args);
+      const configStorage = getConfigJsonStorage();
+      configStorage.setItem('tenantConfig', args);
+      app.tenantConfig = args;
+      broadcastConfigUpdated(webContents, 'tenantConfig');
+      return { success: true };
+    } catch (err) {
+      Log.error('保存租户配置失败:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('get-translate-config', async () => {
+    try {
+      const configStorage = getConfigJsonStorage();
+      const config = configStorage.getItem('translateConfig');
+      if (config) app.translateConfig = config;
+      return config;
+    } catch (err) {
+      Log.error('读取翻译配置失败:', err);
+      return null;
+    }
+  });
+
+  ipcMain.handle('save-ai-config', async (event, args) => {
+    try {
+      Log.info('保存AI配置到 config.json:', args);
+      const configStorage = getConfigJsonStorage();
+      configStorage.setItem('aiConfig', args);
+      app.aiConfig = args;
+      broadcastConfigUpdated(webContents, 'aiConfig');
+      return { success: true };
+    } catch (err) {
+      Log.error('保存AI配置失败:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('get-ai-config', async () => {
+    try {
+      const configStorage = getConfigJsonStorage();
+      const config = configStorage.getItem('aiConfig');
+      Log.info('取AI配置到 config.json:', config);
+      if (config) app.aiConfig = config;
+      return config;
+    } catch (err) {
+      Log.error('读取AI配置失败:', err);
+      return null;
+    }
+  });
+
+  ipcMain.handle('save-ai-translate-config', async (event, args) => {
+    try {
+      Log.info('保存AI翻译配置到 config.json:', args);
+      const configStorage = getConfigJsonStorage();
+      configStorage.setItem('aiTranslateConfig', args);
+      app.aiTranslateConfig = args;
+      broadcastConfigUpdated(webContents, 'aiTranslateConfig');
+      return { success: true };
+    } catch (err) {
+      Log.error('保存AI配置失败:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('get-ai-translate-config', async () => {
+    try {
+      const configStorage = getConfigJsonStorage();
+      const config = configStorage.getItem('aiTranslateConfig');
+      Log.info('取AI配置到 config.json:', config);
+      if (config) app.aiTranslateConfig = config;
+      return config;
+    } catch (err) {
+      Log.error('读取AI配置失败:', err);
+      return null;
+    }
+  });
+
+  ipcMain.handle('get-tenant-config', async () => {
+    try {
+      const configStorage = getConfigJsonStorage();
+      const config = configStorage.getItem('tenantConfig');
+      if (config) app.tenantConfig = config;
+      return config;
+    } catch (err) {
+      Log.error('读取租户配置失败:', err);
+      return null;
+    }
+  });
+
+  ipcMain.on('renderer-log-error', (event, data) => {
+    const { type, message, stack, url, filename, lineno, colno } = data || {};
+    Log.error(`[Renderer][${type}] ${url || ''}`, {
+      message,
+      filename,
+      lineno,
+      colno,
+      stack,
+    });
+  });
+
+  ipcMain.handle('open-external-url', async (event, url) => {
+    try {
+      await shell.openExternal(url);
+      return { success: true };
+    } catch (err) {
+      Log.error('打开外部URL失败:', err);
+      return { success: false, error: err.message };
+    }
+  });
+}
+
+module.exports = {
+  registerElectronAppIpc,
+};

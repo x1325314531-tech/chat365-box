@@ -1,13 +1,12 @@
 'use strict';
 
-const { Controller } = require('ee-core');
-const Log = require('ee-core/log');
-const Addon = require('ee-core/addon');
+const { Controller } = require('../lib/framework');
+const { logger: Log } = require('ee-core/log');
 const { app, BrowserWindow, WebContentsView, dialog, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const Services = require('ee-core/services');
-const { getDictData } = require('../api');
+const { getWindowService } = require('../lib/runtime');
+const { getDictData } = require('../remote');
 class WindowController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -23,7 +22,7 @@ class WindowController extends Controller {
         }
 
         try {
-            return await Services.get('window').addCard(args);
+            return await getWindowService().addCard(args);
         } catch (error) {
             Log.error('添加会话时出错:', error);
             return { status: false, message: '添加会话时出现异常，请稍后重试' };
@@ -38,7 +37,7 @@ class WindowController extends Controller {
         }
 
         try {
-            return await Services.get('window').refreshCard(args);
+            return await getWindowService().refreshCard(args);
         } catch (error) {
             Log.error('刷新会话时出错:', error);
             return { status: false, message: '刷新会话时出现异常，请稍后重试' };
@@ -52,7 +51,7 @@ class WindowController extends Controller {
             return { status: false, message: '参数不能为空' };
         }
         try {
-            return await Services.get('window').deleteCard(args);
+            return await getWindowService().deleteCard(args);
         } catch (error) {
             Log.error('删除会话时出错:', error);
             return { status: false, message: '删除会话时出现异常，请稍后重试' };
@@ -67,7 +66,7 @@ class WindowController extends Controller {
         }
 
         try {
-            return await Services.get('window').selectCard(args);
+            return await getWindowService().selectCard(args);
         } catch (error) {
             Log.error('选择会话时出错:', error);
             return { status: false, message: '选择会话时出现异常，请稍后重试' };
@@ -80,7 +79,7 @@ class WindowController extends Controller {
             return { status: false, message: '参数不能为空' };
         }
         try {
-            return await Services.get('window').initCard(args);
+            return await getWindowService().initCard(args);
         } catch (error) {
             Log.error('选择会话时出错:', error);
             return { status: false, message: `启动会话出错${error.message}` };
@@ -95,7 +94,7 @@ class WindowController extends Controller {
         }
 
         try {
-            const result = await Services.get('window').getCards(args);
+            const result = await getWindowService().getCards(args);
             return { status: true, message: '查询成功', data: result };
         } catch (error) {
             Log.error('获取会话信息时出错:', error);
@@ -111,7 +110,7 @@ class WindowController extends Controller {
         }
 
         try {
-            return await Services.get('window').saveCardConfig(args);
+            return await getWindowService().saveCardConfig(args);
         } catch (error) {
             Log.error('添加配置信息时出错:', error);
             return { status: false, message: '保存配置时出现异常，请稍后重试' };
@@ -124,7 +123,7 @@ class WindowController extends Controller {
             return {status:false,message:'参数不能为空'}
         }
         try{
-            const result = await Services.get('window').getCardConfig(args)
+            const result = await getWindowService().getCardConfig(args)
             return {status:true,message:'查询成功', data:result}
         }catch(err){
             return {status:false,message:`查询发生错误:${err.message}`};
@@ -138,7 +137,7 @@ class WindowController extends Controller {
             return { status: false, message: '参数不能为空' };
         }
         try {
-            return await Services.get('window').detectFingerprint(args);
+            return await getWindowService().detectFingerprint(args);
         } catch (error) {
             Log.error('检测指纹时出错:', error);
             return { status: false, message: '检测指纹时出现异常' };
@@ -160,7 +159,7 @@ class WindowController extends Controller {
 
     async getSessionConfig(args, event) {
         try {
-            return await Services.get('window').getSessionConfig(args);
+            return await getWindowService().getSessionConfig(args);
         } catch (error) {
             Log.error('getSessionConfig error:', error);
             return null;
@@ -169,7 +168,7 @@ class WindowController extends Controller {
 
     async saveSessionConfig(args, event) {
         try {
-            return await Services.get('window').saveSessionConfig(args);
+            return await getWindowService().saveSessionConfig(args);
         } catch (error) {
             Log.error('saveSessionConfig error:', error);
             return { status: false, message: 'save session config failed' };
@@ -178,7 +177,7 @@ class WindowController extends Controller {
 
     async getChatHistory(args, event) {
         try {
-            const data = await Services.get('window').getChatHistory(args);
+            const data = await getWindowService().getChatHistory(args);
             return { status: true, data };
         } catch (error) {
             Log.error('getChatHistory error:', error);
@@ -188,7 +187,7 @@ class WindowController extends Controller {
 
     async sendToWv(args, event) {
         try {
-            return await Services.get('window').sendToWv(args);
+            return await getWindowService().sendToWv(args);
         } catch (error) {
             Log.error('sendToWv error:', error);
             return { status: false, message: 'send to webview failed' };
@@ -197,7 +196,7 @@ class WindowController extends Controller {
 
     async getIPInfo(args, event) {
         try {
-            return await Services.get('window').getIPInfo(args);
+            return await getWindowService().getIPInfo(args);
         } catch (error) {
             Log.error('获取IP信息出错:', error);
             return { status: false, message: '获取IP信息失败' };
@@ -206,7 +205,7 @@ class WindowController extends Controller {
 
     async getBluetoothInfo(args, event) {
         try {
-            return await Services.get('window').getBluetoothInfo(args, event);
+            return await getWindowService().getBluetoothInfo(args, event);
         } catch (error) {
             Log.error('获取蓝牙信息出错:', error);
             return { status: false, message: '获取蓝牙信息失败' };
@@ -215,7 +214,7 @@ class WindowController extends Controller {
     
     async runFetchIpGeoByService(args, event) {
         try {
-            return await Services.get('window').runFetchIpGeoByService(args);
+            return await getWindowService().runFetchIpGeoByService(args);
         } catch (error) {
             Log.error('runFetchIpGeoByService:', error);
             return {
@@ -228,7 +227,7 @@ class WindowController extends Controller {
     }
     async hideWindow(args, event) {
         try {
-            await Services.get('window').hideAllWindow();
+            await getWindowService().hideAllWindow();
             return {status:true,message:'隐藏所有窗口成功'}
         } catch (error) {
             return {status:false,message:'隐藏所有窗口发生错误'}
@@ -250,7 +249,7 @@ class WindowController extends Controller {
     }
     async logout(args, event) {
         try{
-            await Services.get('window').logOut();
+            await getWindowService().logOut();
             return {status:true,message:'退出成功'}
         }catch (error) {
             return {status:false,message:'发生错误'}
@@ -260,7 +259,7 @@ class WindowController extends Controller {
     async changeSidebarWidth(args, event) {
         const { isShrunk } = args;
         try {
-            return await Services.get('window').changeSidebarWidth(isShrunk);
+            return await getWindowService().changeSidebarWidth(isShrunk);
         } catch (error) {
             Log.error('更改侧边栏宽度时出错:', error);
             return { status: false, message: '同步侧边栏状态失败' };
@@ -270,7 +269,7 @@ class WindowController extends Controller {
     async changeSidebarLayout(args, event) {
         const { isPlacedTop } = args;
         try {
-            return await Services.get('window').changeSidebarLayout(isPlacedTop);
+            return await getWindowService().changeSidebarLayout(isPlacedTop);
         } catch (error) {
             Log.error('更改侧边栏布局时出错:', error);
             return { status: false, message: '同步侧边栏布局失败' };
@@ -279,7 +278,7 @@ class WindowController extends Controller {
 
     async getSidebarState(args, event) {
         try {
-            return await Services.get('window').getSidebarState();
+            return await getWindowService().getSidebarState();
         } catch (error) {
             Log.error('获取侧边栏状态失败:', error);
             return { isShrunk: false, isPlacedTop: false };
@@ -289,7 +288,7 @@ class WindowController extends Controller {
     async setRightOverlayWidth(args, event) {
         const { width } = args || {};
         try {
-            return await Services.get('window').setRightOverlayWidth(width);
+            return await getWindowService().setRightOverlayWidth(width);
         } catch (error) {
             Log.error('设置右侧覆盖层宽度失败:', error);
             return { status: false, message: 'set right overlay width failed' };
@@ -298,7 +297,7 @@ class WindowController extends Controller {
 
     async getRunningSessionsCount(args, event) {
         try {
-            return await Services.get('window').getRunningSessionsCount();
+            return await getWindowService().getRunningSessionsCount();
         } catch (error) {
             return 0;
         }
@@ -306,7 +305,7 @@ class WindowController extends Controller {
 
     async restoreActiveViews(args, event) {
         try {
-            return await Services.get('window').restoreActiveViews();
+            return await getWindowService().restoreActiveViews();
         } catch (error) {
             return { status: false };
         }
@@ -321,7 +320,7 @@ class WindowController extends Controller {
         }
         try {
             // 参数验证通过，继续执行过滤逻辑
-            return await Services.get('window').filterNumber(args);
+            return await getWindowService().filterNumber(args);
         } catch (error) {
             Log.error("过滤过程中出错:", error);
             return {status:false,message:error.message};
@@ -335,7 +334,7 @@ class WindowController extends Controller {
         if (!this._isValidString(platform) || !this._isValidString(cardId)) {
             return {status:false,message:'传入参数有误'}
         }
-        return await Services.get('window').getPhoneNumberList(args);
+        return await getWindowService().getPhoneNumberList(args);
     }
     async deletePhoneNumber(args, event) {
         // 解构参数
@@ -344,7 +343,7 @@ class WindowController extends Controller {
         if (!this._isValidString(phoneNumber) || !this._isValidString(platform)) {
             return {status:false,message:'传入参数有误'}
         }
-        return await Services.get('window').deletePhoneNumber(args);
+        return await getWindowService().deletePhoneNumber(args);
     }
 
     async sendMessage(args, event) {
@@ -356,7 +355,7 @@ class WindowController extends Controller {
         }
         try {
             // 参数验证通过，继续执行过滤逻辑
-            return await Services.get('window').sendMessage(args);
+            return await getWindowService().sendMessage(args);
         } catch (error) {
             Log.error("发送消息出错:", error);
             return {status:false,message:error.message};
@@ -364,19 +363,19 @@ class WindowController extends Controller {
     }
 
     async handleMinimize(args, event) {
-        return await Services.get('window').handleMinimize();
+        return await getWindowService().handleMinimize();
     }
 
     async handleMaximize(args, event) {
-        return await Services.get('window').handleMaximize();
+        return await getWindowService().handleMaximize();
     }
 
     async handleClose(args, event) {
-        return await Services.get('window').handleClose();
+        return await getWindowService().handleClose();
     }
 
     async getWindowStatus(args, event) {
-        return await Services.get('window').getWindowStatus();
+        return await getWindowService().getWindowStatus();
     }
 
     async showContextMenu(args, event) {

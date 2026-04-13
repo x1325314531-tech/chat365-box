@@ -1,7 +1,5 @@
-require('./shim/register');
-
 const { ElectronEgg } = require('ee-core');
-const { Lifecycle } = require('./preload/lifecycle');
+const { Lifecycle } = require('./lifecycle');
 const { preload } = require('./preload');
 
 const app = new ElectronEgg();

@@ -1,0 +1,82 @@
+'use strict';
+
+const DEFAULT_TRANSLATE_CONFIG = {
+  sendAutoTranslate: true,
+  sendChannel: 'Baidu',
+  sendTargetLang: 'en',
+  translatePreview: false,
+  blockChineseMessage: false,
+  blockChineseTranslation: true,
+  receiveAutoTranslate: true,
+  receiveChannel: 'Baidu',
+  receiveTargetLang: 'zh',
+  sendAutoNotTranslate: false,
+  sendAutoNotSourceLang: 'en',
+  sendAutoNotTargetLang: 'zh',
+  sendColoseChannel: 'Baidu',
+  sendVoiceSourceLang: 'zh',
+  sendVoiceTargetLang: 'en',
+  sendVoiceChannel: 'Baidu',
+  receiveVoiceSourceLang: 'en',
+  receiveVoiceTargetLang: 'zh',
+  receiveVoiceChannel: 'Baidu',
+  showTranslateConfig: true
+};
+
+const DEFAULT_AI_CONFIG = {
+  whatsapp: {
+    aiReplyToggle: false,
+    model: 'Gemini',
+    historyCount: 3,
+    tone: 'default',
+    theme: 'default',
+    role: 'default',
+    toneName: '默认',
+    themeName: '默认',
+    roleName: '默认',
+  },
+  telegram: {
+    model: 'Gemini',
+    historyCount: 3,
+    tone: '默认',
+    theme: '默认',
+    role: '朋友'
+  }
+};
+
+const DEFAULT_AI_TRANSLATE_CONFIG = {
+  whatsapp: {
+    aiTranslationToggle: false,
+    aiTranslationPreview: false,
+    model: 'Gemini',
+    historyCountToggle: true,
+    historyCount: 3,
+    aiTranslationTargetLang: '',
+    enTargetLang: '',
+    validationLevel: 'rules'
+  },
+  telegram: {
+    aiTranslationToggle: false,
+    aiTranslationPreview: false,
+    model: 'Gemini',
+    historyCountToggle: true,
+    historyCount: 3,
+    aiTranslationTargetLang: '',
+    enTargetLang: '',
+    validationLevel: 'rules'
+  }
+};
+
+const DEFAULT_PLATFORMS = [
+  { platform: 'Telegram', url: 'https://web.telegram.org/a/' },
+  { platform: 'TelegramK', url: 'https://web.telegram.org/k/' },
+  { platform: 'WhatsApp', url: 'https://web.whatsapp.com/' },
+  { platform: 'Zalo', url: 'https://chat.zalo.me/' },
+];
+
+module.exports = {
+  DEFAULT_TRANSLATE_CONFIG,
+  DEFAULT_AI_CONFIG,
+  DEFAULT_AI_TRANSLATE_CONFIG,
+  DEFAULT_PLATFORMS,
+};

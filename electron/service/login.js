@@ -6,11 +6,10 @@ const os = require('os');
 const { exec } = require('child_process');
 const { promisify } = require('util');
 const execAsync = promisify(exec);
-const Log = require('ee-core/log');
-const Addon = require('ee-core/addon');
-const { Service } = require('ee-core');
-const { BrowserWindow } = require('electron');
+const { logger: Log } = require('ee-core/log');
+const { Service } = require('../lib/framework');
 const {app} = require("electron");
+const { resolveMainWindow } = require('../lib/main-window');
 /**
  * 示例服务（service层为单例）
  * @class
@@ -59,9 +58,10 @@ class LoginService extends Service {
 
         // 将 `expiryDate` 转换为数字格式
         const date = this.formatTimestamp(Number(expiryDate));
-        const mainId = Addon.get('window').getMWCid();
-        const mainWin = BrowserWindow.fromId(mainId);
-        mainWin.setTitle(`授权有效期:${date}`);
+        const mainWin = resolveMainWindow();
+        if (mainWin) {
+            mainWin.setTitle(`授权有效期:${date}`);
+        }
     }
 
     async saveAuthToken(tokenOrPayload) {

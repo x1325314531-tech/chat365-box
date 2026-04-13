@@ -1,26 +1,40 @@
 'use strict';
 const { app: electronApp, shell } = require('electron');
-const { Service } = require('ee-core');
-const Log = require('ee-core/log');
-const CoreWindow = require('ee-core/electron/window');
-const Electron = require('ee-core/electron');
-const Ps = require('ee-core/ps');
+const { Service } = require('../lib/framework');
+const { logger: Log } = require('ee-core/log');
 const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
+const { resolveMainWindow } = require('../lib/main-window');
+const { getSystemFeatureConfig } = require('./system/config');
 
 class UpdaterService extends Service {
 
     constructor(ctx) {
         super(ctx);
         this.downloading = false;
+        this.initialized = false;
     }
 
     /**
-     * 加载 (保留 ee-core 默认逻辑结构，但我们可以按需扩展)
+     * 初始化升级服务
      */
     load() {
-        // ... 原有的 IncrUpdaterPlugin 逻辑可以保留或按需移除
+        if (this.initialized) {
+            return;
+        }
+        this.initialized = true;
+        const cfg = getSystemFeatureConfig('autoUpdater');
+        Log.info('[system:updater] init');
+
+        if (cfg.enable === false) {
+            Log.info('[system:updater] disabled by config');
+            return;
+        }
+
+        if (cfg.force) {
+            void this.checkUpdate();
+        }
     }
 
     /**
@@ -210,7 +224,7 @@ class UpdaterService extends Service {
     _sendToWindow(content = {}) {
         const textJson = JSON.stringify(content);
         const channel = 'custom.app.updater';
-        const win = CoreWindow.getMainWindow();
+        const win = resolveMainWindow();
         if (win && win.webContents) {
             win.webContents.send(channel, textJson);
         }

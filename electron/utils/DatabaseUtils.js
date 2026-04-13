@@ -1,5 +1,5 @@
 const { SqliteStorage } = require('ee-core/storage');
-const Log = require('ee-core/log');
+const { logger: Log } = require('ee-core/log');
 
 class DatabaseUtils {
     constructor() {

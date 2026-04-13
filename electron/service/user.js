@@ -1,13 +1,8 @@
 'use strict';
 
-const { Controller } = require('ee-core');
-const Log = require('ee-core/log');
-const Addon = require('ee-core/addon');
-const { app, BrowserWindow, WebContentsView ,session} = require('electron');
-const path = require('path');
-const fs = require('fs');
-const { Service } = require('ee-core');
-const message = require("ee-core/message");
+const { logger: Log } = require('ee-core/log');
+const { app } = require('electron');
+const { Service } = require('../lib/framework');
 /**
  * 示例服务（service层为单例）
  * @class

@@ -1,9 +1,8 @@
 'use strict';
 
-const { Controller } = require('ee-core');
-const Log = require('ee-core/log');
-const Services = require('ee-core/services');
-const Addon = require('ee-core/addon');
+const { Controller } = require('../lib/framework');
+const { logger: Log } = require('ee-core/log');
+const { getUpdaterService } = require('../lib/runtime');
 
 /**
  * Updater
@@ -22,7 +21,7 @@ class UpdaterController extends Controller {
         const appInfo = {
             currentVersion: ""
         }
-        appInfo.currentVersion = Services.get('updater').currentVersion();
+        appInfo.currentVersion = getUpdaterService().currentVersion();
         Log.info('当前版本信息：', appInfo.currentVersion);
         return appInfo;
     }
@@ -31,7 +30,7 @@ class UpdaterController extends Controller {
      * 检查是否有新版本
      */
     checkForUpdater() {
-        Services.get('updater').checkUpdate();
+        getUpdaterService().checkUpdate();
         return;
     }
 
@@ -39,7 +38,7 @@ class UpdaterController extends Controller {
      * 下载新版本
      */
     downloadApp(args) {
-        Services.get('updater').download(args);
+        getUpdaterService().download(args);
         return;
     }
 
@@ -47,7 +46,7 @@ class UpdaterController extends Controller {
      * 安装新版本
      */
     relaunchApp() {
-        Services.get('updater').relaunchApp();
+        getUpdaterService().relaunchApp();
         return;
     }
 }

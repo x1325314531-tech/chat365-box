@@ -9,7 +9,7 @@
 
 const net = require('net');
 const axios = require('axios');
-const Log = require('ee-core/log');
+const { logger: Log } = require('ee-core/log');
 const {
     buildProxyAuthUrl,
     buildSocksAuthUrl,

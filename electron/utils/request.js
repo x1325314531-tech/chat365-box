@@ -1,6 +1,6 @@
 // request.js — 主进程 HTTP（baseURL 来自 electron 配置 apiBaseUrl，与前端环境一致）
 const axios = require('axios');
-const Log = require('ee-core/log');
+const { logger: Log } = require('ee-core/log');
 const { getApiBaseUrl } = require('../lib/api-config');
 const { clearMainTokenAndNotifyRenderer } = require('../lib/notify-auth-expired');
 

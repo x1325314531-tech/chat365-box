@@ -1,0 +1,422 @@
+'use strict';
+
+const path = require('path');
+const { BrowserWindow, WebContentsView } = require('electron');
+const { resolveMainWindow } = require('../../lib/main-window');
+const FingerprintProfile = require('../../utils/buildFingerprintProfile');
+
+function resizeView(mainWin, view, layout = {}) {
+  if (!(mainWin && view)) {
+    return;
+  }
+
+  const [width, height] = mainWin.getContentSize();
+  const reservedRightWidth = layout.rightOverlayWidth > 0 ? layout.rightOverlayWidth : 70;
+  const titleBarHeight = 32;
+
+  if (layout.isPlacedTop) {
+    const xOffset = 76;
+    const topSidebarHeight = 86;
+    const yOffset = topSidebarHeight + titleBarHeight;
+    const viewWidth = Math.max(0, width - xOffset - reservedRightWidth + 2);
+    view.setBounds({ x: xOffset, y: yOffset, width: viewWidth, height: height - yOffset });
+    return;
+  }
+
+  const xOffset = layout.isShrunk ? 176 : 341;
+  const yOffset = titleBarHeight;
+  const viewWidth = Math.max(0, width - xOffset - reservedRightWidth + 2);
+  view.setBounds({ x: xOffset, y: yOffset, width: viewWidth, height: height - yOffset });
+}
+
+async function applyProxySettings(webContents, config, Log) {
+  if (!webContents) {
+    Log.error('webContents 是必须的');
+    return;
+  }
+
+  if (!config) {
+    Log.info('当前会话未提供代理config，删除现有的代理设置');
+    webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36');
+    webContents.session.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', 'zh-CN');
+    await webContents.session.setProxy({ proxyRules: '', mode: 'system' }, () => {
+      Log.info('代理设置已删除');
+    });
+    return;
+  }
+
+  const requiredFields = ['proxyType', 'host', 'port'];
+  for (const field of requiredFields) {
+    if (!config[field] || config[field].trim() === '') {
+      Log.warn(`代理配置缺失或无效: ${field} 是必须的`);
+      webContents.session.setProxy({ proxyRules: '' }, () => {
+        Log.info('代理设置已删除');
+      });
+      return;
+    }
+  }
+
+  let proxyConfig = '';
+  switch (config.proxyType) {
+    case 'noProxy':
+      proxyConfig = 'direct://';
+      return;
+    case 'http':
+    case 'https':
+      proxyConfig = `http://${config.host}:${config.port}`;
+      break;
+    case 'socks4':
+      proxyConfig = `socks4://${config.host}:${config.port}`;
+      break;
+    case 'socks5':
+      proxyConfig = `socks5://${config.host}:${config.port}`;
+      break;
+    default:
+      Log.warn('未知的代理类型，使用直接连接');
+      proxyConfig = 'direct://';
+      break;
+  }
+
+  Log.info('配置代理：', proxyConfig);
+  await webContents.session.setProxy({ proxyRules: proxyConfig }, () => {
+    Log.info(`代理设置为: ${proxyConfig}`);
+  });
+
+  if (config.username && config.password) {
+    webContents.on('login', (event, request, authInfo, callback) => {
+      event.preventDefault();
+      if (authInfo.isProxy && authInfo.host === config.host && authInfo.port === Number(config.port)) {
+        Log.info('提供代理凭据');
+        callback(config.username, config.password);
+      }
+    });
+  } else {
+    Log.info('代理配置中没有提供用户名和密码，跳过身份验证配置');
+  }
+}
+
+function addListener(view, { app, isPackaged, getLayoutState }) {
+  app.viewsMap.forEach((item) => {
+    if (item && !item.webContents.isDestroyed()) {
+      item.setVisible(false);
+    }
+  });
+
+  const mainWin = resolveMainWindow();
+  if (mainWin && view && !view.webContents.isDestroyed()) {
+    const doResize = () => resizeView(mainWin, view, getLayoutState());
+    doResize();
+    mainWin.contentView.addChildView(view);
+    mainWin.removeAllListeners('resize');
+    mainWin.on('resize', doResize);
+    doResize();
+    view.setVisible(true);
+    if (!isPackaged) {
+      view.webContents.openDevTools();
+    }
+  }
+}
+
+function createWebView(cardId) {
+  return new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      devTools: true,
+      partition: `persist:${cardId}`,
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, '../../preload/bridge.js')
+    },
+  });
+}
+
+function generateRandomDesktopUA() {
+  const browsers = [
+    {
+      name: 'Chrome',
+      versions: Array.from({ length: 31 }, (_, i) => 100 + i),
+      userAgentTemplate: 'Mozilla/5.0 ({os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36'
+    }
+  ];
+  const operatingSystems = [
+    'Windows NT 10.0; Win64; x64',
+    'Windows NT 6.1; Win64; x64',
+  ];
+
+  const browser = browsers[Math.floor(Math.random() * browsers.length)];
+  const version = browser.versions[Math.floor(Math.random() * browser.versions.length)];
+  const os = operatingSystems[Math.floor(Math.random() * operatingSystems.length)];
+  return browser.userAgentTemplate.replace('{version}', version).replace('{os}', os);
+}
+
+async function setCookies(webContents, cookie, targetUrl, Log) {
+  const currentSession = webContents.session;
+  if (!currentSession || !cookie) return;
+
+  let cookieItems = [];
+  const trimmed = cookie.trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      cookieItems = JSON.parse(trimmed);
+      if (!Array.isArray(cookieItems)) cookieItems = [];
+    } catch (e) {
+      Log.warn('Cookie JSON 解析失败，将按字符串格式处理:', e.message);
+      cookieItems = [];
+    }
+  }
+
+  if (cookieItems.length === 0 && trimmed.length > 0 && !trimmed.startsWith('[')) {
+    const pairs = trimmed.split(';').map((s) => s.trim()).filter((s) => s);
+    for (const pair of pairs) {
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx > 0) {
+        const name = pair.substring(0, eqIdx).trim();
+        const value = pair.substring(eqIdx + 1).trim();
+        cookieItems.push({ name, value });
+      }
+    }
+  }
+
+  if (cookieItems.length === 0) {
+    Log.warn('Cookie 解析结果为空，未设置任何 cookie');
+    return;
+  }
+
+  let defaultUrl = targetUrl || '';
+  if (!defaultUrl) {
+    try {
+      const currentUrl = webContents.getURL();
+      if (currentUrl && currentUrl.startsWith('http')) {
+        defaultUrl = currentUrl;
+      }
+    } catch (_) {}
+  }
+  if (!defaultUrl) {
+    defaultUrl = 'https://web.whatsapp.com';
+  }
+
+  let successCount = 0;
+  for (const item of cookieItems) {
+    try {
+      const cookieDetail = {
+        url: item.url || defaultUrl,
+        name: item.name || '',
+        value: item.value || '',
+      };
+      if (item.domain) cookieDetail.domain = item.domain;
+      if (item.path) cookieDetail.path = item.path;
+      if (item.secure !== undefined) cookieDetail.secure = item.secure;
+      if (item.httpOnly !== undefined) cookieDetail.httpOnly = item.httpOnly;
+      if (item.expirationDate) cookieDetail.expirationDate = item.expirationDate;
+      if (!cookieDetail.name) continue;
+      await currentSession.cookies.set(cookieDetail);
+      successCount++;
+    } catch (error) {
+      Log.error(`设置 Cookie [${item.name}] 时出错:`, error.message);
+    }
+  }
+
+  Log.info(`Cookies 设置完成: 成功 ${successCount}/${cookieItems.length}`);
+}
+
+async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
+  const view = app.viewsMap.get(cardId);
+  if (!view || !view.webContents) {
+    Log.error('无效的 view 对象，无法加载配置');
+    return;
+  }
+
+  const dbConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
+  if (!dbConfig) {
+    Log.warn('未找到配置，未进行任何设置');
+    return;
+  }
+
+  const config = {
+    userAgent: dbConfig.user_agent || null,
+    cookie: dbConfig.cookie || null,
+    proxyType: dbConfig.proxy_type || null,
+    proxyStatus: dbConfig.proxy_status || null,
+    host: dbConfig.proxy_host || null,
+    port: dbConfig.proxy_port || null,
+    username: dbConfig.proxy_username || null,
+    password: dbConfig.proxy_password || null,
+    fingerprintSwitch: dbConfig.fingerprint_switch === 'true',
+    browser: dbConfig.browser || null,
+    os: dbConfig.os || null,
+    webglMetadata: dbConfig.webgl_metadata || null,
+    webglVendor: dbConfig.webgl_vendor || null,
+    webglRenderer: dbConfig.webgl_renderer || null,
+    webgpu: dbConfig.webgpu || null,
+    webglImage: dbConfig.webgl_image || null,
+    webrtc: dbConfig.webrtc || null,
+    timezone: dbConfig.timezone || null,
+    geolocation: dbConfig.geolocation || null,
+    geolocationCustom: dbConfig.geolocation_custom === 'true',
+    language: dbConfig.language || null,
+    resolution: dbConfig.resolution || null,
+    resolutionWidth: dbConfig.resolution_width || null,
+    resolutionHeight: dbConfig.resolution_height || null,
+    font: dbConfig.font || null,
+    fontCustom: dbConfig.font_custom || null,
+    canvas: dbConfig.canvas || null,
+    audioContext: dbConfig.audio_context || null,
+    mediaDevices: dbConfig.media_devices || null,
+    clientRects: dbConfig.client_rects || null,
+    speechVoices: dbConfig.speech_voices || null,
+    cpuCores: dbConfig.cpu_cores || null,
+    cpuCoresCustom: dbConfig.cpu_cores_custom || null,
+    memory: dbConfig.memory || null,
+    memoryCustom: dbConfig.memory_custom || null,
+    doNotTrack: dbConfig.do_not_track === 'true',
+    screen: dbConfig.screen || null,
+    battery: dbConfig.battery || null,
+    portScanProtection: dbConfig.port_scan_protection === 'true',
+    portScanProtectionCustom: dbConfig.port_Scan_Protection_Custom || null,
+    geolocationLatitude: dbConfig.geolocation_latitude || '',
+    geolocationLongitude: dbConfig.geolocation_longitude || '',
+    geolocationAccuracy: dbConfig.geolocation_accuracy || '1000',
+    canvasCustom: dbConfig.canvas_custom || null,
+    audioContextCustom: dbConfig.audio_context_custom || null,
+    mediaDevicesCustom: dbConfig.media_devices_custom || null,
+    clientRectsCustom: dbConfig.client_rects_custom || null,
+    speechVoicesCustom: dbConfig.speech_voices_custom || null,
+    webglImageCustom: dbConfig.webgl_image_custom || null,
+    webgpuCustom: dbConfig.webgpu_custom || null,
+    timezoneCustom: dbConfig.timezone_custom || null,
+    bluetoothCustom: dbConfig.bluetooth_custom || null
+  };
+
+  if (config.userAgent) {
+    view.webContents.setUserAgent(config.userAgent);
+    Log.info('User-Agent 已设置:', config.userAgent);
+  }
+
+  if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
+    await applyProxySettings(view.webContents, config, Log);
+    Log.info('代理配置已应用:', { proxyType: config.proxyType, host: config.host, port: config.port, username: config.username });
+  } else {
+    await applyProxySettings(view.webContents, null, Log);
+    Log.info('代理配置已清除');
+  }
+
+  if (config.cookie) {
+    let platformUrl = '';
+    try {
+      const card = await app.sdb.selectOne('cards', { card_id: cardId });
+      if (card && card.platform) {
+        platformUrl = getPlatformUrl(app.platforms || [], card.platform) || '';
+      }
+    } catch (_) {}
+    await setCookies(view.webContents, config.cookie, platformUrl, Log);
+    Log.info('Cookies 已设置');
+  }
+
+  if (config.fingerprintSwitch) {
+    const injectionScript = FingerprintProfile.generateInjectionScript(config);
+    if (injectionScript) {
+      view.webContents.removeAllListeners('did-start-navigation');
+      view.webContents.removeAllListeners('dom-ready');
+      view.webContents.on('did-start-navigation', () => {
+        view.webContents.executeJavaScript(injectionScript)
+          .then(() => Log.info('会话指纹脚本已注入 (did-start-navigation)'))
+          .catch((err) => Log.error('指纹脚本注入失败:', err));
+      });
+      view.webContents.on('dom-ready', () => {
+        view.webContents.executeJavaScript(injectionScript)
+          .then(() => Log.info('会话指纹脚本已确认 (dom-ready)'))
+          .catch((err) => Log.error('指纹脚本确认失败:', err));
+      });
+      if (!view.webContents.isLoading()) {
+        view.webContents.executeJavaScript(injectionScript).catch(() => {});
+      }
+    }
+    Log.info('会话指纹保护已启用');
+  }
+
+  if (config.portScanProtection) {
+    const PortScanProtection = require('../../utils/PortScanProtection');
+    const protectionScript = PortScanProtection.generatePortScanProtectionScript(true, []);
+    view.webContents.removeAllListeners('did-finish-load');
+    view.webContents.on('did-finish-load', () => {
+      view.webContents.executeJavaScript(protectionScript)
+        .then(() => Log.info('端口扫描保护脚本已注入'))
+        .catch((err) => Log.error('注入端口扫描保护脚本失败:', err));
+    });
+    Log.info('端口扫描保护已启用');
+  }
+}
+
+function destroyView(cardId, { app, Log }) {
+  try {
+    const view = app.viewsMap.get(cardId);
+    if (view && !view.webContents.isDestroyed()) {
+      view.setVisible(false);
+      const mainWindow = resolveMainWindow();
+      if (mainWindow) {
+        view.webContents.destroy();
+        mainWindow.contentView.removeChildView(view);
+        app.viewsMap.delete(cardId);
+      }
+    } else {
+      Log.warn(`未找到 cardId 为 ${cardId} 的有效视图或视图已被销毁`);
+    }
+  } catch (error) {
+    Log.error(`销毁 WebContentsView 时出错: ${error.message}`);
+  }
+}
+
+async function openFingerprintDetectWindow(args, { app, Log }) {
+  Log.info('[Service] detectFingerprint starting for cardId:', args.cardId, 'URL:', args.url);
+  const { cardId, url } = args;
+  const dbConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
+  if (!dbConfig) {
+    return { status: false, message: '未找到配置信息' };
+  }
+
+  const config = FingerprintProfile.mapConfig(dbConfig);
+  const injectionScript = FingerprintProfile.generateInjectionScript({ ...config, fingerprintSwitch: true });
+
+  const detectWin = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    title: '指纹检测 - Chat365',
+    webPreferences: {
+      partition: `persist:detect_${cardId}_${Date.now()}`,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true
+    }
+  });
+
+  if (config.userAgent) {
+    detectWin.webContents.setUserAgent(config.userAgent);
+  }
+
+  if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
+    await applyProxySettings(detectWin.webContents, config, Log);
+  }
+
+  if (injectionScript) {
+    detectWin.webContents.on('dom-ready', () => {
+      detectWin.webContents.executeJavaScript(injectionScript);
+    });
+  }
+
+  detectWin.loadURL(url || 'https://amiunique.org/fingerprint');
+  detectWin.show();
+
+  return { status: true, message: '检测窗口已打开' };
+}
+
+module.exports = {
+  resizeView,
+  applyProxySettings,
+  addListener,
+  createWebView,
+  generateRandomDesktopUA,
+  loadConfig,
+  setCookies,
+  destroyView,
+  openFingerprintDetectWindow,
+};

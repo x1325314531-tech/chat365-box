@@ -1,11 +1,7 @@
 'use strict';
 
-const { Controller } = require('ee-core');
-const Log = require('ee-core/log');
-const Services = require('ee-core/services');
-const Addon = require('ee-core/addon');
-const Ps = require('ee-core/ps');
-const { app} = require('electron');
+const { Controller } = require('../lib/framework');
+const { getLoginService } = require('../lib/runtime');
 /**
  * example
  * @class
@@ -25,7 +21,7 @@ class LoginController extends Controller {
 
     async getMachineCode (args,event) {
         try{
-            const machineCode = await Services.get('login').getMachineCode();
+            const machineCode = await getLoginService().getMachineCode();
             return {status:true,message:'操作成功',data: {machineCode:machineCode}};
         }catch(err){
             return {status:false,message:`发生错误${err.message}`};
@@ -35,7 +31,7 @@ class LoginController extends Controller {
 
     async saveAuthCode (args,event) {
         try {
-            await Services.get('login').saveAuthCode(args,event);
+            await getLoginService().saveAuthCode(args,event);
             return {status:true,message:'存储授权码成功'}
         }catch(err){
             return {status:false,message:'存储授权码发生错误'}
@@ -44,8 +40,7 @@ class LoginController extends Controller {
 
     async saveAuthToken (args, event) {
         try {
-            const { token } = args;
-            await Services.get('login').saveAuthToken(token);
+            await getLoginService().saveAuthToken(args);
             return {status:true,message:'Token保存成功'};
         } catch(err) {
             return {status:false,message:`Token保存失败: ${err.message}`};

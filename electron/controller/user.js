@@ -1,12 +1,8 @@
 'use strict';
 
-const { Controller } = require('ee-core');
-const Log = require('ee-core/log');
-const Addon = require('ee-core/addon');
-const { app, BrowserWindow, WebContentsView } = require('electron');
-const path = require('path');
-const fs = require('fs');
-const Services = require('ee-core/services');
+const { Controller } = require('../lib/framework');
+const { logger: Log } = require('ee-core/log');
+const { getUserService } = require('../lib/runtime');
 class UserController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -17,7 +13,7 @@ class UserController extends Controller {
         if (!this._isValidString(platform) || !this._isValidString(card_id) ||!this._isValidString(phone_number)) {
             return {status:false,message:"参数有误"};
         }
-        return await Services.get('user').getUserPortrait(args);
+        return await getUserService().getUserPortrait(args);
     }
 
     //添加跟进记录
@@ -26,7 +22,7 @@ class UserController extends Controller {
         if (!this._isValidString(platform) || !this._isValidString(card_id) ||!this._isValidString(phone_number)) {
             return {status:false,message:"参数有误"};
         }
-        return await Services.get('user').addFollowRecord(args);
+        return await getUserService().addFollowRecord(args);
     }
     //更新用户信息
     async updateUserInfo(args,event) {
@@ -35,7 +31,7 @@ class UserController extends Controller {
         if (!this._isValidString(platform) || !this._isValidString(card_id) ||!this._isValidString(phone_number)) {
             return {status:false,message:"参数有误"};
         }
-        return await Services.get('user').updateUserInfo(args);
+        return await getUserService().updateUserInfo(args);
     }
 
     _isValidString(input) {

@@ -57,14 +57,8 @@ module.exports = (appInfo) => {
   }
 
   /**
-   * 远程模式-web地址（旧版字段名）
+   * V4 远程模式配置
    */
-  config.remoteUrl = {
-    enable: false,
-    url: 'http://electron-egg.kaka996.com/'
-  };
-
-  /** V4 主配置使用 remote */
   config.remote = {
     enable: false,
     url: 'http://electron-egg.kaka996.com/'
@@ -151,9 +145,9 @@ module.exports = (appInfo) => {
   };
 
   /**
-   * 插件功能
+   * 系统能力
    */
-  config.addons = {
+  config.system = {
     window: {
       enable: true,
     },
