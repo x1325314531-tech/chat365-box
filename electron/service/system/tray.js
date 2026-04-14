@@ -63,6 +63,8 @@ class TrayService extends Service {
       {
         label: '退出',
         click: function () {
+          // 2026041418: 从托盘主动退出时允许关闭窗口，避免 close 事件被隐藏逻辑拦截
+          electronExtra.closeWindow = true;
           app.quit();
         }
       }
