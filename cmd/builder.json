@@ -40,7 +40,7 @@
   ],
   "win": {
     "icon": "build/icons/icon.ico",
-    "artifactName": "${productName}-${os}-${version}-${arch}.${ext}",
+    "artifactName": "${productName}-${env.BUILD_FLAVOR}-${os}-${version}-${arch}.${ext}",
     "target": [
       {
         "target": "nsis"
