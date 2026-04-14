@@ -3,6 +3,7 @@ import { ipc } from '@/utils/ipcRenderer';
 import Notification from "@/utils/notification";
 import { useI18n } from 'vue-i18n';
 import { User } from '@element-plus/icons-vue';
+import { onMounted, computed, ref } from 'vue'
 
 const { t } = useI18n();
 
@@ -19,44 +20,63 @@ const props = defineProps({
 
 const emits = defineEmits(['open-drawer']);
 
+const aiConfig = ref(null);
+const aiTranslateConfig = ref(null);
+
+const initConfig = async () => {
+  aiConfig.value = await ipc.invoke('get-ai-config');
+  aiTranslateConfig.value = await ipc.invoke('get-ai-translate-config');
+  
+  if (!aiConfig.value) {
+    const local = localStorage.getItem('aiConfig');
+    if (local) aiConfig.value = JSON.parse(local);
+  }
+  if (!aiTranslateConfig.value) {
+    const local = localStorage.getItem('aiTranslateConfig');
+    if (local) aiTranslateConfig.value = JSON.parse(local);
+  }
+};
+
+const configLabel = computed(() => {
+  const isTranslationEnabled = aiTranslateConfig.value?.whatsapp?.aiTranslationToggle === true;
+  const isReplyEnabled = aiConfig.value?.whatsapp?.aiReplyToggle === true;
+  
+  if (isTranslationEnabled && isReplyEnabled) {
+    return t('quickItems.aiTranslationAndAiPolish');
+  }
+    if (isTranslationEnabled) {
+    return t('quickItems.aiTranslation');
+  }
+  if (isReplyEnabled) {
+    return t('quickItems.aiPolish');
+  }
+
+  return t('quickItems.aiTranslation'); // 默认显示
+});
+
 const handleAiClick = async () => {
-  let aiConfig = await ipc.invoke('get-ai-config');
-  let aiTranslateConfig = await ipc.invoke('get-ai-translate-config')
-  if (!aiConfig) {
-    const localAiConfig = localStorage.getItem('aiConfig');
-    if (localAiConfig) {
-      aiConfig = JSON.parse(localAiConfig);
-    }
-  }
-  if(!aiTranslateConfig) { 
-      const localAiConfig = localStorage.getItem('aiTranslateConfig');
-    if (localAiConfig) {
-     aiTranslateConfig = JSON.parse(localAiConfig);
-    }
-  }
-       
-  if (aiTranslateConfig && aiTranslateConfig.whatsapp && aiTranslateConfig.whatsapp.aiTranslationToggle === false) {
+  await initConfig();
+  
+  const isTranslationEnabled = aiTranslateConfig.value?.whatsapp?.aiTranslationToggle === true;
+  const isReplyEnabled = aiConfig.value?.whatsapp?.aiReplyToggle === true;
+
+  if (isTranslationEnabled || isReplyEnabled) {
+    emits('open-drawer', 'ai');
+  } else {
     Notification.message({
-      message: t('settings.aiPolishNotEnabled'),
+      message: !isTranslationEnabled ? t('settings.aiTranslationNotEnabled'): t('settings.aiPolishNotEnabled')  ,
       type: 'warning'
     });
-    return;
   }
-      emits('open-drawer', 'ai');
-  // if (aiConfig && aiConfig.whatsapp && aiConfig.whatsapp.aiReplyToggle === false) {
-  //   Notification.message({
-  //     message: t('settings.aiPolishNotEnabled'),
-  //     type: 'warning'
-  //   });
-  //   return;
-  // }
-  
- 
 };
 
 const handlePersonaClick = () => {
   emits('open-drawer', 'persona');
 };
+
+onMounted(async () => {
+  await initConfig();
+});
 
 </script>
 
@@ -76,7 +96,7 @@ const handlePersonaClick = () => {
             </svg>
           </div>
         </div>
-        <span class="label">{{ $t('quickItems.aiPolish') }}</span>
+        <span class="label">{{ configLabel }}</span>
       </div>
 
       <!-- 用户画像按钮 -->

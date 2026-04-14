@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const { app: electronApp } = require('electron');
 
 /**
  * 默认配置（V4 loader 传入 appInfo，含 baseDir）
@@ -36,7 +37,7 @@ module.exports = (appInfo) => {
       devTools: true,
       //preload: path.join(appInfo.baseDir, 'preload', 'bridge.js'),
     },
-    frame: true,
+    frame: false,
     show: false,
     icon: path.join(baseDir, 'public', 'images', 'chat365-logo-32.png'),
   };
@@ -45,6 +46,7 @@ module.exports = (appInfo) => {
    * ee框架日志
    */
   config.logger = {
+    dir: path.join(electronApp.getPath('userData'), 'logs'),
     encoding: 'utf8',
     level: 'INFO',
     outputJSON: false,

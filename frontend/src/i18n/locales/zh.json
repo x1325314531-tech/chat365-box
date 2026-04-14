@@ -54,7 +54,13 @@
     "wsContact": "WS批量导入通讯录",
     "wsContactDesc": "批量导入已注册WS的通讯录号码",
     "fans": "粉丝列表",
-    "fansDesc": "查看和管理粉丝数据"
+    "fansDesc": "查看和管理粉丝数据",
+    "aiTranslationAndAiPolish":"AI翻译与润色",
+    "aiTranslationAndAiPolishTitle":"AI翻译与润色",
+    "aiPolishTitle":"AI润色",
+    "aiTranslationTitle":"AI翻译"
+    
+    
   },
   "aside": {
     "sessionCount": "会话数量:{count}",
@@ -123,6 +129,7 @@
     "role": "回复角色",
     "rolePlaceholder": "请选择角色",
     "aiTranslationConfigDesc":"配置AI翻译的相关参数，包括模型选择、目标语言等",
+    "aiTranslationNotEnabled": "AI翻译未开启",
     "aiTranslationToggle": "AI翻译设置",
     "aiTranslationPreview":"AI翻译预览",
     "aiTranslationPreviewDesc":"AI翻译预览开启时，发送消息在输入框上方译文",
@@ -133,7 +140,11 @@
     "enUsTargetLang":"美式英语",
     "enGbTargetLang":"英式英语",
     "enTargetPlaceholder":"请选择英语目标语言",
-    "englishType": "英语类型"
+    "englishType": "英语类型", 
+    "generalTranslation":"普通翻译",
+    "aiTranslation":"AI翻译"
+
+
   },
   "session": {
     "tabs": {
@@ -351,7 +362,7 @@
     "langFr": "法语"
   },
   "aiPolish": {
-    "title": "AI 对话润色",
+    "title": "对话",
     "tabPolish": "AI润色",
     "tabSettings": "设置",
     "original": "ORIGINAL (原文)",
@@ -381,7 +392,10 @@
     "applyFailed": "修改失败",
     "sendSuccess": "已发送",
     "sendFailed": "发送失败",
-    "suggestionNum": "建议 {n}"
+    "suggestionNum": "建议 {n}",
+    "airetouchingRecommendation":"AI润色推荐",
+    "noAiRetouchingeavailable":"暂无AI润色推荐建议"
+    
   },
   "aiTranslation": {
      "suggestions":"AI翻译建议",

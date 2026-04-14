@@ -318,27 +318,7 @@ const handleSendAutoTranslate = (val) => {
      })
   } else {
     translateConfig.sendAutoNotTranslate = true
-    // 互斥逻辑：关闭自动翻译时，关闭 AI 润色
-    ipc.invoke('get-ai-config').then(aiRes => {
-      if (aiRes && aiRes.whatsapp) {
-        aiRes.whatsapp.aiReplyToggle = false
-        ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiRes))).then(res => {
-          console.log('互斥逻辑：已自动关闭 AI 回复开关', res)
-          localStorage.setItem('aiConfig', JSON.stringify(aiRes))
-        })
-      }
-    })
-     // 互斥逻辑：关闭自动翻译时，关闭 AI 翻译
-
-     ipc.invoke('get-ai-translate-config').then(aiTranRes=> { 
-      if(aiTranRes&& aiTranRes.whatsapp) { 
-        aiTranRes.whatsapp.aiTranslationToggle = false
-          ipc.invoke('save-ai-translate-config', JSON.parse(JSON.stringify(aiTranRes))).then(res => {
-          console.log('互斥逻辑：已自动关闭 AI 翻译开关', res)
-          localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranRes))
-        })
-      }
-     })
+    // 关闭自动翻译时，不需要额外互斥关闭其他功能
   }
 }
 

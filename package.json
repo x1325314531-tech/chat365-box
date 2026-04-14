@@ -1,16 +1,19 @@
 {
   "name": "Chat365",
   "version": "2.0.7",
-  "description": "Chat365 多账号管理工具（electron-egg V4.2）",
+  "description": "Chat365,多账号管理工具.独立会话;独立IP;独立Cookie;聊天实时翻译.",
   "main": "./public/electron/main.js",
   "scripts": {
-    "dev": "ee-bin dev",
+    "dev": "chcp 65001&ee-bin dev",
     "build": "npm run build-frontend && npm run build-electron && ee-bin encrypt",
+    "build-pre": "npm run build-frontend-pre && npm run build-electron-pre && ee-bin encrypt",
     "start": "ee-bin start",
     "dev-frontend": "ee-bin dev --serve=frontend",
     "dev-electron": "ee-bin dev --serve=electron",
     "build-frontend": "ee-bin build --cmds=frontend && ee-bin move --flag=frontend_dist",
+    "build-frontend-pre": "cd frontend && npm run build:pre && cd .. && ee-bin move --flag=frontend_dist",
     "build-electron": "ee-bin build --cmds=electron",
+    "build-electron-pre": "set EE_ENV=pre && ee-bin build --cmds=electron",
     "encrypt": "ee-bin encrypt",
     "icon": "ee-bin icon",
     "re-sqlite": "electron-rebuild -f -w better-sqlite3",
@@ -19,7 +22,8 @@
     "build-we": "ee-bin build --cmds=win_e",
     "build-m": "ee-bin build --cmds=mac",
     "build-m-arm64": "ee-bin build --cmds=mac_arm64",
-    "build-l": "ee-bin build --cmds=linux"
+    "build-l": "ee-bin build --cmds=linux",
+    "build-pre-w-64": "npm run build-frontend-pre && set EE_ENV=pre && ee-bin build --cmds=win64 && ee-bin encrypt"
   },
   "repository": "https://github.com/dromara/electron-egg.git",
   "keywords": [
@@ -27,7 +31,7 @@
     "electron-egg",
     "ElectronEgg"
   ],
-  "author": "哆啦好梦, Inc <530353222@qq.com>",
+  "author": "CHAT365",
   "license": "Apache",
   "devDependencies": {
     "@electron/rebuild": "^3.7.1",

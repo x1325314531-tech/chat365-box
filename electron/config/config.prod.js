@@ -20,7 +20,7 @@ module.exports = (appInfo) => {
    * jobs
    */
   config.jobs = {
-    messageLog: false
+    messageLog: true
   };
 
   /** 生产环境主进程 HTTP 根路径 */

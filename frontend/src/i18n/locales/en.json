@@ -54,7 +54,11 @@
     "wsContact": "WS Batch Import Contacts",
     "wsContactDesc": "Batch import registered WS contacts",
     "fans": "Fan List",
-    "fansDesc": "View and manage fan data"
+    "fansDesc": "View and manage fan data",
+    "aiTranslationAndAiPolish":"AI translation and editing",
+    "aiTranslationAndAiPolishTitle":"AI translation and editing",
+    "aiPolishTitle":"AI editing",
+    "aiTranslationTitle":"AI translation"
     
   },
   "aside": {
@@ -124,6 +128,7 @@
     "role": "Reply Role",
     "rolePlaceholder": "Select role",
     "aiTranslationConfigDesc":"Configure AI translation parameters, including model selection, target language, and more",
+    "aiTranslationNotEnabled": "AI translation is not enabled",
     "aiTranslationToggle": "AI  Translation Toggle",
      "aiTranslationPreview":"AI Translation Preview",
     "aiTranslationPreviewDesc":"When AI Translation Preview is enabled, the translated text appears above the input box",
@@ -134,7 +139,9 @@
     "enUsTargetLang":"American English",
     "enGbTargetLang":"British English",
     "enTargetPlaceholder":"Select English as the Target Language",
-    "englishType": "English Genres"
+    "englishType": "English Genres",
+    "generalTranslation":"General translation",
+    "aiTranslation":"AI translation"
   },
   "session": {
     "tabs": {
@@ -352,7 +359,7 @@
     "langFr": "French"
   },
   "aiPolish": {
-    "title": "AI Chat Polishing",
+    "title": "Chat ",
     "tabPolish": "AI Polish",
     "tabSettings": "Settings",
     "original": "ORIGINAL",
@@ -382,9 +389,16 @@
     "applyFailed": "Modification failed",
     "sendSuccess": "Sent",
     "sendFailed": "Send failed",
-    "suggestionNum": "Suggestion {n}"
+    "suggestionNum": "Suggestion {n}",
+    "airetouchingRecommendation":"AI retouching recommendation",
+    "noAiRetouchingeavailable":"No AI retouching recommendations available"
   },
-  
+    "aiTranslation": {
+     "suggestions":"AI translation suggestions",
+     "translateToZh": "Translate Chinese",
+      "noSuggestions": "No AI translation available",
+    "noSuggestionsDesc": "After you input the original text, the system will automatically generate an AI translation"
+  },
   "update": {
     "currentVersion": "Current Version:",
     "newVersion": "New version available:",

@@ -119,7 +119,34 @@ const hasActiveConversation = computed(() => {
   return !!cid && cid !== 'default' && cid !== 'null' && cid !== 'undefined';
 });
 
-
+const tabLabel = computed(() => {
+  const isTranslationEnabled = globalAiTranslationConfig.value?.aiTranslationToggle === true;
+  const isReplyEnabled = globalConfig.value?.aiReplyToggle === true;
+  if (isTranslationEnabled && isReplyEnabled) {
+    return t('quickItems.aiTranslationAndAiPolish');
+  }
+  if (isReplyEnabled) {
+    return t('quickItems.aiPolish');
+  }
+  if (isTranslationEnabled) {
+    return t('quickItems.aiTranslation');
+  }
+  return t('quickItems.aiTranslation'); // 默认显示
+});
+const titleName = computed(()=> {
+    const isTranslationEnabled = globalAiTranslationConfig.value?.aiTranslationToggle === true;
+  const isReplyEnabled = globalConfig.value?.aiReplyToggle === true;
+  if (isTranslationEnabled && isReplyEnabled) {
+    return t('quickItems.aiTranslationAndAiPolishTitle');
+  }
+  if (isReplyEnabled) {
+    return t('quickItems.aiPolishTitle');
+  }
+  if (isTranslationEnabled) {
+    return t('quickItems.aiTranslationTitle');
+  }
+  return t('quickItems.aiTranslationTitle'); // 默认显示
+})
 onMounted(async () => {
   await fetchDicts();
   await loadGlobalAiConfig();
@@ -499,7 +526,7 @@ async function sendImmediate() {
   <div class="ai-polish-panel">
     <div v-if="hasActiveConversation">
       <div class="panel-header">
-        <div class="panel-title"><span class="star">✦</span>{{ $t('aiPolish.title') }}</div>
+        <div class="panel-title"><span class="star">✦</span>{{ $t('aiPolish.title') }} {{  titleName }}</div>
         <button class="panel-close" type="button" @click="emit('close')">&times;</button>
       </div>
 
@@ -507,7 +534,7 @@ async function sendImmediate() {
       <MessageTip ref="messageTipRef" top="84px" />
 
     <el-tabs v-model="activeTab" class="ai-tabs">
-      <el-tab-pane :label="$t('aiPolish.tabPolish')" name="polish">
+      <el-tab-pane :label="tabLabel" name="polish">
         <div class="tab-scroll-wrap">
           <div class="content-row">
             <div class="left-col">
@@ -522,7 +549,7 @@ async function sendImmediate() {
                 @blur="handleAiTranslationAndPolishing"
               />
             </div>
-                  <div class="right-col">
+                  <div class="right-col" v-if="globalAiTranslationConfig.aiTranslationToggle">
               <div class="block-label suggest-label">
                 <div class="suggest-label-left">
                   <span class="star">✦</span>
@@ -608,7 +635,7 @@ async function sendImmediate() {
           </div>
 
           <div class="ai-polish-recommend-body" v-if="globalConfig.aiReplyToggle">
-            <div class="ai-polist-recommend--title"> AI润色推荐</div>
+            <div class="ai-polist-recommend--title"> {{ $t('aiPolish.airetouchingRecommendation') }}</div>
             <div class="ai-polish-list" v-loading="isLoading" element-loading-background="rgba(238, 240, 239, 0.8)">
               <template v-if="suggestions.length > 0">
                 <div 
@@ -626,7 +653,7 @@ async function sendImmediate() {
                 </div>
               </template>
               <div v-else-if="!isLoading" class="no-suggestions-text">
-                暂无AI润色推荐建议
+               {{ $t('aiPolish.noAiRetouchingeavailable') }}
               </div>
             </div>
           </div>

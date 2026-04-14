@@ -23,10 +23,10 @@
       <!-- 右侧内容�?-->
       <div class="settings-main">
         <el-tabs v-model="activeTab" class="translate-tabs" >
-         <el-tab-pane label="普通翻译" name="translate">
+         <el-tab-pane :label="$t('settings.generalTranslation') " name="translate">
                 <TranslateConfig  />
          </el-tab-pane>
-         <el-tab-pane label="AI翻译" name="aiTranslation">
+         <el-tab-pane :label="$t('settings.aiTranslation')" name="aiTranslation">
          <AiTranslationParent />
          </el-tab-pane>
         </el-tabs>

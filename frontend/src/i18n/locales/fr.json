@@ -54,7 +54,11 @@
     "wsContact": "WS Importation de contacts en lot",
     "wsContactDesc": "Importer en lot les contacts WS enregistrés",
     "fans": "Liste des fans",
-    "fansDesc": "Voir et gérer les données des fans"
+    "fansDesc": "Voir et gérer les données des fans",
+    "aiTranslationAndAiPolish":"Traduction et édition par IA",
+    "aiTranslationAndAiPolishTitle":"Traduction et édition par IA",
+    "aiPolishTitle":"édition par IA",
+    "aiTranslationTitle":"Traduction par IA"
   },
   "aside": {
     "sessionCount": "Sessions : {count}",
@@ -123,6 +127,7 @@
     "role": "R\u00f4le de la r\u00e9ponse",
     "rolePlaceholder": "S\u00e9lectionner le r\u00f4le",
     "aiTranslationConfigDesc":"Configurez les paramètres de traduction par IA, y compris la sélection du modèle, la langue cible et plus encore",
+     "aiTranslationNotEnabled": "La traduction automatique par IA n'est pas activée",
     "aiTranslationToggle": "Paramètres de traduction par IA",
     "aiTranslationPreview":"Aperçu de la traduction par IA",
     "aiTranslationPreviewDesc":"Lorsque l'aperçu de la traduction par IA est activé, le texte traduit apparaît au-dessus du champ de saisie",
@@ -133,7 +138,9 @@
     "enUsTargetLang":"Anglais américain",
     "enGbTargetLang":"Anglais britannique",
     "enTargetPlaceholder":"Veuillez sélectionner l'anglais comme langue cible",
-    "englishType": "Genres anglais"
+    "englishType": "Genres anglais",
+    "generalTranslation":"Traduction générale",
+    "aiTranslation":"Traduction par IA"
   },
   "session": {
     "tabs": {
@@ -375,7 +382,15 @@
     "applyFailed": "Échec de la modification",
     "sendSuccess": "Envoyé",
     "sendFailed": "Échec de l'envoi",
-    "suggestionNum": "Suggestion {n}"
+    "suggestionNum": "Suggestion {n}",
+    "airetouchingRecommendation":"recommandation de retouche par IA",
+    "noAiRetouchingeavailable":"Aucune recommandation de retouche par IA disponible"
+  },
+    "aiTranslation": {
+     "suggestions":"Suggestions de traduction par IA",
+     "translateToZh": "Traduire le chinois",
+      "noSuggestions": "Aucune traduction automatique disponible",
+    "noSuggestionsDesc": "Après avoir saisi le texte original, le système générera automatiquement une traduction par IA"
   },
   "update": {
     "currentVersion": "Version actuelle :",

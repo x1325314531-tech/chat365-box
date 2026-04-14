@@ -5,6 +5,7 @@
     "dev": "vite --host --port 8080",
     "serve": "vite --host --port 8080",
     "build-staging": "vite build --mode staging",
+    "build:pre": "vite build --mode pre",
     "build": "vite build",
     "preview": "vite preview"
   },

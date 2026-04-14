@@ -168,7 +168,7 @@ const toggleSection = (section) => {
 
 const handleAiReplyToggle = (val) => {
   if (val) {
-    // 互斥逻辑：开启 AI翻译 回复时，关闭自动翻译
+    // 互斥逻辑：开启 AI 翻译时，自动关闭“发送自动翻译”
     ipc.invoke('get-translate-config').then(transRes => {
       if (transRes) {
         transRes.sendAutoTranslate = false
@@ -179,41 +179,18 @@ const handleAiReplyToggle = (val) => {
         })
       }
     })
-    //AI润色 关闭
-    ipc.invoke('get-ai-config').then(transRes => {
-      if (transRes) {
-        transRes.whatsapp.aiReplyToggle = false
-        console.log('润色', transRes);
-        ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(transRes))).then(res => {
-          console.log('互斥逻辑：已自动关闭AI润色开关', res)
-          localStorage.setItem('aiConfig', JSON.stringify(transRes))
+    // 互斥逻辑：开启 AI 翻译时，自动关闭“AI 润色”
+    ipc.invoke('get-ai-config').then(aiRes => {
+      if (aiRes) {
+        aiRes.whatsapp.aiReplyToggle = false
+        ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiRes))).then(res => {
+          console.log('互斥逻辑：已自动关闭 AI 润色开关', res)
+          localStorage.setItem('aiConfig', JSON.stringify(aiRes))
         })
       }
     })
   } else {
-    // 互斥逻辑：开启 AI翻译 回复时，关闭自动翻译
-    ipc.invoke('get-translate-config').then(transRes => {
-      if (transRes) {
-        transRes.sendAutoTranslate = false
-        transRes.sendAutoNotTranslate = true
-        ipc.invoke('save-translate-config', JSON.parse(JSON.stringify(transRes))).then(res => {
-          console.log('互斥逻辑：已自动关闭发送自动翻译开关', res)
-          localStorage.setItem('translateConfig', JSON.stringify(transRes))
-        })
-      }
-    })
-    //AI润色 关闭 (这里原本逻辑是开启AI润色，保持原样同步)
-    ipc.invoke('get-ai-config').then(transRes => {
-      if (transRes) {
-        transRes.whatsapp.aiReplyToggle = true
-        console.log('润色', transRes);
-        ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(transRes))).then(res => {
-          console.log('互斥逻辑：已恢复开启AI润色开关', res)
-          localStorage.setItem('aiConfig', JSON.stringify(transRes))
-        })
-      }
-    })
-    //AI 翻译预览关闭
+    // 关闭 AI 翻译时，仅关闭预览开关，不干预其他互斥功能
     aiTranslateConfig[activeAiPlatform.value].aiTranslationPreview = false
   }
 }
