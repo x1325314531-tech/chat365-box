@@ -29,15 +29,20 @@ axiosInstance.interceptors.request.use(
 // 响应拦截器
 axiosInstance.interceptors.response.use(
     (response) => {
+        const requestUrl = axios.getUri(response.config);
         if (response.data && (response.data.code === 401 || response.data.code === 403)) {
-            Log.warn('Token 过期或无效，需要重新登录');
+            Log.warn('Token 过期或无效，需要重新登录', requestUrl);
             clearMainTokenAndNotifyRenderer();
             return Promise.reject(new Error('登录已过期'));
         }
+        Log.info('响应 URL', requestUrl);
         Log.info('响应数据', response.data);
         return response.data;
     },
     (error) => {
+        if (error.config) {
+            Log.warn('请求失败 URL', axios.getUri(error.config));
+        }
         // HTTP 状态码为 401 的情况
         if (error.response && (error.response.status === 401 || error.response.status === 403)) {
             Log.warn('HTTP 401 未授权');
