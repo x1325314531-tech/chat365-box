@@ -4,7 +4,7 @@
     <AiTraslateConfig  ref="aiTraslateRef" @polishing-change="handlePolishingChange" />
     <AiReplyConfig :isMaximized="isMaximized" :showConfig="aiPolishingStatus" ref="aiReplyRef"/>
   </div>
-  <div class="form-actions">
+  <div class="form-actions-btn">
     <el-button type="primary" class="apply-btn" @click="saveApplication">{{ $t('settings.apply') }}</el-button>
   </div>
 </div>
@@ -57,17 +57,26 @@ onMounted(async () => {
   overflow-y: auto;
   padding-bottom: 20px;
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 0;
 }
 
-.form-actions {
-  padding: 20px 0;
+.form-actions-btn {
+  margin-top: 20px;
+  padding: 10px 0;
   background: #fff;
   text-align: right;
   border-top: 1px solid #f5f5f5;
   z-index: 10;
+  margin-left: -20px;
+  margin-right: -20px;
   padding-right: 20px;
+  position: fixed;
+  bottom: 0;
+  right: 0;
+  width: calc(100% - 255px);
+  display: flex;
+  justify-content: center;
 }
 .apply-btn {
   width: 120px;

@@ -28,7 +28,7 @@ module.exports = (appInfo) => {
   };
 
   /** 本地联调可改为你机器上的后端地址（与 frontend/vite 代理 target 一致） */
-  // config.apiBaseUrl = 'http://192.168.3.18:38080/box';
+  config.apiBaseUrl = 'http://192.168.3.18:38080/box';
 
   return {
     ...config

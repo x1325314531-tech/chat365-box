@@ -26,6 +26,7 @@
 
     <div class="sidebar-div" :style="{ order: 2 }">
       <rightSidebar
+         ref="rightSidebarRef"
         :ai-visible="aiDrawerVisible"
         :persona-visible="personaDrawerVisible"
         @open-drawer="handleOpenDrawer"
@@ -64,12 +65,13 @@
         :conversation-id="currentConversationId"
         :initial-text="polishText"
         @close="aiDrawerVisible = false"
+        @polishingChangeEnabled="handlsePolishingChangeEnabled"
       />
     </div>
   </div>
 </template>
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue';
+import { ref, onMounted, onUnmounted, watch,nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
@@ -85,7 +87,7 @@ const showSettings = ref(false);
 const isEditSettings = ref(false);
 const currentSettingCard = ref(null);
 const isPlacedTop = ref(false);
-
+const rightSidebarRef= ref(null)
 // AI drawer state
 const aiDrawerVisible = ref(false);
 const personaDrawerVisible = ref(false);
@@ -242,7 +244,10 @@ const handleSettingsCancel = () => {
     asideCardRef.value.setActiveStatus();
   }
 };
-
+const handlsePolishingChangeEnabled=async()=> { 
+  await nextTick()
+   rightSidebarRef.value?.initConfig()
+}
 // # Define IPC route
 const ipcApiRoute = {
   addSession: 'controller.window.addSession',

@@ -93,7 +93,7 @@
                 <el-option
                   v-for="lang in enLangOtions"
                   :key="lang.value" 
-                  :label="lang.label" 
+                  :label="lang.label"
                   ></el-option>
                    </el-select>
             </div>
@@ -229,6 +229,11 @@ const handlehistoryCountToggle = (val) => {
 
 const handlePolishingSwitch = (val) => {
   emit('polishing-change', val)
+  // 立即持久化，确保 aiPolishing/index.vue 能读取到最新的 aiPolishingSwitch 状态
+  localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranslateConfig))
+  ipc.invoke('save-ai-translate-config', JSON.parse(JSON.stringify(aiTranslateConfig))).then(res => {
+    console.log('aiPolishingSwitch 已同步到主进程:', res)
+  })
 }
 
 watch(() => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch, (newVal) => {
@@ -293,6 +298,7 @@ onMounted(async() => {
       }
     }
   })
+
   await getModelOptions()
   await  fetchLanguageList()
   

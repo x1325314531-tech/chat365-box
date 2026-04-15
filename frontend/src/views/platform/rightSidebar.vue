@@ -23,23 +23,36 @@ const emits = defineEmits(['open-drawer']);
 const aiConfig = ref(null);
 const aiTranslateConfig = ref(null);
 
-const initConfig = async () => {
-  aiConfig.value = await ipc.invoke('get-ai-config');
-  aiTranslateConfig.value = await ipc.invoke('get-ai-translate-config');
-  
-  if (!aiConfig.value) {
-    const local = localStorage.getItem('aiConfig');
-    if (local) aiConfig.value = JSON.parse(local);
+const readLocalJson = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    console.error(`parse ${key} failed:`, error);
+    return null;
   }
-  if (!aiTranslateConfig.value) {
-    const local = localStorage.getItem('aiTranslateConfig');
-    if (local) aiTranslateConfig.value = JSON.parse(local);
+};
+
+const initConfig = async () => {
+  try {
+    const [latestAiConfig, latestAiTranslateConfig] = await Promise.all([
+      ipc.invoke('get-ai-config'),
+      ipc.invoke('get-ai-translate-config')
+    ]);
+
+    aiConfig.value = latestAiConfig || readLocalJson('aiConfig');
+    aiTranslateConfig.value = latestAiTranslateConfig || readLocalJson('aiTranslateConfig');
+  } catch (error) {
+    console.error('initConfig failed:', error);
+    aiConfig.value = readLocalJson('aiConfig');
+    aiTranslateConfig.value = readLocalJson('aiTranslateConfig');
   }
 };
 
 const configLabel = computed(() => {
   const isTranslationEnabled = aiTranslateConfig.value?.whatsapp?.aiTranslationToggle === true;
   const isReplyEnabled = aiConfig.value?.whatsapp?.aiReplyToggle === true;
+  console.log('init', isTranslationEnabled, isReplyEnabled);
   
   if (isTranslationEnabled && isReplyEnabled) {
     return t('quickItems.aiTranslationAndAiPolish');
@@ -77,7 +90,9 @@ const handlePersonaClick = () => {
 onMounted(async () => {
   await initConfig();
 });
-
+defineExpose({
+  initConfig
+})
 </script>
 
 <template>
