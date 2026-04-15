@@ -1,32 +1,54 @@
 'use strict';
+const { get_ip_country_city_latitude_longitude_timezone_languages } = require('../../utils/NetGetIpGeoSimple');
 
-async function getIPInfo({ axios, Log }) {
-  try {
-    const response = await axios.get('https://ipapi.co/json/', {
-      timeout: 10000
-    });
-    if (response.status === 200 && response.data) {
-      if (response.data.error) {
-        return { status: false, message: response.data.reason || 'IP信息查询失败' };
-      }
+async function getIPInfo({ axios, Log }) { 
+    // —— 原 ipapi.co 直连（已停用，保留备查）——
+    // try {
+    //   const response = await axios.get('https://ipapi.co/json/', { timeout: 10000 });
+    //   if (response.status === 200 && response.data) {
+    //     if (response.data.error) {
+    //       return { status: false, message: response.data.reason || 'IP信息查询失败' };
+    //     }
+    //     const normalizedData = {
+    //       timezone: response.data.timezone,
+    //       latitude: response.data.latitude,
+    //       longitude: response.data.longitude,
+    //       country: response.data.country_name,
+    //       country_code: response.data.country_code,
+    //       city: response.data.city,
+    //       languages: response.data.languages,
+    //       ip: response.data.ip,
+    //     };
+    //     return { status: true, data: normalizedData };
+    //   }
+    //   return { status: false, message: '请求失败' };
+    // } catch (error) {
+    //   Log.error('Main process fetch IP info error:', error);
+    //   return { status: false, message: error.message };
+    // }
 
+    try {
+      const row = await get_ip_country_city_latitude_longitude_timezone_languages();
+      Log.info(`[getIPInfo] ${JSON.stringify(row)}`);
+      const pick = (v) => (v != null && v !== '' ? v : '');
       const normalizedData = {
-        timezone: response.data.timezone,
-        latitude: response.data.latitude,
-        longitude: response.data.longitude,
-        country: response.data.country_name,
-        country_code: response.data.country_code,
-        city: response.data.city,
-        languages: response.data.languages,
-        ip: response.data.ip
+        ip: pick(row.ip),
+        country: pick(row.country),
+        city: pick(row.city),
+        latitude: row.latitude != null && row.latitude !== '' ? row.latitude : '',
+        longitude: row.longitude != null && row.longitude !== '' ? row.longitude : '',
+        timezone: pick(row.timezone),
+        country_code: '',
+        languages: pick(row.languages),
+        url: pick(row.url),
+        fetchedAt: pick( row.fetchedAt ) ,
       };
+
       return { status: true, data: normalizedData };
+    } catch (error) {
+      Log.error('Main process fetch IP info error:', error);
+      return { status: false, message: error.message };
     }
-    return { status: false, message: '请求失败' };
-  } catch (error) {
-    Log.error('Main process fetch IP info error:', error);
-    return { status: false, message: error.message };
-  }
 }
 
 async function getBluetoothInfo({ execPromise, Log }) {
