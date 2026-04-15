@@ -114,6 +114,7 @@
     "aiReplyToggle": "AI Polishing Settings",
     "aiPolishNotEnabled": "AI Polish not enabled",
 
+
     "selectModel": "Select Model",
     "modelPlaceholder": "Select model",
     "modelDesc": "AI product used to generate replies",
@@ -141,7 +142,10 @@
     "enTargetPlaceholder":"Select English as the Target Language",
     "englishType": "English Genres",
     "generalTranslation":"General translation",
-    "aiTranslation":"AI translation"
+    "aiTranslation":"AI translation",
+    "aiPolishingSwitch":"AI Polishing Toggle",
+    "aiPolishingSwitchDesc":"When the AI ​​Refinement toggle is enabled, the corresponding configuration options are displayed dynamically"
+    
   },
   "session": {
     "tabs": {
@@ -366,6 +370,7 @@
     "originalPlaceholder": "Please enter the original text",
     "suggestions": "AI Suggestions",
     "translateToZh": "Translate to Chinese",
+    "aiPolishEnabledTexe":"AI Polishing Toggle",
     "noSuggestions": "No Suggestions",
     "noSuggestionsDesc": "After entering the original text, the system will automatically generate polishing results",
     "replyStyle": "Reply Style",
@@ -397,7 +402,9 @@
      "suggestions":"AI translation suggestions",
      "translateToZh": "Translate Chinese",
       "noSuggestions": "No AI translation available",
-    "noSuggestionsDesc": "After you input the original text, the system will automatically generate an AI translation"
+    "noSuggestionsDesc": "After you input the original text, the system will automatically generate an AI translation",
+      "enableSessionAiTranslateConfig":"Enable Independent AI Translation Configuration",
+      "enableSessionAiTranslateConfigDesc":"Only effective for the current session; global configuration is used after closing"
   },
   "update": {
     "currentVersion": "Current Version:",

@@ -94,11 +94,18 @@
                   v-for="lang in enLangOtions"
                   :key="lang.value" 
                   :label="lang.label" 
-                  :value="lang.value"
-                />
-              </el-select>
+                  ></el-option>
+                   </el-select>
             </div>
+
           </div>
+            <div class="form-col flex-between  ai-translation-preview">
+                <div class="flex-column">
+               <div class="form-label">{{ $t('settings.aiPolishingSwitch') }}</div>
+               <div class="form-desc">{{ $t('settings.aiPolishingSwitchDesc') }}</div>
+               </div>
+               <el-switch v-model="aiTranslateConfig[activeAiPlatform].aiPolishingSwitch" @change="handlePolishingSwitch"  style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf"  ></el-switch>
+            </div>
         </div>
 
         <!-- 应用按钮 -->
@@ -120,6 +127,7 @@ import {get} from '@/utils/request'
 
 const { t } = useI18n()
 const router = useRouter()
+const emit = defineEmits(['polishing-change'])
 
 const expandedSections = reactive({
   aiBasic: true,
@@ -137,7 +145,8 @@ const aiTranslateConfig = reactive({
     historyCount: 3,
     aiTranslationTargetLang: '',
     enTargetLang:'',
-    validationLevel: 'rules'
+    validationLevel: 'rules',
+    aiPolishingSwitch: false
   },
   telegram: {
    aiTranslationToggle: false,
@@ -147,7 +156,8 @@ const aiTranslateConfig = reactive({
    historyCount: 3,
   aiTranslationTargetLang: '',
   enTargetLang:'',
-  validationLevel: 'rules'
+  validationLevel: 'rules',
+  aiPolishingSwitch: false
   }
 })
 
@@ -216,6 +226,14 @@ const handlehistoryCountToggle = (val) => {
   }
   console.log(' AI翻译',  aiTranslateConfig[activeAiPlatform.value] );
 }
+
+const handlePolishingSwitch = (val) => {
+  emit('polishing-change', val)
+}
+
+watch(() => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch, (newVal) => {
+    emit('polishing-change', !!newVal)
+}, { immediate: true })
 
 const languageChange = (val) => { 
 //    aiConfig[activeAiPlatform.value]. = languageList.value.find((item)=> item.value===val)?.label
