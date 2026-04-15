@@ -37,7 +37,8 @@ module.exports = (appInfo) => {
       devTools: true,
       //preload: path.join(appInfo.baseDir, 'preload', 'bridge.js'),
     },
-    frame: true,
+    frame: false
+    ,
     show: false,
     icon: path.join(baseDir, 'public', 'images', 'chat365-logo-32.png'),
   };
@@ -183,8 +184,7 @@ module.exports = (appInfo) => {
    * 主进程 axios 根地址（须与前端 VITE_BASE_API / vite 代理一致）
    * 生产环境由 config.prod.js 覆盖为线上 API
    */
-  config.apiBaseUrl = 'http://192.168.3.18:38080/box';
-
+  config.apiBaseUrl = 'https://chat365.cc/api/box';
   return {
     ...config
   };

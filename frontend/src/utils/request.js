@@ -16,7 +16,7 @@ service.interceptors.request.use(
         // if (token) {
         //     config.headers['Authorization'] = `Bearer ${token}`; // 将 token 添加到请求头
         // }
-        console.log('config', config);
+        console.info('config', config);
         
         const token = localStorage.getItem('box-token');
         if (token && !config.skipToken) {

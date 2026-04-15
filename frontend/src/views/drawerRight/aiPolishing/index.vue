@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { ipc } from '@/utils/ipcRenderer';
 import { get, post } from '@/utils/request';
 import MessageTip from '@/views/components/MessageTip.vue';
-import AiTraslateConfig from '../../settings/components/AiTraslateConfig.vue';
+import Notification from "@/utils/notification";
 
 
 const messageTipRef = ref(null);
@@ -24,8 +24,7 @@ const props = defineProps({
     default: ''
   }
 });
-
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close','polishingChangeEnabled']);
 const activeTab = ref('polish');
 const originalText = ref(props.initialText);
 const polishedText = ref('');
@@ -277,7 +276,9 @@ async function loadGlobalAiConfig() {
         historyCount: Number(whatsappConfig.historyCount) || 3,
         model: whatsappConfig.model || 'Gemini'
       };
+      aiPolishEnabled.value = whatsappConfig.aiPolishingSwitch
     }
+
   } catch (e) {
     console.error('loadGlobalAiConfig failed', e);
   }
@@ -521,8 +522,37 @@ async function handleTranslate(text) {
 }
 //AI润色开关
 async function handlePolishToggle(enabled) { 
-  aiPolishEnabled.value = enabled
-}
+  // if(!globalAiTranslationConfig.value.aiReplyToggle&&!aiTranslateConfig.enabled) {
+  //     aiPolishEnabled.value = !enabled
+  //    Notification.message({ message: t('settings.aiPolishNotEnabled'), type: 'info' })
+  //   return 
+  // }
+  console.log('互斥逻辑： 润色开关',enabled)
+  aiPolishEnabled.value = enabled 
+  // 先完成配置持久化，再通知父组件刷新右侧文案，避免读取到旧值
+  const [aiConfigRes, aiTranslateRes] = await Promise.all([
+    ipc.invoke('get-ai-config'),
+    ipc.invoke('get-ai-translate-config')
+  ]);
+
+  if (aiConfigRes?.whatsapp) {
+    aiConfigRes.whatsapp.aiReplyToggle = aiPolishEnabled.value;
+    globalConfig.value.aiReplyToggle = aiPolishEnabled.value;
+    console.log('互斥逻辑：已同步 AI 润色开关 aiConfigRes', aiConfigRes);
+    await ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiConfigRes)));
+    localStorage.setItem('aiConfig', JSON.stringify(aiConfigRes));
+  }
+
+  if (aiTranslateRes?.whatsapp) {
+    aiTranslateRes.whatsapp.aiPolishingSwitch = aiPolishEnabled.value;
+    console.log('互斥逻辑：已同步 AI 润色开关 aiTranslateRes', aiTranslateRes);
+    await ipc.invoke('save-ai-translate-config', JSON.parse(JSON.stringify(aiTranslateRes)));
+    localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranslateRes));
+  }
+
+  emit('polishingChangeEnabled')
+    
+  }
 //AI翻译开关英文翻译中文
 async function  handleAiTranslationToggle(enabled) { 
   aiTranslationenToZhEnabled.value = enabled
@@ -659,7 +689,7 @@ const languageChange = (val) => {
               
               <div class="suggestion-box ai-translation-box" :class="{ 'is-empty': !isLoading && ! aiTranslationText, 'active': selectedIndex === -2 }" v-loading="isLoading" @click="selectTranslation">
                 <template v-if="aiTranslationText">
-                      <template v-if="globalAiTranslationConfig.aiTranslationPreview">
+                      <template v-if="globalAiTranslationConfig.aiTranslationPreview || aiTranslateConfig.aiTranslationPreview">
                         <el-input
                      v-if="isEditingTranslation"
                        v-model="aiTranslationText"
@@ -690,7 +720,7 @@ const languageChange = (val) => {
                 </div>
               </div>
             </div>
-            <div class="right-col" v-if="globalConfig.aiReplyToggle&&aiPolishEnabled">
+            <div class="right-col" v-if="(globalConfig.aiReplyToggle&&aiPolishEnabled) || aiTranslateConfig.enabled &&aiPolishEnabled">
               <div class="block-label suggest-label">
                 <div class="suggest-label-left">
                   <span class="star">✦</span>
@@ -725,7 +755,7 @@ const languageChange = (val) => {
             </div>
           </div>
 
-          <div class="ai-polish-recommend-body" v-if="globalConfig.aiReplyToggle&&aiPolishEnabled">
+          <div class="ai-polish-recommend-body" v-if="globalConfig.aiReplyToggle&&aiPolishEnabled || aiTranslateConfig.enabled &&aiPolishEnabled ">
             <div class="ai-polist-recommend--title"> {{ $t('aiPolish.airetouchingRecommendation') }}</div>
             <div class="ai-polish-list" v-loading="isLoading" element-loading-background="rgba(238, 240, 239, 0.8)">
               <template v-if="suggestions.length > 0">
@@ -749,7 +779,7 @@ const languageChange = (val) => {
             </div>
           </div>
         
-          <div class="style-panel" v-if="globalConfig.aiReplyToggle&&aiPolishEnabled">
+          <div class="style-panel" v-if="globalConfig.aiReplyToggle&&aiPolishEnabled || aiTranslateConfig.enabled &&aiPolishEnabled">
             <div class="style-title">{{ $t('aiPolish.replyStyle') }}</div>
 
             <div class="style-inline-row">
@@ -848,7 +878,7 @@ const languageChange = (val) => {
               </div>
               <el-switch v-model="aiTranslateConfig.enabled" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" @change="saveAiTranslateConfig" />
             </div>
-             <template v-if="aiTranslateConfig.enabled">
+             <template v-if="aiTranslateConfig.enabled ">
                 <div class="setting-field flex-between">
                 <div class="field-label">{{ $t('settings.aiTranslationPreview') }}</div>
                   <el-switch v-model="aiTranslateConfig.aiTranslationPreview"  style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf"  @change="saveAiTranslateConfig" ></el-switch>
@@ -1307,6 +1337,7 @@ const languageChange = (val) => {
   color: #76817a;
   font-size: 12px;
   margin-top: 4px;
+  text-align: left;
 }
 
 .flex-between {

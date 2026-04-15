@@ -93,7 +93,7 @@
                 <el-option
                   v-for="lang in enLangOtions"
                   :key="lang.value" 
-                  :label="lang.label" 
+                  :label="lang.label"
                   ></el-option>
                    </el-select>
             </div>
@@ -101,7 +101,10 @@
           </div>
             <div class="form-col flex-between  ai-translation-preview">
                 <div class="flex-column">
-               <div class="form-label">{{ $t('settings.aiPolishingSwitch') }}</div>
+               <div class="form-label">
+                 {{ $t('settings.aiPolishingSwitch') }}
+                 <span class="form-label-term">{{ $t('settings.aiPolishingSwitchTerm') }}</span>
+               </div>
                <div class="form-desc">{{ $t('settings.aiPolishingSwitchDesc') }}</div>
                </div>
                <el-switch v-model="aiTranslateConfig[activeAiPlatform].aiPolishingSwitch" @change="handlePolishingSwitch"  style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf"  ></el-switch>
@@ -229,6 +232,11 @@ const handlehistoryCountToggle = (val) => {
 
 const handlePolishingSwitch = (val) => {
   emit('polishing-change', val)
+  // 立即持久化，确保 aiPolishing/index.vue 能读取到最新的 aiPolishingSwitch 状态
+  localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranslateConfig))
+  ipc.invoke('save-ai-translate-config', JSON.parse(JSON.stringify(aiTranslateConfig))).then(res => {
+    console.log('aiPolishingSwitch 已同步到主进程:', res)
+  })
 }
 
 watch(() => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch, (newVal) => {
@@ -293,6 +301,7 @@ onMounted(async() => {
       }
     }
   })
+
   await getModelOptions()
   await  fetchLanguageList()
   
@@ -419,6 +428,12 @@ defineExpose({
   color: #262626;
   flex: 1;
   text-align: left;
+}
+
+.form-label-term {
+  font-size: 12px;
+  color: #f56c6c;
+  font-weight: 400;
 }
 
 .form-desc {

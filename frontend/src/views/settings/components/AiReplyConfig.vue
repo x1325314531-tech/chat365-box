@@ -7,7 +7,7 @@
 
     <div class="config-body">
       <!-- 左侧平台列表 -->
-      <div class="platform-list" v-if="!isMaximized">
+      <div class="platform-list">
         <!-- <div class="platform-title">{{ $t('settings.aiPlatform') }}</div>
         <div 
           class="platform-item"
@@ -27,11 +27,12 @@
             <span class="section-title">{{ $t('settings.aiBasicSettings') }}</span>
             <span class="section-tag">{{ expandedSections.aiBasic ? $t('settings.collapse') : $t('settings.expand') }}</span>
           </div>
+         
           <div class="section-content" v-show="expandedSections.aiBasic">
-            <div class="form-col flex-between ">
+            <!-- <div class="form-col flex-between ">
                <div class="form-label">{{ $t('settings.aiReplyToggle') }}</div>
                <el-switch v-model="aiConfig[activeAiPlatform].aiReplyToggle"  style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" @change="handleAiReplyToggle"></el-switch>
-            </div>
+            </div> -->
             <div class="form-col">
               <div class="form-label">{{ $t('settings.selectModel') }}</div>
               <el-select v-model="aiConfig[activeAiPlatform].model" :placeholder="$t('settings.modelPlaceholder')">

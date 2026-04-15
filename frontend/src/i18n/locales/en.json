@@ -144,6 +144,7 @@
     "generalTranslation":"General translation",
     "aiTranslation":"AI translation",
     "aiPolishingSwitch":"AI Polishing Toggle",
+    "aiPolishingSwitchTerm":"Make your replies more expressive",
     "aiPolishingSwitchDesc":"When the AI ​​Refinement toggle is enabled, the corresponding configuration options are displayed dynamically"
     
   },
@@ -378,7 +379,7 @@
     "theme": "Theme:",
     "role": "Role:",
     "sendChat": "Send Chat",
-    "enableSessionConfig": "Enable Independent AI Configuration",
+    "enableSessionConfig": "Enable Independent AI Polishing Configuration",
     "enableSessionConfigDesc": "Only effective for the current session; global configuration is used after closing",
     "toneLabel": "Reply Tone",
     "themeLabel": "Reply Theme",

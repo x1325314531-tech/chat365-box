@@ -142,6 +142,7 @@
     "generalTranslation":"Traduction générale",
     "aiTranslation":"Traduction par IA",
     "aiPolishingSwitch":"Basculement du polissage par IA",
+    "aiPolishingSwitchTerm":"Rendez vos reponses plus expressives",
     "aiPolishingSwitchDesc":"Lorsque le commutateur « Affinage par IA » est activé, les options de configuration correspondantes s'affichent dynamiquement"
   },
   "session": {
@@ -369,7 +370,7 @@
     "theme": "Thème :",
     "role": "Rôle :",
     "sendChat": "Envoyer le chat",
-    "enableSessionConfig": "Activer la configuration IA indépendante",
+    "enableSessionConfig": "Activer la configuration indépendante du polissage par IA",
     "enableSessionConfigDesc": "Efficace uniquement pour la session en cours ; la configuration globale est utilisée après la fermeture",
     "toneLabel": "Ton de réponse",
     "themeLabel": "Thème de réponse",

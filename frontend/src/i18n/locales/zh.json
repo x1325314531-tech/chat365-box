@@ -144,6 +144,7 @@
     "generalTranslation":"普通翻译",
     "aiTranslation":"AI翻译",
     "aiPolishingSwitch":"AI润色设置开关",
+    "aiPolishingSwitchTerm":"让你的回复更有情感",
     "aiPolishingSwitchDesc":"当 AI 润色功能开关处于开启状态时，相关配置项动态展示"
   },
   "session": {
@@ -377,7 +378,7 @@
     "theme": "主题：",
     "role": "角色：",
     "sendChat": "发送聊天",
-    "enableSessionConfig": "开启独立AI配置",
+    "enableSessionConfig": "开启独立AI润色配置",
     "enableSessionConfigDesc": "仅当前会话生效，关闭后使用全局配置",
     "toneLabel": "回复语调",
     "themeLabel": "回复主题",
@@ -403,7 +404,8 @@
      "translateToZh": "翻译中文",
       "noSuggestions": "暂无AI翻译",
       "noSuggestionsDesc": "输入原文后，系统会自动生成AI翻译结果",
-      "enableSessionAiTranslateConfig":"开启独立AI翻译配置"
+      "enableSessionAiTranslateConfig":"开启独立AI翻译配置",
+      "enableSessionAiTranslateConfigDesc":"仅对当前会话有效；关闭后将使用全局配置"
   },
   "update": {
     "currentVersion": "当前版本:",
