@@ -144,6 +144,7 @@
     "generalTranslation":"General translation",
     "aiTranslation":"AI translation",
     "aiPolishingSwitch":"AI Polishing Toggle",
+    "aiPolishingSwitchTerm":"Make your replies more expressive",
     "aiPolishingSwitchDesc":"When the AI ​​Refinement toggle is enabled, the corresponding configuration options are displayed dynamically"
     
   },

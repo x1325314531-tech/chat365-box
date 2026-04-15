@@ -27,8 +27,8 @@ module.exports = (appInfo) => {
     messageLog: true
   };
 
-  /** 本地联调可改为你机器上的后端地址（与 frontend/vite 代理 target 一致） */
-  config.apiBaseUrl = 'http://192.168.3.18:38080/box';
+  /** 开发环境主进程 HTTP 根地址，需与 frontend/vite 代理 target 保持一致 */
+  config.apiBaseUrl = 'https://chat365.cc/api/box';
 
   return {
     ...config

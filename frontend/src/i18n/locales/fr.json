@@ -142,6 +142,7 @@
     "generalTranslation":"Traduction générale",
     "aiTranslation":"Traduction par IA",
     "aiPolishingSwitch":"Basculement du polissage par IA",
+    "aiPolishingSwitchTerm":"Rendez vos reponses plus expressives",
     "aiPolishingSwitchDesc":"Lorsque le commutateur « Affinage par IA » est activé, les options de configuration correspondantes s'affichent dynamiquement"
   },
   "session": {

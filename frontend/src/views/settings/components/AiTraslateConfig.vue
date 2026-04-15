@@ -101,7 +101,10 @@
           </div>
             <div class="form-col flex-between  ai-translation-preview">
                 <div class="flex-column">
-               <div class="form-label">{{ $t('settings.aiPolishingSwitch') }}</div>
+               <div class="form-label">
+                 {{ $t('settings.aiPolishingSwitch') }}
+                 <span class="form-label-term">{{ $t('settings.aiPolishingSwitchTerm') }}</span>
+               </div>
                <div class="form-desc">{{ $t('settings.aiPolishingSwitchDesc') }}</div>
                </div>
                <el-switch v-model="aiTranslateConfig[activeAiPlatform].aiPolishingSwitch" @change="handlePolishingSwitch"  style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf"  ></el-switch>
@@ -425,6 +428,12 @@ defineExpose({
   color: #262626;
   flex: 1;
   text-align: left;
+}
+
+.form-label-term {
+  font-size: 12px;
+  color: #f56c6c;
+  font-weight: 400;
 }
 
 .form-desc {

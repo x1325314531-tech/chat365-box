@@ -144,6 +144,7 @@
     "generalTranslation":"普通翻译",
     "aiTranslation":"AI翻译",
     "aiPolishingSwitch":"AI润色设置开关",
+    "aiPolishingSwitchTerm":"让你的回复更有情感",
     "aiPolishingSwitchDesc":"当 AI 润色功能开关处于开启状态时，相关配置项动态展示"
   },
   "session": {
