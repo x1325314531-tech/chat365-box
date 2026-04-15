@@ -1,8 +1,8 @@
 <template>
 <div class="ai-traslate-parent">
   <div class="config-container" :class="isMaximized ? 'flex-between' : 'flex-column'">
-    <AiTraslateConfig  ref="aiTraslateRef" />
-    <AiReplyConfig :isMaximized="isMaximized" ref="aiReplyRef"/>
+    <AiTraslateConfig  ref="aiTraslateRef" @polishing-change="handlePolishingChange" />
+    <AiReplyConfig :isMaximized="isMaximized" :showConfig="aiPolishingStatus" ref="aiReplyRef"/>
   </div>
   <div class="form-actions">
     <el-button type="primary" class="apply-btn" @click="saveApplication">{{ $t('settings.apply') }}</el-button>
@@ -17,6 +17,14 @@ import { ipc } from '@/utils/ipcRenderer';
 const aiTraslateRef = ref(null)
 const aiReplyRef = ref(null)
 const isMaximized = ref(false)
+const aiPolishingStatus = ref(false)
+
+const handlePolishingChange = (val) => {
+  console.log('kf', val);
+  
+  aiPolishingStatus.value = val
+}
+
 const saveApplication =() => { 
     aiTraslateRef.value?.applyConfig()
     aiReplyRef.value?.applyConfig()

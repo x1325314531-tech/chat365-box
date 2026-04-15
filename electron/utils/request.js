@@ -1,5 +1,6 @@
 // request.js — 主进程 HTTP（baseURL 来自 electron 配置 apiBaseUrl，与前端环境一致）
 const axios = require('axios');
+const { app } = require('electron');
 const { logger: Log } = require('ee-core/log');
 const { getApiBaseUrl } = require('../lib/api-config');
 const { clearMainTokenAndNotifyRenderer } = require('../lib/notify-auth-expired');
@@ -15,10 +16,14 @@ const axiosInstance = axios.create({
 axiosInstance.interceptors.request.use(
     (config) => {
         config.baseURL = getApiBaseUrl();
-        const { app } = require('electron');
+        // 自动注入 Token
         if (app.boxToken) {
             config.headers['box-token'] = app.boxToken;
         }
+
+        // 增强日志：打印完整地址和 Token 状态，方便排查环境或鉴权问题
+        Log.info(`[Main Request] ${config.method.toUpperCase()} ${config.baseURL}${config.url} (Token: ${app.boxToken ? 'OK' : 'MISSING'})`);
+        
         return config;
     },
     (error) => {

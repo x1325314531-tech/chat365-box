@@ -1,6 +1,6 @@
 <template>
   <div class="translate-config">
-    <div class="config-header">
+    <div class="config-header"  v-show="showConfig">
       <h3>{{ $t('quickItems.aiReply') }}</h3>
       <p class="config-desc">{{ $t('settings.aiReplyConfigDesc') }}</p>
     </div>
@@ -20,7 +20,7 @@
       </div>
 
       <!-- 右侧配置表单 -->
-      <div class="config-form">
+      <div class="config-form" v-show="showConfig">
         <!-- 基础设置 -->
         <div class="config-section">
           <div class="section-header" @click="toggleSection('aiBasic')">
@@ -129,7 +129,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
-
+  showConfig: {
+    type: Boolean,
+    default: false
+  }
 });
 const expandedSections = reactive({
   aiBasic: true,
@@ -168,7 +171,9 @@ const historyOptions = computed(() => [
 const toneOptions = ref([])
 const themeOptions = ref([])
 const roleOptions = ref([])
-
+watch(()=>props.showConfig,(val)=> { 
+    aiConfig[activeAiPlatform.value].aiReplyToggle =val
+})
 const toggleSection = (section) => {
   expandedSections[section] = !expandedSections[section]
 }

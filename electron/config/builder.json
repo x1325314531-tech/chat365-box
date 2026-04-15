@@ -45,7 +45,7 @@
   },
   "win": {
     "icon": "build/icons/icon.ico",
-    "artifactName": "Chat365-${os}-${version}-${arch}.${ext}",
+     "artifactName": "${productName}-${os}-${version}-${arch}.${ext}",
     "target": [
       {
         "target": "nsis"

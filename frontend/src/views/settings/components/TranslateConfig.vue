@@ -92,7 +92,7 @@
                 <div class="form-label">{{ $t('settings.blockChinese') }}</div>
                 <div class="form-desc">{{ $t('settings.blockChineseDesc') }}</div>
               </div>
-              <el-switch v-model="translateConfig.blockChineseMessage" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" />
+              <el-switch v-model="translateConfig.blockChineseMessage" @change="handleBlockChinese" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" />
             </div>
 
             <div class="form-item">
@@ -306,7 +306,6 @@ const handleSendAutoTranslate = (val) => {
       }
     })
      // 互斥逻辑：开启自动翻译时，关闭 AI 翻译
-
      ipc.invoke('get-ai-translate-config').then(aiTranRes=> { 
       if(aiTranRes&& aiTranRes.whatsapp) { 
         aiTranRes.whatsapp.aiTranslationToggle = false
@@ -318,10 +317,19 @@ const handleSendAutoTranslate = (val) => {
      })
   } else {
     translateConfig.sendAutoNotTranslate = true
+    
     // 关闭自动翻译时，不需要额外互斥关闭其他功能
   }
 }
-
+const handleBlockChinese =(val)=> { 
+   console.log('fany', val)
+  if(val){
+     translateConfig.sendAutoTranslate = false
+  }else { 
+    translateConfig.sendAutoTranslate = true
+    // 关闭时无需额外操作
+  }
+}
 const handlesendAutoNotTranslate = (val) => {}
 
 const handleTranslatePreview = (val) => {

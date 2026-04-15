@@ -140,7 +140,9 @@
     "enTargetPlaceholder":"Veuillez sélectionner l'anglais comme langue cible",
     "englishType": "Genres anglais",
     "generalTranslation":"Traduction générale",
-    "aiTranslation":"Traduction par IA"
+    "aiTranslation":"Traduction par IA",
+    "aiPolishingSwitch":"Basculement du polissage par IA",
+    "aiPolishingSwitchDesc":"Lorsque le commutateur « Affinage par IA » est activé, les options de configuration correspondantes s'affichent dynamiquement"
   },
   "session": {
     "tabs": {
@@ -359,6 +361,7 @@
     "originalPlaceholder": "Veuillez saisir le texte original",
     "suggestions": "Suggestions de l'IA",
     "translateToZh": "Traduire en chinois",
+     "aiPolishEnabledTexe":"Basculement du polissage par IA",
     "noSuggestions": "Pas de suggestions",
     "noSuggestionsDesc": "Après avoir saisi le texte original, le système générera automatiquement les résultats",
     "replyStyle": "Style de réponse",
@@ -390,7 +393,8 @@
      "suggestions":"Suggestions de traduction par IA",
      "translateToZh": "Traduire le chinois",
       "noSuggestions": "Aucune traduction automatique disponible",
-    "noSuggestionsDesc": "Après avoir saisi le texte original, le système générera automatiquement une traduction par IA"
+      "noSuggestionsDesc": "Après avoir saisi le texte original, le système générera automatiquement une traduction par IA",
+      "enableSessionAiTranslateConfig":"Activer la configuration indépendante de la traduction par IA"
   },
   "update": {
     "currentVersion": "Version actuelle :",

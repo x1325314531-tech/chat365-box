@@ -142,9 +142,9 @@
     "enTargetPlaceholder":"请选择英语目标语言",
     "englishType": "英语类型", 
     "generalTranslation":"普通翻译",
-    "aiTranslation":"AI翻译"
-
-
+    "aiTranslation":"AI翻译",
+    "aiPolishingSwitch":"AI润色设置开关",
+    "aiPolishingSwitchDesc":"当 AI 润色功能开关处于开启状态时，相关配置项动态展示"
   },
   "session": {
     "tabs": {
@@ -369,6 +369,7 @@
     "originalPlaceholder": "请输入原文内容",
     "suggestions": "AI Suggestions (润色建议)",
     "translateToZh": "翻译中文",
+    "aiPolishEnabledTexe":"AI润色开关",
     "noSuggestions": "暂无建议",
     "noSuggestionsDesc": "输入原文后，系统会自动生成润色结果",
     "replyStyle": "回复风格",
@@ -401,7 +402,8 @@
      "suggestions":"AI翻译建议",
      "translateToZh": "翻译中文",
       "noSuggestions": "暂无AI翻译",
-    "noSuggestionsDesc": "输入原文后，系统会自动生成AI翻译结果"
+      "noSuggestionsDesc": "输入原文后，系统会自动生成AI翻译结果",
+      "enableSessionAiTranslateConfig":"开启独立AI翻译配置"
   },
   "update": {
     "currentVersion": "当前版本:",
