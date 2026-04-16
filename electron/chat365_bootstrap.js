@@ -62,6 +62,8 @@ class Chat365App {
       getMainWindow,
       getWindowService,
       getConfigJsonStorage,
+      defaultAiConfig: DEFAULT_AI_CONFIG,
+      defaultAiTranslateConfig: DEFAULT_AI_TRANSLATE_CONFIG,
     });
   }
 
