@@ -239,9 +239,24 @@ const handlePolishingSwitch = (val) => {
   })
 }
 
-watch(() => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch, (newVal) => {
+
+watch(
+  () => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch,
+  (newVal) => {
     emit('polishing-change', !!newVal)
-}, { immediate: true })
+
+    ipc.invoke('get-ai-config').then(aiRes => {
+      if (aiRes?.whatsapp) {
+        aiRes.whatsapp.aiReplyToggle = !!newVal
+        ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiRes))).then(() => {
+          localStorage.setItem('aiConfig', JSON.stringify(aiRes))
+        })
+      }
+    })
+  },
+  { immediate: true }
+)
+
 
 const languageChange = (val) => { 
 //    aiConfig[activeAiPlatform.value]. = languageList.value.find((item)=> item.value===val)?.label

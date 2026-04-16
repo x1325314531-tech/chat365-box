@@ -19,6 +19,10 @@ function broadcastConfigUpdated(webContents, type) {
   });
 }
 
+function cloneConfig(config) {
+  return JSON.parse(JSON.stringify(config));
+}
+
 function registerElectronAppIpc({
   Log,
   app,
@@ -29,6 +33,8 @@ function registerElectronAppIpc({
   getMainWindow,
   getWindowService,
   getConfigJsonStorage,
+  defaultAiConfig,
+  defaultAiTranslateConfig,
 }) {
   ipcMain.handle('show-overlay-notification', async (event, opts = {}) => {
     try {
@@ -245,7 +251,14 @@ function registerElectronAppIpc({
   ipcMain.handle('get-ai-config', async () => {
     try {
       const configStorage = getConfigJsonStorage();
-      const config = configStorage.getItem('aiConfig');
+      let config = configStorage.getItem('aiConfig');
+      if (!config) {
+        config = app.aiConfig || defaultAiConfig;
+        if (config) {
+          config = cloneConfig(config);
+          configStorage.setItem('aiConfig', config);
+        }
+      }
       Log.info('取AI配置到 config.json:', config);
       if (config) app.aiConfig = config;
       return config;
@@ -272,7 +285,14 @@ function registerElectronAppIpc({
   ipcMain.handle('get-ai-translate-config', async () => {
     try {
       const configStorage = getConfigJsonStorage();
-      const config = configStorage.getItem('aiTranslateConfig');
+      let config = configStorage.getItem('aiTranslateConfig');
+      if (!config) {
+        config = app.aiTranslateConfig || defaultAiTranslateConfig;
+        if (config) {
+          config = cloneConfig(config);
+          configStorage.setItem('aiTranslateConfig', config);
+        }
+      }
       Log.info('取AI配置到 config.json:', config);
       if (config) app.aiTranslateConfig = config;
       return config;

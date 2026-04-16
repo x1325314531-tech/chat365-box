@@ -304,7 +304,7 @@ const handleSendAutoTranslate = (val) => {
     // 互斥逻辑：开启自动翻译时，关闭 AI 润色
     ipc.invoke('get-ai-config').then(aiRes => {
       if (aiRes && aiRes.whatsapp) {
-        aiRes.whatsapp.aiReplyToggle = false
+        // aiRes.whatsapp.aiReplyToggle = false
         ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiRes))).then(res => {
           console.log('互斥逻辑：已自动关闭 AI 回复开关', res)
           localStorage.setItem('aiConfig', JSON.stringify(aiRes))
@@ -344,11 +344,35 @@ const handleTranslatePreview = (val) => {
   }
 }
 
-const applyConfig = () => {
+const ensureDefaultAiConfigsInLocalCache = async () => {
+  const hasAiConfig = !!localStorage.getItem('aiConfig')
+  const hasAiTranslateConfig = !!localStorage.getItem('aiTranslateConfig')
+
+  if (hasAiConfig && hasAiTranslateConfig) {
+    return
+  }
+
+  const [aiConfig, aiTranslateConfig] = await Promise.all([
+    hasAiConfig ? Promise.resolve(null) : ipc.invoke('get-ai-config'),
+    hasAiTranslateConfig ? Promise.resolve(null) : ipc.invoke('get-ai-translate-config')
+  ])
+
+  if (!hasAiConfig && aiConfig) {
+    localStorage.setItem('aiConfig', JSON.stringify(aiConfig))
+  }
+
+  if (!hasAiTranslateConfig && aiTranslateConfig) {
+    localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranslateConfig))
+  }
+}
+
+const applyConfig = async () => {
   localStorage.setItem('translateConfig', JSON.stringify(translateConfig))
-  ipc.invoke('save-translate-config', JSON.parse(JSON.stringify(translateConfig))).then(res => {
-    console.log('配置已同步到主进程:', res)
-  })
+  const [saveRes] = await Promise.all([
+    ipc.invoke('save-translate-config', JSON.parse(JSON.stringify(translateConfig))),
+    ensureDefaultAiConfigsInLocalCache()
+  ])
+  console.log('配置已同步到主进程:', saveRes)
   
   Notification.message({ message: t('settings.updateSuccess'), type: 'success' })
   setTimeout(() => {
@@ -357,7 +381,7 @@ const applyConfig = () => {
 }
 
 onMounted(() => {
-  fetchLanguageList()
+  fetchLanguageList() 
   ipc.invoke('get-translate-config').then(res => {
     if (res) {
       Object.assign(translateConfig, res)
