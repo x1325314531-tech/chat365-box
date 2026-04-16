@@ -3,6 +3,85 @@
 console.log('🚀 [Chat365] WhatsApp.js 正在载入...');
 console.log('🔧 WhatsApp.js 脚本版本: 2026-01-30 v2 (含原文持久化)');
 
+// --- 🎧 媒体拦截器 ---
+const MediaInterceptor = {
+    init: () => {
+        // 防止重复初始化导致多次监听
+        if (window._chat365_media_interceptor_inited) {
+            console.log('✅ [MediaInterceptor] 已在运行，跳过初始化');
+            return;
+        }
+        window._chat365_media_interceptor_inited = true;
+
+        window.SCRM_BLOB_MAP = new Map();
+        const originalCreateObjectURL = window.URL.createObjectURL;
+        window.URL.createObjectURL = function (obj) {
+            const url = originalCreateObjectURL(obj);
+            if (obj instanceof Blob && (obj.type.includes('audio') || obj.type.includes('image'))) {
+                if (window.SCRM_BLOB_MAP.size >= 150) {
+                    const oldestKey = window.SCRM_BLOB_MAP.keys().next().value;
+                    window.SCRM_BLOB_MAP.delete(oldestKey);
+                }
+                window.SCRM_BLOB_MAP.set(url, obj);
+            }
+            return url; 
+        };
+        const originalRevokeObjectURL = window.URL.revokeObjectURL;
+        window.URL.revokeObjectURL = function(url) {
+            if (window.SCRM_BLOB_MAP.has(url)) window.SCRM_BLOB_MAP.delete(url);
+            return originalRevokeObjectURL(url);
+        };
+        console.log('🚫 [Sniffer] 媒体拦截: 初始化完成 (v2 - Transcoding Mode)');
+        window.addEventListener('scrm-audio-play-triggered', (e) => ActiveMatcher.onAudioPlayIntercepted(e.detail.url));
+    },
+    onAudioPlayIntercepted: async (blobUrl) => {
+        if (!ActiveMatcher.currentTargetId) return;
+        const matchedId = ActiveMatcher.currentTargetId;
+        // 立即清除 ID 避免竞态或重复触发
+        ActiveMatcher.currentTargetId = null;
+
+        try {
+            const blob = window.SCRM_BLOB_MAP.get(blobUrl);
+            if (!blob) {
+                console.error('❌ [Interceptor] 内存中未找到 Blob 数据:', blobUrl);
+                return;
+            }
+
+            console.log('🎙️ [Interceptor] 开始解码并转码音频数据...');
+
+            // 1. 获取 ArrayBuffer
+            const arrayBuffer = await blob.arrayBuffer();
+
+            // 2. 解码 (Transcoding to 16k PCM)
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const audioBuffer = await new Promise((resolve, reject) => {
+                audioContext.decodeAudioData(arrayBuffer, resolve, reject);
+            });
+
+            // 3. 重采样 & 转换 PCM (复用 WhatsApp.js 中的工具函数)
+            const targetRate = 16000;
+            const resampledBuffer = await resampleAudioBuffer(audioBuffer, targetRate);
+            const pcmBuffer = audioBufferToRawBuffer(resampledBuffer);
+            
+            // 4. 转换为 Base64
+            const pcmBase64 = bufferToBase64(pcmBuffer);
+
+            if (pcmBase64) {
+                ActiveMatcher.sendToBackend(matchedId, pcmBase64);
+            } else {
+                throw new Error('PCM 转换结果为空');
+            }
+        } catch (e) {
+            console.error('❌ [Interceptor] 拦截处理失败:', e);
+            const selector = (typeof WA_DOM !== 'undefined' && WA_DOM.bubble && WA_DOM.bubble.messageNode) 
+                ? WA_DOM.bubble.messageNode.replace('{id}', matchedId)
+                : `[data-id="${matchedId}"]`;
+            const msgWrapper = document.querySelector(selector);
+            if (msgWrapper) Translator.renderVoiceTag(msgWrapper, '❌ 音频损坏/转码失败');
+        }
+    }  
+};
+
 // ==================== 全局音频监听 & 自动连播拦截 (Sniffer) ====================
 (function() {
     console.log('🎧 启动全局音频嗅探器 & 自动连播拦截器...');
@@ -27,6 +106,7 @@ console.log('🔧 WhatsApp.js 脚本版本: 2026-01-30 v2 (含原文持久化)')
             }
         }
     };
+    
     document.addEventListener('mousedown', updateTouch, true);
     document.addEventListener('keydown', updateTouch, true);
 
@@ -35,17 +115,36 @@ console.log('🔧 WhatsApp.js 脚本版本: 2026-01-30 v2 (含原文持久化)')
     HTMLMediaElement.prototype.play = function() {
         // 判断是否是点击触发的播放（2秒内的交互视为用户触发）
         const isUserInitiated = (Date.now() - window._wp_last_user_touch) < 2000;
-        
+        const state = window._chat365_state;
         // WhatsApp 的语音通常是 blob: 开头的 URL
         const isVoiceMessage = this.src && this.src.startsWith('blob:');
-        
+
+        /**
+         * [极速拦截优化] 
+         * 检查是否存在翻译任务 ID。
+         * 我们必须在 dispatchEvent 之前捕获该 ID，因为监听器可能会同步清除它。
+         */
+        const interceptTargetId = (window.ActiveMatcher && window.ActiveMatcher.currentTargetId) 
+            ? window.ActiveMatcher.currentTargetId 
+            : null;
+
+        // 无论何种情况，只要是语音消息，都触发拦截器信号（用于存入 SCRM_BLOB_MAP 等后续操作）
+        if (isVoiceMessage) {
+            window.dispatchEvent(new CustomEvent('scrm-audio-play-triggered', { detail: { url: this.src } }));
+        }
+
+        // 如果检测到翻译拦截 ID，则立即返回 Promise 并停止实际播放，实现彻底静默
+        if (interceptTargetId) {
+            console.log('🔇 [Sniffer] 极速拦截激活，阻止真实播放以实现静默. Target:', interceptTargetId);
+            return Promise.resolve();
+        }
+     
         if (isVoiceMessage && !isUserInitiated) {
             console.log('🚫 [Sniffer] 拦截到可能的自动连播:', this.src);
-            // 返回一个已完成的 Promise，防止 WhatsApp 内部代码报错
             return Promise.resolve();
         }
 
-        if (isVoiceMessage) {
+        if (isVoiceMessage && state && state.voiceRecordingSwitch) {
              // 检查是否有其他语音正处于录制状态且非当前语音
             try {
                 if (typeof currentRecorder !== 'undefined' && currentRecorder && currentRecorder.state !== 'inactive' && window._wp_playing_audio !== this) {
@@ -54,18 +153,17 @@ console.log('🔧 WhatsApp.js 脚本版本: 2026-01-30 v2 (含原文持久化)')
                         message: '⚠️ 有其它语音录制中',
                         type: 'is-warning'
                     });
-                    
-                    // 重置尝试播放的新语音的 UI 状态
+                     // 重置尝试播放的新语音的 UI 状态
                     setTimeout(() => {
                         try { this.pause(); } catch(e) {}
                         try { this.currentTime = 0; } catch(e) {}
                     }, 50);
-                    
                     return Promise.resolve();
                 }
             } catch (e) {
                 console.error('检查录音状态出错', e);
             }
+            
             console.log('🎵 [Sniffer] HTMLMediaElement.play() 捕获语音:', this.src);
             window._wp_playing_audio = this;
 
@@ -91,8 +189,10 @@ console.log('🔧 WhatsApp.js 脚本版本: 2026-01-30 v2 (含原文持久化)')
                 });
             }
         } else {
-            console.log('🎵 [Sniffer] HTMLMediaElement.play() 捕获:', this.src);
-            window._wp_playing_audio = this;
+            if (isVoiceMessage) {
+                 console.log('🎵 [Sniffer] HTMLMediaElement.play() 捕获:', this.src);
+                 window._wp_playing_audio = this;
+            }
         }
 
         return originalPlay.apply(this, arguments);
@@ -154,8 +254,90 @@ if (typeof window._chat365_state === 'undefined') {
         lastToolbarChatId: '',                 // 上次注入工具栏的会话 ID
         lastSendTime: 0,                       // 上次发送/回车的时间戳 (防抖用)
         _local_ai_configs: {},                 // 独立AI配置集 (chatId -> config)
-        _timers: {}                            // 【性能】全局定时器注册表(key->id)，防堆积
+        _timers: {},                            // 【性能】全局定时器注册表(key->id)，防堆积
+        voiceRecordingSwitch: false            //语音录制开关
     };
+}
+
+// ==================== 媒体拦截器适配 (ActiveMatcher) ====================
+window.ActiveMatcher = {
+    ...MediaInterceptor,
+    currentTargetId: null,
+    pauseCurrentAudio: (msgId) => {
+        console.log('🔇 [ActiveMatcher] 尝试静音/暂停音频:', msgId);
+        const voiceContainer = document.querySelector(`[data-id="${msgId}"]`);
+        if (voiceContainer) {
+            const audio = voiceContainer.querySelector('audio');
+            if (audio) {
+                try { audio.pause(); } catch(e) {}
+                try { audio.currentTime = 0; } catch(e) {}
+            }
+        }
+    },
+    sendToBackend: async (msgId, pcmBase64) => {
+        console.log('📤 [ActiveMatcher] 正在响应语音翻译结果:', msgId);
+        const voiceContainer = document.querySelector(`[data-id="${msgId}"]`);
+        if (!voiceContainer) return;
+
+        // 预防重复处理：如果该 ID 已经在处理中，跳过
+        const currentState = recordingStateMap.get(msgId);
+        if (currentState === 'processing' || currentState === 'done' && audioCacheMap.has(msgId)) {
+            console.log('⏹️ [ActiveMatcher] 该消息已在处理或已完成，忽略重复信号:', msgId);
+            return;
+        }
+
+        try {
+            recordingStateMap.set(msgId, 'processing');
+
+            // 直接保存 PCM 数据
+            const res = await window.electronAPI.saveCapturedAudio({ 
+                audioData: pcmBase64, 
+                format: 'pcm' 
+            });
+
+            if (res && res.success) {
+                // 更新音频缓存
+                audioCacheMap.set(msgId, {
+                    path: res.path,
+                    time: Date.now()
+                });
+                recordingStateMap.set(msgId, 'done');
+                console.log('✅ [ActiveMatcher] 拦截音频已转码并保存:', res.path);
+                
+                // 存入持久化缓存
+                await saveVoiceCache(msgId, { path: res.path });
+
+                // 触发翻译
+                translateVoiceMessage(voiceContainer).catch(err => {
+                    console.error('❌ [ActiveMatcher] 自动翻译启动失败:', err);
+                });
+            } else {
+                recordingStateMap.delete(msgId);
+                displayVoiceTranslationError(voiceContainer, '音频数据保存失败');
+            }
+        } catch (e) {
+            recordingStateMap.delete(msgId);
+            console.error('❌ [ActiveMatcher] 处理拦截数据异常:', e);
+            displayVoiceTranslationError(voiceContainer, '处理音频数据出错');
+        }
+    }
+};
+
+window.Translator = {
+    renderVoiceTag: (msgWrapper, text) => {
+        console.warn('🏷️ [Translator] 渲染语音状态标签:', text);
+        if (typeof displayVoiceTranslationError === 'function') {
+            displayVoiceTranslationError(msgWrapper, text);
+        }
+    }
+};
+
+// 初始化媒体拦截器
+try {
+    MediaInterceptor.init();
+    console.log('✅ [MediaInterceptor] 初始化成功');
+} catch (e) {
+    console.error('❌ [MediaInterceptor] 初始化失败:', e);
 }
 // ==========================================================
 
@@ -3608,6 +3790,7 @@ function monitorMainNode() {
                     observePaneSide(mainNode);
                     getLanguageList();
                     syncGlobalConfig(); // 初始同步
+                     MediaInterceptor.init()
                     // 【性能优化】已迁移至 IPC 事件通知，移除 10s 轮询定时器
                     // setSafeInterval('syncGlobalConfig', syncGlobalConfig, 10000); // 每10秒同步一次
                     setSafeInterval('mainLoop', () => {
@@ -5734,6 +5917,7 @@ function processVoiceMessageList() {
             e.preventDefault();
             e.stopPropagation();
             await translateVoiceMessage(voiceContainer, playIcon, isOut);
+        
         };
         
         btnWrapper.appendChild(translateBtn);
@@ -6192,8 +6376,27 @@ async function translateVoiceMessage(voiceContainer, playIcon, isOut) {
         // 3. 确定音频路径 (内存缓存 -> 持久化缓存 -> 实时抓取)
         let cached = audioCacheMap.get(containerKey) || { path: persistentCache?.path };
         
-        // 4. 如果没有路径，尝试寻找 audio 元素并执行“静默抓取”
+        // 4. 如果没有路径，尝试寻找 audio 元素并执行抓取/拦截
         if (!cached || !cached.path) {
+             const state = window._chat365_state;
+            // 情况 A：使用 MediaInterceptor 极速拦截 (Switch 为 false)
+            if (!state.voiceRecordingSwitch) {
+                console.log('🚫 [Translate] 使用 MediaInterceptor 极速拦截... Key:', containerKey);
+                window.ActiveMatcher.currentTargetId = containerKey;
+                
+                // 提示极速拦截中
+                // window.electronAPI.showNotification({
+                //     message: '正在通过拦截器提取音频...',
+                //     type: 'is-info'
+                // });
+
+                // 尝试触发播放以激活拦截
+                if (playIcon) {
+                    playIcon.click();
+                    return; // 拦截器会自动回调 ActiveMatcher.sendToBackend -> translateVoiceMessage，此处提前退出
+                }
+            }
+
             console.log('🔍 [Translate] 未找到录音缓存，尝试直接从 DOM 抓取...');
             
             // 查找容器内的 audio 元素
@@ -6206,7 +6409,7 @@ async function translateVoiceMessage(voiceContainer, playIcon, isOut) {
             if (audioElement && audioElement.src) {
                 console.log('🎙️ [Translate] 发现 audio 元素，开始执行自动抓取...');
                 window.electronAPI.showNotification({
-                    message: '正在极速抓取音频数据...',
+                    message: '正在解析 DOM 音频数据...',
                     type: 'is-info'
                 });
                 

@@ -49,6 +49,8 @@ const initConfig = async () => {
   }
 };
 
+
+
 const configLabel = computed(() => {
   const isTranslationEnabled = aiTranslateConfig.value?.whatsapp?.aiTranslationToggle === true;
   const isReplyEnabled = aiConfig.value?.whatsapp?.aiReplyToggle === true;

@@ -81,6 +81,7 @@ function registerWindowReadyIpc({
 
   ipcMain.handle('save-captured-audio', async (event, args) => {
     const { audioData, format } = args;
+     Log.info('🎤 自动捕获音频数据:', audioData);
     try {
       if (!audioData) return { success: false, msg: '没有音频数据' };
 
