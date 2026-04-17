@@ -109,6 +109,16 @@
                </div>
                <el-switch v-model="aiTranslateConfig[activeAiPlatform].aiPolishingSwitch" @change="handlePolishingSwitch"  style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf"  ></el-switch>
             </div>
+
+            <!-- <div class="form-col flex-between  ai-translation-preview">
+                <div class="flex-column">
+               <div class="form-label">
+                 图片截图翻译模式
+               </div>
+               <div class="form-desc">关闭截图模式（默认）将直接从原始图片提取，翻译精度更高且不受界面遮挡。</div>
+               </div>
+               <el-switch v-model="aiTranslateConfig[activeAiPlatform].imageScreenshotToggle" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf"  ></el-switch>
+            </div> -->
         </div>
 
         <!-- 应用按钮 -->
@@ -132,6 +142,8 @@ const { t } = useI18n()
 const router = useRouter()
 const emit = defineEmits(['polishing-change'])
 
+const isLoaded = ref(false) // 初始化加载状态
+
 const expandedSections = reactive({
   aiBasic: true,
   aiStyle: true
@@ -149,7 +161,8 @@ const aiTranslateConfig = reactive({
     aiTranslationTargetLang: '',
     enTargetLang:'',
     validationLevel: 'rules',
-    aiPolishingSwitch: false
+    aiPolishingSwitch: false,
+    imageScreenshotToggle: false
   },
   telegram: {
    aiTranslationToggle: false,
@@ -160,7 +173,8 @@ const aiTranslateConfig = reactive({
   aiTranslationTargetLang: '',
   enTargetLang:'',
   validationLevel: 'rules',
-  aiPolishingSwitch: false
+  aiPolishingSwitch: false,
+  imageScreenshotToggle: false
   }
 })
 
@@ -243,18 +257,20 @@ const handlePolishingSwitch = (val) => {
 watch(
   () => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch,
   (newVal) => {
-    emit('polishing-change', !!newVal)
+    // if (!isLoaded.value) return; // 未加载完成时不触发同步逻辑
+    
+    console.log('ai润色开发', newVal, !!newVal)
+    emit('polishing-change', newVal)
 
     ipc.invoke('get-ai-config').then(aiRes => {
-      if (aiRes?.whatsapp) {
-        aiRes.whatsapp.aiReplyToggle = !!newVal
+      if (aiRes && aiRes[activeAiPlatform.value]) {
+        aiRes[activeAiPlatform.value].aiReplyToggle = newVal
         ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiRes))).then(() => {
           localStorage.setItem('aiConfig', JSON.stringify(aiRes))
         })
       }
     })
-  },
-  { immediate: true }
+  }
 )
 
 
@@ -304,11 +320,13 @@ const fetchLanguageList = async () => {
     }
 }
 onMounted(async() => {
-  ipc.invoke('get-ai-translate-config').then(res => {
-    console.log('aires', res);
-    
+  console.log('[AiTraslateConfig] onMounted start loading');
+  // 1. 获取 AI 翻译配置并同步到 localStorage
+  const p1 = ipc.invoke('get-ai-translate-config').then(res => {
+    console.log('[AiTraslateConfig] aires finish:', res);
     if (res) {
       Object.assign(aiTranslateConfig, res)
+      localStorage.setItem('aiTranslateConfig', JSON.stringify(res))
     } else {
       const localAiConfig = localStorage.getItem('aiTranslateConfig')
       if (localAiConfig) {
@@ -317,9 +335,21 @@ onMounted(async() => {
     }
   })
 
+  // 2. 获取 AI 润色配置并同步到 localStorage，确保首次登录时本地缓存不为空
+  const p2 = ipc.invoke('get-ai-config').then(res => {
+    console.log('[AiTraslateConfig] get-ai-config (Reply) finish:', res?.whatsapp?.aiReplyToggle);
+    if (res) {
+      localStorage.setItem('aiConfig', JSON.stringify(res))
+    }
+  })
+
+  await Promise.all([p1, p2]);
+  console.log('[AiTraslateConfig] All IPC configs loaded, setting isLoaded = true');
+  // 标记初始化完成
+  isLoaded.value = true
+
   await getModelOptions()
-  await  fetchLanguageList()
-  
+  await fetchLanguageList() 
 })
 
 defineExpose({

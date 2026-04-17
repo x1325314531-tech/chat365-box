@@ -46,14 +46,16 @@ const DEFAULT_AI_CONFIG = {
 
 const DEFAULT_AI_TRANSLATE_CONFIG = {
   whatsapp: {
-    aiTranslationToggle: false,
+    aiTranslationToggle: false, 
     aiTranslationPreview: false,
     model: 'Gemini',
     historyCountToggle: true,
     historyCount: 3,
     aiTranslationTargetLang: '',
     enTargetLang: '',
-    validationLevel: 'rules'
+    validationLevel: 'rules',
+    aiPolishingSwitch: false,
+    imageScreenshotToggle: false
   },
   telegram: {
     aiTranslationToggle: false,

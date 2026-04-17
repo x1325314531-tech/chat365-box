@@ -248,14 +248,16 @@ if (typeof window._chat365_state === 'undefined') {
         fansSyncTimer: null,                   // 粉丝同步定时器
         lastFansSyncTime: 0,                   // 上次同步时间
         appId: '',                             // 当前账户ID
-        appName: '',                            // 当前账户名
-        contactPersonList:[],                       //whatsAPP的联系人
+        appName: '',                           // 当前账户名
+        contactPersonList:[],                  //whatsAPP的联系人
         currentChatId: '',                     // 当前选中的会话 ID
         lastToolbarChatId: '',                 // 上次注入工具栏的会话 ID
         lastSendTime: 0,                       // 上次发送/回车的时间戳 (防抖用)
         _local_ai_configs: {},                 // 独立AI配置集 (chatId -> config)
-        _timers: {},                            // 【性能】全局定时器注册表(key->id)，防堆积
-        voiceRecordingSwitch: false            //语音录制开关
+        _timers: {},                           // 【性能】全局定时器注册表(key->id)，防堆积
+        voiceRecordingSwitch: false,          //语音录制开关
+        imageScreenshotToggle:false
+
     };
 }
 
@@ -1130,6 +1132,9 @@ async function syncGlobalConfig() {
         }
         if(aiTranslateConfig) { 
              globalAiTranslateConfig= aiTranslateConfig.whatsapp || aiConfig;
+             if (window._chat365_state) {
+                 window._chat365_state.imageScreenshotToggle = !!globalAiTranslateConfig.imageScreenshotToggle;
+             }
             console.log('🔄 AI配置同步成功:', globalAiConfig); 
         }
     } catch (e) {
@@ -4544,7 +4549,7 @@ function processImageMessageList() {
             bottom: 8px;
             right: 8px;
             z-index: 100;
-            display:none;
+            display:block;
         `;
         
         btn.onclick = (e) => {
@@ -4979,38 +4984,61 @@ async function translateImageInWhatsApp(imgElement) {
         try { await ensureHtml2Canvas(); } catch (e) { console.warn('html2canvas fail:', e.message); }
 
         let imageData;
-        if (window.html2canvas) {
-            // 确定截图目标元素 (对话框或图片容器)
-            const captureTarget = imgElement.closest('div[data-animate-media-viewer="true"]') || 
-                                 imgElement.closest('div[role="button"]') || 
-                                 imgElement.parentNode;
-            
-            console.log('📸 使用 html2canvas 截取:', captureTarget);
-            
-            try {
-                const canvas = await html2canvas(captureTarget, {
-                    useCORS: true, 
-                    allowTaint: true, 
-                    backgroundColor: '#000', 
-                    scale: 2,
-                    onclone: (clonedDoc) => {
-                        const btns = clonedDoc.querySelectorAll('#image-translate-btn, .image-chat-translate-btn');
-                        btns.forEach(b => b.style.display = 'none');
-                    }
-                });
-                imageData = canvas.toDataURL('image/png', 0.9);
-                if (imageData.length < 5000) throw new Error('Captured image seems to be empty');
-            } catch (h2cError) {
-                console.error('❌ html2canvas 截图失败:', h2cError);
-                throw h2cError;
+        const state = window._chat365_state;
+        
+        // 尝试使用拦截器模式 (imageScreenshotToggle 为 false)
+        if (state && state.imageScreenshotToggle === false) {
+            console.log('🚀 [Translate] 尝试使用 MediaInterceptor 提取原始图片...', imgElement.src);
+            const blob = window.SCRM_BLOB_MAP && window.SCRM_BLOB_MAP.get(imgElement.src);
+            if (blob) {
+                try {
+                    imageData = await blobToBase64(blob);
+                    console.log('✅ [Translate] 从 MediaInterceptor 提取成功');
+                } catch (err) {
+                    console.warn('⚠️ [Translate] Blob 转 Base64 失败，将回退至截图模式:', err);
+                }
+            } else {
+                console.warn('⚠️ [Translate] MediaInterceptor 中未找到该图片资源，将回退至截图模式');
             }
-        } else {
-            console.warn('⚠️ html2canvas 不可用，回退至基础 Canvas');
-            const canvas = document.createElement('canvas');
-            canvas.width = imgElement.naturalWidth;
-            canvas.height = imgElement.naturalHeight;
-            canvas.getContext('2d').drawImage(imgElement, 0, 0);
-            imageData = canvas.toDataURL('image/png');
+        }
+
+        // 如果没有获取到 imageData (模式开启或拦截失败)，则执行截图模式
+        if (!imageData) {
+            try { await ensureHtml2Canvas(); } catch (e) { console.warn('html2canvas fail:', e.message); }
+            
+            if (window.html2canvas) {
+                // 确定截图目标元素 (对话框或图片容器)
+                const captureTarget = imgElement.closest('div[data-animate-media-viewer="true"]') || 
+                                     imgElement.closest('div[role="button"]') || 
+                                     imgElement.parentNode;
+                
+                console.log('📸 使用 html2canvas 截取:', captureTarget);
+                
+                try {
+                    const canvas = await html2canvas(captureTarget, {
+                        useCORS: true, 
+                        allowTaint: true, 
+                        backgroundColor: '#000', 
+                        scale: 2,
+                        onclone: (clonedDoc) => {
+                            const btns = clonedDoc.querySelectorAll('#image-translate-btn, .image-chat-translate-btn');
+                            btns.forEach(b => b.style.display = 'none');
+                        }
+                    });
+                    imageData = canvas.toDataURL('image/png', 0.9);
+                    if (imageData.length < 5000) throw new Error('Captured image seems to be empty');
+                } catch (h2cError) {
+                    console.error('❌ html2canvas 截图失败:', h2cError);
+                    throw h2cError;
+                }
+            } else {
+                console.warn('⚠️ html2canvas 不可用，回退至基础 Canvas');
+                const canvas = document.createElement('canvas');
+                canvas.width = imgElement.naturalWidth;
+                canvas.height = imgElement.naturalHeight;
+                canvas.getContext('2d').drawImage(imgElement, 0, 0);
+                imageData = canvas.toDataURL('image/png');
+            }
         }
         
         window.electronAPI.showNotification({ message: '正在发起图片翻译请求...', type: 'is-info' });
@@ -6505,6 +6533,20 @@ function audioBufferToRawBuffer(audioBuffer) {
         offset++;
     }
     return buffer;
+}
+
+/**
+ * 将 Blob 转换为 Base64 字符串
+ * @param {Blob} blob 
+ * @returns {Promise<string>}
+ */
+function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+    });
 }
 
 // 显示语音翻译结果

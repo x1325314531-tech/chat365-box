@@ -252,14 +252,17 @@ function registerElectronAppIpc({
     try {
       const configStorage = getConfigJsonStorage();
       let config = configStorage.getItem('aiConfig');
+      Log.info('[Main] get-ai-config storage read (cached):', !config);
       if (!config) {
         config = app.aiConfig || defaultAiConfig;
+         Log.info('app.aiConfi',app.aiConfi)
+        Log.info('[Main] get-ai-config using fallback (app.aiConfig or default):', config?.whatsapp?.aiReplyToggle);
         if (config) {
           config = cloneConfig(config);
           configStorage.setItem('aiConfig', config);
         }
       }
-      Log.info('取AI配置到 config.json:', config);
+      Log.info('[Main] get-ai-config FINAL returning:', config?.whatsapp?.aiReplyToggle);
       if (config) app.aiConfig = config;
       return config;
     } catch (err) {

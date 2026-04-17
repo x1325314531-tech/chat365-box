@@ -38,7 +38,6 @@ const isEditingTranslation = ref(false) // 控制是否处于编辑模式
 // AI 润色推荐列表状态
 const suggestions = ref([]);
 const selectedIndex = ref(-1);
-
 const dictTone = ref([]);
 const dictTheme = ref([]);
 const dictRole = ref([]);
@@ -57,7 +56,7 @@ const defaultLocalConfig = {
 const defaultLocalAitranslateConfig= {
   aiTranslationPreview: false,
   aiTranslationTargetLang: "en",
-  aiTranslationToggle:true,
+  aiTranslationToggle:false,
   enTargetLang:"american",
   historyCount: 3,
   historyCountToggle: true,
@@ -74,7 +73,12 @@ const historyOptions = computed(() => [
   { label: t('aiPolish.historyCount', { n: 5 }), value: 5 },
   { label: t('aiPolish.historyCount', { n: 10 }), value: 10 }
 ]);
-
+const aiPolishingDisabled= computed(() => { 
+   return !globalConfig.value.aiReplyToggle
+})
+const aiTranslationDisabled =computed(()=>{ 
+  return !globalAiTranslationConfig.value.aiTranslationToggle
+})
 const isAiTranslateAiPolishText = computed  (()=> {
   return polishedText.value ?  polishedText.value :aiTranslationText.value 
 })
@@ -203,7 +207,22 @@ watch(
   },
   { immediate: true }
 );
-
+ watch(
+  ()=> globalConfig.value.aiReplyToggle,
+  (newVal)=>{
+    if(!newVal) {
+      config.value.enabled = false
+    }
+  }, { immediate: true }
+ )
+  watch(
+  ()=> globalAiTranslationConfig.value.aiTranslationToggle,
+  (newVal)=>{
+    if(!newVal) {
+    aiTranslateConfig.value.enabled = false
+    }
+  }, { immediate: true }
+ )
 watch(
   () => sessionConfigKey.value,
   async () => {
@@ -234,6 +253,10 @@ async function loadSessionConfig() {
 
     if (cached.translate) {
       aiTranslateConfig.value = { ...defaultLocalAitranslateConfig, ...cached.translate };
+    }
+    // 强制检查全局开关状态，防止从缓存加载了开启状态但全局已关闭
+    if (!globalConfig.value.aiReplyToggle) {
+      config.value.enabled = false;
     }
   } else {
     config.value = { ...defaultLocalConfig };
@@ -322,7 +345,8 @@ async function syncSessionConfigToMain() {
 
 // 保存AI润色配置
 async function saveConfig() {
-  const tone = dictTone.value.find((i) => i.dictValue === config.value.tone);
+  if(globalConfig.value?.aiReplyToggle) {
+      const tone = dictTone.value.find((i) => i.dictValue === config.value.tone);
   if (tone) config.value.toneName = tone.dictLabel;
 
   const theme = dictTheme.value.find((i) => i.dictValue === config.value.theme);
@@ -332,10 +356,20 @@ async function saveConfig() {
   if (role) config.value.roleName = role.dictLabel;
 
   await syncSessionConfigToMain();
+  }else { 
+     config.value.enabled = false
+    
+  }
+
 }
 
 async function saveAiTranslateConfig() { 
-  await syncSessionConfigToMain();
+  if(globalAiTranslationConfig.value.aiTranslationToggle){
+     await syncSessionConfigToMain();
+  }else {
+    aiTranslateConfig.value.enabled =false
+  }
+ 
 }
 // AI翻译和AI润色
 async function  handleAiTranslationAndPolishing() {
@@ -551,6 +585,8 @@ async function handlePolishToggle(enabled) {
   }
 
   emit('polishingChangeEnabled')
+
+
     
   }
 //AI翻译开关英文翻译中文
@@ -815,7 +851,7 @@ const languageChange = (val) => {
                 <div class="main-label">{{ $t('aiPolish.enableSessionConfig') }}</div>
                 <div class="sub-label">{{ $t('aiPolish.enableSessionConfigDesc') }}</div>
               </div>
-              <el-switch v-model="config.enabled" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" @change="saveConfig" />
+              <el-switch v-model="config.enabled" :disabled="aiPolishingDisabled" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" @change="saveConfig" />
             </div>
 
             <template v-if="config.enabled">
@@ -876,7 +912,7 @@ const languageChange = (val) => {
                 <div class="main-label">{{ $t('aiTranslation.enableSessionAiTranslateConfig') }}</div>
                 <div class="sub-label">{{ $t('aiTranslation.enableSessionAiTranslateConfigDesc') }}</div>
               </div>
-              <el-switch v-model="aiTranslateConfig.enabled" style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" @change="saveAiTranslateConfig" />
+              <el-switch v-model="aiTranslateConfig.enabled" :disabled=aiTranslationDisabled style="--el-switch-on-color: #2ed36a; --el-switch-off-color: #bfbfbf" @change="saveAiTranslateConfig" />
             </div>
              <template v-if="aiTranslateConfig.enabled ">
                 <div class="setting-field flex-between">

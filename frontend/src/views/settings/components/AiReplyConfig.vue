@@ -122,6 +122,7 @@ import Notification from "@/utils/notification"
 import { ipc } from '@/utils/ipcRenderer'
 import {get} from '@/utils/request'
 
+
 const { t } = useI18n()
 const router = useRouter()
 
@@ -173,6 +174,7 @@ const toneOptions = ref([])
 const themeOptions = ref([])
 const roleOptions = ref([])
 watch(()=>props.showConfig,(val)=> { 
+     console.log('互斥逻辑：润色开关', val)
     aiConfig[activeAiPlatform.value].aiReplyToggle =val
 })
 const toggleSection = (section) => {
@@ -299,11 +301,13 @@ try {
   }
 }
 onMounted(async() => {
+  console.log('[AiReplyConfig] onMounted START');
   ipc.invoke('get-ai-config').then(res => {
-    console.log('aires', res);
+    console.log('[AiReplyConfig] get-ai-config finish (Reply toggle):', res?.whatsapp?.aiReplyToggle, JSON.parse(JSON.stringify(res)));
     
     if (res) {
       Object.assign(aiConfig, res)
+      localStorage.setItem('aiConfig', JSON.stringify(res)) // 同步到本地缓存，解决首次登录读取不到的问题
     } else {
       const localAiConfig = localStorage.getItem('aiConfig')
       if (localAiConfig) {

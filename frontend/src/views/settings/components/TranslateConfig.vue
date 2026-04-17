@@ -383,6 +383,7 @@ const applyConfig = async () => {
 onMounted(() => {
   fetchLanguageList() 
   ipc.invoke('get-translate-config').then(res => {
+    console.log('普通翻译', res)
     if (res) {
       Object.assign(translateConfig, res)
     } else {
