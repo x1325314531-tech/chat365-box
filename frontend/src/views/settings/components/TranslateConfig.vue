@@ -233,6 +233,8 @@ import { ipc } from '@/utils/ipcRenderer'
 
 const { t } = useI18n()
 const router = useRouter()
+const isLoaded = ref(false) // 增加加载状态锁
+
 const expandedSections = reactive({
   send: true,
   receive: true,
@@ -298,6 +300,8 @@ const toggleSection = (section) => {
 }
 
 const handleSendAutoTranslate = (val) => {
+  if (!isLoaded.value) return; // 加载中，禁止触发逻辑同步
+
   if (val) {
     translateConfig.sendAutoNotTranslate = false
     translateConfig.blockChineseMessage = false
@@ -328,6 +332,8 @@ const handleSendAutoTranslate = (val) => {
   }
 }
 const handleBlockChinese =(val)=> { 
+   if (!isLoaded.value) return; // 加载中，禁止触发逻辑同步
+
    console.log('fany', val)
   if(val){
      translateConfig.sendAutoTranslate = false
@@ -339,6 +345,8 @@ const handleBlockChinese =(val)=> {
 const handlesendAutoNotTranslate = (val) => {}
 
 const handleTranslatePreview = (val) => {
+  if (!isLoaded.value) return; // 加载中，禁止触发逻辑同步
+
   if (val) {
     translateConfig.sendAutoTranslate = true
   }
@@ -393,6 +401,7 @@ onMounted(() => {
       }
       // 如果本地和远程都没有，则使用当前默认值
     }
+    isLoaded.value = true // 数据回显完成，解锁
   })
 })
 </script>

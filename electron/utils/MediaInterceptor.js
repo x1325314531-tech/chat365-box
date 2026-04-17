@@ -54,7 +54,58 @@
             if (msgWrapper) Translator.renderVoiceTag(msgWrapper, '❌ 数据丢失');
         }
         ActiveMatcher.currentTargetId = null;
-    }  
+    },
+    startIdentifyImage: async (messageId, msgNode) => {
+        const btn = msgNode.querySelector('.scrm-identify-img-btn span');
+        if (btn) btn.innerText = '⏳ 获取大图中...';
+        try {
+            const imgs = msgNode.querySelectorAll('img');
+            let blobUrl = null, thumbBase64 = null, finalBase64 = null;
+            imgs.forEach(img => {
+                if (img.src.startsWith('blob:')) blobUrl = img.src;
+                if (img.src.startsWith('data:image')) thumbBase64 = img.src;
+            });
+            if (blobUrl) {
+                finalBase64 = await webFrame.executeJavaScript(`
+                    new Promise((resolve) => {
+                        const blob = window.SCRM_BLOB_MAP.get('${blobUrl}');
+                        if (!blob) return resolve(null);
+                        const url = URL.createObjectURL(blob);
+                        const img = new Image();
+                        img.crossOrigin = 'anonymous';
+                        img.onload = () => {
+                            try {
+                                const canvas = document.createElement('canvas');
+                                canvas.width = img.naturalWidth;
+                                canvas.height = img.naturalHeight;
+                                const ctx = canvas.getContext('2d');
+                                ctx.drawImage(img, 0, 0);
+                                const pngData = canvas.toDataURL('image/png', 1.0);
+                                URL.revokeObjectURL(url);
+                                resolve(pngData);
+                            } catch (e) {
+                                URL.revokeObjectURL(url);
+                                resolve(null);
+                            }
+                        };
+                        img.onerror = () => {
+                            URL.revokeObjectURL(url);
+                            resolve(null);
+                        };
+                        img.src = url;
+                    });
+                `);
+            }
+            if (!finalBase64) finalBase64 = thumbBase64;
+            if (!finalBase64) { if (btn) btn.innerText = '❌ 未找可用图片'; return; }
+            if (btn) btn.innerText = '🤖 AI 识别中...';
+            const textResult = await ipcRenderer.invoke('controller/framework/identifyImage', { messageId, base64: finalBase64 });
+            Translator.renderImageResult(messageId, textResult);
+            if (btn) btn.innerText = '✅ 识别成功';
+        } catch (error) {
+            if (btn) btn.innerText = '❌ 识别失败';
+        }
+    },
 };
 
  module.exports = {

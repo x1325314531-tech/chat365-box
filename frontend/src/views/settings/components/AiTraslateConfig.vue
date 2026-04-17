@@ -194,6 +194,8 @@ const toggleSection = (section) => {
 }
 
 const handleAiReplyToggle = (val) => {
+  if (!isLoaded.value) return; // 加载中屏蔽逻辑，仅响应用户操作
+
   if (val) {
     // 互斥逻辑：开启 AI 翻译时，自动关闭“发送自动翻译”
     ipc.invoke('get-translate-config').then(transRes => {
@@ -223,6 +225,8 @@ const handleAiReplyToggle = (val) => {
 }
 //AI翻译预览开关
 const handleAiTranslationPreview = (val)=> { 
+  if (!isLoaded.value) return; // 加载中屏蔽逻辑
+
   if(!aiTranslateConfig[activeAiPlatform.value].aiTranslationToggle) { 
       Notification.message({ message: 'AI翻译设置开关未开启', type: 'warning' })
       aiTranslateConfig[activeAiPlatform.value].aiTranslationPreview =false
@@ -257,7 +261,7 @@ const handlePolishingSwitch = (val) => {
 watch(
   () => aiTranslateConfig[activeAiPlatform.value]?.aiPolishingSwitch,
   (newVal) => {
-    // if (!isLoaded.value) return; // 未加载完成时不触发同步逻辑
+    if (!isLoaded.value) return; // 未加载完成时不触发同步逻辑
     
     console.log('ai润色开发', newVal, !!newVal)
     emit('polishing-change', newVal)

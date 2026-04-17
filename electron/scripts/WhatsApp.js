@@ -14,9 +14,12 @@ const MediaInterceptor = {
         window._chat365_media_interceptor_inited = true;
 
         window.SCRM_BLOB_MAP = new Map();
+        let mediaType =''
         const originalCreateObjectURL = window.URL.createObjectURL;
         window.URL.createObjectURL = function (obj) {
             const url = originalCreateObjectURL(obj);
+            mediaType = obj.type
+            console.log('🚫  mediaType',mediaType );
             if (obj instanceof Blob && (obj.type.includes('audio') || obj.type.includes('image'))) {
                 if (window.SCRM_BLOB_MAP.size >= 150) {
                     const oldestKey = window.SCRM_BLOB_MAP.keys().next().value;
@@ -26,13 +29,25 @@ const MediaInterceptor = {
             }
             return url; 
         };
+
         const originalRevokeObjectURL = window.URL.revokeObjectURL;
         window.URL.revokeObjectURL = function(url) {
             if (window.SCRM_BLOB_MAP.has(url)) window.SCRM_BLOB_MAP.delete(url);
             return originalRevokeObjectURL(url);
         };
+
         console.log('🚫 [Sniffer] 媒体拦截: 初始化完成 (v2 - Transcoding Mode)');
-        window.addEventListener('scrm-audio-play-triggered', (e) => ActiveMatcher.onAudioPlayIntercepted(e.detail.url));
+        
+        // 监听音频播放触发
+        window.addEventListener('scrm-audio-play-triggered', (e) => {
+            console.log('🎙️ [Trigger] 收到音频播放信号:', e.detail.url);
+            ActiveMatcher.onAudioPlayIntercepted(e.detail.url);
+        });
+        // 监听图片翻译按钮触发
+        window.addEventListener('image-chat-translate-btn', (e) => {
+            console.log('🖼️ [Trigger] 收到图片翻译信号:', e.detail.url);
+            ActiveMatcher.onImageIntercepted(e.detail.url);
+        });
     },
     onAudioPlayIntercepted: async (blobUrl) => {
         if (!ActiveMatcher.currentTargetId) return;
@@ -79,8 +94,20 @@ const MediaInterceptor = {
             const msgWrapper = document.querySelector(selector);
             if (msgWrapper) Translator.renderVoiceTag(msgWrapper, '❌ 音频损坏/转码失败');
         }
-    }  
+    },  
+    onImageIntercepted:async(blobUrl)=> { 
+          if (!ActiveMatcher.currentTargetId) return;
+        const matchedId = ActiveMatcher.currentTargetId;
+        // 立即清除 ID 避免竞态或重复触发
+        ActiveMatcher.currentTargetId = null;
+        console.log('image-msgid', matchedId, blobUrl);
+        
+        
+    }
 };
+
+// 正确触发初始化
+MediaInterceptor.init();
 
 // ==================== 全局音频监听 & 自动连播拦截 (Sniffer) ====================
 (function() {
@@ -4527,15 +4554,29 @@ function processImageMessageList() {
     imageMessages.forEach(img => {
         // 排除头像、表情和已处理的小图
         if (img.naturalWidth < 30 || img.closest('[data-testid="attached-gif"]') || img.closest('.selectable-text') || img.classList.contains('_amlt')) return;
+         
+        const messageContainer = img.closest('.message-in') || img.closest('.message-out');
+        console.log('wwww', messageContainer);
         
         const imgParent = img.closest('div[role="button"]') || img.parentNode;
-        if (!imgParent || imgParent.querySelector('.image-chat-translate-btn')) return;
+        
+        // 关键逻辑：使用 dataset 作为“已处理”的唯一标识，防止因为挂载点不同导致无限重复生成按钮
+        if (!imgParent || img.dataset.hasTranslateBtn === 'true') return;
+        img.dataset.hasTranslateBtn = 'true';
 
-        // 设置父容器相对定位，以便按钮悬浮在图片上
-        if (getComputedStyle(imgParent).position === 'static') {
+        // 强力清理：由于之前代码写错了层叠导致出现重复遗留 DOM，在这里顺便将其清理干净
+        const parentNode = imgParent.parentNode;
+        if (parentNode) {
+            parentNode.querySelectorAll(':scope > .image-chat-translate-btn').forEach(el => el.remove());
+        }
+        imgParent.querySelectorAll('.image-chat-translate-btn').forEach(el => el.remove());
+        
+        // 设置父容器相对定位，以便按钮完全悬浮包裹在图片上
+        const computedPos = getComputedStyle(imgParent).position;
+        if (computedPos === 'static' || !computedPos) {
             imgParent.style.position = 'relative';
         }
-
+        
         const btn = document.createElement('div');
         btn.className = 'image-chat-translate-btn';
         btn.innerHTML = `
@@ -4546,22 +4587,23 @@ function processImageMessageList() {
         `;
         btn.style.cssText = `
             position: absolute;
-            bottom: 8px;
+            bottom:22px;
             right: 8px;
             z-index: 100;
-            display:block;
+            display: block;
         `;
-        
+
         btn.onclick = (e) => {
             e.preventDefault();
             e.stopPropagation();
-            translateImageInWhatsApp(img);
+            translateImageInWhatsApp(img, messageContainer);
         };
 
         const span = btn.querySelector('span');
         span.onmouseover = () => { span.style.background = '#1da851'; span.style.transform = 'scale(1.05)'; };
         span.onmouseout = () => { span.style.background = 'rgba(37, 211, 102, 0.85)'; span.style.transform = 'scale(1)'; };
-
+        
+        // 必须注入到 imgParent 中，这样 absolute 才能相对于图片边界（div[role="button"]）进行悬浮！
         imgParent.appendChild(btn);
     });
 }
@@ -4973,7 +5015,7 @@ function ensureHtml2Canvas() {
     });
 }
 
-async function translateImageInWhatsApp(imgElement) {
+async function translateImageInWhatsApp(imgElement,msgNode) {
     try {
         window.electronAPI.showNotification({ message: '🖼️ 正在准备截取图片...', type: 'is-info' });
 
@@ -4988,17 +5030,36 @@ async function translateImageInWhatsApp(imgElement) {
         
         // 尝试使用拦截器模式 (imageScreenshotToggle 为 false)
         if (state && state.imageScreenshotToggle === false) {
-            console.log('🚀 [Translate] 尝试使用 MediaInterceptor 提取原始图片...', imgElement.src);
-            const blob = window.SCRM_BLOB_MAP && window.SCRM_BLOB_MAP.get(imgElement.src);
+            const imgs = msgNode ? msgNode.querySelectorAll('img') : imgElement.querySelectorAll('img');
+            let blobUrl = null, thumbBase64 = null;
+            
+            if (imgs && imgs.length > 0) {
+                imgs.forEach(img => {
+                    if (img.src.startsWith('blob:')) blobUrl = img.src;
+                    if (img.src.startsWith('data:image')) thumbBase64 = img.src;
+                });
+            }
+
+            // 优先选取提取到的 blobUrl，否则使用被点击图片的 src
+            const targetUrl = blobUrl || imgElement.src;
+            console.log('🚀 [Translate] 尝试使用 MediaInterceptor 提取原始图片...', targetUrl);
+
+            const blob = window.SCRM_BLOB_MAP && window.SCRM_BLOB_MAP.get(targetUrl);
+            console.log('✅ [Translate] 从 MediaInterceptor 提取 blob', blob ? '成功' : '失败');
+
             if (blob) {
                 try {
-                    imageData = await blobToBase64(blob);
-                    console.log('✅ [Translate] 从 MediaInterceptor 提取成功');
+                    imageData = await blobToPngBase64(blob); // 强制转为 PNG 兼容所有 API
+                    console.log('✅ [Translate] 从 MediaInterceptor 提取并转码 PNG 成功');
                 } catch (err) {
                     console.warn('⚠️ [Translate] Blob 转 Base64 失败，将回退至截图模式:', err);
                 }
+            } else if (thumbBase64 && thumbBase64.length > 200) {
+                // 如果实在没从 MAP 中拿到大图 Blob，就使用抓到的缩略图 Base64
+                imageData = thumbBase64;
+                console.log('✅ [Translate] 未找到大图，回退使用缩略图 Base64');
             } else {
-                console.warn('⚠️ [Translate] MediaInterceptor 中未找到该图片资源，将回退至截图模式');
+                console.warn('⚠️ [Translate] MediaInterceptor 缓存未命中且无可用缩略图，回退至纯截图模式');
             }
         }
 
@@ -5041,7 +5102,7 @@ async function translateImageInWhatsApp(imgElement) {
             }
         }
         
-        window.electronAPI.showNotification({ message: '正在发起图片翻译请求...', type: 'is-info' });
+        window.electronAPI.showNotification({ message: '正在发起图片翻译中...', type: 'is-info' });
  
         // 尝试从 DOM 中实时获取下拉框的值（以最新的 UI 为准）
         const fromSelect = document.getElementById('fromImageLang');
@@ -5071,10 +5132,8 @@ async function translateImageInWhatsApp(imgElement) {
             console.log('容器节点', container);
             
             if (container) {
-                const old = container.querySelector('.image-translation-result');
-                if (old) old.remove();
-
                 const isDialog = container.getAttribute('role') === 'dialog' || container.getAttribute('data-animate-media-viewer') === 'true';
+                const isOut = !!container.closest('.message-out');
                 const resNode = document.createElement('div');
                 resNode.className = 'image-translation-result';
                       resNode.innerHTML = `
@@ -5112,15 +5171,19 @@ async function translateImageInWhatsApp(imgElement) {
                     makeDraggable(resNode, resNode.firstElementChild);
                 } else {
                     resNode.style.cssText = `
+                        display: block;
                         font-size: 14px; 
-                        color: #25D366; 
-                        background: rgba(0, 0, 0, 0.05); 
-                        border-left: 3px solid #25D366; 
+                        color: #128C7E;
+                        background: rgba(37, 211, 102, 0.08);
+                        border-${isOut ? 'right' : 'left'}: 3px solid #25D366; 
                         padding: 8px 12px; 
                         margin-top: 10px; 
                         border-radius: 4px; 
-                        font-style: italic; 
-                        word-break: break-all;
+                        word-break: break-word;
+                        text-align: ${isOut ? 'right' : 'left'};
+                        max-width: min(100%, 360px);
+                        width: fit-content;
+                        margin-left: ${isOut ? 'auto' : '0'};
                     `;
                 }
                 
@@ -5158,6 +5221,9 @@ async function translateImageInWhatsApp(imgElement) {
                 }
 
                 if (isDialog) {
+                    const old = container.querySelector('.image-translation-result');
+                    if (old) old.remove();
+
                     const closeBtn = document.createElement('div');
                     closeBtn.innerHTML = '&times;';
                     closeBtn.style.cssText = 'position: absolute; top: 10px; right: 15px; cursor: pointer; font-size: 24px; color: #999; font-weight: bold;';
@@ -5165,16 +5231,27 @@ async function translateImageInWhatsApp(imgElement) {
                     resNode.appendChild(closeBtn);
                     container.appendChild(resNode);
                 } else {
-                    // 在聊天列表中，寻找最佳挂载位置
-                    // 尝试挂载在图片所在的 div[role="button"] 后面
                     const imgContainer = imgElement.closest('div[role="button"]') || imgElement.parentNode;
-                    if (imgContainer && imgContainer.parentNode === container) {
-                         imgContainer.parentNode.insertBefore(resNode, imgContainer.nextSibling);
-                    } else if (imgContainer && imgContainer.parentNode && imgContainer.parentNode.parentNode === container) {
-                         imgContainer.parentNode.parentNode.insertBefore(resNode, imgContainer.parentNode.nextSibling);
+                    const mountParent = (imgContainer && imgContainer.parentNode) || container;
+
+                    if (imgContainer && !imgContainer.dataset.chat365ImageTranslationMountId) {
+                        imgContainer.dataset.chat365ImageTranslationMountId = `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+                    }
+
+                    const mountId = imgContainer && imgContainer.dataset.chat365ImageTranslationMountId;
+                    if (mountId) {
+                        resNode.dataset.imageTranslationMountId = mountId;
+                        const old = mountParent.querySelector(`.image-translation-result[data-image-translation-mount-id="${mountId}"]`);
+                        if (old) old.remove();
                     } else {
-                         // 兜底：直接添加到容器末尾
-                         container.appendChild(resNode);
+                        const old = mountParent.querySelector('.image-translation-result');
+                        if (old) old.remove();
+                    }
+
+                    if (imgContainer && imgContainer.parentNode) {
+                        imgContainer.parentNode.insertBefore(resNode, imgContainer.nextSibling);
+                    } else {
+                        container.appendChild(resNode);
                     }
                 }
             }
@@ -6546,6 +6623,40 @@ function blobToBase64(blob) {
         reader.onloadend = () => resolve(reader.result);
         reader.onerror = reject;
         reader.readAsDataURL(blob);
+    });
+}
+
+/**
+ * 将任意格式的图片 Blob 转换为 PNG 格式的 Base64 字符串
+ * 这有助于解决某些翻译 API 不支持 WebP 等格式的问题
+ * @param {Blob} blob 
+ * @returns {Promise<string>}
+ */
+function blobToPngBase64(blob) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.crossOrigin = 'anonymous'; // 增加跨域处理以防万一
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.naturalWidth;
+                canvas.height = img.naturalHeight;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                const pngData = canvas.toDataURL('image/png', 1.0);
+                URL.revokeObjectURL(url);
+                resolve(pngData);
+            } catch (e) {
+                URL.revokeObjectURL(url);
+                reject(e);
+            }
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Failed to load image for transcoding'));
+        };
+        img.src = url;
     });
 }
 

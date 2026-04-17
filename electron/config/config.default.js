@@ -45,6 +45,8 @@ module.exports = (appInfo) => {
   /**
    * ee框架日志
    */
+
+
   config.logger = {
     dir: path.join(electronApp.getPath('userData'), 'logs'),
     encoding: 'utf8',
