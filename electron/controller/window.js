@@ -2,11 +2,12 @@
 
 const { Controller } = require('../lib/framework');
 const { logger: Log } = require('ee-core/log');
-const { app, BrowserWindow, WebContentsView, dialog, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, dialog, Menu, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { getWindowService } = require('../lib/runtime');
 const { getDictData } = require('../remote');
+const { showCustomDialog: runCustomDialog } = require('./window-support/custom-dialog-ui');
 class WindowController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -499,7 +500,9 @@ class WindowController extends Controller {
             return { status: false, action: null };
         }
     }
-
+    async showCustomDialog(args = {}, event) {
+        return runCustomDialog(args, { BrowserWindow, Log, screen });
+    }
     _isValidString(input) {
         return typeof input === 'string' && input.trim() !== '';
     }
