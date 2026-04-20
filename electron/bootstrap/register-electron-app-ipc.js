@@ -1,5 +1,10 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const { exec } = require('child_process');
+
+
 /**
  * 应用级 IPC 注册入口。
  * 该文件在 `electronAppReady` 阶段执行，注册的是偏“应用外壳/主窗口/全局配置”能力，
@@ -337,6 +342,121 @@ function registerElectronAppIpc({
       return { success: false, error: err.message };
     }
   });
+
+  const collectDiagnosticData = async () => {
+    try {
+      const { getDataDir } = require('ee-core/ps');
+      const dataDir = getDataDir();
+      const userDataPath = app.getPath('userData');
+      const appPath = app.getAppPath();
+      const exePath = app.getPath('exe');
+      
+      const diagnosticInfo = {
+        timestamp: new Date().toISOString(),
+        platform: process.platform,
+        arch: process.arch,
+        version: app.getVersion(),
+        paths: {
+          userData: userDataPath,
+          dataDir: dataDir,
+          appPath: appPath,
+          exePath: exePath,
+        },
+        files: {}
+      };
+
+      // 检查关键文件 (同时检查 userData 和 dataDir/db)
+      const keyFiles = [
+        { name: 'config.json', possiblePaths: [path.join(dataDir, 'config.json'), path.join(userDataPath, 'config.json')] },
+        { name: 'session.db', possiblePaths: [path.join(dataDir, 'db', 'session.db'), path.join(userDataPath, 'session.db'), path.join(dataDir, 'session.db')] },
+      ];
+
+      // 检查日志
+      const logDir = path.join(userDataPath, 'logs');
+      if (fs.existsSync(logDir)) {
+        const logs = fs.readdirSync(logDir).filter(f => f.endsWith('.log'));
+        diagnosticInfo.files.logs_count = logs.length;
+        diagnosticInfo.files.latest_logs = logs.slice(-3);
+      }
+
+      keyFiles.forEach(file => {
+        const foundPath = file.possiblePaths.find(p => fs.existsSync(p));
+        if (foundPath) {
+          const stats = fs.statSync(foundPath);
+          diagnosticInfo.files[file.name] = {
+            exists: true,
+            path: foundPath,
+            size: (stats.size / 1024).toFixed(2) + ' KB',
+            mtime: stats.mtime
+          };
+        } else {
+          diagnosticInfo.files[file.name] = { exists: false };
+        }
+      });
+
+      Log.info('================ [Diagnostic Data Package] ================');
+      Log.info(JSON.stringify(diagnosticInfo, null, 2));
+      Log.info('===========================================================');
+
+      // 物理打包关键文件 (仅限 Windows)
+      if (process.platform === 'win32') {
+        let timestamp = Date.now();
+        try {
+          const dayjs = require('dayjs');
+          timestamp = dayjs().format('YYYYMMDD_HHmmss');
+        } catch (e) {}
+        
+        const zipName = `diagnostic_${timestamp}.zip`;
+        
+        // 尝试确定一个用户容易看到的 ZIP 保存目录
+        // 优先选择项目根目录下的 logs (开发环境常用)，否则选择 userData/logs
+        let zipDir = logDir;
+        const projectRoot = path.join(appPath, '..', '..'); // appPath 是 public/electron
+        const projectLogDir = path.join(projectRoot, 'logs');
+        if (fs.existsSync(projectLogDir)) {
+          zipDir = projectLogDir;
+        }
+
+        const zipPath = path.join(zipDir, zipName);
+        
+        // 收集需要压缩的文件/文件夹
+        const filesToZip = [];
+        keyFiles.forEach(f => {
+          const foundPath = f.possiblePaths.find(p => fs.existsSync(p));
+          if (foundPath) filesToZip.push(foundPath);
+        });
+        if (fs.existsSync(logDir)) filesToZip.push(logDir);
+
+        if (filesToZip.length > 0) {
+          const filesStr = filesToZip.map(p => `'${p}'`).join(', ');
+          const cmd = `powershell -Command "Compress-Archive -Path ${filesStr} -DestinationPath '${zipPath}' -Force"`;
+          exec(cmd, (err) => {
+            if (err) {
+              Log.error('[Diagnostic] Physical Zip creation failed:', err.message);
+            } else {
+              Log.info('[Diagnostic] Physical package SUCCESS! Path: ' + zipPath);
+            }
+          });
+          diagnosticInfo.zipPath = zipPath;
+        }
+      }
+
+      return { success: true, data: diagnosticInfo };
+    } catch (err) {
+      Log.error('[Diagnostic] Collection failed:', err);
+      return { success: false, error: err.message };
+    }
+  };
+
+  ipcMain.handle('package-diagnostic-data', async () => {
+    return collectDiagnosticData();
+  });
+
+  // 启动时自动执行一次诊断数据收集并输出到日志
+  setTimeout(() => {
+    Log.info('[Diagnostic] 正在执行启动期诊断数据收集...');
+    collectDiagnosticData().catch(() => {});
+  }, 5000); // 延迟5秒执行，避开启动高峰，确保文件可能已解开或已创建
 }
 
 module.exports = {
