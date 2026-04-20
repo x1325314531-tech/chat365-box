@@ -10,7 +10,7 @@
       />
     </div>
     <div class="right-div">
-      <div class="url-toolbar">
+      <div ref="urlToolbarRef" class="url-toolbar">
         <el-input
           v-model="urlInput"
           placeholder="请输入网址，例如 https://example.com"
@@ -38,7 +38,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, nextTick } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from '@/views/platform/AsideCard.vue';
 import SessionSettings from '@/views/components/SessionSettings.vue';
@@ -52,7 +52,16 @@ const isPlacedTop = ref(false);
 const urlInput = ref('');
 const confirmLoading = ref(false);
 const refreshLoading = ref(false);
-const TOP_TOOLBAR_HEIGHT = 50;
+const urlToolbarRef = ref(null);
+/** 与 .url-toolbar 占位一致，测量前兜底 */
+const URL_TOOLBAR_HEIGHT_FALLBACK = 52;
+let urlToolbarResizeObserver = null;
+
+function syncTopOverlayFromToolbar() {
+  const el = urlToolbarRef.value;
+  const h = el ? Math.ceil(el.getBoundingClientRect().height) : URL_TOOLBAR_HEIGHT_FALLBACK;
+  ipc.invoke('controller.window.setTopOverlayHeight', { height: h }).catch(() => {});
+}
 
 const handleLayoutChange = (val) => {
   isPlacedTop.value = val;
@@ -185,7 +194,13 @@ const handleUrlRefresh = async () => {
 };
 
 onMounted(() => {
-  ipc.invoke('controller.window.setTopOverlayHeight', { height: TOP_TOOLBAR_HEIGHT }).catch(() => {});
+  nextTick(() => {
+    syncTopOverlayFromToolbar();
+    if (urlToolbarRef.value && typeof ResizeObserver !== 'undefined') {
+      urlToolbarResizeObserver = new ResizeObserver(() => syncTopOverlayFromToolbar());
+      urlToolbarResizeObserver.observe(urlToolbarRef.value);
+    }
+  });
   getActiveCard()
     .then((card) => {
       handleActiveCardChange(card);
@@ -194,6 +209,10 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (urlToolbarResizeObserver) {
+    urlToolbarResizeObserver.disconnect();
+    urlToolbarResizeObserver = null;
+  }
   ipc.invoke('controller.window.setTopOverlayHeight', { height: 0 }).catch(() => {});
 });
 </script>

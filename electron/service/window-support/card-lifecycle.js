@@ -165,10 +165,58 @@ async function initCard(args, { app, createWebView, loadConfig, Log }) {
   return { status: true, message: '启动会话成功' };
 }
 
+async function openCardWithUrl(args, { app, createWebView, loadConfig, addListener, Log }) {
+  const { cardId, platform, accountId, url } = args;
+  Log.info('按 URL 打开会话：', args);
+
+  const cardInfo = await findCardWithPlatformFallback(app, { cardId, platform, accountId });
+  if (!cardInfo) {
+    return { status: false, message: '没有找到该会话信息' };
+  }
+
+  const canDisplaySessionView = app.allowSessionViewDisplay !== false;
+  const platformKey = cardInfo.platform;
+
+  await app.sdb.update('cards', { platform_url: url }, { card_id: cardId, platform: platformKey });
+
+  const currentView = app.viewsMap.get(cardId);
+  if (currentView && !currentView.webContents.isDestroyed()) {
+    if (canDisplaySessionView) {
+      addListener(currentView);
+    } else {
+      currentView.setVisible(false);
+    }
+    await currentView.webContents.loadURL(url);
+    return {
+      status: true,
+      message: canDisplaySessionView ? '已打开指定 URL' : '已打开指定 URL（当前页面不展示）',
+    };
+  }
+
+  const view = createWebView(cardId);
+  app.viewsMap.set(cardId, view);
+  const id = view.webContents.id;
+  await app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey });
+  await app.sdb.update(
+    'cards',
+    { window_id: id, active_status: 'true', show_badge: 'false' },
+    { card_id: cardId, platform: platformKey }
+  );
+  await loadConfig(cardId);
+  await view.webContents.loadURL(url);
+  if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
+    view.setVisible(false);
+    return { status: true, message: '加载成功（当前页面不展示）' };
+  }
+  addListener(view);
+  return { status: true, message: '已打开指定 URL' };
+}
+
 module.exports = {
   addCard,
   refreshCard,
   deleteCard,
   selectCard,
   initCard,
+  openCardWithUrl,
 };

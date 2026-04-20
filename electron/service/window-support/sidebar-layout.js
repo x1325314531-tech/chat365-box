@@ -47,6 +47,7 @@ function getSidebarState({ getState }) {
   return {
     isShrunk: state.isShrunk,
     isPlacedTop: state.isPlacedTop,
+    topOverlayHeight: state.topOverlayHeight || 0,
   };
 }
 
@@ -80,9 +81,25 @@ async function setRightOverlayWidth(width = 0, { app, resolveMainWindow, getStat
   return { status: true };
 }
 
+async function setTopOverlayHeight(height = 0, { app, resolveMainWindow, getState, setState, resizeView, Log }) {
+  const normalizedHeight = Number.isFinite(Number(height)) ? Math.max(0, Number(height)) : 0;
+  const previousHeight = getState().topOverlayHeight || 0;
+  setState({ topOverlayHeight: normalizedHeight });
+  Log.info('topOverlayHeight changed:', previousHeight, '->', normalizedHeight);
+
+  const mainWin = resolveMainWindow();
+  if (!mainWin) {
+    return { status: false, message: 'main window not found' };
+  }
+
+  resizeAllViews(app, mainWin, resizeView);
+  return { status: true };
+}
+
 module.exports = {
   changeSidebarWidth,
   changeSidebarLayout,
   getSidebarState,
   setRightOverlayWidth,
+  setTopOverlayHeight,
 };
