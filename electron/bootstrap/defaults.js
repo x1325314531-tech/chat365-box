@@ -74,6 +74,7 @@ const DEFAULT_PLATFORMS = [
   { platform: 'TelegramK', url: 'https://web.telegram.org/k/' },
   { platform: 'WhatsApp', url: 'https://web.whatsapp.com/' },
   { platform: 'Zalo', url: 'https://chat.zalo.me/' },
+  { platform: 'Browser', url: 'about:blank' },
 ];
 
 module.exports = {

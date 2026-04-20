@@ -86,6 +86,19 @@ class WindowController extends Controller {
         }
     }
 
+    async openSessionWithUrl(args, event) {
+        const { cardId, platform, url } = args;
+        if (cardId === undefined || cardId === '' || platform === '' || platform === undefined || !url) {
+            return { status: false, message: '参数不能为空' };
+        }
+        try {
+            return await getWindowService().openSessionWithUrl(args);
+        } catch (error) {
+            Log.error('按 URL 打开会话时出错:', error);
+            return { status: false, message: `按 URL 打开会话出错${error.message}` };
+        }
+    }
+
     async getSessions(args, event) {
         const { platform } = args;
 
@@ -307,6 +320,16 @@ class WindowController extends Controller {
         } catch (error) {
             Log.error('设置右侧覆盖层宽度失败:', error);
             return { status: false, message: 'set right overlay width failed' };
+        }
+    }
+
+    async setTopOverlayHeight(args, event) {
+        const { height } = args || {};
+        try {
+            return await getWindowService().setTopOverlayHeight(height);
+        } catch (error) {
+            Log.error('设置顶部覆盖层高度失败:', error);
+            return { status: false, message: 'set top overlay height failed' };
         }
     }
 

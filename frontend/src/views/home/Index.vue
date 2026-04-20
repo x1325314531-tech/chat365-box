@@ -80,6 +80,7 @@ import facebookIcon from '@/assets/svgs/facebook.svg';
 import zaloIcon from '@/assets/svgs/zalo.svg';
 import telegramIcon from '@/assets/svgs/telegram.svg';
 import telegramKIcon from '@/assets/svgs/telegramK.svg';
+import browserIcon from '@/assets/svgs/platform.svg';
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -97,12 +98,14 @@ const ipcApiRoute = {
 };
 
 // 支持的平台列表
-const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK'];
+const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser'];
 
 // 菜单项配置
 const menuItems = ref([
   { id: 'home',name:'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
   { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
+  // { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
+  // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   // { id:'faceBook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
@@ -141,6 +144,7 @@ const updateActiveMenu = () => {
   else if(path.includes('zalo')) activeMenu.value = 'zalo';
   else if (path.includes('telegramK')) activeMenu.value = 'telegramK';
   else if (path.includes('telegram')) activeMenu.value = 'telegram';
+  else if (path.includes('browser')) activeMenu.value = 'browser';
   else activeMenu.value = '';
 };
 
@@ -149,7 +153,7 @@ watch(() => route.path, () => {
   updateActiveMenu();
   
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
-  const isPlatformPage = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram'].includes(activeMenu.value);
+  const isPlatformPage = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram', 'browser'].includes(activeMenu.value);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });
@@ -223,7 +227,7 @@ onUnmounted(() => {
 // 处理菜单点击
 function handleMenuSelect(id) {
   if (activeMenu.value === id) return;
-  const isPlatformTarget = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram'].includes(id);
+  const isPlatformTarget = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram', 'browser'].includes(id);
   // 2026041315: 菜单切换前先同步目标页面的显示许可，减少“点击过快”时的显示竞态。
   ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: isPlatformTarget });
   ipc.invoke(ipcApiRoute.hideWindow, { platform: id });

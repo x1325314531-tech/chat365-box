@@ -32,7 +32,7 @@ const executeCode = (card)=>{
     console.log(res)
   })
 }
-const emits = defineEmits(['open-settings', 'refresh', 'layout-change']);
+const emits = defineEmits(['open-settings', 'refresh', 'layout-change', 'active-card-change']);
 const importPanel = ref(false)
 const userPortraitPanel = ref(false)
 const userPortraitPanelData = ref({})
@@ -299,6 +299,7 @@ function setActiveStatus() {
   selectedCardIndex.value = activeCardIndex !== -1 ? activeCardIndex : null;
   const activeCard = conversations.find((card) => card.active_status==='true');
   console.log('activeCard', activeCard);
+  emits('active-card-change', activeCard || null);
   
   if (activeCard) {
     ipc.invoke(ipcApiRoute.selectSession, {cardId:activeCard.card_id, platform:props.title, accountId: accountId}).then(res => {
@@ -377,6 +378,7 @@ function selectCard(index, card) {
   return new Promise((resolve) => {
     // 如果当前卡片已被选中，则直接返回
     if (card.active_status === 'true') {
+      emits('active-card-change', card);
       resolve();
       return;
     }
@@ -399,6 +401,7 @@ function selectCard(index, card) {
           if (res.status) {
             card.loading = false;
           }
+          emits('active-card-change', card);
           resolve();
         })
         .catch((error) => {

@@ -29,12 +29,14 @@ const {
     deleteCard: removeCard,
     selectCard: activateCard,
     initCard: initializeCard,
+    openCardWithUrl: openCardByUrl,
 } = require('./window-support/card-lifecycle');
 const {
     changeSidebarWidth: updateSidebarWidth,
     changeSidebarLayout: updateSidebarLayout,
     getSidebarState: readSidebarState,
     setRightOverlayWidth: updateRightOverlayWidth,
+    setTopOverlayHeight: updateTopOverlayHeight,
 } = require('./window-support/sidebar-layout');
 const {
     hideAllWindow: hideRuntimeWindows,
@@ -70,6 +72,7 @@ class WindowService extends Service {
         this.isShrunk = false; // 记录侧边栏是否收缩
         this.isPlacedTop = false; // 记录侧边栏是否置顶
         this.rightOverlayWidth = 0;
+        this.topOverlayHeight = 0;
     }
 
     _getLayoutState() {
@@ -77,6 +80,7 @@ class WindowService extends Service {
             isShrunk: this.isShrunk,
             isPlacedTop: this.isPlacedTop,
             rightOverlayWidth: this.rightOverlayWidth,
+            topOverlayHeight: this.topOverlayHeight,
         };
     }
 
@@ -89,6 +93,9 @@ class WindowService extends Service {
         }
         if (Object.prototype.hasOwnProperty.call(patch, 'rightOverlayWidth')) {
             this.rightOverlayWidth = patch.rightOverlayWidth;
+        }
+        if (Object.prototype.hasOwnProperty.call(patch, 'topOverlayHeight')) {
+            this.topOverlayHeight = patch.topOverlayHeight;
         }
     }
 
@@ -135,6 +142,15 @@ class WindowService extends Service {
             app,
             createWebView: (cardId) => this._createWebView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
+            Log,
+        });
+    }
+    async openSessionWithUrl(args, event) {
+        return openCardByUrl(args, {
+            app,
+            createWebView: (cardId) => this._createWebView(cardId),
+            loadConfig: (cardId) => this._loadConfig(cardId),
+            addListener: (view) => this._addListener(view),
             Log,
         });
     }
@@ -254,6 +270,17 @@ class WindowService extends Service {
 
     async setRightOverlayWidth(width = 0) {
         return updateRightOverlayWidth(width, {
+            app,
+            resolveMainWindow,
+            getState: () => this._getLayoutState(),
+            setState: (patch) => this._setLayoutState(patch),
+            resizeView: (mainWin, view) => this._resizeView(mainWin, view),
+            Log,
+        });
+    }
+
+    async setTopOverlayHeight(height = 0) {
+        return updateTopOverlayHeight(height, {
             app,
             resolveMainWindow,
             getState: () => this._getLayoutState(),
