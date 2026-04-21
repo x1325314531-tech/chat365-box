@@ -214,6 +214,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getDictData: (dictType) => {
     return ipcRenderer.invoke('get-dict-data', dictType);
+  },
+  // 数据库操作接口
+  dbGet: (tableName, conditions) => {
+    return ipcRenderer.invoke('db-get', { tableName, conditions });
+  },
+  dbPut: (tableName, data) => {
+    return ipcRenderer.invoke('db-put', { tableName, data });
+  },
+  dbGetAll: (tableName) => {
+    return ipcRenderer.invoke('db-get-all', { tableName });
+  },
+  dbBulkPut: (tableName, dataArray) => {
+    return ipcRenderer.invoke('db-bulk-put', { tableName, dataArray });
   }
 
 });

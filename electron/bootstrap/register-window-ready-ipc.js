@@ -53,6 +53,24 @@ function registerWindowReadyIpc({
   ipcMain.handle('agent-chat', async (event, args) => agentChat(args));
   ipcMain.handle('agent-chat-translate', async (event, args) => agentChatTranslate(args));
   ipcMain.handle('get-dict-data', async (event, dictType) => getDictData(dictType));
+  
+  // 数据库操作 IPC
+  ipcMain.handle('db-get', async (event, { tableName, conditions }) => {
+    return app.sdb.selectOne(tableName, conditions);
+  });
+
+  ipcMain.handle('db-put', async (event, { tableName, data }) => {
+    // 自动根据主键决定插入或更新 (SQLite 的 INSERT OR REPLACE)
+    return app.sdb.replace(tableName, data);
+  });
+
+  ipcMain.handle('db-get-all', async (event, { tableName }) => {
+    return app.sdb.select(tableName);
+  });
+
+  ipcMain.handle('db-bulk-put', async (event, { tableName, dataArray }) => {
+    return app.sdb.bulkReplace(tableName, dataArray);
+  });
 
   ipcMain.handle('translate-image', async (event, args) => {
     const { imagePath, imageData, from, target } = args;

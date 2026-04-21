@@ -31,6 +31,42 @@ class DatabaseUtils {
         return info.lastInsertRowid;
     }
 
+    // 插入或替换数据 (UPSERT)
+    replace(tableName, data) {
+        const columns = Object.keys(data).join(', ');
+        const placeholders = Object.keys(data).map(() => '?').join(', ');
+        const values = Object.values(data).map(val => this._formatValue(val));
+        const sql = `INSERT OR REPLACE INTO ${tableName} (${columns}) VALUES (${placeholders})`;
+
+        const stmt = this.db.prepare(sql);
+        const info = stmt.run(values);
+        return info.changes;
+    }
+
+    // 批量插入或替换数据
+    bulkReplace(tableName, dataArray) {
+        if (!dataArray || dataArray.length === 0) return 0;
+
+        const columns = Object.keys(dataArray[0]).join(', ');
+        const placeholders = Object.keys(dataArray[0]).map(() => '?').join(', ');
+        const sql = `INSERT OR REPLACE INTO ${tableName} (${columns}) VALUES (${placeholders})`;
+
+        const stmt = this.db.prepare(sql);
+        const replaceMany = this.db.transaction((data) => {
+            let count = 0;
+            for (const item of data) {
+                const values = Object.values(item).map(val => this._formatValue(val));
+                stmt.run(values);
+                count++;
+            }
+            return count;
+        });
+
+        const count = replaceMany(dataArray);
+        console.log(`批量更新成功，影响行数: ${count}`);
+        return count;
+    }
+
     // 查询数据
     select(tableName, conditions = {}) {
         let sql = `SELECT * FROM ${tableName}`;

@@ -125,6 +125,63 @@ const CHAT365_TABLES = {
       'PRIMARY KEY(phone_number)',
       'UNIQUE(phone_number, platform)'
     ]
+  },
+  whatsapp_sent_messages: {
+    columns: {
+      translatedText: 'TEXT PRIMARY KEY',
+      originalText: 'TEXT',
+      timestamp: 'INTEGER'
+    },
+    constraints: []
+  },
+  whatsapp_translation_cache: {
+    columns: {
+      cacheKey: 'TEXT PRIMARY KEY',
+      originalText: 'TEXT',
+      translatedText: 'TEXT',
+      fromLang: 'TEXT',
+      toLang: 'TEXT',
+      timestamp: 'INTEGER'
+    },
+    constraints: []
+  },
+  whatsapp_user_persona: {
+    columns: {
+      phone: 'TEXT PRIMARY KEY',
+      nickname: 'TEXT',
+      sex: 'TEXT',
+      occupation: 'TEXT',
+      tag: 'TEXT',
+      timestamp: 'INTEGER'
+    },
+    constraints: []
+  },
+  whatsapp_voice_cache: {
+    columns: {
+      msgId: 'TEXT PRIMARY KEY',
+      uuid: 'TEXT',
+      path: 'TEXT',
+      sourceText: 'TEXT',
+      translationText: 'TEXT',
+      timestamp: 'INTEGER'
+    },
+    constraints: []
+  },
+  whatsapp_session_ai_config: {
+    columns: {
+      chatId: 'TEXT PRIMARY KEY',
+      config: 'TEXT',
+      updatedAt: 'INTEGER'
+    },
+    constraints: []
+  },
+  storage_migration_status: {
+    columns: {
+      dbName: 'TEXT PRIMARY KEY',
+      status: 'TEXT',
+      migratedAt: 'INTEGER'
+    },
+    constraints: []
   }
 };
 

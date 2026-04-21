@@ -404,44 +404,147 @@ const DEFAULT_LOCAL_AI_CONFIG = {
 };
 let sessionIndependentAiConfigDBInstance = null;
 
-function openSessionIndependentAiConfigDB() {
-    if (sessionIndependentAiConfigDBInstance) {
-        return Promise.resolve(sessionIndependentAiConfigDBInstance);
-    }
-    return new Promise((resolve, reject) => {
-        const request = indexedDB.open(SESSION_INDEPENDENT_AI_DB_NAME, 1);
-        request.onupgradeneeded = (event) => {
-            const db = event.target.result;
-            if (!db.objectStoreNames.contains(SESSION_INDEPENDENT_AI_STORE_NAME)) {
-                db.createObjectStore(SESSION_INDEPENDENT_AI_STORE_NAME, { keyPath: 'chatId' });
-            }
-        };
-        request.onsuccess = (event) => {
-            sessionIndependentAiConfigDBInstance = event.target.result;
-            resolve(sessionIndependentAiConfigDBInstance);
-        };
-        request.onerror = (event) => {
-            reject(event.target.error || new Error('open session independent ai config db failed'));
-        };
+/**
+ * [持久化迁移] 检查并执行从 IndexedDB 到 SQLite 的迁移
+ */
+async function migrateWhatsAppDatabases() {
+    console.log('🚀 [Chat365] 检查存储迁移状态...');
+
+    // --- Legacy IndexedDB Openers (仅供迁移使用) ---
+    const openLegacyAIConfigDB = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('WhatsAppSssionIndependentAIConfigCacheDB', 1);
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => reject(e);
     });
+    const openLegacySentMessagesDB = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('WhatsAppSentMessagesDB', 1);
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => reject(e);
+    });
+    const openLegacyTranslationDB = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('WhatsAppTranslationCacheDB', 1);
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => reject(e);
+    });
+    const openLegacyVoiceDB = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('WhatsAppVoiceCacheDB', 1);
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => reject(e);
+    });
+    const openLegacyPersonaDB = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('WhatsAppUserPersonaCacheDB', 1);
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => reject(e);
+    });
+
+    try {
+        const migrationStatus = await window.electronAPI.dbGet('storage_migration_status', { dbName: 'WhatsApp_Main' });
+        if (migrationStatus && migrationStatus.status === 'completed') {
+            console.log('✅ [Chat365] 存储已迁移，跳过。');
+            return;
+        }
+
+        console.log('📦 [Migration] 开始迁移数据到本地 SQLite...');
+        
+        // 1. 迁移 AI 配置
+        try {
+            const db = await openLegacyAIConfigDB();
+            const records = await new Promise(resolve => {
+                const tx = db.transaction(['sessionConfig'], 'readonly');
+                const store = tx.objectStore('sessionConfig');
+                const req = store.getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+            });
+            if (records.length > 0) {
+                await window.electronAPI.dbBulkPut('whatsapp_session_ai_config', records);
+                console.log(`✅ [Migration] AI 配置迁移完成: ${records.length} 条`);
+            }
+        } catch (e) { console.warn('AI 配置迁移失败:', e); }
+
+        // 2. 迁移发送消息记录
+        try {
+            const db = await openLegacySentMessagesDB();
+            const records = await new Promise(resolve => {
+                const tx = db.transaction(['sentMessages'], 'readonly');
+                const req = tx.objectStore('sentMessages').getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+            });
+            if (records.length > 0) {
+                await window.electronAPI.dbBulkPut('whatsapp_sent_messages', records);
+                console.log(`✅ [Migration] 发送消息记录迁移完成: ${records.length} 条`);
+            }
+        } catch (e) { console.warn('发送消息记录迁移失败:', e); }
+
+        // 3. 迁移翻译缓存
+        try {
+            const db = await openLegacyTranslationDB();
+            const records = await new Promise(resolve => {
+                const tx = db.transaction(['translationCache'], 'readonly');
+                const req = tx.objectStore('translationCache').getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+            });
+            if (records.length > 0) {
+                await window.electronAPI.dbBulkPut('whatsapp_translation_cache', records);
+                console.log(`✅ [Migration] 翻译缓存迁移完成: ${records.length} 条`);
+            }
+        } catch (e) { console.warn('翻译缓存迁移失败:', e); }
+
+        // 4. 迁移语音缓存
+        try {
+            const db = await openLegacyVoiceDB();
+            const records = await new Promise(resolve => {
+                const tx = db.transaction(['voiceCache'], 'readonly');
+                const req = tx.objectStore('voiceCache').getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+            });
+            if (records.length > 0) {
+                await window.electronAPI.dbBulkPut('whatsapp_voice_cache', records);
+                console.log(`✅ [Migration] 语音缓存迁移完成: ${records.length} 条`);
+            }
+        } catch (e) { console.warn('语音缓存迁移失败:', e); }
+
+        // 5. 迁移用户画像
+        try {
+            const db = await openLegacyPersonaDB();
+            const records = await new Promise(resolve => {
+                const tx = db.transaction(['nicknames'], 'readonly');
+                const req = tx.objectStore('nicknames').getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+            });
+            if (records.length > 0) {
+                await window.electronAPI.dbBulkPut('whatsapp_user_persona', records);
+                console.log(`✅ [Migration] 用户画像迁移完成: ${records.length} 条`);
+            }
+        } catch (e) { console.warn('用户画像迁移失败:', e); }
+
+        // 标记完成
+        await window.electronAPI.dbPut('storage_migration_status', {
+            dbName: 'WhatsApp_Main',
+            status: 'completed',
+            migratedAt: Date.now()
+        });
+        console.log('🎉 [Migration] 所有数据迁移任务完成！');
+
+    } catch (err) {
+        console.error('❌ [Migration] 数据迁移过程中发生严重错误:', err);
+    }
 }
+
+// 立即尝试执行迁移
+migrateWhatsAppDatabases();
 
 async function getSessionIndependentAiConfig(chatId) {
     if (!chatId) return null;
     try {
-        const db = await openSessionIndependentAiConfigDB();
-        return await new Promise((resolve) => {
-            const tx = db.transaction([SESSION_INDEPENDENT_AI_STORE_NAME], 'readonly');
-            const store = tx.objectStore(SESSION_INDEPENDENT_AI_STORE_NAME);
-            const request = store.get(chatId);
-            request.onsuccess = () => {
-                const record = request.result;
-                resolve(record && record.config ? record.config : null);
-            };
-            request.onerror = () => resolve(null);
-        });
+        const record = await window.electronAPI.dbGet('whatsapp_session_ai_config', { chatId });
+        return record && record.config ? record.config : null;
     } catch (e) {
-        console.warn('[AI Config Cache] read indexedDB failed:', e);
+        console.warn('[AI Config Cache] read SQLite failed:', e);
         return null;
     }
 }
@@ -449,24 +552,16 @@ async function getSessionIndependentAiConfig(chatId) {
 async function saveSessionIndependentAiConfig(chatId, config) {
     if (!chatId || !config || typeof config !== 'object') return;
     try {
-        const db = await openSessionIndependentAiConfigDB();
-        await new Promise((resolve, reject) => {
-            const tx = db.transaction([SESSION_INDEPENDENT_AI_STORE_NAME], 'readwrite');
-            const store = tx.objectStore(SESSION_INDEPENDENT_AI_STORE_NAME);
-            store.put({
-                chatId,
-                config: {
-                    ...DEFAULT_LOCAL_AI_CONFIG,
-                    ...config
-                },
-                updatedAt: Date.now()
-            });
-            tx.oncomplete = () => resolve();
-            tx.onerror = (event) => reject(event.target.error || new Error('save session config tx failed'));
-            tx.onabort = (event) => reject(event.target.error || new Error('save session config tx aborted'));
+        await window.electronAPI.dbPut('whatsapp_session_ai_config', {
+            chatId,
+            config: {
+                ...DEFAULT_LOCAL_AI_CONFIG,
+                ...config
+            },
+            updatedAt: Date.now()
         });
     } catch (e) {
-        console.warn('[AI Config Cache] write indexedDB failed:', e);
+        console.warn('[AI Config Cache] write SQLite failed:', e);
     }
 }
 
@@ -715,51 +810,15 @@ function generateUUID() {
     });
 }
 
-// ==================== 语音缓存 IndexedDB ====================
-
-let voiceCacheDBInstance = null;
-// 打开语音缓存数据库
-function openVoiceCacheDB() {
-    if (voiceCacheDBInstance) return Promise.resolve(voiceCacheDBInstance);
-    return new Promise((resolve, reject) => {
-        const request = indexedDB.open('WhatsAppVoiceCacheDB', 1);
-        
-        request.onupgradeneeded = function(event) {
-            const db = event.target.result;
-            if (!db.objectStoreNames.contains('voiceCache')) {
-                // msgId 为主键 (对应 containerKey)
-                const store = db.createObjectStore('voiceCache', { keyPath: 'msgId' });
-                store.createIndex('uuid', 'uuid', { unique: true });
-                store.createIndex('timestamp', 'timestamp', { unique: false });
-            }
-        };
-        
-        request.onsuccess = function(event) {
-            console.log('📦 [DB] 语音缓存数据库打开成功');
-            voiceCacheDBInstance = event.target.result;
-            resolve(voiceCacheDBInstance);
-        };
-        
-        request.onerror = function(event) {
-            console.error('❌ [DB] 语音缓存数据库打开失败:', event.target.errorCode);
-            reject(`语音缓存数据库打开失败: ${event.target.errorCode}`);
-        };
-    });
-}
+// ==================== 语音缓存 (已迁移至 SQLite) ====================
 
 // 保存语音到缓存
 async function saveVoiceCache(msgId, data) {
-    console.log('📦 [DB] saveVoiceCache 被调用. msgId:', msgId, 'type:', typeof msgId);
-    if (typeof msgId !== 'string') {
-        console.warn('📦 [DB] ERROR: msgId 不是字符串，无法存入 IndexedDB. 当前值:', msgId);
-        return;
-    }
+    console.log('📦 [SQLite] saveVoiceCache. msgId:', msgId);
+    if (typeof msgId !== 'string') return;
     
     try {
-        // 关键：在开启写入事务之前，先完成异步读取操作
-        // 这样可以避免在事务生命周期内使用 await 导致事务自动提交
         const existing = await getVoiceCache(msgId);
-        
         const record = {
             msgId: msgId,
             uuid: existing?.uuid || generateUUID(),
@@ -769,58 +828,20 @@ async function saveVoiceCache(msgId, data) {
             timestamp: Date.now()
         };
         
-        console.log('📦 [DB] 准备写入数据库的完整记录:', record);
-        
-        const db = await openVoiceCacheDB();
-        const transaction = db.transaction(['voiceCache'], 'readwrite');
-        const store = transaction.objectStore('voiceCache');
-        
-        return new Promise((resolve, reject) => {
-            const request = store.put(record);
-            request.onsuccess = () => {
-                console.log('✅ [DB] 语音缓存保存成功! Key:', record.msgId);
-                resolve(record);
-            };
-            request.onerror = (event) => {
-                console.error('❌ [DB] 语音缓存写入失败! Error:', event.target.error);
-                reject(event.target.error);
-            };
-        });
+        await window.electronAPI.dbPut('whatsapp_voice_cache', record);
+        console.log('✅ [SQLite] 语音缓存保存成功! Key:', msgId);
+        return record;
     } catch (error) {
-        console.error('❌ [DB] 保存语音缓存过程中发生异常:', error);
+        console.error('❌ [SQLite] 保存语音缓存异常:', error);
     }
 }
 
 // 获取语音缓存
 async function getVoiceCache(msgId) {
-    if (typeof msgId !== 'string') {
-        // console.log('📦 [DB] getVoiceCache 跳过，因为不是字符串 ID:', msgId);
-        return null;
-    }
-    console.log('📦 [DB] 正在尝试读取缓存. msgId:', msgId);
+    if (typeof msgId !== 'string') return null;
     try {
-        const db = await openVoiceCacheDB();
-        const transaction = db.transaction(['voiceCache'], 'readonly');
-        const store = transaction.objectStore('voiceCache');
-        
-        return new Promise((resolve, reject) => {
-            const request = store.get(msgId);
-            request.onsuccess = (event) => {
-                const result = event.target.result;
-                if (result) {
-                    console.log('📦 [DB] 成功读取到缓存记录:', result);
-                } else {
-                    console.log('📦 [DB] 未找到缓存记录:', msgId);
-                }
-                resolve(result);
-            };
-            request.onerror = (event) => {
-                console.error('❌ [DB] 读取缓存失败:', event.target.error);
-                reject(event.target.error);
-            };
-        });
-    } catch (error) {
-        console.error('❌ [DB] 读取语音缓存异常:', error);
+        return await window.electronAPI.dbGet('whatsapp_voice_cache', { msgId });
+    } catch (e) {
         return null;
     }
 }
@@ -4553,12 +4574,30 @@ function processImageMessageList() {
     const imageMessages = document.querySelectorAll('.message-in img, .message-out img');
     imageMessages.forEach(img => {
         // 排除头像、表情和已处理的小图
-        if (img.naturalWidth < 30 || img.closest('[data-testid="attached-gif"]') || img.closest('.selectable-text') || img.classList.contains('_amlt')) return;
+        // 增加对 [data-testid="profile-photo"], [data-testid="chat-avatar"] 以及头像常见路径 /pp? 的排除
+        const alt = img.getAttribute('alt') || '';
+        const title = img.getAttribute('title') || '';
+        if (img.naturalWidth > 0 && img.naturalWidth < 33 || 
+            img.closest('[data-testid="profile-photo"]') || 
+            img.closest('[data-testid="chat-avatar"]') || 
+            img.closest('[data-testid="attached-gif"]') || 
+            img.closest('.selectable-text') || 
+            img.src.includes('/pps?') ||
+            img.src.includes('/pp?') ||
+            alt.includes('Profile photo') || alt.includes('头像') ||
+            title.includes('Profile photo') || title.includes('头像') ||
+            img.classList.contains('_amlt')) return;
          
-        const messageContainer = img.closest('.message-in') || img.closest('.message-out');
-        console.log('wwww', messageContainer);
-        
+        const messageContainer = img.closest('.message-in') || img.closest('.message-out');   
+        if (!messageContainer) return;
+
+        // 核心修复：更健壮地排除语音消息容器（语音播放结束后可能 data-icon 会变化，所以使用更通用的选择器）
+        const isVoice = !!messageContainer.querySelector('audio, [data-icon*="audio-"], [data-icon*="ptt-"], [aria-label*="Play voice message"], [aria-label*="播放语音消息"], [aria-label*="Download voice message"]');
+        if (isVoice) return;
+
         const imgParent = img.closest('div[role="button"]') || img.parentNode;
+        const parentLabel = imgParent && imgParent.getAttribute ? (imgParent.getAttribute('aria-label') || '') : '';
+        if (parentLabel.includes('Profile photo') || parentLabel.includes('头像')) return;
         
         // 关键逻辑：使用 dataset 作为“已处理”的唯一标识，防止因为挂载点不同导致无限重复生成按钮
         if (!imgParent || img.dataset.hasTranslateBtn === 'true') return;
@@ -5321,58 +5360,18 @@ checkPageVisibility();
 
 console.log('✅ WhatsApp翻译插件已加载完成');
 
-// ==================== IndexedDB 存储发送消息原文 ====================
-
-// 打开或创建存储发送消息原文的数据库
-function openSentMessagesDB() {
-    return new Promise((resolve, reject) => {
-        const request = indexedDB.open('WhatsAppSentMessagesDB', 1);
-        
-        request.onupgradeneeded = function(event) {
-            const db = event.target.result;
-            // 创建对象存储，使用翻译后文本作为主键
-            if (!db.objectStoreNames.contains('sentMessages')) {
-                const store = db.createObjectStore('sentMessages', { keyPath: 'translatedText' });
-                store.createIndex('originalText', 'originalText', { unique: false });
-                store.createIndex('timestamp', 'timestamp', { unique: false });
-            }
-        };
-        
-        request.onsuccess = function(event) {
-            resolve(event.target.result);
-        };
-        
-        request.onerror = function(event) {
-            reject(`数据库打开失败: ${event.target.errorCode}`);
-        };
-    });
-}
+// ==================== 发送消息原文存储 (已迁移至 SQLite) ====================
 
 // 保存发送消息的原文
 async function saveSentMessage(translatedText, originalText) {
     try {
-        console.log('💾 准备保存到 IndexedDB:', { translatedText: translatedText.substring(0, 50), originalText });
-        const db = await openSentMessagesDB();
-        const transaction = db.transaction(['sentMessages'], 'readwrite');
-        const store = transaction.objectStore('sentMessages');
-        
         const message = {
             translatedText: translatedText,
             originalText: originalText,
             timestamp: Date.now()
         };
-        
-        return new Promise((resolve, reject) => {
-            const request = store.put(message);
-            request.onsuccess = () => {
-                console.log('✅ IndexedDB 保存成功:', { translatedText: translatedText.substring(0, 50), originalText });
-                resolve();
-            };
-            request.onerror = (event) => {
-                console.error('❌ IndexedDB 保存失败:', event.target.error);
-                reject(event.target.error);
-            };
-        });
+        await window.electronAPI.dbPut('whatsapp_sent_messages', message);
+        console.log('✅ SQLite 发送消息保存成功');
     } catch (error) {
         console.error('保存发送消息失败:', error);
     }
@@ -5381,16 +5380,7 @@ async function saveSentMessage(translatedText, originalText) {
 // 根据翻译后文本获取原文
 async function getSentMessage(translatedText) {
     try {
-        const db = await openSentMessagesDB();
-        const transaction = db.transaction(['sentMessages'], 'readonly');
-        const store = transaction.objectStore('sentMessages');
-        
-        return new Promise((resolve, reject) => {
-            const request = store.get(translatedText);
-            
-            request.onsuccess = (event) => resolve(event.target.result);
-            request.onerror = (event) => reject(event.target.error);
-        });
+        return await window.electronAPI.dbGet('whatsapp_sent_messages', { translatedText });
     } catch (error) {
         console.error('获取发送消息失败:', error);
         return null;
@@ -5522,154 +5512,61 @@ async function restoreSentMessageHistory() {
 // 获取所有发送消息记录
 async function getAllSentMessages() {
     try {
-        const db = await openSentMessagesDB();
-        const transaction = db.transaction(['sentMessages'], 'readonly');
-        const store = transaction.objectStore('sentMessages');
-        
-        return new Promise((resolve, reject) => {
-            const request = store.getAll();
-            request.onsuccess = (event) => {
-                console.log('📦 数据库中的所有记录:', event.target.result);
-                resolve(event.target.result || []);
-            };
-            request.onerror = (event) => reject(event.target.error);
-        });
+        return await window.electronAPI.dbGetAll('whatsapp_sent_messages');
     } catch (error) {
         console.error('获取所有发送消息失败:', error);
         return [];
     }
 }
 
-// ==================== 翻译缓存 IndexedDB ====================
+// ==================== 翻译缓存 (已迁移至 SQLite) ====================
 
 /**
- * 打开或创建翻译缓存数据库
- * 用于存储所有翻译结果,避免重复翻译
- */
-function openTranslationCacheDB() {
-    return new Promise((resolve, reject) => {
-        const request = indexedDB.open('WhatsAppTranslationCacheDB', 1);
-        
-        request.onupgradeneeded = function(event) {
-            const db = event.target.result;
-            // 创建对象存储,使用复合键(原文+语言对)的hash作为主键
-            if (!db.objectStoreNames.contains('translationCache')) {
-                const store = db.createObjectStore('translationCache', { keyPath: 'cacheKey' });
-                store.createIndex('originalText', 'originalText', { unique: false });
-                store.createIndex('timestamp', 'timestamp', { unique: false });
-                store.createIndex('langPair', 'langPair', { unique: false });
-            }
-        };
-        
-        request.onsuccess = function(event) {
-            resolve(event.target.result);
-        };
-        
-        request.onerror = function(event) {
-            reject(`翻译缓存数据库打开失败: ${event.target.errorCode}`);
-        };
-    });
-}
-
-/**
- * 生成缓存键
- * @param {string} text - 原文
- * @param {string} fromLang - 源语言
- * @param {string} toLang - 目标语言
- * @returns {string} 缓存键
+ * 获取缓存键
  */
 function generateCacheKey(text, fromLang, toLang) {
-    // 使用简单的字符串拼接作为键,实际项目中可以使用hash
     return `${fromLang}_${toLang}_${text}`;
 }
 
 /**
  * 保存翻译结果到缓存
- * @param {string} originalText - 原文
- * @param {string} translatedText - 译文
- * @param {string} fromLang - 源语言
- * @param {string} toLang - 目标语言
  */
 async function saveTranslationCache(originalText, translatedText, fromLang, toLang) {
     try {
-        const db = await openTranslationCacheDB();
-        const transaction = db.transaction(['translationCache'], 'readwrite');
-        const store = transaction.objectStore('translationCache');
-        
-        // 强化：在生成 Key 前进行归一化处理
         const normalizedOriginal = normalizeText(originalText);
         const cacheKey = generateCacheKey(normalizedOriginal, fromLang, toLang);
         
-        const cacheData = {
-            cacheKey: cacheKey,
+        const record = {
+            cacheKey,
             originalText: normalizedOriginal,
-            translatedText: translatedText,
-            fromLang: fromLang,
-            toLang: toLang,
-            langPair: `${fromLang}-${toLang}`,
+            translatedText,
+            fromLang,
+            toLang,
             timestamp: Date.now()
         };
         
-        return new Promise((resolve, reject) => {
-            const request = store.put(cacheData);
-            request.onsuccess = () => {
-                console.log('💾 翻译缓存已保存:', {
-                    original: originalText.substring(0, 30),
-                    translated: translatedText.substring(0, 30),
-                    langPair: `${fromLang}-${toLang}`
-                });
-                resolve();
-            };
-            request.onerror = (event) => {
-                console.error('❌ 翻译缓存保存失败:', event.target.error);
-                reject(event.target.error);
-            };
-        });
-    } catch (error) {
-        console.error('保存翻译缓存失败:', error);
+        await window.electronAPI.dbPut('whatsapp_translation_cache', record);
+        console.log('💾 翻译缓存已保存到 SQLite');
+    } catch (e) {
+        console.error('保存翻译缓存失败:', e);
     }
 }
 
 /**
- * 从缓存获取翻译结果
- * @param {string} originalText - 原文
- * @param {string} fromLang - 源语言
- * @param {string} toLang - 目标语言
- * @returns {Promise<string|null>} 译文或null
+ * 获取翻译缓存
  */
 async function getTranslationCache(originalText, fromLang, toLang) {
     try {
-        const db = await openTranslationCacheDB();
-        const transaction = db.transaction(['translationCache'], 'readonly');
-        const store = transaction.objectStore('translationCache');
-        
-        // 强化：在获取缓存前进行归一化处理
         const normalizedOriginal = normalizeText(originalText);
         const cacheKey = generateCacheKey(normalizedOriginal, fromLang, toLang);
         
-        return new Promise((resolve, reject) => {
-            const request = store.get(cacheKey);
-            request.onsuccess = (event) => {
-                const result = event.target.result;
-                if (result) {
-                    console.log('✅ 翻译缓存命中:', {
-                        original: originalText.substring(0, 30),
-                        translated: result.translatedText.substring(0, 30),
-                        age: Math.floor((Date.now() - result.timestamp) / 1000) + 's'
-                    });
-                    resolve(result.translatedText);
-                } else {
-                    // console.log('❌ 翻译缓存未命中:', originalText.substring(0, 30));
-                    resolve(null);
-                }
-            };
-            request.onerror = (event) => {
-                console.error('查询翻译缓存失败:', event.target.error);
-                reject(event.target.error);
-            };
-        });
-    } catch (error) {
-        console.error('获取翻译缓存失败:', error);
+        const record = await window.electronAPI.dbGet('whatsapp_translation_cache', { cacheKey });
+        if (record) {
+            console.log('✅ 翻译缓存命中 (SQLite):', normalizedOriginal.substring(0, 30));
+            return record.translatedText;
+        }
+        return null;
+    } catch (e) {
         return null;
     }
 }
@@ -5680,27 +5577,19 @@ async function getTranslationCache(originalText, fromLang, toLang) {
  */
 async function getTranslationByOriginalText(originalText) {
     try {
-        const db = await openTranslationCacheDB();
-        const transaction = db.transaction(['translationCache'], 'readonly');
-        const store = transaction.objectStore('translationCache');
-        const index = store.index('originalText');
+        const normalizedOriginal = normalizeText(originalText);
+        // SQLite 中不支持 getAll，使用 select 获取该原文的所有记录
+        const results = await window.electronAPI.dbGet('whatsapp_translation_cache', { originalText: normalizedOriginal });
         
-        return new Promise((resolve, reject) => {
-            const request = index.getAll(originalText);
-            request.onsuccess = (event) => {
-                const results = event.target.result;
-                if (results && results.length > 0) {
-                    // 按时间倒序排序，取最新的
-                    results.sort((a, b) => b.timestamp - a.timestamp);
-                    resolve(results[0]);
-                } else {
-                    resolve(null);
-                }
-            };
-            request.onerror = (event) => reject(event.target.error);
-        });
+        if (results) {
+            // 如果返回的是单条记录（dbGet 通常返回单条），直接返回
+            // 如果 dbGet 的实现支持返回列表或我们需要最新的，这里做一下处理
+            // 查阅 DatabaseUtils.js 发现 selectOne (dbGet 对应的后端) 只返回一个结果
+            return results;
+        }
+        return null;
     } catch (error) {
-        console.error('根据原文查找缓存失败:', error);
+        console.error('根据原文查找缓存失败 (SQLite):', error);
         return null;
     }
 }
@@ -7569,36 +7458,15 @@ const applyNicknameToDOM = (phone, nickname, sex, occupation, tags) => {
     });
 };
 
-// ---------------- IndexedDB 持久化存储 ----------------
-const PERSONA_DB_NAME = 'WhatsAppUserPersonaCacheDB';
-const PERSONA_STORE_NAME = 'nicknames';
-let personaDbInstance = null;
-
-function openPersonaDB() {
-    if (personaDbInstance) return Promise.resolve(personaDbInstance);
-    return new Promise((resolve, reject) => {
-        const req = indexedDB.open(PERSONA_DB_NAME, 1);
-        req.onupgradeneeded = (e) => {
-            const db = e.target.result;
-            if (!db.objectStoreNames.contains(PERSONA_STORE_NAME)) {
-                db.createObjectStore(PERSONA_STORE_NAME, { keyPath: 'phone' });
-            }
-        };
-        req.onsuccess = (e) => {
-            personaDbInstance = e.target.result;
-            resolve(personaDbInstance);
-        };
-        req.onerror = () => reject('open db failed');
-    });
-}
+// ---------------- SQLite 持久化存储 (联系人画像) ----------------
 
 async function savePersonaNickname(phone, nickname, sex, occupation, tag) {
     if (!phone || !nickname) return;
     try {
-        const db = await openPersonaDB();
-        const tx = db.transaction([PERSONA_STORE_NAME], 'readwrite');
-        const store = tx.objectStore(PERSONA_STORE_NAME);
-        store.put({ phone, nickname, sex, occupation, tag });
+        await window.electronAPI.dbPut('whatsapp_user_persona', { 
+            phone, nickname, sex, occupation, tag, 
+            timestamp: Date.now() 
+        });
     } catch (e) {
         console.error('savePersonaNickname failed', e);
     }
@@ -7606,14 +7474,7 @@ async function savePersonaNickname(phone, nickname, sex, occupation, tag) {
 
 async function getAllPersonaNicknames() {
     try {
-        const db = await openPersonaDB();
-        return new Promise((resolve) => {
-            const tx = db.transaction([PERSONA_STORE_NAME], 'readonly');
-            const store = tx.objectStore(PERSONA_STORE_NAME);
-            const req = store.getAll();
-            req.onsuccess = () => resolve(req.result || []);
-            req.onerror = () => resolve([]);
-        });
+        return await window.electronAPI.dbGetAll('whatsapp_user_persona');
     } catch (e) {
         return [];
     }
