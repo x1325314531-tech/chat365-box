@@ -1,4 +1,25 @@
 'use strict';
+// allowSessionViewDisplay：解决会话页面会挡住设置页面的问题。
+// selectSessionToken：解决会话新旧交叉叠加。
+function bumpSessionToken(app) {
+  app.selectSessionToken = (app.selectSessionToken || 0) + 1;
+  return app.selectSessionToken;
+}
+
+function isStaleSessionToken(app, token) {
+  return token !== app.selectSessionToken;
+}
+
+function staleResult(app, Log, reason, requestToken) {
+  if (Log) {
+    if (requestToken !== undefined) {
+      Log.info(reason || '忽略过期切换请求', requestToken, app && app.selectSessionToken);
+    } else {
+      Log.info(reason || '忽略过期切换请求', app && app.selectSessionToken);
+    }
+  }
+  return { status: true, message: '忽略过期切换请求' };
+}
 
 async function findCardWithPlatformFallback(app, { cardId, platform, accountId }) {
   const query = { card_id: cardId, platform, account_id: accountId };
@@ -50,7 +71,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
 }
 
 async function refreshCard(args, helpers) {
-  const { app, createWebView, destroyView, loadConfig, addListener } = helpers;
+  const { app, createWebView, destroyView, loadConfig, addListener, Log } = helpers;
   const { cardId } = args;
   const cardInfo = await findCardWithPlatformFallback(app, args);
 
@@ -66,8 +87,17 @@ async function refreshCard(args, helpers) {
     await app.sdb.update('cards', { window_id: id }, { card_id: cardId });
     await loadConfig(cardId);
     await view.webContents.loadURL(cardInfo.platform_url);
-    if (cardInfo.active_status === 'true') {
-      addListener(view);
+    // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 addListener(旧卡) 盖住新会话。
+    const latest = await findCardWithPlatformFallback(app, args);
+    if (latest && latest.active_status === 'true') {
+      addListener(view);//作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
+    } else {
+      if (view && !view.webContents.isDestroyed()) {
+        view.setVisible(false);
+      }
+      if (Log) {
+        Log.info('刷新完成但会话已非当前选中，不抢占前台', cardId);
+      }
     }
     return { status: true, message: '刷新成功' };
   } catch (error) {
@@ -101,17 +131,31 @@ async function deleteCard(args, { app, destroyView, Log }) {
     return { status: false, message: '删除会话时出错' };
   }
 }
-
+//addListener作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
 async function selectCard(args, { app, createWebView, loadConfig, addListener, Log }) {
   const { cardId, platform, accountId } = args;
   Log.info('卡片切换：', args);
+  // 20260420【解决会话新旧交叉叠加】使用单调递增令牌拦截过期切换请求，避免旧请求晚返回后反向覆盖最新视图。
+  const currentToken = bumpSessionToken(app);
   // 2026041315: 读取“显示许可”快照，避免会话加载中用户已切到 Home 时仍被异步回调重新显示。
-  const canDisplaySessionView = app.allowSessionViewDisplay !== false;
-
+  const canDisplaySessionView = app.allowSessionViewDisplay !== false;//允许显示（含 undefined / true），包括「未设置 / 默认允许」，避免漏判
+  
   const cardInfo = await app.sdb.selectOne('cards', { card_id: cardId, platform, account_id: accountId });
   if (!cardInfo) {
     return { status: false, message: '没有找到该会话信息' };
   }
+
+  // 20260420【解决会话新旧交叉叠加】selectOne 会 await，若期间用户已切到别的卡片，token 已变；必须在此之后立刻判断，否则下面会 hide 全部视图，把新会话也藏起来，表现为仍像「上一个会话」或空白。
+  if (isStaleSessionToken(app, currentToken)) {
+    return staleResult(app, Log, '忽略过期切换请求（selectOne 之后）', currentToken);
+  }
+
+  // 20260420【解决会话新旧交叉叠加】切换开始先隐藏旧会话，避免加载期间继续显示旧页面导致“看起来没切换”。
+  app.viewsMap.forEach((view) => {
+    if (view && !view.webContents.isDestroyed()) {
+      view.setVisible(false);
+    }
+  });
 
   const currentView = app.viewsMap.get(cardId);
   if (currentView && !currentView.webContents.isDestroyed()) {
@@ -122,6 +166,9 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
     }
     await app.sdb.update('cards', { active_status: 'false' }, { platform });
     await app.sdb.update('cards', { active_status: 'true', show_badge: 'false' }, { card_id: cardId, platform });
+    if (isStaleSessionToken(app, currentToken)) {
+      return staleResult(app, Log, '忽略过期切换请求（已有视图 DB 更新后）', currentToken);
+    }
     return { status: true, message: canDisplaySessionView ? '切换会话成功' : '切换会话成功（当前页面不展示）' };
   }
 
@@ -131,14 +178,26 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
   const id = view.webContents.id;
   await app.sdb.update('cards', { active_status: 'false' }, { platform });
   await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform });
+  if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
+    view.setVisible(false);
+    return staleResult(app, Log, '忽略过期切换请求（新建视图 DB 后）', currentToken);
+  }
   await loadConfig(cardId);
+  if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
+    view.setVisible(false);
+    return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
+  }
   await view.webContents.loadURL(cardInfo.platform_url);
+  if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
+    view.setVisible(false);
+    return staleResult(app, Log, '忽略过期切换请求（loadURL 后）', currentToken);
+  }
   // 2026041315: 二次校验显示许可（加载完成后再判断一次），彻底拦截竞态导致的遮挡问题。
   if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
     view.setVisible(false);
     return { status: true, message: '加载新会话成功（当前页面不展示）' };
   }
-  addListener(view);
+  addListener(view);//作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
   return { status: true, message: '加载新会话成功' };
 }
 
