@@ -99,6 +99,10 @@ const props = defineProps({
 // 存储会话列表和当前选中的卡片索引
 const conversations = reactive([]);
 const selectedCardIndex = ref(null);
+//以下三者配合，保证“最后一次点击优先（last click wins）”，避免会话切换出现错乱或回跳。
+let selectRequestSeq = 0; // 会话切换请求序号：识别过期返回，避免旧请求覆盖新状态
+let latestSelectedCardId = null; // 最近点击的目标 card_id：用于过期请求纠偏
+let correctingSelection = false; // 纠偏锁：防止并发触发多次补偿 selectSession
 // 定义通信频道，即路由
 const ipcApiRoute = {
   getSessions: 'controller.window.getSessions',
@@ -374,7 +378,9 @@ const openAll = async () => {
 
 // 选择卡片
 function selectCard(index, card) {
-  card.show_badge = 'false'
+  card.show_badge = 'false';
+  latestSelectedCardId = card.card_id;
+  const requestId = ++selectRequestSeq;
   return new Promise((resolve) => {
     // 如果当前卡片已被选中，则直接返回
     if (card.active_status === 'true') {
@@ -397,15 +403,27 @@ function selectCard(index, card) {
     // 通过 IPC 调用 selectSession 接口以更新选中的会话状态
     ipc.invoke(ipcApiRoute.selectSession, { cardId: card.card_id, platform: props.title, accountId: accountId })
         .then((res) => {
-          // 若响应成功，则取消卡片的加载状态
-          if (res.status) {
-            card.loading = false;
+          card.loading = false;
+          const isStale = requestId !== selectRequestSeq || latestSelectedCardId !== card.card_id;
+          if (isStale) {
+            // 旧请求晚返回时，强制再切一次最新目标，避免旧会话反盖新会话
+            if (!correctingSelection && latestSelectedCardId) {
+              correctingSelection = true;
+              ipc.invoke(ipcApiRoute.selectSession, {
+                cardId: latestSelectedCardId,
+                platform: props.title,
+                accountId: accountId,
+              }).finally(() => {
+                correctingSelection = false;
+              });
+            }
+            resolve();
+            return;
           }
           emits('active-card-change', card);
           resolve();
         })
         .catch((error) => {
-          // 若出现错误，记录日志并取消加载状态
           console.error('选择卡片时出错:', error);
           card.loading = false;
           resolve();
@@ -462,16 +480,22 @@ function userPortrait(card) {
 // 处理刷新按钮点击
 async function handleRefresh(card) {
   card.loading = true;
-  const args = { cardId: card.cardId, platform: props.title, accountId: accountId };
-  ipc.invoke(ipcApiRoute.refreshSession, args).then(res =>{
-    if (res.status) {
+  const args = { cardId: card.card_id || card.cardId, platform: props.title, accountId: accountId };
+  ipc
+    .invoke(ipcApiRoute.refreshSession, args)
+    .then((res) => {
+      if (res.status) {
+        console.log('刷新成功：', res);
+      } else {
+        console.log('刷新失败：', res);
+      }
+    })
+    .catch((error) => {
+      console.error('刷新会话时出错:', error);
+    })
+    .finally(() => {
       card.loading = false;
-      console.log('刷新成功：',res)
-    }else {
-      console.log('刷新失败：',res)
-      card.loading = false;
-    }
-  })
+    });
 }
 // 处理打开/关闭侧边栏
 const handleShrink=() => {
