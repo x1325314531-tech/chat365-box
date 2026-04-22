@@ -40,6 +40,7 @@ const importPanelData = ref({})
 const openSidebar = ref(false)
 const conversationListRef = ref(null)
 const isPlacedTop = ref(false)
+const sessionGeoCache = ref({})
 
 // 顶部横排卡片右键菜单
 function onCardContextMenu(e, card) {
@@ -95,6 +96,7 @@ const props = defineProps({
     required: true,
   },
 });
+const geoCacheKey = `session-geo-cache-${props.title}-${accountId || 'unknown'}`
 
 // 存储会话列表和当前选中的卡片索引
 const conversations = reactive([]);
@@ -123,6 +125,11 @@ const ipcApiRoute = {
 
 
 onMounted(async () => {
+  try {
+    sessionGeoCache.value = JSON.parse(localStorage.getItem(geoCacheKey) || '{}');
+  } catch (_) {
+    sessionGeoCache.value = {};
+  }
   document.addEventListener('click', onDocumentClick)
   document.addEventListener('contextmenu', onDocumentClick)
   // 获取侧边栏初始状态
@@ -151,6 +158,7 @@ onMounted(async () => {
   // 移除可能存在的旧监听器，避免重复添加
   ipc.removeAllListeners('online-notify');
   ipc.removeAllListeners('new-message-notify');
+  ipc.removeAllListeners('session-geo-update');
   
   // 使用防抖处理高频事件，避免接口风暴
   const debouncedRefresh = debounce(() => {
@@ -168,6 +176,30 @@ onMounted(async () => {
   ipc.on('new-message-notify', (event, data) => {
     debouncedRefresh();
   });
+
+  const handleSessionGeoUpdate = (_event, payload) => {
+    const payloadPlatform = String(payload?.platform || '');
+    if (payloadPlatform && payloadPlatform !== props.title) return;
+    const cardId = String(payload?.cardId || '');
+    if (!cardId) return;
+    const geoData = {
+      ip: payload?.ip || '',
+      country: payload?.country || '',
+      city: payload?.city || '',
+    };
+    sessionGeoCache.value = {
+      ...sessionGeoCache.value,
+      [cardId]: geoData,
+    };
+    localStorage.setItem(geoCacheKey, JSON.stringify(sessionGeoCache.value));
+    const target = conversations.find((c) => String(c.card_id || c.cardId) === cardId);
+    if (target) {
+      target.geo_ip = geoData.ip;
+      target.geo_country = geoData.country;
+      target.geo_city = geoData.city;
+    }
+  };
+  ipc.on('session-geo-update', handleSessionGeoUpdate);
   
   // 处理翻译设置返回后的刷新逻辑
   if (route.query.refresh === 'true') {
@@ -187,6 +219,7 @@ onMounted(async () => {
 onUnmounted(() => {
   ipc.removeAllListeners('online-notify');
   ipc.removeAllListeners('sidebar-state-change');
+  ipc.removeAllListeners('session-geo-update');
   document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('contextmenu', onDocumentClick)
 });
@@ -233,6 +266,7 @@ async function getAllSessions() {
         }
         
         const card_id = item.card_id || item.cardId;
+        const cachedGeo = sessionGeoCache.value[String(card_id)] || {};
          console.log('获取本地会话列表成功0000:', String(item.online_status || item.onlineStatus || 'false') === 'true' || String(item.online_status || item.onlineStatus) === '1' ? 'true' : 'false');
         return {
           ...item,
@@ -243,7 +277,10 @@ async function getAllSessions() {
           active_status: activeStatus,
           online_status: String(item.online_status || item.onlineStatus || 'false') === 'true' || String(item.online_status || item.onlineStatus) === '1' ? 'true' : 'false',
           show_badge: String(item.show_badge || 'false'),
-          unread_count: item.unread_count || 0
+          unread_count: item.unread_count || 0,
+          geo_ip: cachedGeo.ip || '',
+          geo_country: cachedGeo.country || '',
+          geo_city: cachedGeo.city || '',
         };
       });
      
@@ -658,7 +695,10 @@ function placedLeft() {
            </div>
            
            <div class="subtitle-phone" v-if="card.my_phone">{{ card.my_phone}}</div>
+           <div class="subtitle-ip" v-if="card.geo_ip">{{ card.geo_ip }}</div>
+           <div class="subtitle-geo" v-if="card.geo_ip">{{ card.geo_country || '-' }} {{ card.geo_city || '' }}</div>
            <div class="subtitle-desc" v-if="card.my_phone">{{ props.title }}</div>
+           
         </div>
       </div>
     </div>
@@ -1031,6 +1071,16 @@ function placedLeft() {
 .subtitle-desc {
   font-size: 12px;
   color: #6a7178;
+}
+.subtitle-ip {
+  font-size: 12px;
+  color: #4b5563;
+  line-height: 1.35;
+}
+.subtitle-geo {
+  font-size: 12px;
+  color: #7a8088;
+  line-height: 1.35;
 }
 
 /* 底部功能区 */
