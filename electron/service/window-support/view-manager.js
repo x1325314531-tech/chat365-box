@@ -4,6 +4,13 @@ const path = require('path');
 const { BrowserWindow, WebContentsView } = require('electron');
 const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
+const {
+  getSystemProxyForUrl: gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 URL 协议选出一条节点（不发起网络请求）
+  buildProxyNodeUrl: gost_buildProxyNodeUrl, // 把会话代理配置拼成 gost 可用的上游节点 URL
+  ensureGostProxyChain: gost_ensureProxyChain, // 在 ctx 上起本地 gost：系统代理 -> 会话代理，返回 http://127.0.0.1:port
+  stopGostProxyChain: gost_stopProxyChain, // 结束该 webContents 上的 gost 子进程并清空 ctx
+  toElectronProxyRulesFromUrl: gost_toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules
+} = require('../../utils/TwoLevelProxyChain');
 
 function resizeView(mainWin, view, layout = {}) {
   if (!(mainWin && view)) {
@@ -37,6 +44,9 @@ async function applyProxySettings(webContents, config, Log) {
 
   if (!config) {
     Log.info('当前会话未提供代理config，删除现有的代理设置');
+    if (webContents._twoLevelProxyCtx) {
+      gost_stopProxyChain(webContents._twoLevelProxyCtx);
+    }
     webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36');
     webContents.session.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', 'zh-CN');
     await webContents.session.setProxy({ proxyRules: '', mode: 'system' }, () => {
@@ -49,6 +59,9 @@ async function applyProxySettings(webContents, config, Log) {
   for (const field of requiredFields) {
     if (!config[field] || config[field].trim() === '') {
       Log.warn(`代理配置缺失或无效: ${field} 是必须的`);
+      if (webContents._twoLevelProxyCtx) {
+        gost_stopProxyChain(webContents._twoLevelProxyCtx);
+      }
       webContents.session.setProxy({ proxyRules: '' }, () => {
         Log.info('代理设置已删除');
       });
@@ -76,13 +89,52 @@ async function applyProxySettings(webContents, config, Log) {
       proxyConfig = 'direct://';
       break;
   }
+  //万一 ipapi.co 不能访问会怎样？不会有异常：因为代码路径里没有对 probeUrl 做网络探测，只有字符串判断。
+  const probeUrl = 'https://ipapi.co/json/';//这里根本不会去访问 ipapi.co，所以那个网站能不能打开，对这段逻辑没有影响。
+  const systemProxyNodeUrl = await gost_getSystemProxyForUrl(probeUrl).catch(() => null);
+  let appliedProxyRules = proxyConfig;//应用的代理规则
+  let isTwoLevelProxyApplied = false;//是否应该启用二级代理链路
 
-  Log.info('配置代理：', proxyConfig);
-  await webContents.session.setProxy({ proxyRules: proxyConfig }, () => {
-    Log.info(`代理设置为: ${proxyConfig}`);
+  if (systemProxyNodeUrl) {//有系统代理节点（+windows平台），则启用二级代理链路
+    try {
+      const customProxyNodeUrl = gost_buildProxyNodeUrl({
+        proxyType: config.proxyType,
+        host: config.host,
+        port: config.port,
+        username: config.username,
+        password: config.password,
+      });
+      if (customProxyNodeUrl) {//自定义代理节点 URL 不为空，则启用二级代理链路
+        webContents._twoLevelProxyCtx = webContents._twoLevelProxyCtx || {};// 赋值 {}。下一次另一个会话也是赋值{}，是不是相同呢？答案：不是同一个对象。
+        const localProxyUrl = await gost_ensureProxyChain(
+          webContents._twoLevelProxyCtx,
+          systemProxyNodeUrl,
+          customProxyNodeUrl,
+          20000
+        );
+        const localProxyRules = gost_toElectronProxyRulesFromUrl(localProxyUrl);
+        if (localProxyRules) {
+          appliedProxyRules = localProxyRules;//应用的gost代理规则
+          isTwoLevelProxyApplied = true;
+          Log.info('检测到系统代理，已启用二级代理链路');
+        }
+      }
+    } catch (error) {
+      Log.warn(`启用二级代理失败，回退一级代理: ${error.message}`);
+      if (webContents._twoLevelProxyCtx) {
+        gost_stopProxyChain(webContents._twoLevelProxyCtx);
+      }
+    }
+  } else if (webContents._twoLevelProxyCtx) {
+    gost_stopProxyChain(webContents._twoLevelProxyCtx);
+  }
+
+  Log.info('配置代理：', appliedProxyRules);
+  await webContents.session.setProxy({ proxyRules: appliedProxyRules }, () => {
+    Log.info(`代理设置为: ${appliedProxyRules}`);
   });
 
-  if (config.username && config.password) {
+  if (!isTwoLevelProxyApplied && config.username && config.password) {
     webContents.on('login', (event, request, authInfo, callback) => {
       event.preventDefault();
       if (authInfo.isProxy && authInfo.host === config.host && authInfo.port === Number(config.port)) {

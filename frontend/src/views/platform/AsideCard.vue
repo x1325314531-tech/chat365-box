@@ -42,6 +42,30 @@ const conversationListRef = ref(null)
 const isPlacedTop = ref(false)
 const sessionGeoCache = ref({})
 
+/** 地理信息「刷新色」展示窗口：最近 1 小时内更新为 true（依赖 geo_updated_at 毫秒时间戳） */
+const GEO_FRESH_MS = 60 * 60 * 1000
+const geoFreshClock = ref(0)
+let geoFreshTimerId = null
+
+function isSessionGeoFresh(card) {
+  geoFreshClock.value
+  const t = Number(card?.geo_updated_at) || 0
+  return Boolean(t) && Date.now() - t < GEO_FRESH_MS
+}
+
+/** 仅在 1 小时内有更新时返回简短文案，供副标题展示 */
+function formatGeoUpdatedHint(card) {
+  geoFreshClock.value
+  const t = Number(card?.geo_updated_at) || 0
+  if (!t || Date.now() - t >= GEO_FRESH_MS) return ''
+  const sec = Math.floor((Date.now() - t) / 1000)
+  if (sec < 60) return '刚刚更新'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}分钟前更新`
+  const h = Math.floor(min / 60)
+  return `${h}小时前更新`
+}
+
 // 顶部横排卡片右键菜单
 function onCardContextMenu(e, card) {
   e.preventDefault()
@@ -182,11 +206,13 @@ onMounted(async () => {
     if (payloadPlatform && payloadPlatform !== props.title) return;
     const cardId = String(payload?.cardId || '');
     if (!cardId) return;
+    const now = Date.now()
     const geoData = {
       ip: payload?.ip || '',
       country: payload?.country || '',
       city: payload?.city || '',
-    };
+      updatedAt: now,
+    }
     sessionGeoCache.value = {
       ...sessionGeoCache.value,
       [cardId]: geoData,
@@ -194,12 +220,17 @@ onMounted(async () => {
     localStorage.setItem(geoCacheKey, JSON.stringify(sessionGeoCache.value));
     const target = conversations.find((c) => String(c.card_id || c.cardId) === cardId);
     if (target) {
-      target.geo_ip = geoData.ip;
-      target.geo_country = geoData.country;
-      target.geo_city = geoData.city;
+      target.geo_ip = geoData.ip
+      target.geo_country = geoData.country
+      target.geo_city = geoData.city
+      target.geo_updated_at = now
     }
   };
   ipc.on('session-geo-update', handleSessionGeoUpdate);
+
+  geoFreshTimerId = setInterval(() => {
+    geoFreshClock.value += 1
+  }, 30_000)
   
   // 处理翻译设置返回后的刷新逻辑
   if (route.query.refresh === 'true') {
@@ -217,6 +248,10 @@ onMounted(async () => {
 
 // 在组件卸载时，移除 'online-notify' 监听器，防止内存泄漏
 onUnmounted(() => {
+  if (geoFreshTimerId != null) {
+    clearInterval(geoFreshTimerId)
+    geoFreshTimerId = null
+  }
   ipc.removeAllListeners('online-notify');
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
@@ -281,6 +316,7 @@ async function getAllSessions() {
           geo_ip: cachedGeo.ip || '',
           geo_country: cachedGeo.country || '',
           geo_city: cachedGeo.city || '',
+          geo_updated_at: Number(cachedGeo.updatedAt) || 0,
         };
       });
      
@@ -695,8 +731,20 @@ function placedLeft() {
            </div>
            
            <div class="subtitle-phone" v-if="card.my_phone">{{ card.my_phone}}</div>
-           <div class="subtitle-ip" v-if="card.geo_ip">{{ card.geo_ip }}</div>
-           <div class="subtitle-geo" v-if="card.geo_ip">{{ card.geo_country || '-' }} {{ card.geo_city || '' }}</div>
+           <div
+             class="subtitle-ip"
+             :class="{ 'subtitle-ip--fresh': isSessionGeoFresh(card) }"
+             v-if="card.geo_ip"
+           >{{ card.geo_ip }}</div>
+           <div
+             class="subtitle-geo"
+             :class="{ 'subtitle-geo--fresh': isSessionGeoFresh(card) }"
+             v-if="card.geo_ip"
+           >{{ card.geo_country || '-' }} {{ card.geo_city || '' }}</div>
+           <div
+             v-if="card.geo_ip && isSessionGeoFresh(card)"
+             class="subtitle-geo-age"
+           >{{ formatGeoUpdatedHint(card) }}</div>
            <div class="subtitle-desc" v-if="card.my_phone">{{ props.title }}</div>
            
         </div>
@@ -1081,6 +1129,22 @@ function placedLeft() {
   font-size: 12px;
   color: #7a8088;
   line-height: 1.35;
+}
+/* session-geo-update 推送的新数据（非列表加载时的本地缓存展示） */
+.subtitle-ip--fresh {
+  color: #0d9f54;
+  font-weight: 500;
+}
+.subtitle-geo--fresh {
+  color: #12b35f;
+  font-weight: 500;
+}
+.subtitle-geo-age {
+  font-size: 11px;
+  color: #12b35f;
+  line-height: 1.3;
+  margin-top: 2px;
+  opacity: 0.92;
 }
 
 /* 底部功能区 */
