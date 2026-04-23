@@ -38,6 +38,7 @@ function registerWindowReadyIpc({
   agentChatTranslate,
   getDictData,
 }) {
+  const { getSessionGeoProviderDefs } = require('../utils/GeoProviders');
   ipcMain.handle('language-list', async () => getLanguages());
 
   ipcMain.handle('translate-text', async (event, args) => {
@@ -351,12 +352,32 @@ function registerWindowReadyIpc({
 
   ipcMain.on('session-geo-update', handleSessionGeoUpdate); 
 
+  function resolvePlatformScriptNameByUrl(url, platforms = []) {
+    const sortedPlatforms = [...platforms].sort((a, b) => b.url.length - a.url.length);
+    const byPrefix = sortedPlatforms.find((item) => url === item.url || url.startsWith(item.url))?.platform;
+    if (byPrefix) {
+      return byPrefix;
+    }
+    try {
+      const host = new URL(String(url || '')).hostname.toLowerCase();
+      if (
+        host === 'www.facebook.com' ||
+        host === 'facebook.com' ||
+        host.endsWith('.facebook.com') ||
+        host === 'messenger.com' ||
+        host.endsWith('.messenger.com')
+      ) {
+        return 'FaceBook';
+      }
+    } catch (_) {}
+    return '';
+  }
+
   ipcMain.on('execute-js-operation', async (event, url) => {
     const platforms = app.platforms ?? [];
     try {
       const senderWebContents = event.sender;
-      const sortedPlatforms = [...platforms].sort((a, b) => b.url.length - a.url.length);
-      const fileName = sortedPlatforms.find((item) => url === item.url || url.startsWith(item.url))?.platform;
+      const fileName = resolvePlatformScriptNameByUrl(url, platforms);
       Log.info(`[execute-js-operation] url: ${url}, identified platform: ${fileName}, total platforms: ${platforms.length}`);
 
       if (!fileName) {
@@ -373,6 +394,14 @@ function registerWindowReadyIpc({
           Log.info('同步注入 html2canvas.min.js');
           const h2cContent = fs.readFileSync(h2cPath, 'utf-8');
           await senderWebContents.executeJavaScript(h2cContent);
+        }
+      }
+
+      const use_common_script_platforms = new Set(['FaceBook', 'Telegram','Browser']);
+      if (use_common_script_platforms.has(fileName)) {
+        const common_path = path.join(scriptsDir, 'common-ui.js');
+        if (fs.existsSync(common_path)) {
+          await senderWebContents.executeJavaScript(fs.readFileSync(common_path, 'utf-8'));
         }
       }
 
@@ -516,6 +545,92 @@ function registerWindowReadyIpc({
       return { success: false, error: err.message };
     }
   });
+
+  
+  /*由注入脚本发起（IPC invoke），主进程按当前会话代理配置获取地理信息，规避页面 CSP 限制
+（一）请注意：
+（1） 不再用主进程普通请求，也不再靠读代理配置去模拟！！！！
+（2）event.sender.session.fetch(...)这意味着：请求发起上下文绑定当前会话 webContents 的 session。会继承该会话代理/分区网络栈
+（3）不受 Facebook 页面 CSP 的 connect-src 限制（因为不是页面 JS 的 window.fetch）.
+（二）调用链
+FaceBook.js（注入脚本）→ ipc.invoke('session-geo-fetch-current')→ 主进程用 sender.session.fetch 拉取 Geo→ 返回给注入脚本继续显示和上报
+（三）event 是 Electron IPC 自动传入的，不是手动传的。event 主要用来拿“是谁发起的”：
+const senderWebContents = event.sender
+const sessionRef = senderWebContents?.session
+这就是为什么 session-geo-fetch-current 可以用到当前会话对应的 session.fetch：它是从 event.sender 反查到发起 invoke 的那个 webContents。
+  */
+ipcMain.handle('session-geo-fetch-current', async (event) => {
+  try {
+    const senderWebContents = event.sender;
+    const sessionRef = senderWebContents?.session;
+    if (!sessionRef || typeof sessionRef.fetch !== 'function') {
+      return { status: false, message: '当前会话不支持 session.fetch' };
+    }
+
+    const providers = getSessionGeoProviderDefs();
+
+    let lastError = null;
+    for (const p of providers) {
+      try {
+        const response = await sessionRef.fetch(p.url, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        });
+        if (!response.ok) {
+          throw new Error(`http ${response.status}`);
+        }
+        const json = await response.json();
+        const parsed = p.parse(json);
+        const row = {
+          ip: parsed?.ip || '',
+          country: parsed?.country || '',
+          city: parsed?.city || '',
+          latitude: parsed?.latitude ?? '',
+          longitude: parsed?.longitude ?? '',
+          timezone: parsed?.timezone || '',
+          url: p.url,
+          languages: '',
+        };
+        if (!row.ip) {
+          throw new Error('无有效IP');
+        }
+        return { status: true, data: row };
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    return { status: false, message: lastError?.message || '会话定位获取失败' };
+  } catch (error) {
+    Log.error('[session-geo-fetch-current] failed:', error);
+    return { status: false, message: error?.message || String(error) };
+  }
+});
+
+    /**
+   * 测试使用，可删除！
+   */
+    ipcMain.handle('bare-ipc.echo', async (event, payload) => {
+      return {
+        ok: true,
+        channel: 'bare-ipc.echo',
+        time: new Date().toISOString(),
+        echo: payload ?? null,
+      };
+    });
+      /**
+   * 测试使用，可删除！
+   */
+    ipcMain.on('bare-ipc.ping', (event, payload) => {
+      const mainWin = getMainWindow();
+      if (!mainWin || !mainWin.webContents) return;
+      mainWin.webContents.send('bare-ipc.pong', {
+        channel: 'bare-ipc.pong',
+        time: new Date().toISOString(),
+        ping: payload ?? null,
+      });
+    });
+
+
 }
 
 module.exports = {

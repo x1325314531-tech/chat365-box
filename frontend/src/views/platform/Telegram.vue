@@ -21,17 +21,17 @@
           />
           <el-empty v-else description="没有打开任何会话" />
         </div>
-        <div class="ipc-test-rail" aria-label="Telegram 功能面板">
+        <div class="ipc-test-rail" aria-label="Telegram 功能面板"  style="display: none;">
           <el-button size="small" type="primary" @click="handleLocationMonitor">定位监听</el-button>
-          <el-button size="small" @click="handleBehaviorMonitor">行为监听</el-button>
-          <el-button size="small" type="success" @click="handleAutoHandle">自动处理</el-button>
+          <el-button size="small" @click="handleBehaviorMonitor">账号信息</el-button>
+          <el-button size="small" type="success" @click="handleAutoHandle">发送消息</el-button>
         </div>
       </div>
     </div>
   </div>
 </template>
 <script setup>
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
@@ -177,6 +177,14 @@ const receiveCardId = (card)=> {
     // console.log('收到数据�?,res)
   })
 }
+
+onMounted(() => {
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
+});
+
+onBeforeUnmount(() => {
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: 70 }).catch(() => {});
+});
 
 </script>
 <style scoped>

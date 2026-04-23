@@ -24,78 +24,9 @@
     }
   };
 
+  /** 实现见 session-geo-top-overlay.js（主进程先于本脚本注入） */
   const showTopGeoOverlay = (geo = {}) => {
-    const overlayId = 'tg-geo-top-overlay';
-    const oldNode = document.getElementById(overlayId);
-    if (oldNode) {
-      oldNode.remove();
-    }
-
-    const wrapper = document.createElement('div');
-    wrapper.id = overlayId;
-    wrapper.innerHTML = `
-      <div class="tg-geo-card"> 
-        <div class="tg-geo-main">${geo.ip || '-'}  ·  ${geo.country || '-'}  ·  ${geo.city || '-'}</div>
-      </div>
-    `;
-
-    const style = document.createElement('style');
-    style.id = `${overlayId}-style`;
-    style.textContent = `
-      #${overlayId} {
-        position: fixed;
-        min-width: 200px;
-        top: 16px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 2147483647;
-        pointer-events: none;
-        opacity: 0;
-        transition: opacity .25s ease, transform .25s ease;
-      }
-      #${overlayId}.visible {
-        opacity: 1;
-        transform: translateX(-50%) translateY(0);
-      }
-      #${overlayId} .tg-geo-card {
-     
-        max-width: 82vw;
-        padding: 10px 14px;
-        border-radius: 12px;
-        background: linear-gradient(135deg, rgba(45, 108, 223, 0.92), rgba(17, 154, 187, 0.92));
-        border: 1px solid rgba(255, 255, 255, 0.35);
-        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        color: #fff;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
-        text-align: center;
-      } 
-      #${overlayId} .tg-geo-main {
-        font-size: 14px;
-        font-weight: 600;
-        line-height: 1.4;
-        word-break: break-word;
-        text-align: center;
-        display: flex;
-        justify-content: center;
-      }
-    `;
-
-    const oldStyle = document.getElementById(`${overlayId}-style`);
-    if (!oldStyle) {
-      document.head.appendChild(style);
-    }
-    document.body.appendChild(wrapper);
-    requestAnimationFrame(() => {
-      wrapper.classList.add('visible');
-    });
-
-    setTimeout(() => {
-      wrapper.style.opacity = '0';
-      wrapper.style.transform = 'translateX(-50%) translateY(-8px)';
-      setTimeout(() => wrapper.remove(), 280);
-    }, 3000);
+    window.__show_dialog_tip?.(geo);
   };
 
   const getPageMeta = () => ({
@@ -105,141 +36,54 @@
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
   });
 
-  class GeoInfoClient {
-    static toFloat(value) {
-      if (value === null || value === undefined || value === '') return null;
-      const n = Number.parseFloat(value);
-      return Number.isNaN(n) ? null : n;
-    }
-
-    static normalizeGeo(payload = {}, requestUrl = '') {
-      const row = {
-        ip: payload.ip || '',
-        country: payload.country || '',
-        city: payload.city || '',
-        latitude: GeoInfoClient.toFloat(payload.latitude),
-        longitude: GeoInfoClient.toFloat(payload.longitude),
-        timezone: payload.timezone || '',
-        url: requestUrl,
-        languages: (navigator.languages || [navigator.language || '']).filter(Boolean).join(','),
-      };
-      if (!row.ip || !row.timezone) {
-        throw new Error('missing required fields');
-      }
-      return row;
-    }
-
-    static async getJson(url, timeoutMs = 5000) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          throw new Error(`http ${response.status}`);
-        }
-        return response.json();
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-
-    static getProviders() {
-      return [
-        // {//如果会话是http，可以用这个
-        //   url: 'http://ip-api.com/json?lang=en',
-        //   parse: (data) => GeoInfoClient.normalizeGeo({
-        //     ip: data.query,
-        //     country: data.country,
-        //     city: data.city,
-        //     latitude: data.lat,
-        //     longitude: data.lon,
-        //     timezone: data.timezone,
-        //   }, 'http://ip-api.com/json?lang=en'),
-        // },
-        {
-          url: 'https://geo.kamero.ai/api/geo',
-          parse: (data) => GeoInfoClient.normalizeGeo({
-            ip: data.ip,
-            country: data.country,
-            city: data.city,
-            latitude: data.latitude,
-            longitude: data.longitude,
-            timezone: data.timezone,
-          }, 'https://geo.kamero.ai/api/geo'),
-        },
-        {
-          url: 'https://myip.foo/api',
-          parse: (data) => GeoInfoClient.normalizeGeo({
-            ip: data.ip,
-            country: data.location?.country,
-            city: data.location?.city,
-            latitude: data.location?.latitude,
-            longitude: data.location?.longitude,
-            timezone: data.location?.timezone,
-          }, 'https://myip.foo/api'),
-        },
-        {
-          url: 'https://api.ip.sb/geoip',
-          parse: (data) => GeoInfoClient.normalizeGeo({
-            ip: data.ip,
-            country: data.country,
-            city: data.city,
-            latitude: data.latitude,
-            longitude: data.longitude,
-            timezone: data.timezone,
-          }, 'https://api.ip.sb/geoip'),
-        },
-        {
-          url: 'https://ipwho.is/',
-          parse: (data) => GeoInfoClient.normalizeGeo({
-            ip: data.ip,
-            country: data.country,
-            city: data.city,
-            latitude: data.latitude,
-            longitude: data.longitude,
-            timezone: data.timezone?.id || data.timezone,
-          }, 'https://ipwho.is/'),
-        },
-        {
-          url: 'https://ipinfo.io/json',
-          parse: (data) => {
-            const loc = typeof data.loc === 'string' ? data.loc.split(',', 2) : [];
-            return GeoInfoClient.normalizeGeo({
-              ip: data.ip,
-              country: data.country,
-              city: data.city,
-              latitude: loc[0],
-              longitude: loc[1],
-              timezone: data.timezone,
-            }, 'https://ipinfo.io/json');
-          },
-        },
-      ];
-    }
-
-    static async fetchGeo() {
-      let lastError = null;
-      const providers = GeoInfoClient.getProviders();
-      for (const provider of providers) {
-        try {
-          const data = await GeoInfoClient.getJson(provider.url);
-          return provider.parse(data);
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      throw lastError || new Error('all providers failed');
-    }
+  function geoToFloat(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number.parseFloat(value);
+    return Number.isNaN(n) ? null : n;
   }
 
+  /** 将主进程 session-geo-fetch-current 返回的数据整理为展示/弹窗用结构 */
+  function normalizeSessionGeo(payload = {}, requestUrl = '') {
+    const row = {
+      ip: payload.ip || '',
+      country: payload.country || '',
+      city: payload.city || '',
+      latitude: geoToFloat(payload.latitude),
+      longitude: geoToFloat(payload.longitude),
+      timezone: payload.timezone || '',
+      url: requestUrl,
+      languages: (navigator.languages || [navigator.language || '']).filter(Boolean).join(','),
+    };
+    if (!row.ip || !row.timezone) {
+      throw new Error('missing required fields');
+    }
+    return row;
+  }
+
+  const fetchGeoViaSessionBridge = async () => {
+    const res = await ipc.invoke('session-geo-fetch-current');
+    if (!res?.status || !res?.data) {
+      throw new Error(res?.message || '会话定位获取失败');
+    }
+    const row = res.data || {};
+    return normalizeSessionGeo(
+      {
+        ip: row.ip,
+        country: row.country,
+        city: row.city,
+        latitude: row.latitude,
+        longitude: row.longitude,
+        timezone: row.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      },
+      row.url || 'main:session-geo-fetch-current'
+    );
+  };
+
   const runLocationMonitorFlow = async () => {
-    const geo = await GeoInfoClient.fetchGeo();
+    // 由注入脚本发起 IPC，主进程按当前会话 session.fetch 获取 Geo（与会话代理一致，避免页面 fetch 受限）
+    const geo = await fetchGeoViaSessionBridge();
     showTopGeoOverlay(geo);
-    ipc.send('session-geo-update', {
+    ipc.send('session-geo-update', { 
       platform: 'Telegram',
       ip: geo.ip || '',
       country: geo.country || '',

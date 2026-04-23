@@ -18,7 +18,8 @@ function resizeView(mainWin, view, layout = {}) {
   }
 
   const [width, height] = mainWin.getContentSize();
-  const reservedRightWidth = layout.rightOverlayWidth > 0 ? layout.rightOverlayWidth : 70;
+  const hasCustomRightOverlayWidth = Number.isFinite(Number(layout.rightOverlayWidth));
+  const reservedRightWidth = hasCustomRightOverlayWidth ? Math.max(0, Number(layout.rightOverlayWidth)) : 70;
   const titleBarHeight = 32;
 
   if (layout.isPlacedTop) {
@@ -164,7 +165,6 @@ function addListener(view, { app, isPackaged, getLayoutState }) {
     doResize();
     view.setVisible(true);
     if (!isPackaged) {
-      view.webContents.openDevTools();
     }
   }
 }

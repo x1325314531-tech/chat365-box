@@ -5,6 +5,7 @@
 const axios = require('axios');
 const { logger: Log } = require('ee-core/log');
 const { getLanguageByCountry } = require('./getLanguageByCountry');
+const { getFullGeoProviderDefs } = require('./GeoProviders');
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -58,142 +59,26 @@ function normalizeFull(payload, requestUrl) {
     };
 }
 
-async function providerIpApi() {
-    const { url, data } = await getJson('http://ip-api.com/json?lang=en');
-    return normalizeFull({
-        ip: data.query,
-        country: data.country,
-        city: data.city,
-        latitude: data.lat,
-        longitude: data.lon,
-        timezone: data.timezone,
-    }, url);
+function buildProviderRunner(def) {
+    return async function providerRunner() {
+        const { url, data } = await getJson(def.url);
+        const parsed = def.parse(data || {});
+        return normalizeFull(parsed, url);
+    };
 }
-
-async function providerGeoKamero() {
-    const { url, data } = await getJson('https://geo.kamero.ai/api/geo');
-    return normalizeFull({
-        ip: data.ip,
-        country: data.country,
-        city: data.city,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        timezone: data.timezone,
-    }, url);
-}
-
-async function providerMyipFoo() {
-    const { url, data } = await getJson('https://myip.foo/api');
-    const location = data && typeof data === 'object' && data.location && typeof data.location === 'object'
-        ? data.location
-        : {};
-    return normalizeFull({
-        ip: data.ip,
-        country: location.country,
-        city: location.city,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        timezone: location.timezone,
-    }, url);
-}
-
-async function providerIpSb() {
-    const { url, data } = await getJson('https://api.ip.sb/geoip');
-    return normalizeFull({
-        ip: data.ip,
-        country: data.country,
-        city: data.city,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        timezone: data.timezone,
-    }, url);
-}
-
-async function providerIpwhoIs() {
-    const { url, data } = await getJson('https://ipwho.is/');
-    let timezone = null;
-    const tzObj = data.timezone;
-    if (tzObj && typeof tzObj === 'object') {
-        timezone = tzObj.id;
-    } else if (typeof tzObj === 'string') {
-        timezone = tzObj;
-    }
-    return normalizeFull({
-        ip: data.ip,
-        country: data.country,
-        city: data.city,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        timezone,
-    }, url);
-}
-
-async function providerIpinfoIo() {
-    const { url, data } = await getJson('https://ipinfo.io/json');
-    const loc = data.loc;
-    let latitude = null;
-    let longitude = null;
-    if (typeof loc === 'string' && loc.includes(',')) {
-        const [left, right] = loc.split(',', 2);
-        latitude = left.trim();
-        longitude = right.trim();
-    }
-    return normalizeFull({
-        ip: data.ip,
-        country: data.country,
-        city: data.city,
-        latitude,
-        longitude,
-        timezone: data.timezone,
-    }, url);
-}
-
-async function providerIpapiCo() {
-    const { url, data } = await getJson('https://ipapi.co/json/');
-    return normalizeFull({
-        ip: data.ip,
-        country: data.country_name != null ? data.country_name : data.country,
-        city: data.city,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        timezone: data.timezone,
-    }, url);
-}
-
-async function providerIpbase() {
-    const { url, data } = await getJson('https://api.ipbase.com/v1/json/');
-    return normalizeFull({
-        ip: data.ip,
-        country: data.country_name != null ? data.country_name : data.country,
-        city: data.city,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        timezone: data.time_zone || data.time_zone_name || data.timezone,
-    }, url);
-}
-
-/** 与 test3.py _PROVIDERS_FULL_WEIGHTED 一致：[name, fn, weight]，weight -1 跳过，0 约 10% 入池 */
-const PROVIDERS_FULL_WEIGHTED = [
-    ['ip-api.com', providerIpApi, 1],
-    ['geo.kamero.ai', providerGeoKamero, 1],
-    ['myip.foo', providerMyipFoo, 1],
-    ['ip.sb', providerIpSb, 1],
-    ['ipwho.is', providerIpwhoIs, 1],
-    ['ipinfo.io', providerIpinfoIo, 1],
-    ['ipbase.com', providerIpbase, 0],
-    ['ipapi.co', providerIpapiCo, 0],
-];
 
 function getFullProvidersForRoundRobin() {
+    const defs = getFullGeoProviderDefs();
     const providers = [];
-    for (const [, provider, weight] of PROVIDERS_FULL_WEIGHTED) {
+    for (const def of defs) {
+        const weight = def.weight;
         if (weight === -1) {
             continue;
         }
         if (weight === 1) {
-            providers.push(provider);
+            providers.push(buildProviderRunner(def));
         } else if (weight === 0 && Math.random() > 0.9) {
-            providers.push(provider);
+            providers.push(buildProviderRunner(def));
         }
     }
     if (!providers.length) {
