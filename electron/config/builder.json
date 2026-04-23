@@ -7,7 +7,7 @@
   },
   "asar": true,
   "asarUnpack": [
-    "electron/resources/gost/**"
+    "electron/resources/tunnel/**"
   ],
   "files": [
     "**/*",
