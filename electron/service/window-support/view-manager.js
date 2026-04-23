@@ -5,11 +5,11 @@ const { BrowserWindow, WebContentsView } = require('electron');
 const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
 const {
-  getSystemProxyForUrl: gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 URL 协议选出一条节点（不发起网络请求）
-  buildProxyNodeUrl: gost_buildProxyNodeUrl, // 把会话代理配置拼成 gost 可用的上游节点 URL
-  ensureGostProxyChain: gost_ensureProxyChain, // 在 ctx 上起本地 gost：系统代理 -> 会话代理，返回 http://127.0.0.1:port
-  stopGostProxyChain: gost_stopProxyChain, // 结束该 webContents 上的 gost 子进程并清空 ctx
-  toElectronProxyRulesFromUrl: gost_toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules
+  gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 URL 协议选出一条节点（不发起网络请求）
+  gost_buildProxyNodeUrl, // 把会话代理配置拼成 gost 可用的上游节点 URL
+  gost_ensureGostProxyChain, // 在 ctx 上起本地 gost：系统代理 -> 会话代理，返回 http://127.0.0.1:port
+  gost_stopGostProxyChain, // 结束该 webContents 上的 gost 子进程并清空 ctx
+  gost_toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules
 } = require('../../utils/TwoLevelProxyChain');
 
 function resizeView(mainWin, view, layout = {}) {
@@ -46,7 +46,7 @@ async function applyProxySettings(webContents, config, Log) {
   if (!config) {
     Log.info('当前会话未提供代理config，删除现有的代理设置');
     if (webContents._twoLevelProxyCtx) {
-      gost_stopProxyChain(webContents._twoLevelProxyCtx);
+      gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
     webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36');
     webContents.session.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', 'zh-CN');
@@ -61,7 +61,7 @@ async function applyProxySettings(webContents, config, Log) {
     if (!config[field] || config[field].trim() === '') {
       Log.warn(`代理配置缺失或无效: ${field} 是必须的`);
       if (webContents._twoLevelProxyCtx) {
-        gost_stopProxyChain(webContents._twoLevelProxyCtx);
+        gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
       }
       webContents.session.setProxy({ proxyRules: '' }, () => {
         Log.info('代理设置已删除');
@@ -107,7 +107,7 @@ async function applyProxySettings(webContents, config, Log) {
       });
       if (customProxyNodeUrl) {//自定义代理节点 URL 不为空，则启用二级代理链路
         webContents._twoLevelProxyCtx = webContents._twoLevelProxyCtx || {};// 赋值 {}。下一次另一个会话也是赋值{}，是不是相同呢？答案：不是同一个对象。
-        const localProxyUrl = await gost_ensureProxyChain(
+        const localProxyUrl = await gost_ensureGostProxyChain(
           webContents._twoLevelProxyCtx,
           systemProxyNodeUrl,
           customProxyNodeUrl,
@@ -123,11 +123,11 @@ async function applyProxySettings(webContents, config, Log) {
     } catch (error) {
       Log.warn(`启用二级代理失败，回退一级代理: ${error.message}`);
       if (webContents._twoLevelProxyCtx) {
-        gost_stopProxyChain(webContents._twoLevelProxyCtx);
+        gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
       }
     }
   } else if (webContents._twoLevelProxyCtx) {
-    gost_stopProxyChain(webContents._twoLevelProxyCtx);
+    gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
   }
 
   Log.info('配置代理：', appliedProxyRules);

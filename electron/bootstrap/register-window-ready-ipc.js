@@ -38,7 +38,7 @@ function registerWindowReadyIpc({
   agentChatTranslate,
   getDictData,
 }) {
-  const { getSessionGeoProviderDefs } = require('../utils/GeoProviders');
+  const { getSessionGeoProviderDefs } = require('../utils/NetGetIpGeoProviders');
   ipcMain.handle('language-list', async () => getLanguages());
 
   ipcMain.handle('translate-text', async (event, args) => {

@@ -21,7 +21,7 @@ const {
 const TLS_INSECURE = { rejectUnauthorized: false };
 
 /** 执行外部命令，合并 stdout/stderr 为字符串返回（带超时，隐藏窗口） */
-function execFileText(file, args, timeoutMs) {
+function gost_execFileText(file, args, timeoutMs) {
     return new Promise((resolve, reject) => {
         execFile(file, args, { windowsHide: true, timeout: timeoutMs }, (err, stdout, stderr) => {
             if (err) {
@@ -34,7 +34,7 @@ function execFileText(file, args, timeoutMs) {
 }
 
 /** 把注册表里的 host:port 或裸字符串规范成带协议的代理节点 URL（http / socks5） */
-function normalizeProxyNodeUrl(kind, raw) {
+function gost_normalizeProxyNodeUrl(kind, raw) {
     const s = String(raw || '').trim();
     if (!s) {
         return '';
@@ -49,13 +49,13 @@ function normalizeProxyNodeUrl(kind, raw) {
 }
 
 /** 解析 Windows「Internet 设置」里 ProxyServer 字符串为 { http, https, socks5? } */
-function parseWindowsProxyServerString(raw) {
+function gost_parseWindowsProxyServerString(raw) {
     const t = String(raw || '').trim();
     if (!t) {
         return {};
     }
     if (!t.includes('=')) {
-        const one = normalizeProxyNodeUrl('http', t);
+        const one = gost_normalizeProxyNodeUrl('http', t);
         return { http: one, https: one };
     }
     const map = {};
@@ -70,9 +70,9 @@ function parseWindowsProxyServerString(raw) {
             continue;
         }
         if (k === 'http' || k === 'https') {
-            map[k] = normalizeProxyNodeUrl(k, v);
+            map[k] = gost_normalizeProxyNodeUrl(k, v);
         } else if (k === 'socks' || k === 'socks5' || k === 'socks5h') {
-            const socks = normalizeProxyNodeUrl('socks5', v);
+            const socks = gost_normalizeProxyNodeUrl('socks5', v);
             map.http = socks;
             map.https = socks;
             map.socks5 = socks;
@@ -82,31 +82,31 @@ function parseWindowsProxyServerString(raw) {
 }
 
 /** 读注册表 HKCU Internet Settings：若系统代理未启用则返回 {}，否则返回 parse 后的 map（仅 win32） */
-async function getWindowsSystemProxyMap() {
+async function gost_getWindowsSystemProxyMap() {
     if (process.platform !== 'win32') {
         return {};
     }
     const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
-    const outEnable = await execFileText('reg', ['query', key, '/v', 'ProxyEnable'], 2000).catch(() => '');
+    const outEnable = await gost_execFileText('reg', ['query', key, '/v', 'ProxyEnable'], 2000).catch(() => '');
     const mEnable = /^\s*ProxyEnable\s+REG_DWORD\s+(\S+)/im.exec(outEnable);
     const enabled = mEnable ? String(mEnable[1] || '').toLowerCase() : '';
     if (!(enabled === '0x1' || enabled === '1' || enabled === '0x00000001')) {
         return {};
     }
-    const outServer = await execFileText('reg', ['query', key, '/v', 'ProxyServer'], 2000).catch(() => '');
+    const outServer = await gost_execFileText('reg', ['query', key, '/v', 'ProxyServer'], 2000).catch(() => '');
     const mServer = /^\s*ProxyServer\s+REG_SZ\s+(.+)$/im.exec(outServer);
     const raw = mServer ? String(mServer[1] || '').trim() : '';
     if (!raw) {
         return {};
     }
-    return parseWindowsProxyServerString(raw);
+    return gost_parseWindowsProxyServerString(raw);
 }
 
 /**
  * 根据目标 URL 的协议（是否 https）在系统代理 map 里选一条节点 URL；
  * 仅做字符串判断，不会对 targetUrl 发起网络请求。
  */
-function pickSystemProxyForUrl(targetUrl, proxyMap) {
+function gost_pickSystemProxyForUrl(targetUrl, proxyMap) {
     const u = String(targetUrl || '').trim().toLowerCase();
     const isHttps = u.startsWith('https:');
     if (isHttps) {
@@ -119,14 +119,14 @@ function pickSystemProxyForUrl(targetUrl, proxyMap) {
  * 返回适用于给定 targetUrl 的「系统代理节点」完整 URL 字符串；无系统代理或非 Windows 返回 null。
  * targetUrl 只用于区分 http/https 分支以匹配注册表里的多路配置。
  */
-async function getSystemProxyForUrl(targetUrl) {
-    const proxyMap = await getWindowsSystemProxyMap().catch(() => ({}));
-    const picked = pickSystemProxyForUrl(targetUrl, proxyMap || {});
+async function gost_getSystemProxyForUrl(targetUrl) {
+    const proxyMap = await gost_getWindowsSystemProxyMap().catch(() => ({}));
+    const picked = gost_pickSystemProxyForUrl(targetUrl, proxyMap || {});
     return String(picked || '').trim() || null;
 }
 
 /** 根据会话代理类型/主机/端口/账号密码拼出 gost -F 可用的「自定义代理」节点 URL */
-function buildProxyNodeUrl(opts) {
+function gost_buildProxyNodeUrl(opts) {
     const pType = String(opts && opts.proxyType ? opts.proxyType : 'http').toLowerCase();
     const h = String(opts && opts.host ? opts.host : '').trim();
     const pt = parseInt(String(opts && opts.port != null ? opts.port : '').trim(), 10);
@@ -143,7 +143,7 @@ function buildProxyNodeUrl(opts) {
 }
 
 /** 在 127.0.0.1 上临时 listen(0) 得到空闲端口，用于本地 gost 监听 */
-async function pickFreeLocalPort() {
+async function gost_pickFreeLocalPort() {
     return new Promise((resolve, reject) => {
         const srv = net.createServer();
         srv.unref();
@@ -157,7 +157,7 @@ async function pickFreeLocalPort() {
 }
 
 /** 轮询 TCP 连接直到成功或超时（用于等待 gost 本地端口就绪） */
-async function waitForTcpOpen(host, port, timeoutMs) {
+async function gost_waitForTcpOpen(host, port, timeoutMs) {
     const deadline = Date.now() + Math.max(300, Number(timeoutMs) || 20000);
     while (Date.now() <= deadline) {
         const ok = await new Promise((resolve) => {
@@ -181,7 +181,7 @@ async function waitForTcpOpen(host, port, timeoutMs) {
 }
 
 /** 按打包路径与开发路径依次查找 tunnel.exe（gost） */
-function resolveGostExePath() {
+function gost_resolveGostExePath() {
     const candidates = [];
     if (process.resourcesPath) {
         candidates.push(path.join(process.resourcesPath, 'tunnel', 'tunnel.exe'));
@@ -200,7 +200,7 @@ function resolveGostExePath() {
 }
 
 /** 结束 ctx 上关联的 gost 子进程并清空 _gost* 缓存，避免泄漏或复用已死进程 */
-function stopGostProxyChain(ctx) {
+function gost_stopGostProxyChain(ctx) {
     const proc = ctx && ctx._gostProc;
     if (proc && !proc.killed) {
         try {
@@ -219,7 +219,7 @@ function stopGostProxyChain(ctx) {
  * -L 本地 http 代理，-F 系统代理，-F 自定义代理；返回本地监听 URL（http://127.0.0.1:port）。
  * 同一 ctx 重复调用会复用未退出的进程与 URL。
  */
-async function ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl, timeoutMs) {
+async function gost_ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl, timeoutMs) {
     if (!ctx) {
         throw new Error('ctx 是必须的');
     }
@@ -235,9 +235,9 @@ async function ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl,
         return ctx._gostPromise;
     }
     ctx._gostPromise = (async () => {
-        const port = await pickFreeLocalPort();
+        const port = await gost_pickFreeLocalPort();
         const listenUrl = `http://127.0.0.1:${port}`;
-        const exe = resolveGostExePath();
+        const exe = gost_resolveGostExePath();
         const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
         const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
         ctx._gostProc = proc;
@@ -249,7 +249,7 @@ async function ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl,
                 ctx._gostPromise = null;
             }
         });
-        const ready = waitForTcpOpen('127.0.0.1', port, Math.min(3000, Number(timeoutMs) || 20000));
+        const ready = gost_waitForTcpOpen('127.0.0.1', port, Math.min(3000, Number(timeoutMs) || 20000));
         const failed = new Promise((_, reject) => {
             proc.once('error', reject);
             proc.once('exit', (code) => {
@@ -265,7 +265,7 @@ async function ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl,
 }
 
 /** 使用单个代理节点 URL（http/https/socks）请求 targetUrl，返回响应正文文本 */
-async function fetchTextViaProxyNode(targetUrl, proxyNodeUrl) {
+async function gost_fetchTextViaProxyNode(targetUrl, proxyNodeUrl) {
     const u = String(proxyNodeUrl || '').trim().toLowerCase();
     if (!u) {
         throw new Error('系统代理无效');
@@ -280,7 +280,7 @@ async function fetchTextViaProxyNode(targetUrl, proxyNodeUrl) {
 }
 
 /** 把 http://host:port 形式的本地代理 URL 转成 Electron setProxy 用的 proxyRules（http 与 https 同一条） */
-function toElectronProxyRulesFromUrl(proxyUrl) {
+function gost_toElectronProxyRulesFromUrl(proxyUrl) {
     const u = new URL(String(proxyUrl));
     const host = u.hostname;
     const port = u.port ? parseInt(String(u.port), 10) : 0;
@@ -315,9 +315,9 @@ class GostProxyChain {
             return this._startPromise;
         }
         this._startPromise = (async () => {
-            const port = await pickFreeLocalPort();
+            const port = await gost_pickFreeLocalPort();
             const listenUrl = `http://127.0.0.1:${port}`;
-            const exe = this.exePath || resolveGostExePath();
+            const exe = this.exePath || gost_resolveGostExePath();
             const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
             const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
             this.proc = proc;
@@ -329,7 +329,7 @@ class GostProxyChain {
                     this._startPromise = null;
                 }
             });
-            const ready = waitForTcpOpen('127.0.0.1', port, Math.min(3000, Number(this.timeoutMs) || 20000));
+            const ready = gost_waitForTcpOpen('127.0.0.1', port, Math.min(3000, Number(this.timeoutMs) || 20000));
             const failed = new Promise((_, reject) => {
                 proc.once('error', reject);
                 proc.once('exit', (code) => {
@@ -362,7 +362,7 @@ class GostProxyChain {
             return '';
         }
         try {
-            return toElectronProxyRulesFromUrl(this.localProxyUrl);
+            return gost_toElectronProxyRulesFromUrl(this.localProxyUrl);
         } catch (_) {
             return '';
         }
@@ -370,18 +370,18 @@ class GostProxyChain {
 }
 
 /** 工厂：new GostProxyChain(opts) 的简写 */
-function createGostProxyChain(opts) {
+function gost_createGostProxyChain(opts) {
     return new GostProxyChain(opts);
 }
 
 module.exports = {
     TLS_INSECURE, // HTTPS 代理 CONNECT 场景下关闭 TLS 证书校验（与项目其它代理请求一致）
-    getSystemProxyForUrl, // 读 Windows 系统代理，按 targetUrl 协议选出一条节点 URL；不发起网络请求
-    buildProxyNodeUrl, // 把会话代理配置拼成 gost -F 可用的节点 URL（含 socks5/http/https）
-    ensureGostProxyChain, // 在 ctx 上启动本地 gost：系统代理 -> 自定义代理，返回本地 http 代理地址
-    stopGostProxyChain, // 杀掉 ctx 上的 gost 并清空状态，防止进程残留
-    fetchTextViaProxyNode, // 经「单个」代理节点拉取 URL 正文（供 NetGetIpGeo 等 Node 侧探测）
-    toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules 字符串
+    gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 targetUrl 协议选出一条节点 URL；不发起网络请求
+    gost_buildProxyNodeUrl, // 把会话代理配置拼成 gost -F 可用的节点 URL（含 socks5/http/https）
+    gost_ensureGostProxyChain, // 在 ctx 上启动本地 gost：系统代理 -> 自定义代理，返回本地 http 代理地址
+    gost_stopGostProxyChain, // 杀掉 ctx 上的 gost 并清空状态，防止进程残留
+    gost_fetchTextViaProxyNode, // 经「单个」代理节点拉取 URL 正文（供 NetGetIpGeo 等 Node 侧探测）
+    gost_toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules 字符串
     GostProxyChain, // 类：实例级管理一条 gost 链（start/stop/getElectronProxyRules）
-    createGostProxyChain, // 工厂函数，等价于 new GostProxyChain(opts)
+    gost_createGostProxyChain, // 工厂函数，等价于 new GostProxyChain(opts)
 };

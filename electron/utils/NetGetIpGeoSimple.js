@@ -4,8 +4,8 @@
 
 const axios = require('axios');
 const { logger: Log } = require('ee-core/log');
-const { getLanguageByCountry } = require('./getLanguageByCountry');
-const { getFullGeoProviderDefs } = require('./GeoProviders');
+const { getLanguageByCountry } = require('./NetGetIpGeoLanguage');
+const { getFullGeoProviderDefs } = require('./NetGetIpGeoProviders');
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -27,8 +27,12 @@ function toFloat(value) {
     return Number.isNaN(n) ? null : n;
 }
 
-async function getJson(url, timeoutMs = DEFAULT_TIMEOUT_MS) {
+async function getJson(url, timeoutMs = DEFAULT_TIMEOUT_MS, requestJson) {
     Log.info(`[NetGetIpGeoSimple] getJson ${url}`);
+    if (typeof requestJson === 'function') {
+        const data = await requestJson(url, timeoutMs);
+        return { url, data };
+    }
     const r = await axios.get(url, {
         timeout: timeoutMs,
         headers: { Accept: 'application/json' },
@@ -59,15 +63,15 @@ function normalizeFull(payload, requestUrl) {
     };
 }
 
-function buildProviderRunner(def) {
+function buildProviderRunner(def, options = {}) {
     return async function providerRunner() {
-        const { url, data } = await getJson(def.url);
+        const { url, data } = await getJson(def.url, options.timeoutMs, options.requestJson);
         const parsed = def.parse(data || {});
         return normalizeFull(parsed, url);
     };
 }
 
-function getFullProvidersForRoundRobin() {
+function getFullProvidersForRoundRobin(options = {}) {
     const defs = getFullGeoProviderDefs();
     const providers = [];
     for (const def of defs) {
@@ -76,9 +80,9 @@ function getFullProvidersForRoundRobin() {
             continue;
         }
         if (weight === 1) {
-            providers.push(buildProviderRunner(def));
+            providers.push(buildProviderRunner(def, options));
         } else if (weight === 0 && Math.random() > 0.9) {
-            providers.push(buildProviderRunner(def));
+            providers.push(buildProviderRunner(def, options));
         }
     }
     if (!providers.length) {
@@ -127,8 +131,8 @@ async function fetchRoundRobin(providers, retries = 1) {
  * 重试仅依赖 fetchRoundRobin(retries=1)：同一池内顺序试下一个 provider，与再包一层整轮调用等价冗余，故不再二次 runOnce。
  * @returns {Promise<{ ip: string, country: *, city: *, latitude: number|null, longitude: number|null, timezone: string, url: string, languages: string, fetchedAt: number }>}
  */
-async function get_ip_country_city_latitude_longitude_timezone_languages() {
-    const providers = getFullProvidersForRoundRobin();
+async function get_ip_country_city_latitude_longitude_timezone_languages(options = {}) {
+    const providers = getFullProvidersForRoundRobin(options);
     const row = await fetchRoundRobin(providers, 1);
     const fetchedAt = Date.now();
     return {
