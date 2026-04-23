@@ -104,9 +104,10 @@ const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Bro
 const menuItems = ref([
   { id: 'home',name:'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
   { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
-  // { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
+  { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
+  { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
   // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
-  // { id:'faceBook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
+  //
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
 
