@@ -317,6 +317,39 @@ function registerWindowReadyIpc({
       Log.error('[chat-id-change] forward failed:', error);
     }
   });
+  //@electron/bootstrap/register-window-ready-ipc.js 的  ipcMain.on('session-geo-update', handleSessionGeoUpdate);  和@frontend/src/views/platform/AsideCard.vue 的  ipc.on('session-geo-update', handleSessionGeoUpdate); 是不是重复了？
+  //不是重复，是一前一后的转发链路，都需要。是主进程接收端：接收 WebView/注入脚本发上来的 geo 数据（ipc.send），再定位到对应 cardId，然后 mainWin.webContents.send('session-geo-update', ...) 发给前端页面。
+  const handleSessionGeoUpdate = async (event, payload) => {
+    try {
+      const senderWebContents = event.sender;
+      const processId = senderWebContents?.id;
+      const mainWin = getMainWindow();
+      if (!mainWin || !mainWin.webContents) {
+        return;
+      }
+
+      const platform = String(payload?.platform || 'Telegram');
+      let card = processId ? await app.sdb.selectOne('cards', { window_id: processId, platform }) : null;
+      if (!card) {
+        card = await app.sdb.selectOne('cards', { active_status: 'true', platform });
+      }
+      if (!card?.card_id) {
+        return;
+      }
+
+      mainWin.webContents.send('session-geo-update', {
+        cardId: String(card.card_id),
+        platform,
+        ip: payload?.ip || '',
+        country: payload?.country || '',
+        city: payload?.city || '',
+      });
+    } catch (error) {
+      Log.error('[session-geo-update] forward failed:', error);
+    }
+  };
+
+  ipcMain.on('session-geo-update', handleSessionGeoUpdate); 
 
   ipcMain.on('execute-js-operation', async (event, url) => {
     const platforms = app.platforms ?? [];
