@@ -6,8 +6,13 @@
     "output": "out"
   },
   "asar": true,
+  "asarUnpack": [
+    "public/electron/resources/tunnel/**"
+  ],
   "files": [
     "**/*",
+    "!.*",
+    "!.*/*",
     "!cmd/",
     "!data/",
     "!electron/",
@@ -17,10 +22,16 @@
     "!go/",
     "!python/"
   ],
-  "extraResources": {
-    "from": "build/extraResources/",
-    "to": "extraResources"
-  },
+  "extraResources": [
+    {
+      "from": "build/extraResources/",
+      "to": "extraResources"
+    },
+    {
+      "from": "public/electron/resources/tunnel/",
+      "to": "tunnel"
+    }
+  ],
   "nsis": {
     "oneClick": false,
     "allowElevation": true,
