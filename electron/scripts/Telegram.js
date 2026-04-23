@@ -24,9 +24,10 @@
     }
   };
 
-  /** 实现见 session-geo-top-overlay.js（主进程先于本脚本注入） */
+  /** 实现见 common_ui.js（主进程先于本脚本注入） */
   const showTopGeoOverlay = (geo = {}) => {
-    window.__show_dialog_tip?.(geo);
+    const text = `${geo.ip || '-'}  ·  ${geo.country || '-'}  ·  ${geo.city || '-'}`;
+    window.__show_dialog_tip?.(text);
   };
 
   const getPageMeta = () => ({

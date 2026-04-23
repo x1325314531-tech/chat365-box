@@ -399,7 +399,7 @@ function registerWindowReadyIpc({
 
       const use_common_script_platforms = new Set(['FaceBook', 'Telegram','Browser']);
       if (use_common_script_platforms.has(fileName)) {
-        const common_path = path.join(scriptsDir, 'common-ui.js');
+        const common_path = path.join(scriptsDir, 'common_ui.js');
         if (fs.existsSync(common_path)) {
           await senderWebContents.executeJavaScript(fs.readFileSync(common_path, 'utf-8'));
         }

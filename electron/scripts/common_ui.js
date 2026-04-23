@@ -3,7 +3,7 @@
   if (typeof window.__show_dialog_tip === 'function') {
     return;
   }
-  window.__show_dialog_tip = (geo = {}) => {
+  window.__show_dialog_tip = (message = '', seconds = 3) => {
     const overlayId = 'session-geo-top-overlay';
     const oldNode = document.getElementById(overlayId);
     if (oldNode) {
@@ -12,9 +12,11 @@
 
     const wrapper = document.createElement('div');
     wrapper.id = overlayId;
+    const safeMessage = String(message || '').trim() || '-';
+    const durationMs = Math.max(1, Number(seconds) || 3) * 1000;
     wrapper.innerHTML = `
       <div class="session-geo-card">
-        <div class="session-geo-main">${geo.ip || '-'}  ·  ${geo.country || '-'}  ·  ${geo.city || '-'}</div>
+        <div class="session-geo-main">${safeMessage}</div>
       </div>
     `;
 
@@ -73,6 +75,6 @@
       wrapper.style.opacity = '0';
       wrapper.style.transform = 'translateX(-50%) translateY(-8px)';
       setTimeout(() => wrapper.remove(), 280);
-    }, 3000);
+    }, durationMs);
   };
 })();
