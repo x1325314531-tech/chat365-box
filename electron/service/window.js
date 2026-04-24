@@ -9,7 +9,7 @@ const execPromise = util.promisify(exec);
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const { Service } = require('../lib/framework');
 const { resolveMainWindow } = require('../lib/main-window');
-const { fetchIpGeo: runFetchIpGeo } = require('../utils/NetGetIpGeo');
+const { fetchIpGeo: runFetchIpGeo } = require('../utils/NetGetIpGeoGost');
 const { DEFAULT_PLATFORMS, getPlatformUrl } = require('./window-support/platforms');
 const {
     getSessionConfig: loadSessionConfig,

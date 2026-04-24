@@ -165,6 +165,7 @@ function addListener(view, { app, isPackaged, getLayoutState }) {
     doResize();
     view.setVisible(true);
     if (!isPackaged) {
+        view.webContents.openDevTools();
     }
   }
 }

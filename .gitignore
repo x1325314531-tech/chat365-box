@@ -9,10 +9,10 @@ data/
 public/electron/
 pnpm-lock.yaml
 
-0.old_project/
-0.project_v4_demo/
-0.update/
-0.planning/
+.0document/
+.1planning/
+.2update/
+
 frontend/node_modules/
 
  
