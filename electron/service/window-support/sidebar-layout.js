@@ -62,21 +62,7 @@ async function setRightOverlayWidth(width = 0, { app, resolveMainWindow, getStat
     return { status: false, message: 'main window not found' };
   }
 
-  if (!mainWin.isMaximized() && !mainWin.isFullScreen()) {
-    const delta = normalizedWidth - previousWidth;
-    if (delta !== 0) {
-      const bounds = mainWin.getBounds();
-      const newWidth = Math.max(bounds.width + delta, 800);
-      mainWin.setBounds({
-        x: bounds.x,
-        y: bounds.y,
-        width: newWidth,
-        height: bounds.height
-      });
-      Log.info('Window resized by delta:', delta, '-> new width:', newWidth);
-    }
-  }
-
+  // 仅更新 WebContentsView 布局，不改变主窗口尺寸。
   resizeAllViews(app, mainWin, resizeView);
   return { status: true };
 }

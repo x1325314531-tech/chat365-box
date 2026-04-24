@@ -197,7 +197,7 @@ watch([aiDrawerVisible, personaDrawerVisible], ([aiVis, personaVis]) => {
   }).catch((error) => {
     console.error('sync right overlay width failed:', error);
   });
-});
+}, { immediate: true });
 
 onUnmounted(() => {
   ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
