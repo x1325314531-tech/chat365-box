@@ -9,25 +9,10 @@
   }
   window.__facebookMonitorBound__ = true;
 
-  const showDialog = async (title, message) => {
-    try {
-      await ipc.invoke('controller.window.showCustomDialog', {
-        title,
-        message,
-        showCancel: false,
-        confirmText: '确定',
-        width: 560,
-        height: 0,
-      });
-    } catch (error) {
-      console.error('[FaceBook.js] show dialog failed:', error);
-    }
-  };
-
   /** 实现见 common_ui.js（主进程先于本脚本注入） */
   const showTopGeoOverlay = (geo = {}) => {
     const text = `${geo.ip || '-'}  ·  ${geo.country || '-'}  ·  ${geo.city || '-'}`;
-    window.__show_dialog_tip?.(text);
+    window._inner_show_dialog_tip_?.(text);
   };
 
   const getPageMeta = () => ({
@@ -109,11 +94,27 @@
     }
   };
 
+  const runControllerEchoTestOnce = async () => {
+    if (window.__facebookControllerEchoTested__) {
+      return;
+    }
+    window.__facebookControllerEchoTested__ = true;
+    try {
+      const res = await ipc.invoke('controller.facebookCtr.echo', {
+        source: 'electron/scripts/FaceBook.js',
+        triggeredAt: Date.now(),
+      });
+      console.log('[FaceBook.js] controller.facebookCtr.echo:', res);
+    } catch (error) {
+      console.error('[FaceBook.js] controller.facebookCtr.echo failed:', error);
+    }
+  };
+
   const syncFaceBookProfileStatus = () => {
     try {
-      const profileDiv = document.querySelector('div[class*="account-avatar"]');
-      const avatarImg = profileDiv ? profileDiv.querySelector('img') : null;
-      const avatarUrl = avatarImg?.getAttribute('src') || '';
+      const profileSvg = document.querySelector('svg[aria-label="Your profile"]');
+      const avatarImage = profileSvg ? profileSvg.querySelector('image') : null;
+      const avatarUrl = avatarImage?.getAttribute('xlink:href') || avatarImage?.getAttribute('href') || '';
       const isBlobAvatar = avatarUrl.startsWith('blob:');
       const isOnline = !!avatarUrl;
 
@@ -121,6 +122,12 @@
         return;
       }
       console.log('syncFaceBookProfileStatus', avatarUrl, isOnline);
+      /**注入脚本的调用链：window.electronAPI.sendMsg
+       * ->bridge.js的sendMsg方法：ipcRenderer.invoke('online-notify', args);
+       * ->register-window-ready-ipc.js：ipcMain.handle('online-notify', async (event, args) => {});
+       * ->register-window-ready-ipc.js：mainWin.webContents.send('online-notify',{});
+       * ->AsideCard.vue、Index.vue：ipc.on('online-notify')
+      **/
       window.electronAPI.sendMsg({
         platform: 'FaceBook',
         online: isOnline,
@@ -139,7 +146,7 @@
     const execute = () => {
       setTimeout(() => {
         syncFaceBookProfileStatus();
-      }, 1000);
+      }, 2000);
     };
 
     if (document.readyState === 'complete') {
@@ -151,6 +158,7 @@
 
   runLocationMonitorOnPageReady();
   runProfileSyncOnPageReady();
+  runControllerEchoTestOnce();
 
   ipc.on('facebook-location-monitor', async () => {
     try {
@@ -171,9 +179,9 @@
         `页面语言：${pageMeta.language || '-'}`,
         `页面时区：${pageMeta.timeZone || '-'}`,
       ].join('\n');
-      await showDialog('定位监听结果', content);
+      await window._sys_show_dialog_confirm_('定位监听结果', content);
     } catch (error) {
-      await showDialog('定位监听失败', error?.message || '未知错误');
+      await window._sys_show_dialog_confirm_('定位监听失败', error?.message || '未知错误');
     }
   });
 
@@ -193,9 +201,9 @@
         `UserAgent：${navigator.userAgent || '-'}`,
         `采集时间：${new Date().toISOString()}`,
       ].join('\n');
-      await showDialog('行为监听结果', content);
+      await window._sys_show_dialog_confirm_('行为监听结果', content);
     } catch (error) {
-      await showDialog('行为监听失败', error?.message || '未知错误');
+      await window._sys_show_dialog_confirm_('行为监听失败', error?.message || '未知错误');
     }
   });
 
@@ -207,16 +215,16 @@
         root.removeAttribute('data-facebook-auto-test');
         root.style.backgroundColor = '';
         root.style.color = '';
-        await showDialog('自动处理结果', '已恢复默认样式');
+        await window._sys_show_dialog_confirm_('自动处理结果', '已恢复默认样式');
         return;
       }
 
       root.setAttribute('data-facebook-auto-test', '1');
       root.style.backgroundColor = '#101828';
       root.style.color = '#67e8f9';
-      await showDialog('自动处理结果', '已应用测试样式：深色背景 + 亮色字体');
+      await window._sys_show_dialog_confirm_('自动处理结果', '已应用测试样式：深色背景 + 亮色字体');
     } catch (error) {
-      await showDialog('自动处理失败', error?.message || '未知错误');
+      await window._sys_show_dialog_confirm_('自动处理失败', error?.message || '未知错误');
     }
   });
 })();

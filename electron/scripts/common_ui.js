@@ -1,9 +1,10 @@
-// 由主进程在 FaceBook.js / Telegram.js 之前注入；与平台脚本共享顶部 Geo 浮层逻辑
+// 由主进程在 FaceBook.js / Telegram.js 之前注入。命名：_inner_* 会话页内浮层；_sys_* 主进程系统级确认框（controller.window.showCustomDialog）。
 (() => {
-  if (typeof window.__show_dialog_tip === 'function') {
+  /** 挂载 window._inner_show_dialog_tip_：会话页内顶部浮层（inner） */
+  if (typeof window._inner_show_dialog_tip_ === 'function') {
     return;
   }
-  window.__show_dialog_tip = (message = '', seconds = 3) => {
+  window._inner_show_dialog_tip_ = (message = '', seconds = 3) => {
     const overlayId = 'session-geo-top-overlay';
     const oldNode = document.getElementById(overlayId);
     if (oldNode) {
@@ -76,5 +77,37 @@
       wrapper.style.transform = 'translateX(-50%) translateY(-8px)';
       setTimeout(() => wrapper.remove(), 280);
     }, durationMs);
+  };
+})();
+
+/** 挂载 window._sys_show_dialog_confirm_：主进程 showCustomDialog（系统级），供平台注入脚本复用 */
+(() => {
+  if (typeof window._sys_show_dialog_confirm_ === 'function') {
+    return;
+  }
+  /**
+   * @param {string} title
+   * @param {string} message
+   * @param {Record<string, unknown>} [dialogOptions] 合并进 showCustomDialog 参数（可覆盖 width 等）
+   */
+  window._sys_show_dialog_confirm_ = async (title, message, dialogOptions = {}) => {
+    const ipc = window.electronAPI?.ipcRenderer;
+    if (!ipc?.invoke) {
+      console.error('[common_ui.js] _sys_show_dialog_confirm_: ipc unavailable');
+      return;
+    }
+    try {
+      await ipc.invoke('controller.window.showCustomDialog', {
+        title,
+        message,
+        showCancel: false,
+        confirmText: '确定',
+        width: 560,
+        height: 0,
+        ...dialogOptions,
+      });
+    } catch (error) {
+      console.error('[common_ui.js] show custom dialog failed:', error);
+    }
   };
 })();

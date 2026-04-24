@@ -9,25 +9,10 @@
   }
   window.__telegramMonitorBound__ = true;
 
-  const showDialog = async (title, message) => {
-    try {
-      await ipc.invoke('controller.window.showCustomDialog', {
-        title,
-        message,
-        showCancel: false,
-        confirmText: '确定',
-        width: 560,
-        height: 0,
-      });
-    } catch (error) {
-      console.error('[Telegram.js] show dialog failed:', error);
-    }
-  };
-
   /** 实现见 common_ui.js（主进程先于本脚本注入） */
   const showTopGeoOverlay = (geo = {}) => {
     const text = `${geo.ip || '-'}  ·  ${geo.country || '-'}  ·  ${geo.city || '-'}`;
-    window.__show_dialog_tip?.(text);
+    window._inner_show_dialog_tip_?.(text);
   };
 
   const getPageMeta = () => ({
@@ -171,9 +156,9 @@
         `页面语言：${pageMeta.language || '-'}`,
         `页面时区：${pageMeta.timeZone || '-'}`,
       ].join('\n');
-      await showDialog('定位监听结果', content);
+      await window._sys_show_dialog_confirm_('定位监听结果', content);
     } catch (error) {
-      await showDialog('定位监听失败', error?.message || '未知错误');
+      await window._sys_show_dialog_confirm_('定位监听失败', error?.message || '未知错误');
     }
   });
 
@@ -193,9 +178,9 @@
         `UserAgent：${navigator.userAgent || '-'}`,
         `采集时间：${new Date().toISOString()}`,
       ].join('\n');
-      await showDialog('行为监听结果', content);
+      await window._sys_show_dialog_confirm_('行为监听结果', content);
     } catch (error) {
-      await showDialog('行为监听失败', error?.message || '未知错误');
+      await window._sys_show_dialog_confirm_('行为监听失败', error?.message || '未知错误');
     }
   });
 
@@ -207,16 +192,16 @@
         root.removeAttribute('data-telegram-auto-test');
         root.style.backgroundColor = '';
         root.style.color = '';
-        await showDialog('自动处理结果', '已恢复默认样式');
+        await window._sys_show_dialog_confirm_('自动处理结果', '已恢复默认样式');
         return;
       }
 
       root.setAttribute('data-telegram-auto-test', '1');
       root.style.backgroundColor = '#101828';
       root.style.color = '#67e8f9';
-      await showDialog('自动处理结果', '已应用测试样式：深色背景 + 亮色字体');
+      await window._sys_show_dialog_confirm_('自动处理结果', '已应用测试样式：深色背景 + 亮色字体');
     } catch (error) {
-      await showDialog('自动处理失败', error?.message || '未知错误');
+      await window._sys_show_dialog_confirm_('自动处理失败', error?.message || '未知错误');
     }
   });
 })();
