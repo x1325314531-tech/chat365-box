@@ -111,7 +111,13 @@
                     </div>
                     
                     <div class="divider"></div>
-                    
+                       <div class="setting-item">
+                      <div class="item-info">
+                        <div class="label">禁止发送含中文的消息</div>
+                        <div class="sub-label">开启后禁止发送中文消息，禁止发送</div>
+                      </div>
+                      <el-switch v-model="translateSettingForm.sendMessageWithChinese"  @change="saveTranslateConfig" />
+                    </div>
                     <!-- <div class="popover-footer">
                       <span class="label">翻译线路</span>
                       <span class="value">Google (SaleSmartly)</span>
@@ -380,7 +386,8 @@ const translateSettingForm = reactive({
   translateToggle: true,
   sendTranslate: true,
   receiveTranslate: true,
-  translatePreview: false
+  translatePreview: false,
+  sendMessageWithChinese:false,
 });
 
 const isEditingPreview = ref(false);
@@ -758,6 +765,8 @@ const handlenfileSwitchRefresh = async (session) => {
   }
 };
 
+const hasChinese = (text) => /[\u4e00-\u9fa5]/.test(text);
+
 const isOnlyEmoji = async (text) => {
   const cleanText = text.trim();
   if (!cleanText) return false;
@@ -873,6 +882,12 @@ const updateSidebarLastMsg = (content, type) => {
 
 const sendMsg = (content, type = '0', options = {}) => {
   if (!content || !activeSession.value) return;
+
+  // 拦截中文消息
+  if (type === '0' && translateSettingForm.sendMessageWithChinese && hasChinese(content)) {
+    ElMessage.warning('已开启禁止发送含中文的消息');
+    return;
+  }
 
   const payload = {
     content: content,
