@@ -1,0 +1,84 @@
+import request from '@/utils/request'
+
+export function getLatestSessionList() {
+  return request({
+    url: '/app/im/chat/latest',
+    method: 'get'
+  })
+}
+
+export function getMessageList(query) {
+  return request({
+    url: '/app/im/chat/message/list',
+    method: 'get',
+    params: query
+  })
+}
+
+export function readSession(sessionId) {
+  return request({
+    url: `/app/im/chat/read/${sessionId}`,
+    method: 'post'
+  })
+}
+
+export function acceptSession(sessionId) {
+  return request({
+    url: `/app/im/chat/accept/${sessionId}`,
+    method: 'post'
+  })
+}
+export function getLanguageList(params) { 
+  return request({
+    url: '/app/languageList/languageList',
+    method: 'get',
+    params
+  })
+}
+
+export function imTranslation (data) { 
+  return request({ 
+    url:'/app/translate',
+    method: 'post',
+    data
+  })
+}
+
+export function editRemark(data) {
+  return request({
+    url: '/app/im/chat/editRemark',
+    method: 'put',
+    data
+  })
+}
+
+// 允许客户端上传文件
+export function allowUpload(sessionId) {
+  return request({
+    url: `/app/im/chat/allowUpload/${sessionId}`,
+    method: 'post'
+  })
+}
+
+// 禁止客户端上传文件
+export function disallowUpload(sessionId) {
+  return request({
+    url: `/app/im/chat/disallowUpload/${sessionId}`,
+    method: 'post'
+  })
+}
+
+// 查询客户端是否可以上传文件
+export function canUpload(sessionId) {
+  return request({
+    url: `/app/im/chat/canUpload/${sessionId}`,
+    method: 'get'
+  })
+}
+
+
+
+
+
+
+
