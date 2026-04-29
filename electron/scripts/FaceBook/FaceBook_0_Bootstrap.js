@@ -10,7 +10,7 @@
 
   const ipc = window.electronAPI.ipcRenderer;
 
-  const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {});
+  const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {}); 
   ctx.ipc = ipc;
 
   /** 获取 Messenger 主输入区容器（Thread composer），尽量兼容不同语言/布局。 */

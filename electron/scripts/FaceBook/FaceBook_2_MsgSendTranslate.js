@@ -381,7 +381,7 @@
     }
     const aiBlockChinese = !!translateConfigNewCache?.sendSettings?.send_ai_blockChineseTranslation;
     if (aiBlockChinese && containsChineseText(selected)) {
-      showBlockedSendNotification('translatedChineseBlocked');
+      showBlockedSendNotification('translatedChineseBlocked'); 
       isSendingAiRecommend = false;
       return;
     }

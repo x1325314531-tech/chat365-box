@@ -11,7 +11,7 @@
   };
 
   const geoToFloat = (value) => {
-    if (value === null || value === undefined || value === '') return null;
+    if (value === null || value === undefined || value === '') return null; 
     const n = Number.parseFloat(value);
     return Number.isNaN(n) ? null : n;
   };

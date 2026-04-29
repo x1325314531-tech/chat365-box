@@ -6,7 +6,7 @@
           ref="asideCardRef"
           title="FaceBook"
           @open-settings="handleOpenSettings"
-          @layout-change="handleLayoutChange"
+          @layout-change="handleLayoutChange" 
         ></AsideCard>
       </div>
       <div class="right-div">

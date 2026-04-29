@@ -238,7 +238,7 @@
       }, 120);
     };
     run();
-    const observer = new MutationObserver((mutations) => {
+    const observer = new MutationObserver((mutations) => { 
       let shouldRun = false;
       for (const mutation of mutations) {
         const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;

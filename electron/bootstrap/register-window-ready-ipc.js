@@ -385,8 +385,7 @@ function registerWindowReadyIpc({
         return;
       }
 
-      const scriptPath = path.join(scriptsDir, `${fileName}.js`);
-      const scriptContent = fs.readFileSync(scriptPath, 'utf-8');
+
 
       if (fileName === 'WhatsApp') {
         const h2cPath = path.join(scriptsDir, 'html2canvas.min.js');
@@ -396,7 +395,7 @@ function registerWindowReadyIpc({
           await senderWebContents.executeJavaScript(h2cContent);
         }
       }
-
+      // 通用脚本平台，注入 common_ui.js(优先级比较高)
       const use_common_script_platforms = new Set(['FaceBook', 'Telegram','Browser']);
       if (use_common_script_platforms.has(fileName)) {
         const common_path = path.join(scriptsDir, 'common_ui.js');
@@ -405,8 +404,30 @@ function registerWindowReadyIpc({
         }
       }
 
-      Log.info(`🚀 [Chat365] 正向 ${url} 注入脚本: ${fileName}.js`);
-      await senderWebContents.executeJavaScript(scriptContent);
+      const bundlePath = path.join(scriptsDir, `${fileName}`);
+      let pathsToInject;
+      try { 
+        if (fs.existsSync(bundlePath) && fs.statSync(bundlePath).isDirectory()) {
+          const names = fs
+            .readdirSync(bundlePath)
+            .filter((n) => String(n).toLowerCase().endsWith('.js'))
+            .sort();
+          pathsToInject =
+            names.length > 0
+              ? names.map((n) => path.join(bundlePath, n))
+              : [path.join(scriptsDir, `${fileName}.js`)];
+        } else {
+          pathsToInject = [path.join(scriptsDir, `${fileName}.js`)];
+        }
+      } catch (_) {
+        pathsToInject = [path.join(scriptsDir, `${fileName}.js`)];
+      }
+
+      for (const scriptPath of pathsToInject) {
+        const rel = path.relative(scriptsDir, scriptPath);
+        Log.info(`🚀 [Chat365] 正向 ${url} 注入脚本: ${rel}`);
+        await senderWebContents.executeJavaScript(fs.readFileSync(scriptPath, 'utf-8'));
+      }
       Log.info('脚本已成功在渲染进程中执行');
     } catch (error) {
       Log.error('执行脚本时出错:', error);

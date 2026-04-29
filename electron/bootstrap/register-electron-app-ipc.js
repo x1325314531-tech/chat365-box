@@ -213,6 +213,20 @@ function registerElectronAppIpc({
     }
   });
 
+  ipcMain.handle('save-translate-configNew', async (event, args) => {
+    try {
+      Log.info('保存翻译配置(新)到 config.json:', args);
+      const configStorage = getConfigJsonStorage();
+      configStorage.setItem('translateConfigNew', args);
+      app.translateConfigNew = args;
+      broadcastConfigUpdated(webContents, 'translateConfigNew');
+      return { success: true };
+    } catch (err) {
+      Log.error('保存翻译配置(新)失败:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('save-tenant-config', async (event, args) => {
     try {
       Log.info('保存租户配置到 config.json:', args);
@@ -235,6 +249,18 @@ function registerElectronAppIpc({
       return config;
     } catch (err) {
       Log.error('读取翻译配置失败:', err);
+      return null;
+    }
+  });
+
+  ipcMain.handle('get-translate-configNew', async () => {
+    try {
+      const configStorage = getConfigJsonStorage();
+      const config = configStorage.getItem('translateConfigNew');
+      if (config) app.translateConfigNew = config;
+      return config;
+    } catch (err) {
+      Log.error('读取翻译配置(新)失败:', err);
       return null;
     }
   });

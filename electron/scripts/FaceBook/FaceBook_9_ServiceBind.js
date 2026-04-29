@@ -19,7 +19,7 @@
   const startServicesWhenPageReady = () => {
     if (document.readyState === 'complete') {
       window.setTimeout(startServices, 3000);
-      return;
+      return; 
     }
     window.addEventListener(
       'load',

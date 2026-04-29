@@ -14,7 +14,7 @@
     href: window.location.href || '',
     title: document.title || '',
     language: navigator.language || '',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || '', 
   });
   ctx.getPageMeta = getPageMeta;
 
