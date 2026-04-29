@@ -43,7 +43,7 @@
     <div
       v-if="personaDrawerVisible"
       class="persona-drawer-container"
-      :style="{ order: 1 }"
+      :style="{ order: isMaximized ? 1 : 3 }"
     >
       <UserPersona
         v-if="currentCardId"
@@ -57,7 +57,7 @@
       v-if="aiDrawerVisible"
       :class="!isMaximized ? 'ai-polish-drawer-auto' : ''"
       class="ai-polish-drawer-container ai-polish-drawer-auto"
-      :style="{ order: 1 }"
+      :style="{ order: isMaximized ? 1 : 3 }"
     >
       <aiPolishing
         v-if="currentCardId"
@@ -346,7 +346,8 @@ const handlePolishingChangeEnabled = async () => {
 }
 
 .container.is-placed-top {
-  flex-direction: column;
+  /* 关键：保持和 WhatsApp 一样的横向布局，让右侧按钮区域不被堆叠到底部 */
+  flex-direction: row;
 }
 
 .main-content {
