@@ -10,8 +10,8 @@
   const FB_MSG_TRANSLATION_CLASS = '__chat365_fb_msg_translation__';
   const FB_MSG_TRANSLATION_OUTGOING_CLASS = '__chat365_fb_msg_translation_outgoing__';
   const FB_MSG_TRANSLATION_INCOMING_CLASS = '__chat365_fb_msg_translation_incoming__';
-  const FB_MSG_TRANSLATION_STYLE_ID = '__chat365_fb_msg_translation_style__';
   const FB_MSG_TRANSLATION_BOUND_FLAG = '__chat365_fb_msg_translation_bound__';
+  const FB_MSG_TRANSLATION_STYLE_ID = '__chat365_fb_msg_translation_style__';
   const FB_MSG_TRANSLATION_KEY_ATTR = 'data-chat365-message-key';
   const completedTranslationKeys = new Set();
   const translationResultCache = new Map();
@@ -22,6 +22,7 @@
   const FB_MSG_TRANSLATION_REAL_CLASS = '__chat365_fb_msg_translation_real__';
   const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
 
+  /** 仅作用于 __chat365_* 类，恢复虚线分隔与收发颜色（不影响 Messenger 其它节点）。 */
   const ensureMessageTranslationStyle = () => {
     if (document.getElementById(FB_MSG_TRANSLATION_STYLE_ID)) return;
     const style = document.createElement('style');
@@ -118,6 +119,17 @@
     return String(fromAt?.[1] || fromSent?.[1] || '').trim();
   };
 
+  const normMsgText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+  /** 排除 Sent 行、以及底部「Enter, Message sent …」无障碍副本等，避免误当成气泡正文（见 .1planning/0427#4）。 */
+  const isLikelyMessengerChromeText = (text) => {
+    const t = normMsgText(text);
+    if (!t) return true;
+    if (/^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(t)) return true;
+    if (/^enter,?\s*message sent\b/i.test(t)) return true;
+    return false;
+  };
+
   const invokeFacebookTranslateMessage = (content) => {
     const translate =
       typeof window.electronAPI?.facebookTranslateMessage === 'function'
@@ -126,23 +138,34 @@
     return translate({ content, scene: 'receive' });
   };
 
-  const resolveMessageTranslationHost = (messageItem) => {
+  /** 定位气泡正文对应的叶子节点（dir=auto 的正文 div），供宿主解析与「只在气泡父级内」插入译文。 */
+  const pickMessageTextLeaf = (messageItem) => {
     if (!messageItem) return null;
-    const contentNodes = Array.from(messageItem.querySelectorAll('[dir="auto"]')).filter((node) => {
-      const text = String(node.textContent || '').trim();
-      return text && !node.closest(`.${FB_MSG_TRANSLATION_CLASS}`) && !node.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`);
+    const sourceText = normMsgText(extractMessageSourceText(messageItem));
+    const candidates = Array.from(messageItem.querySelectorAll('[dir="auto"]')).filter((node) => {
+      if (!messageItem.contains(node)) return false;
+      if (node.closest(`.${FB_MSG_TRANSLATION_CLASS}`)) return false;
+      if (node.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
+      const t = normMsgText(node.textContent || '');
+      if (!t || isLikelyMessengerChromeText(t)) return false;
+      return true;
     });
-    const targetTextNode = contentNodes.length ? contentNodes[contentNodes.length - 1] : null;
-    return targetTextNode?.parentElement || messageItem.querySelector('[role="presentation"]') || messageItem;
+    let targetTextNode = null;
+    if (sourceText) {
+      targetTextNode =
+        candidates.find((n) => normMsgText(n.textContent) === sourceText) ||
+        candidates.find((n) => {
+          const nt = normMsgText(n.textContent);
+          return nt.startsWith(sourceText) || sourceText.startsWith(nt);
+        });
+    }
+    if (!targetTextNode && candidates.length) targetTextNode = candidates[candidates.length - 1];
+    return targetTextNode;
   };
 
-  const resolveMessageStatusNode = (messageItem) => {
-    if (!messageItem) return null;
-    const candidates = Array.from(messageItem.querySelectorAll('[dir="auto"], [role="status"]'));
-    return candidates.find((node) => {
-      const text = String(node.textContent || '').trim();
-      return /^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(text) || /^sent$/i.test(text);
-    }) || null;
+  const resolveMessageTranslationHost = (messageItem) => {
+    const leaf = pickMessageTextLeaf(messageItem);
+    return leaf?.parentElement || messageItem.querySelector('[role="presentation"]') || messageItem;
   };
 
   const insertTranslationBlock = (messageItem, host, realText, messageMeta, messageKey, debugTag) => {
@@ -151,6 +174,7 @@
     const wrapper = document.createElement('div');
     wrapper.setAttribute(FB_MSG_TRANS_BLOCK_ATTR, '1');
     wrapper.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);
+    wrapper.style.cssText = 'margin:0;padding:0;border:0;display:block;max-width:100%;';
 
     const realLine = document.createElement('div');
     realLine.className = `${FB_MSG_TRANSLATION_CLASS} ${FB_MSG_TRANSLATION_REAL_CLASS} ${dirClass}`;
@@ -162,9 +186,18 @@
 
     wrapper.appendChild(realLine);
     // wrapper.appendChild(debugLine);====>测试用的
-    const statusNode = resolveMessageStatusNode(messageItem);
-    if (statusNode?.parentElement) statusNode.insertAdjacentElement('afterend', wrapper);
-    else host.appendChild(wrapper);
+    // 仅在正文父级内、紧跟正文叶子之后插入，避免破坏整行 flex；颜色与虚线由 ensureMessageTranslationStyle 注入的专用样式控制。
+    const leaf = pickMessageTextLeaf(messageItem);
+    const parent = leaf?.parentElement;
+    if (parent && leaf && messageItem.contains(parent) && parent.isConnected) {
+      parent.insertBefore(wrapper, leaf.nextSibling);
+    } else if (parent && messageItem.contains(parent) && parent.isConnected) {
+      parent.appendChild(wrapper);
+    } else if (host && host.isConnected && messageItem.contains(host)) {
+      host.appendChild(wrapper);
+    } else {
+      messageItem.appendChild(wrapper);
+    }
   };
 
   const renderMessageTranslationLine = async (messageItem) => {
@@ -235,9 +268,9 @@
       window.setTimeout(() => {
         scheduled = false;
         run();
-      }, 120);
+      }, 1000);//每次 DOM 变化不会立刻重跑，而是 setTimeout(500ms) 节流调度，减少抖动。
     };
-    run();
+    run();//首次先 run() 一次，把当前可见消息扫一遍。
     const observer = new MutationObserver((mutations) => { 
       let shouldRun = false;
       for (const mutation of mutations) {
@@ -255,7 +288,7 @@
       characterData: true,
       attributes: true,
       attributeFilter: ['aria-label', 'class'],
-    });
+    });//observer 回调里会跳过自身翻译节点，避免“自己改自己”导致死循环。
   };
 
   ctx.setupMessageTranslationUi = setupMessageTranslationUi;
