@@ -1,0 +1,263 @@
+(() => {
+  const ctx = window.__chat365_fb_ctx;//序号1-9业务逻辑的固定代码
+  if (!ctx?.ipc) return;//序号1-9业务逻辑的固定代码
+  if (window.__chat365_fb_msg_translate_bound__) return;//序号1-9业务逻辑的固定代码
+  window.__chat365_fb_msg_translate_bound__ = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
+  const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
+
+  const getThreadComposer = ctx.getThreadComposer;
+
+  const FB_MSG_TRANSLATION_CLASS = '__chat365_fb_msg_translation__';
+  const FB_MSG_TRANSLATION_OUTGOING_CLASS = '__chat365_fb_msg_translation_outgoing__';
+  const FB_MSG_TRANSLATION_INCOMING_CLASS = '__chat365_fb_msg_translation_incoming__';
+  const FB_MSG_TRANSLATION_STYLE_ID = '__chat365_fb_msg_translation_style__';
+  const FB_MSG_TRANSLATION_BOUND_FLAG = '__chat365_fb_msg_translation_bound__';
+  const FB_MSG_TRANSLATION_KEY_ATTR = 'data-chat365-message-key';
+  const completedTranslationKeys = new Set();
+  const translationResultCache = new Map();
+  const translationPendingKeys = new Set();
+  const CHAT_PLATFORM_KEY = 'facebook';
+  const FB_MSG_TRANS_BLOCK_ATTR = 'data-chat365-trans-block';
+  const FB_MSG_TRANSLATION_DONE_ATTR = 'data-chat365-translated';
+  const FB_MSG_TRANSLATION_REAL_CLASS = '__chat365_fb_msg_translation_real__';
+  const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
+
+  const ensureMessageTranslationStyle = () => {
+    if (document.getElementById(FB_MSG_TRANSLATION_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = FB_MSG_TRANSLATION_STYLE_ID;
+    style.textContent = `
+      .${FB_MSG_TRANSLATION_CLASS} { margin-top: 6px; padding-top: 6px; font-size: 12px; line-height: 1.4; word-break: break-word; opacity: 0.96; pointer-events: none; }
+      .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} { border-top: 1px dashed rgba(255, 255, 255, 0.72); color: #ffffff; }
+      .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { border-top: 1px dashed rgba(0, 0, 0, 0.55); color: #1c1e21; }
+      .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_DEBUG_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS},
+      .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_DEBUG_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { margin-top: 4px; padding-top: 4px; border-top: none; font-size: 11px; line-height: 1.35; opacity: 0.88; }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  };
+
+  const isChatMessageItem = (messageEl) => {
+    if (!messageEl) return false;
+    const scope = messageEl.getAttribute('data-scope') || '';
+    const roleDesc = messageEl.getAttribute('aria-roledescription') || '';
+    const label = (messageEl.getAttribute('aria-label') || '').trim();
+    if (scope !== 'messages_table') return false;
+    if (roleDesc.toLowerCase() !== 'message') return false;
+    const isAtPattern = /^At\s.+,\s[^:]+:\s.+/i.test(label);
+    const isSentPattern = /^Enter,\s*Message sent\s.+\sby\s[^:]+:\s.+/i.test(label);
+    return isAtPattern || isSentPattern;
+  };
+
+  const getConversationSearchRoot = () => {
+    const composer = getThreadComposer();
+    if (!composer) return null;
+    return (
+      composer.closest('div[role="main"]') ||
+      composer.closest('main') ||
+      composer.closest('[aria-label*="conversation" i]') ||
+      composer.closest('[aria-label*="聊天"]') ||
+      document.body
+    );
+  };
+
+  const getConversationMessageItems = () => {
+    const searchRoot = getConversationSearchRoot();
+    if (!searchRoot) return [];
+    const items = Array.from(searchRoot.querySelectorAll('[aria-roledescription="message"][data-scope="messages_table"]'));
+    return items.filter((item) => {
+      if (!isChatMessageItem(item)) return false;
+      if (item.closest('div[aria-label="Thread composer"]')) return false;
+      const rect = item.getBoundingClientRect();
+      return !!rect && rect.width >= 30 && rect.height >= 12;
+    });
+  };
+
+  const getMessageDirection = (messageItem) => {
+    const label = String(messageItem?.getAttribute?.('aria-label') || '');
+    const match = label.match(/^At\s.+,\s([^:]+):\s.+/i) || label.match(/^Enter,\s*Message sent\s.+\sby\s([^:]+):\s.+/i);
+    const sender = String(match?.[1] || '').trim().toLowerCase();
+    return sender === 'you' ? 'outgoing' : 'incoming';
+  };
+
+  const getConversationIdFromUrl = () => {
+    const href = String(window.location.href || '');
+    const match = href.match(/\/messages\/(?:e2ee\/)?t\/([^/?#]+)/i);
+    return String(match?.[1] || 'unknown');
+  };
+
+  const toShortHash = (input = '') => {
+    const str = String(input);
+    let h1 = 0xdeadbeef ^ str.length;
+    let h2 = 0x41c6ce57 ^ str.length;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
+  };
+
+  const buildMessageKey = (messageItem) => {
+    const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
+    const fromAt = label.match(/^At\s.+,\s([^:]+):\s(.+)$/i);
+    const fromSent = label.match(/^Enter,\s*Message sent\s.+\sby\s([^:]+):\s(.+)$/i);
+    const sender = String(fromAt?.[1] || fromSent?.[1] || 'unknown').trim().toLowerCase();
+    const content = String(fromAt?.[2] || fromSent?.[2] || '').trim();
+    const direction = getMessageDirection(messageItem);
+    const conversationId = getConversationIdFromUrl();
+    const raw = `${CHAT_PLATFORM_KEY}|${conversationId}|${direction}|${sender}|${content}`;
+    return { key: `mk_${toShortHash(raw)}`, raw };
+  };
+
+  const extractMessageSourceText = (messageItem) => {
+    const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
+    const fromAt = label.match(/^At\s.+,\s[^:]+:\s(.+)$/i);
+    const fromSent = label.match(/^Enter,\s*Message sent\s.+\sby\s[^:]+:\s(.+)$/i);
+    return String(fromAt?.[1] || fromSent?.[1] || '').trim();
+  };
+
+  const invokeFacebookTranslateMessage = (content) => {
+    const translate =
+      typeof window.electronAPI?.facebookTranslateMessage === 'function'
+        ? (p) => window.electronAPI.facebookTranslateMessage(p)
+        : (p) => ipc.invoke('controller.facebookCtr.translateMessage', p);
+    return translate({ content, scene: 'receive' });
+  };
+
+  const resolveMessageTranslationHost = (messageItem) => {
+    if (!messageItem) return null;
+    const contentNodes = Array.from(messageItem.querySelectorAll('[dir="auto"]')).filter((node) => {
+      const text = String(node.textContent || '').trim();
+      return text && !node.closest(`.${FB_MSG_TRANSLATION_CLASS}`) && !node.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`);
+    });
+    const targetTextNode = contentNodes.length ? contentNodes[contentNodes.length - 1] : null;
+    return targetTextNode?.parentElement || messageItem.querySelector('[role="presentation"]') || messageItem;
+  };
+
+  const resolveMessageStatusNode = (messageItem) => {
+    if (!messageItem) return null;
+    const candidates = Array.from(messageItem.querySelectorAll('[dir="auto"], [role="status"]'));
+    return candidates.find((node) => {
+      const text = String(node.textContent || '').trim();
+      return /^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(text) || /^sent$/i.test(text);
+    }) || null;
+  };
+
+  const insertTranslationBlock = (messageItem, host, realText, messageMeta, messageKey, debugTag) => {
+    const direction = getMessageDirection(messageItem);
+    const dirClass = direction === 'outgoing' ? FB_MSG_TRANSLATION_OUTGOING_CLASS : FB_MSG_TRANSLATION_INCOMING_CLASS;
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(FB_MSG_TRANS_BLOCK_ATTR, '1');
+    wrapper.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);
+
+    const realLine = document.createElement('div');
+    realLine.className = `${FB_MSG_TRANSLATION_CLASS} ${FB_MSG_TRANSLATION_REAL_CLASS} ${dirClass}`;
+    realLine.textContent = realText;
+
+    const debugLine = document.createElement('div');
+    debugLine.className = `${FB_MSG_TRANSLATION_CLASS} ${FB_MSG_TRANSLATION_DEBUG_CLASS} ${dirClass}`;
+    debugLine.textContent = `你好 | ${messageMeta.raw} | ${messageKey} | ${debugTag}`;
+
+    wrapper.appendChild(realLine);
+    // wrapper.appendChild(debugLine);====>测试用的
+    const statusNode = resolveMessageStatusNode(messageItem);
+    if (statusNode?.parentElement) statusNode.insertAdjacentElement('afterend', wrapper);
+    else host.appendChild(wrapper);
+  };
+
+  const renderMessageTranslationLine = async (messageItem) => {
+    if (messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
+    const sourceText = extractMessageSourceText(messageItem);
+    if (!sourceText) return;
+    const messageMeta = buildMessageKey(messageItem);
+    const messageKey = messageMeta.key;
+    messageItem.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);
+    const host = resolveMessageTranslationHost(messageItem);
+    if (!host) return;
+
+    const fromCache = completedTranslationKeys.has(messageKey) && translationResultCache.has(messageKey);
+    if (fromCache) {
+      const cached = String(translationResultCache.get(messageKey) || '').trim();
+      if (cached && document.contains(messageItem)) {
+        messageItem.setAttribute(FB_MSG_TRANSLATION_DONE_ATTR, '1');
+        const hostCached = resolveMessageTranslationHost(messageItem);
+        if (hostCached) insertTranslationBlock(messageItem, hostCached, cached, messageMeta, messageKey, 'OLD');
+      }
+      return;
+    }
+
+    if (translationPendingKeys.has(messageKey)) return;
+    translationPendingKeys.add(messageKey);
+    try {
+      const res = await invokeFacebookTranslateMessage(sourceText);
+      const translated = String(res?.data?.translatedContent || '').trim();
+      if (!res?.success || !translated) {
+        window.electronAPI?.showNotification?.({ message: res?.msg || '聊天记录翻译失败', type: 'is-warning' });
+        return;
+      }
+      if (!document.contains(messageItem) || messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
+      translationResultCache.set(messageKey, translated);
+      completedTranslationKeys.add(messageKey);
+      messageItem.setAttribute(FB_MSG_TRANSLATION_DONE_ATTR, '1');
+      const hostAfter = resolveMessageTranslationHost(messageItem);
+      if (!hostAfter) return;
+      insertTranslationBlock(messageItem, hostAfter, translated, messageMeta, messageKey, 'NEW');
+    } catch (err) {
+      console.error('[FaceBook_3_MessageTranslate] message translation:', err);
+      window.electronAPI?.showNotification?.({ message: '聊天记录翻译异常', type: 'is-danger' });
+    } finally {
+      translationPendingKeys.delete(messageKey);
+    }
+  };
+
+  const renderTranslationUiForMessages = () => {
+    ensureMessageTranslationStyle();
+    const items = getConversationMessageItems();
+    items.forEach((item) => renderMessageTranslationLine(item).catch(() => {}));
+  };
+
+  const setupMessageTranslationUi = () => {
+    if (window[FB_MSG_TRANSLATION_BOUND_FLAG]) return;
+    window[FB_MSG_TRANSLATION_BOUND_FLAG] = true;
+    let scheduled = false;
+    const run = () => {
+      try {
+        renderTranslationUiForMessages();
+      } catch (error) {
+        console.error('[FaceBook_3_MessageTranslate] render failed:', error);
+      }
+    };
+    const scheduleRun = () => {
+      if (scheduled) return;
+      scheduled = true;
+      window.setTimeout(() => {
+        scheduled = false;
+        run();
+      }, 120);
+    };
+    run();
+    const observer = new MutationObserver((mutations) => {
+      let shouldRun = false;
+      for (const mutation of mutations) {
+        const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
+        if (targetEl?.closest?.(`.${FB_MSG_TRANSLATION_CLASS}`)) continue;
+        shouldRun = true;
+        break;
+      }
+      if (shouldRun) scheduleRun();
+    });
+    const root = getConversationSearchRoot() || document.body;
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['aria-label', 'class'],
+    });
+  };
+
+  ctx.setupMessageTranslationUi = setupMessageTranslationUi;
+})();
+

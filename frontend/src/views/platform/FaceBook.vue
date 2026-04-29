@@ -1,40 +1,84 @@
 <template>
   <div class="container" :class="{ 'is-placed-top': isPlacedTop }">
-    <div class="left-div">
-      <AsideCard
-        ref="asideCardRef"
-        title="FaceBook"
-        @open-settings="handleOpenSettings"
-        @layout-change="handleLayoutChange"
-      ></AsideCard>
-    </div>
-    <div class="right-div">
-      <div class="main-row">
-        <div class="content-area">
-          <SessionSettings
-            v-if="showSettings"
-            :is-edit="isEditSettings"
-            :card="currentSettingCard"
-            platform="FaceBook"
-            @confirm="handleSettingsConfirm"
-            @cancel="handleSettingsCancel"
-          />
-          <el-empty v-else description="没有打开任何会话" />
-        </div>
-        <div class="ipc-test-rail" aria-label="FaceBook 功能面板" style="display: none;">
-          <el-button size="small" type="primary" @click="handleLocationMonitor">定位监听</el-button>
-          <el-button size="small" @click="handleBehaviorMonitor">账号信息</el-button>
-          <el-button size="small" type="success" @click="handleAutoHandle">发送消息</el-button>
+    <div class="main-content" :class="{ 'is-placed-top': isPlacedTop }">
+      <div class="left-div">
+        <AsideCard
+          ref="asideCardRef"
+          title="FaceBook"
+          @open-settings="handleOpenSettings"
+          @layout-change="handleLayoutChange"
+        ></AsideCard>
+      </div>
+      <div class="right-div">
+        <div class="main-row">
+          <div class="content-area">
+            <SessionSettings
+              v-if="showSettings"
+              :is-edit="isEditSettings"
+              :card="currentSettingCard"
+              platform="FaceBook"
+              @confirm="handleSettingsConfirm"
+              @cancel="handleSettingsCancel"
+            />
+            <el-empty v-else description="没有打开任何会话" />
+          </div>
         </div>
       </div>
+    </div>
+
+    <div class="sidebar-div" :style="{ order: 2 }">
+      <rightSidebar
+        ref="rightSidebarRef"
+        :ai-visible="aiDrawerVisible"
+        :persona-visible="personaDrawerVisible"
+        @open-drawer="handleOpenDrawer"
+      />
+      <div class="sidebar-debug" aria-label="FaceBook 调试按钮">
+        <el-button size="small" type="primary" @click="handleLocationMonitor">定位</el-button>
+        <el-button size="small" @click="handleBehaviorMonitor">账号</el-button>
+        <el-button size="small" type="success" @click="handleAutoHandle">发送</el-button>
+      </div>
+    </div>
+
+    <div
+      v-if="personaDrawerVisible"
+      class="persona-drawer-container"
+      :style="{ order: 1 }"
+    >
+      <UserPersona
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="currentConversationId"
+        @close="personaDrawerVisible = false"
+      />
+    </div>
+
+    <div
+      v-if="aiDrawerVisible"
+      :class="!isMaximized ? 'ai-polish-drawer-auto' : ''"
+      class="ai-polish-drawer-container ai-polish-drawer-auto"
+      :style="{ order: 1 }"
+    >
+      <aiPolishing
+        v-if="currentCardId"
+        :key="`${currentCardId}-${currentConversationId}`"
+        :chat-id="currentCardId"
+        :conversation-id="currentConversationId"
+        :initial-text="polishText"
+        @close="aiDrawerVisible = false"
+        @polishingChangeEnabled="handlePolishingChangeEnabled"
+      />
     </div>
   </div>
 </template>
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
+import rightSidebar from "@/views/platform/rightSidebar2.vue";
+import aiPolishing from "@/views/drawerRight/aiPolishing2/index.vue";
+import UserPersona from "@/views/drawerRight/UserPersona/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 
 const asideCardRef = ref(null);
@@ -42,6 +86,15 @@ const showSettings = ref(false);
 const isEditSettings = ref(false);
 const currentSettingCard = ref(null);
 const isPlacedTop = ref(false);
+const rightSidebarRef = ref(null);
+const aiDrawerVisible = ref(false);
+const personaDrawerVisible = ref(false);
+const currentCardId = ref('');
+const currentConversationId = ref('');
+const polishText = ref('');
+const isMaximized = ref(false);
+const RIGHT_SIDEBAR_WIDTH = 70;
+const DRAWER_WIDTH = 330;
 
 const showSystemDialog = async (title, text) => {
   try {
@@ -115,6 +168,35 @@ const handleAutoHandle = async () => {
   }
 };
 
+const syncActiveChatId = async () => {
+  try {
+    const active = await getActiveCard();
+    const activeId = active?.card_id || active?.cardId || '';
+    currentCardId.value = activeId ? String(activeId) : '';
+  } catch (error) {
+    console.error('sync active chat id failed:', error);
+  }
+};
+
+const handleOpenDrawer = async (id) => {
+  if (id === 'ai') {
+    const nextVisible = !aiDrawerVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      polishText.value = '';
+      personaDrawerVisible.value = false;
+    }
+    aiDrawerVisible.value = nextVisible;
+  } else if (id === 'persona') {
+    const nextVisible = !personaDrawerVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      aiDrawerVisible.value = false;
+    }
+    personaDrawerVisible.value = nextVisible;
+  }
+};
+
 const handleLayoutChange = (val) => {
   isPlacedTop.value = val;
 };
@@ -164,22 +246,107 @@ const receiveCardId = (card)=> {
   })
 }
 
+const runFacebookControllerExample = async () => {
+  try {
+    const res = await ipc.invoke('controller.facebookCtr.echo', {
+      source: 'frontend/src/views/platform/FaceBook.vue',
+      triggeredAt: Date.now(),
+    });
+    console.log('[FaceBook.vue] controller.facebookCtr.echo:', res);
+  } catch (error) {
+    console.error('[FaceBook.vue] controller.facebookCtr.echo failed:', error);
+  }
+};
+
 onMounted(() => {
+  ipc.invoke('controller.window.getWindowStatus')
+    .then((status) => {
+      isMaximized.value = !!status?.isMaximized;
+    })
+    .catch((e) => {
+      console.warn('failed to get initial window status:', e);
+    });
+
+  ipc.on('window-maximize-change', (event, data) => {
+    isMaximized.value = !!data?.isMaximized;
+  });
+
+  ipc.on('open-ai-polish-drawer', (event, data) => {
+    const nextCardId = data?.cardId || currentCardId.value;
+    const nextConversationId = data?.conversationId || currentConversationId.value;
+    currentCardId.value = String(nextCardId || '');
+    currentConversationId.value = String(nextConversationId || '');
+    polishText.value = data?.text || data?.originalText || '';
+    aiDrawerVisible.value = true;
+  });
+
+  ipc.on('chat-id-change', (event, data) => {
+    const nextCardId = data?.cardId || currentCardId.value;
+    const nextConversationId = data?.conversationId || '';
+    const hasConversationChanged =
+      String(nextCardId || '') !== String(currentCardId.value || '') ||
+      String(nextConversationId || '') !== String(currentConversationId.value || '');
+
+    currentCardId.value = String(nextCardId || '');
+    currentConversationId.value = String(nextConversationId || '');
+    if (hasConversationChanged) {
+      polishText.value = '';
+    }
+  });
+
+  ipc.removeAllListeners('facebook-main-push');
+  ipc.on('facebook-main-push', (_event, payload) => {
+    console.log('[FaceBook.vue] facebook-main-push:', payload);
+  });
+  runFacebookControllerExample();
+});
+
+watch([aiDrawerVisible, personaDrawerVisible], ([aiVis, personaVis]) => {
+  const isAnyDrawerOpen = aiVis || personaVis;
+  const reservedWidth = isAnyDrawerOpen
+    ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
+    : RIGHT_SIDEBAR_WIDTH;
+  ipc.invoke('controller.window.setRightOverlayWidth', {
+    width: reservedWidth
+  }).catch((error) => {
+    console.error('sync right overlay width failed:', error);
+  });
+}, { immediate: true });
+
+onBeforeUnmount(() => {
+  ipc.removeAllListeners('facebook-main-push');
+  ipc.removeAllListeners('open-ai-polish-drawer');
+  ipc.removeAllListeners('chat-id-change');
+  ipc.removeAllListeners('window-maximize-change');
   ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
 });
 
-onBeforeUnmount(() => {
-  ipc.invoke('controller.window.setRightOverlayWidth', { width: 70 }).catch(() => {});
-});
+const handlePolishingChangeEnabled = async () => {
+  await nextTick();
+  rightSidebarRef.value?.initConfig();
+};
 
 </script>
 <style scoped>
 .container {
-  display: flex; /* 使用 flex 布局 */
-  height: 100%; /* 高度占满视口 */
+  display: flex;
+  height: 100%;
+  width: 100%;
 }
 
 .container.is-placed-top {
+  flex-direction: column;
+}
+
+.main-content {
+  flex: 1;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  order: 0;
+}
+
+.main-content.is-placed-top {
   flex-direction: column;
 }
 
@@ -195,7 +362,7 @@ onBeforeUnmount(() => {
 
 .right-div {
   height: 100%;
-  flex-grow: 1; /* 占据剩余空间 */
+  flex-grow: 1;
   background-color: #f5f7fa;
   display: flex;
   flex-direction: column;
@@ -224,23 +391,65 @@ onBeforeUnmount(() => {
   width: 0;
 }
 
-.ipc-test-rail {
+.sidebar-debug {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 10px 12px;
-  border-left: 1px solid #e5e7eb;
-  background: #fff;
-  box-sizing: border-box;
-  width: 75px;
-  font-size: 8px;
+  gap: 6px;
+  padding: 8px 6px 10px;
+  border-top: 1px solid #e5e7eb;
 }
 
-.ipc-test-rail .el-button {
+.sidebar-debug .el-button {
   width: 100%;
   margin: 0;
-  font-size: 11px;
+  font-size: 10px;
+}
+
+.sidebar-div {
+  width: 70px;
+  height: 100%;
+  background-color: #f8f9fa;
+  border-left: 1px solid #e0e0e0;
+  flex-shrink: 0;
+  transition: width 0.2s ease;
+  position: relative;
+  z-index: 3;
+}
+
+.persona-drawer-container,
+.ai-polish-drawer-container {
+  width: 330px;
+  height: 100%;
+  flex-shrink: 0;
+  background: #fff;
+  border-left: 1px solid #eee;
+  overflow: hidden;
+  position: relative;
+  z-index: 2;
+}
+
+.ai-polish-drawer-auto {
+  overflow-y: auto;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar-thumb {
+  background: #c1cdd1;
+  border-radius: 10px;
+  transition: background 0.3s;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar-thumb:hover {
+  background: #aab6ba;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.03);
+  border-radius: 10px;
 }
 
 </style>
