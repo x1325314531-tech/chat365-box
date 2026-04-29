@@ -168,7 +168,7 @@ const handleSettingsCancel = () => {
 
 // # 定义通信频道，即路由
 const ipcApiRoute = {
-  addSession: 'controller.window.addSession',
+  addSession: 'controller.window.addSession',  
 }
 const receiveCardId = (card)=> {
   const args = {cardId:card.cardId,title:card.title,online:card.online,platform:'Telegram',activeStatus:true}
@@ -179,7 +179,7 @@ const receiveCardId = (card)=> {
 }
 
 onMounted(() => {
-  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: 70 }).catch(() => {});
 });
 
 onBeforeUnmount(() => {

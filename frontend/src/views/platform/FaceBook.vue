@@ -61,10 +61,11 @@
     >
       <aiPolishing
         v-if="currentCardId"
-        :key="`${currentCardId}-${currentConversationId}`"
+        :key="`${currentCardId}-${currentConversationId}-${aiDrawerNavNonce}`"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
         :initial-text="polishText"
+        :settings-target="aiDrawerSettingsTarget"
         @close="aiDrawerVisible = false"
         @polishingChangeEnabled="handlePolishingChangeEnabled"
       />
@@ -93,6 +94,8 @@ const currentCardId = ref('');
 const currentConversationId = ref('');
 const polishText = ref('');
 const isMaximized = ref(false);
+const aiDrawerSettingsTarget = ref({ topTab: '', mode: '' });
+const aiDrawerNavNonce = ref(0);
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 
@@ -277,6 +280,12 @@ onMounted(() => {
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
     polishText.value = data?.text || data?.originalText || '';
+    const target = data?.settingsTarget || {};
+    aiDrawerSettingsTarget.value = {
+      topTab: typeof target.topTab === 'string' ? target.topTab : '',
+      mode: typeof target.mode === 'string' ? target.mode : '',
+    };
+    aiDrawerNavNonce.value += 1;
     aiDrawerVisible.value = true;
   });
 
@@ -302,24 +311,26 @@ onMounted(() => {
 });
 
 watch([aiDrawerVisible, personaDrawerVisible], ([aiVis, personaVis]) => {
-  const isAnyDrawerOpen = aiVis || personaVis;
-  const reservedWidth = isAnyDrawerOpen
-    ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
-    : RIGHT_SIDEBAR_WIDTH;
-  ipc.invoke('controller.window.setRightOverlayWidth', {
-    width: reservedWidth
-  }).catch((error) => {
-    console.error('sync right overlay width failed:', error);
-  });
+    const isAnyDrawerOpen = aiVis || personaVis;
+    const reservedWidth = isAnyDrawerOpen
+      ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
+      : RIGHT_SIDEBAR_WIDTH;
+    ipc.invoke('controller.window.setRightOverlayWidth', {
+      width: reservedWidth
+    }).catch((error) => {
+      console.error('sync right overlay width failed:', error);
+    });
 }, { immediate: true });
 
 onBeforeUnmount(() => {
-  ipc.removeAllListeners('facebook-main-push');
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
+  // ipc.removeAllListeners('facebook-main-push');
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
-  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
-});
+
+}); 
+
 
 const handlePolishingChangeEnabled = async () => {
   await nextTick();

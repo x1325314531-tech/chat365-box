@@ -268,7 +268,7 @@
       window.setTimeout(() => {
         scheduled = false;
         run();
-      }, 1000);//每次 DOM 变化不会立刻重跑，而是 setTimeout(500ms) 节流调度，减少抖动。
+      }, 500);//每次 DOM 变化不会立刻重跑，而是 setTimeout(500ms) 节流调度，减少抖动。
     };
     run();//首次先 run() 一次，把当前可见消息扫一遍。
     const observer = new MutationObserver((mutations) => { 

@@ -277,6 +277,7 @@ function registerWindowReadyIpc({
         cardId: resolvedCardId,
         text,
         originalText: text,
+        settingsTarget: data.settingsTarget && typeof data.settingsTarget === 'object' ? data.settingsTarget : null,
       });
 
       if (resolvedCardId || conversationId) {

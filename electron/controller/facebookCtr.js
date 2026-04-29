@@ -2,6 +2,7 @@
 
 const { BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
+const { logger: Log } = require('ee-core/log');
 const { translateText } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 
@@ -60,10 +61,11 @@ class FacebookCtrController {
       return { success: false, msg: 'content 为空' };
     }
     const config = this._resolveTranslateConfigNew(translateConfigNew);
-    if (scene === 'receive') {
+    if (scene === 'receive') {//接收消息翻译
       const receive = config?.receiveSettings || {};
       const fromLang = this._normalizeLangCode(receive.rec_LanguageSource, 'auto');
       const toLang = this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
+      // Log.info('接收消息翻译:',   {fromLang, toLang,content:content.trim() } );
       const result = await translateText(content.trim(), fromLang, toLang);
       if (!result?.success) return result;
       const rawTranslated = typeof result.data === 'string'
@@ -92,7 +94,7 @@ class FacebookCtrController {
         translatedContent: String(rawTranslated || '').trim(),
       },
     };
-  }
+  }//end of translateMessage
 
   /**
    * Messenger AI 翻译/推荐：调用 remote/ai.agentChat

@@ -653,8 +653,21 @@
           ev.stopPropagation();
           ev.preventDefault();
           const mode = Number(gearBtn.getAttribute('data-fy-gear'));
-          const labelMap = { 1: '普通翻译(直发)', 2: '普通翻译(预览)', 5: 'AI翻译(直发)', 6: 'AI翻译(推荐)', 9: '发送消息译文' };
-          window.alert(`「${labelMap[mode] || '该模式'}」的详细设置即将开放，敬请期待。`);
+          // 点击齿轮：打开主窗口“翻译”抽屉并跳到对应发送设置模式。
+          ipc.send('open-ai-drawer', {
+            source: 'FaceBook_2_MsgSendTranslate.gear',
+            platform: 'FaceBook',
+            settingsTarget: {
+              topTab: 'send',
+              mode:
+                mode === 5 || mode === 6
+                  ? 'sendAi'
+                  : mode === 9
+                    ? 'sendMsg'
+                    : 'sendNormal',
+            },
+          });
+          closeFyMenu();
         };
       });
     }
