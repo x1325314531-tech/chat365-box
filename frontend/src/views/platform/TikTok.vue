@@ -71,7 +71,7 @@
   </div>
 </template>
 <script setup>
-import { ref, onMounted, onUnmounted, watch,nextTick } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch,nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
@@ -199,8 +199,9 @@ watch([aiDrawerVisible, personaDrawerVisible], ([aiVis, personaVis]) => {
   });
 }, { immediate: true });
 
-onUnmounted(() => {
-  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
+onBeforeUnmount(() => {
+  // 关键：避免旧页面切换后“晚到”的 IPC 把新页面 reservedRightWidth 再次设为 0
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: RIGHT_SIDEBAR_WIDTH }).catch(() => {});
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
