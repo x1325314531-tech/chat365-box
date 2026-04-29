@@ -38,6 +38,7 @@ async function findCardWithPlatformFallback(app, { cardId, platform, accountId }
 
 async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRandomDesktopUA, Log }) {
   const { cardId, platform, online, name, sessionId, accountId } = args;
+  console.log('33333333', args)
   const url = getPlatformUrl(app.platforms || defaultPlatforms, platform);
   if (!url) {
     return { message: '未找到对应平台的URL', status: false };

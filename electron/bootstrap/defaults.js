@@ -41,6 +41,28 @@ const DEFAULT_AI_CONFIG = {
     tone: '默认',
     theme: '默认',
     role: '朋友'
+  },
+  tiktok: {
+    aiReplyToggle: false,
+    model: 'Gemini',
+    historyCount: 3,
+    tone: 'default',
+    theme: 'default',
+    role: 'default',
+    toneName: '默认',
+    themeName: '默认',
+    roleName: '默认',
+  },
+  facebook: {
+    aiReplyToggle: false,
+    model: 'Gemini',
+    historyCount: 3,
+    tone: 'default',
+    theme: 'default',
+    role: 'default',
+    toneName: '默认',
+    themeName: '默认',
+    roleName: '默认',
   }
 };
 
@@ -66,6 +88,30 @@ const DEFAULT_AI_TRANSLATE_CONFIG = {
     aiTranslationTargetLang: '',
     enTargetLang: '',
     validationLevel: 'rules'
+  },
+  tiktok: {
+    aiTranslationToggle: false, 
+    aiTranslationPreview: false,
+    model: 'Gemini',
+    historyCountToggle: true,
+    historyCount: 3,
+    aiTranslationTargetLang: '',
+    enTargetLang: '',
+    validationLevel: 'rules',
+    aiPolishingSwitch: false,
+    imageScreenshotToggle: false
+  },
+  facebook: {
+    aiTranslationToggle: false, 
+    aiTranslationPreview: false,
+    model: 'Gemini',
+    historyCountToggle: true,
+    historyCount: 3,
+    aiTranslationTargetLang: '',
+    enTargetLang: '',
+    validationLevel: 'rules',
+    aiPolishingSwitch: false,
+    imageScreenshotToggle: false
   }
 };
 
@@ -74,6 +120,8 @@ const DEFAULT_PLATFORMS = [
   { platform: 'TelegramK', url: 'https://web.telegram.org/k/' },
   { platform: 'WhatsApp', url: 'https://web.whatsapp.com/' },
   { platform: 'Zalo', url: 'https://chat.zalo.me/' },
+  { platform: 'TikTok', url: 'https://www.tiktok.com/' },
+  { platform: 'FaceBook', url: 'https://www.facebook.com/' },
   { platform: 'Browser', url: 'about:blank' },
 ];
 

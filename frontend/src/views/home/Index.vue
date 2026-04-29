@@ -80,7 +80,9 @@ import facebookIcon from '@/assets/svgs/facebook.svg';
 import zaloIcon from '@/assets/svgs/zalo.svg';
 import telegramIcon from '@/assets/svgs/telegram.svg';
 import telegramKIcon from '@/assets/svgs/telegramK.svg';
+import tiktokIcon from '@/assets/svgs/tiktok.svg';
 import browserIcon from '@/assets/svgs/platform.svg';
+import liveChatIcon from  '@/assets/svgs/liveChat.svg'
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -98,14 +100,16 @@ const ipcApiRoute = {
 };
 
 // 支持的平台列表
-const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser'];
+const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser', 'TikTok'];
 
 // 菜单项配置
 const menuItems = ref([
   { id: 'home',name:'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
+  {id:'liveChat', name:'LiveChat', icon:liveChatIcon, path:'/home/livechat', unreadCount:0},
   { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
   { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
   { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
+  { id: 'tikTok', name:'TikTop', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0}
   // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   //
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
@@ -139,12 +143,14 @@ const runningSessionsCount = ref(0);
 // 根据当前路由更新激活菜单
 const updateActiveMenu = () => {
   const path = route.path;
-  if (path === '/home' || path === '/home/') activeMenu.value = 'home';
+  if (path === '/home' || path === '/home/') activeMenu.value = 'home'; 
+  else if (path.includes('livechat')) activeMenu.value = 'liveChat';
   else if (path.includes('whatsapp')) activeMenu.value = 'whatsApp';
   else if (path.includes('facebook')) activeMenu.value = 'faceBook';
   else if(path.includes('zalo')) activeMenu.value = 'zalo';
   else if (path.includes('telegramK')) activeMenu.value = 'telegramK';
   else if (path.includes('telegram')) activeMenu.value = 'telegram';
+  else if (path.includes('tiktok')) activeMenu.value = 'tikTok';
   else if (path.includes('browser')) activeMenu.value = 'browser';
   else activeMenu.value = '';
 };
@@ -154,7 +160,7 @@ watch(() => route.path, () => {
   updateActiveMenu();
   
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
-  const isPlatformPage = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram', 'browser'].includes(activeMenu.value);
+  const isPlatformPage = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram', 'tikTok','browser'].includes(activeMenu.value);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });
@@ -228,7 +234,7 @@ onUnmounted(() => {
 // 处理菜单点击
 function handleMenuSelect(id) {
   if (activeMenu.value === id) return;
-  const isPlatformTarget = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram', 'browser'].includes(id);
+  const isPlatformTarget = ['whatsApp', 'faceBook', 'zalo', 'telegramK', 'telegram', 'tiktok','browser'].includes(id);
   // 2026041315: 菜单切换前先同步目标页面的显示许可，减少“点击过快”时的显示竞态。
   ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: isPlatformTarget });
   ipc.invoke(ipcApiRoute.hideWindow, { platform: id });

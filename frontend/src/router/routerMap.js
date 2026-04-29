@@ -57,10 +57,20 @@ const constantRouterMap = [
         name: 'TelegramK',
         component: () => import('@/views/platform/TelegramK.vue')
       },
+       {
+        path: 'tiktok',
+        name: 'TikTok',
+        component: () => import('@/views/platform/TikTok.vue')
+      },
       {
         path: 'settings',
         name: 'SettingsIndex',
         component: () => import('@/views/settings/TranslateSettings.vue')
+      },
+      {
+        path: 'livechat',
+        name: 'LiveChat',
+        component: () => import('@/views/liveChat/imService.vue')
       }
     ]
   }

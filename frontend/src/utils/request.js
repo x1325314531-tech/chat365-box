@@ -109,3 +109,5 @@ export function put(url, data = {}) {
 export function del(url, params = {}) {
     return service.delete(url, { params });
 }
+
+export default service;
