@@ -6,6 +6,7 @@
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   const getThreadComposer = ctx.getThreadComposer;
+  const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
 
   const FB_MSG_TRANSLATION_CLASS = '__chat365_fb_msg_translation__';
   const FB_MSG_TRANSLATION_OUTGOING_CLASS = '__chat365_fb_msg_translation_outgoing__';
@@ -323,6 +324,7 @@
     }
     const sourceText = extractMessageSourceText(messageItem);
     if (!sourceText) return;
+    if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(sourceText)) return;
     const messageMeta = buildMessageKey(messageItem, currentTargetLang);
     const messageKey = messageMeta.key;
     messageItem.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);

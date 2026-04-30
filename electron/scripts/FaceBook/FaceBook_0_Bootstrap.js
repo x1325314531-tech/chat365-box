@@ -14,6 +14,25 @@
   ctx.ipc = ipc;
   console.log('！！！！！！！！！！成功注入！！！！！');  
 
+  /** 通用判断：去空白后是否纯数字。 */
+  const isPureNumberText = (text) => /^\d+$/.test(String(text || '').trim());
+  /** 通用判断：去空白后是否纯表情。 */
+  const isPureEmojiText = (text) => {
+    const compact = String(text || '').trim().replace(/\s+/g, '');
+    if (!compact) return false;
+    const pureEmojiPattern = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*)+$/u;
+    return pureEmojiPattern.test(compact);
+  };
+  /** 通用判断：该文本是否应跳过翻译（纯数字或纯表情）。 */
+  const shouldSkipTranslateContent = (text) => {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return false;
+    return isPureNumberText(trimmed) || isPureEmojiText(trimmed);
+  };
+  ctx.isPureNumberText = isPureNumberText;
+  ctx.isPureEmojiText = isPureEmojiText;
+  ctx.shouldSkipTranslateContent = shouldSkipTranslateContent;
+
   /** 启动自检：通知主进程确保 translateConfigNew 存在；若缺失则写入默认配置。 */
   const ensureTranslateConfigOnStartup = async () => {
     try {

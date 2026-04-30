@@ -11,6 +11,7 @@
   const replaceFacebookComposerText = ctx.replaceFacebookComposerText;
   const replaceFacebookComposerTextLight = ctx.replaceFacebookComposerTextLight || ctx.replaceFacebookComposerText;
   const isMessengerComposerFocused = ctx.isMessengerComposerFocused;
+  const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
   const FY_OPTIONS = [
     { value: 0, label: '不翻译' },
     { value: 1, label: '普通翻译(直发)' }, 
@@ -530,6 +531,12 @@
     const source = (getFacebookComposerText(sendBtnEl) || '').trim();
     if (!source) {
       window._inner_show_dialog_tip_?.('（输入框为空，未发送）');
+      return;
+    }
+    // 纯数字或纯表情：不走翻译，直接发送。
+    if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(source)) {
+      allowNativeComposerSendOnce = true;
+      sendBtnEl.click();
       return;
     }
     if (fyType === 9) {
