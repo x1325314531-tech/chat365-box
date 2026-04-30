@@ -5,7 +5,7 @@
         <el-input v-model="keyword" placeholder="搜索客户ID..." :prefix-icon="Search"  size="large" clearable/>
         <div class="filter-tabs">
           <el-radio-group v-model="statusFilter" size="mini">
-            <!-- <el-radio-button label="all">全部</el-radio-button> -->
+            <el-radio-button label="all">全部</el-radio-button>
             <el-radio-button label="wait">待接入 ({{ waitCount }})</el-radio-button>
             <el-radio-button label="active">已接入</el-radio-button>
           </el-radio-group>
@@ -44,6 +44,7 @@
             </div>
           </div>
         </div>
+         <div class="messages-empty" v-if="filteredSessions.length===0">暂无会话记录</div>
       </div>
     </div>
 
@@ -113,8 +114,8 @@
                     <div class="divider"></div>
                        <div class="setting-item">
                       <div class="item-info">
-                        <div class="label">禁止发送含中文的消息</div>
-                        <div class="sub-label">开启后禁止发送中文消息，禁止发送</div>
+                        <div class="label">关闭发送含中文的消息</div>
+                        <div class="sub-label">关闭后禁止发送中文消息，禁止发送</div>
                       </div>
                       <el-switch v-model="translateSettingForm.sendMessageWithChinese"  @change="saveTranslateConfig" />
                     </div>
@@ -271,7 +272,7 @@
           </div>
           <div class="footer-input">
             <div v-if="!activeSession.user2Id" class="input-lock-mask">
-              <el-button type="primary" size="small" @click="handleAccept">立即接线以发送消息</el-button>
+              <el-button type="success" round size="large" @click="handleAccept">立即接线以发送消息</el-button>
             </div>
             <textarea v-model="messageText" placeholder="请输入消息内容..." @input="handleMessageInputChange" @keydown.enter.prevent="sendTextMessage"
             ></textarea>
@@ -285,7 +286,7 @@
             <span class="status-indicator" :class="wsStatus">{{
                 wsStatus === 'connected' ? '服务已连接' : '重连中...'
               }}</span>
-            <el-button type="primary" size="small" :disabled="translatingInput || !messageText.trim()" @click="sendTextMessage">发送
+            <el-button type="primary" size="large" :disabled="translatingInput || !messageText.trim()" @click="sendTextMessage">发送
               (Enter)
             </el-button>
           </div>
@@ -360,7 +361,7 @@ import { Search, Refresh,Loading, Picture,FolderAdd } from '@element-plus/icons-
 
 // 状态变量
 const keyword = ref('');
-const statusFilter = ref('wait');
+const statusFilter = ref('all');
 const sessions = ref([]);
 const messages = ref([]);
 const activeSession = ref(null);
@@ -387,7 +388,7 @@ const translateSettingForm = reactive({
   sendTranslate: true,
   receiveTranslate: true,
   translatePreview: false,
-  sendMessageWithChinese:false,
+  sendMessageWithChinese:true,
 });
 
 const isEditingPreview = ref(false);
@@ -884,14 +885,14 @@ const sendMsg = (content, type = '0', options = {}) => {
   if (!content || !activeSession.value) return;
 
   // 拦截中文消息
-  if (type === '0' && translateSettingForm.sendMessageWithChinese && hasChinese(content)) {
-    ElMessage.warning('已开启禁止发送含中文的消息');
+  if (type === '0' && !translateSettingForm.sendMessageWithChinese && hasChinese(content)) {
+    ElMessage.warning('已关闭禁止发送含中文的消息');
     return;
   }
 
   const payload = {
     content: content,
-    type: String(type),
+     messageType: String(type),
     privateSessionId: activeSession.value.id
   };
 
@@ -903,7 +904,7 @@ const sendMsg = (content, type = '0', options = {}) => {
     tempId: Date.now(),
     content: options.originalContent || content,
     translatedContent: options.translatedContent || '',
-    messgeType: parseInt(type),
+    messageType: parseInt(type),
     sendId: currentUserId.value,
     createTime: new Date().toLocaleString().replace(/\//g, '-')
   };
@@ -958,7 +959,7 @@ const handleAccept = async () => {
 const startHeartbeat = () => {
   heartbeatTimer.value = setInterval(() => {
     if (ws.value?.readyState === WebSocket.OPEN) {
-      ws.value.send(JSON.stringify({ messgeType: -1, content: 'ping' }));
+      ws.value.send(JSON.stringify({ messageType: '-1', content: 'ping' }));
     }
   }, 30000);
 };
@@ -968,7 +969,7 @@ const stopHeartbeat = () => {
 };
 
 const onWSMessage = async (msgData) => {
-  if (!msgData || msgData.messgeType == -1) return;
+  if (!msgData || msgData.messageType == '-1') return;
   const incomingSid = String(msgData.messageSessionId || msgData.privateSessionId);
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
   const readId = String(msgData.data);
@@ -1018,7 +1019,7 @@ const initWebSocket = () => {
   ws.value.onmessage = (e) => {
   
     const fullRes = JSON.parse(e.data);
-    if (fullRes.messgeType == -1) return;
+    if (fullRes.messageType == '-1') return;
     console.log('eeeeee', e)
     onWSMessage(fullRes.data || fullRes);
   };
@@ -1224,7 +1225,14 @@ onUnmounted(() => {
   flex: 1;
   overflow-y: auto;
 }
-
+.messages-empty { 
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  color: var(--text-sub);
+  font-size: 14px;
+}
 .im-service-container .im-sidebar .im-session-list .session-item {
   display: flex;
   padding: 14px;
