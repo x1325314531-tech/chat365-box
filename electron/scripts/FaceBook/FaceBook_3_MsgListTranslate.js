@@ -391,6 +391,7 @@
     if (window._state_fb_?.msgTranslationUiBound) return;
     (window._state_fb_ = window._state_fb_ || {}).msgTranslationUiBound = true;
     let scheduled = false;
+    let lastHref = String(window.location.href || '');
     const run = () => {
       try {
         // 重要：确保在 toLang ready 后再执行，避免首屏 key 用错语言。
@@ -424,14 +425,43 @@
       }
       if (shouldRun) scheduleRun();
     });
-    const root = getConversationSearchRoot() || document.body;
-    observer.observe(root, {
+    // 关键修复：始终监听 document.body，避免“从 Messenger 切到首页再回来”时旧容器销毁导致 observer 失效。
+    observer.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
       attributes: true,
       attributeFilter: ['aria-label', 'class'],
     });//observer 回调里会跳过自身翻译节点，避免“自己改自己”导致死循环。
+
+    // URL 变更兜底（事件驱动，无轮询）：监听 history 路由与页面可见事件。
+    const onUrlMaybeChanged = () => {
+      const nextHref = String(window.location.href || '');
+      if (nextHref === lastHref) return;
+      lastHref = nextHref;
+      scheduleRun();
+    };
+    window.addEventListener('popstate', onUrlMaybeChanged, { passive: true });
+    window.addEventListener('hashchange', onUrlMaybeChanged, { passive: true });
+    window.addEventListener('pageshow', onUrlMaybeChanged, { passive: true });
+
+    // 单页路由常见场景：劫持 pushState/replaceState 后派发自定义事件。
+    if (!window._state_fb_?.msgTranslateRouteHookBound) {
+      (window._state_fb_ = window._state_fb_ || {}).msgTranslateRouteHookBound = true;
+      const rawPushState = history.pushState;
+      const rawReplaceState = history.replaceState;
+      history.pushState = function (...args) {
+        const ret = rawPushState.apply(this, args);
+        window.dispatchEvent(new Event('chat365-fb-route-change'));
+        return ret;
+      };
+      history.replaceState = function (...args) {
+        const ret = rawReplaceState.apply(this, args);
+        window.dispatchEvent(new Event('chat365-fb-route-change'));
+        return ret;
+      };
+    }
+    window.addEventListener('chat365-fb-route-change', onUrlMaybeChanged, { passive: true });
   };
 
   // 初始化目标语言 + 监听翻译配置变更（切换目标语言时刷新译文块）
