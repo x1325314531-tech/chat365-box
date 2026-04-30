@@ -148,7 +148,6 @@
           <div v-if="!pagination.hasMore && messages.length > 0" class="history-none-status">
             已显示全部历史记录 
           </div>
-          {{ messages }}
           <div
             v-for="msg in messages"
             :key="msg.id || msg.tempId"
