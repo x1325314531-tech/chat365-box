@@ -22,6 +22,54 @@
   const FB_MSG_TRANSLATION_REAL_CLASS = '__chat365_fb_msg_translation_real__';
   const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
 
+  // 翻译缓存的 epoch：用于“切换目标语言时”避免旧请求把旧语言结果回填到新 UI 上。
+  let translateEpoch = 0;
+  // 当前目标语言（用于 buildMessageKey，保证缓存按语言维度区分）
+  let currentTargetLang = 'zh';
+
+  const normalizeLangCode = (code, fallback = 'zh') => {
+    if (!code) return fallback;
+    const normalized = String(code).toLowerCase();
+    const mapping = {
+      'zh-cn': 'zh',
+      'zh-tw': 'zh',
+      'zh-hk': 'zh',
+      'en-us': 'en',
+      'en-gb': 'en',
+    };
+    return mapping[normalized] || normalized || fallback;
+  };
+
+  let translateConfigNewCache = null;
+  let lastToLang = currentTargetLang;
+  // 重要：首屏翻译前先等待一次 toLang hydrate 完成，避免默认值导致“首屏用错语言”。
+  let langHydratePromise = null;
+
+  // 读取 translateConfigNew，从中取 receiveSettings.rec_LanguageTarget 作为 toLang
+  const fetchTranslateConfigNew = async ({ force = false } = {}) => {
+    if (!force && translateConfigNewCache) return translateConfigNewCache;
+    try {
+      const getConfig =
+        typeof window.electronAPI?.getTranslateConfigNew === 'function'
+          ? () => window.electronAPI.getTranslateConfigNew()
+          : () => ipc.invoke('get-translate-configNew');
+      const latest = await getConfig();
+      translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
+      return translateConfigNewCache;
+    } catch (_) {
+      translateConfigNewCache = null;
+      return null;
+    }
+  };
+
+  const hydrateTargetLangFromConfig = async () => {
+    const cfg = await fetchTranslateConfigNew({ force: true });
+    const receive = cfg?.receiveSettings || {};
+    const toLang = normalizeLangCode(receive.rec_LanguageTarget, 'zh');
+    currentTargetLang = toLang;
+    return toLang;
+  };
+
   /** 仅作用于 __chat365_* 类，恢复虚线分隔与收发颜色（不影响 Messenger 其它节点）。 */
   const ensureMessageTranslationStyle = () => {
     if (document.getElementById(FB_MSG_TRANSLATION_STYLE_ID)) return;
@@ -100,7 +148,7 @@
     return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
   };
 
-  const buildMessageKey = (messageItem) => {
+  const buildMessageKey = (messageItem, toLang) => {
     const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
     const fromAt = label.match(/^At\s.+,\s([^:]+):\s(.+)$/i);
     const fromSent = label.match(/^Enter,\s*Message sent\s.+\sby\s([^:]+):\s(.+)$/i);
@@ -108,7 +156,9 @@
     const content = String(fromAt?.[2] || fromSent?.[2] || '').trim();
     const direction = getMessageDirection(messageItem);
     const conversationId = getConversationIdFromUrl();
-    const raw = `${CHAT_PLATFORM_KEY}|${conversationId}|${direction}|${sender}|${content}`;
+    // 关键：把 toLang 拼进 key，避免切换目标语言后复用旧语言缓存。
+    const normalizedToLang = normalizeLangCode(toLang, 'zh');
+    const raw = `${CHAT_PLATFORM_KEY}|${conversationId}|${direction}|${sender}|${content}|${normalizedToLang}`;
     return { key: `mk_${toShortHash(raw)}`, raw };
   };
 
@@ -204,7 +254,7 @@
     if (messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
     const sourceText = extractMessageSourceText(messageItem);
     if (!sourceText) return;
-    const messageMeta = buildMessageKey(messageItem);
+    const messageMeta = buildMessageKey(messageItem, currentTargetLang);
     const messageKey = messageMeta.key;
     messageItem.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);
     const host = resolveMessageTranslationHost(messageItem);
@@ -223,8 +273,11 @@
 
     if (translationPendingKeys.has(messageKey)) return;
     translationPendingKeys.add(messageKey);
+    // 保存当前 epoch：如果中途发生“切语言”，则丢弃旧请求写回
+    const myEpoch = translateEpoch;
     try {
       const res = await invokeFacebookTranslateMessage(sourceText);
+      if (myEpoch !== translateEpoch) return;
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) {
         window.electronAPI?.showNotification?.({ message: res?.msg || '聊天记录翻译失败', type: 'is-warning' });
@@ -257,7 +310,14 @@
     let scheduled = false;
     const run = () => {
       try {
-        renderTranslationUiForMessages();
+        // 重要：确保在 toLang ready 后再执行，避免首屏 key 用错语言。
+        if (langHydratePromise) {
+          langHydratePromise
+            .then(() => renderTranslationUiForMessages())
+            .catch(() => renderTranslationUiForMessages());
+        } else {
+          renderTranslationUiForMessages();
+        }
       } catch (error) {
         console.error('[FaceBook_3_MessageTranslate] render failed:', error);
       }
@@ -290,6 +350,42 @@
       attributeFilter: ['aria-label', 'class'],
     });//observer 回调里会跳过自身翻译节点，避免“自己改自己”导致死循环。
   };
+
+  // 初始化目标语言 + 监听翻译配置变更（切换目标语言时刷新译文块）
+  const onTranslateConfigNewUpdated = async () => {
+    // 读取新语言
+    const toLang = await hydrateTargetLangFromConfig().catch(() => currentTargetLang);
+    if (toLang === lastToLang) return;
+
+    lastToLang = toLang;
+
+    // 切语言时：清空内存缓存 + 移除已插入的旧语言 DOM 块
+    translateEpoch += 1;
+    completedTranslationKeys.clear();
+    translationResultCache.clear();
+    translationPendingKeys.clear();
+
+    // 只移除本脚本注入的译文块（不会影响原始消息气泡）
+    document
+      .querySelectorAll(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node?.remove?.());
+
+    // 语言变更后，让 MutationObserver 触发重新渲染（或直接跑一次兜底）
+    try {
+      renderTranslationUiForMessages();
+    } catch (_) {}
+  };
+
+  // 注意：config-updated 事件在 FaceBook_2_MsgSendTranslate.js 中已有用法，这里复用同通道。
+  try {
+    ipc.on('config-updated', (_event, payload) => {
+      if (payload?.type !== 'translateConfigNew') return;
+      onTranslateConfigNewUpdated().catch(() => {});
+    });
+  } catch (_) {}
+
+  // 启动时先加载一次 toLang（用于首屏缓存 key 正确性）
+  langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
 
   ctx.setupMessageTranslationUi = setupMessageTranslationUi;
 })();

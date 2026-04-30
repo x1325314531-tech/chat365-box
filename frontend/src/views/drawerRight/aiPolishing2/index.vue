@@ -68,10 +68,11 @@
           <div class="section-content" v-show="expandedSections.sendMessage">
             <div class="form-item form-none">
               <div class="form-item-left">
-                <div class="form-desc" style="margin-top: -10px;">发送翻译关闭，仅在发送消息下面显示泽文</div>
+                <div class="form-desc" style="margin-top: -10px;">发送翻译关闭！消息泽文，可在接收设置中开启！</div>
               </div>
             </div>
             <LanguageTripleSelectRow
+            style=" display: none;"
               v-if="modeForm.sendAutoTranslate"
               v-model:channel="modeForm.channel"
               v-model:source-lang="modeForm.sendSourceLang"
@@ -477,6 +478,7 @@ const handleSave = async () => {
 const fetchLanguageList = async () => {
   try {
     const res = await get('/app/languageList/languageList');
+    // alert(JSON.stringify(res, null, 2)); 
     if (res?.code === 200 && Array.isArray(res.data) && res.data.length) {
       languageList.value = res.data;
     }
