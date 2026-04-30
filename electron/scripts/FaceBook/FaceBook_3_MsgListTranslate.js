@@ -162,7 +162,7 @@
     // 关键：把 toLang 拼进 key，避免切换目标语言后复用旧语言缓存。
     const normalizedToLang = normalizeLangCode(toLang, 'zh');
     const raw = `${CHAT_PLATFORM_KEY}|${conversationId}|${direction}|${sender}|${content}|${normalizedToLang}`;
-    return { key: `mk_${toShortHash(raw)}`, raw };
+    return { key: `mk_${toShortHash(raw)}`, raw }; 
   };
 
   const extractMessageSourceText = (messageItem) => {

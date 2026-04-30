@@ -145,7 +145,7 @@ const CHAT365_TABLES = {
     },
     constraints: []
   },
-  fb_translate_cache_receive: {
+  fb_translate_cache_receive: { 
     columns: {
       cache_key: 'TEXT PRIMARY KEY',
       to_lang: 'TEXT',

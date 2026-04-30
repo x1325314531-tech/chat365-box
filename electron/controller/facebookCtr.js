@@ -59,7 +59,7 @@ class FacebookCtrController {
 
   _normalizeLangCode(code, fallback = 'zh') {
     if (!code) return fallback;
-    const normalized = String(code).toLowerCase();
+    const normalized = String(code).toLowerCase(); 
     const mapping = {
       'zh-cn': 'zh',
       'zh-tw': 'zh',
