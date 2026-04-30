@@ -1,8 +1,8 @@
 (() => {
   const ctx = window.__chat365_fb_ctx;//序号1-9业务逻辑的固定代码
   if (!ctx?.ipc) return;//序号1-9业务逻辑的固定代码
-  if (window.__chat365_fb_translate_panel_bound__) return;//序号1-9业务逻辑的固定代码
-  window.__chat365_fb_translate_panel_bound__ = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
+  if (window._state_fb_?.translatePanelBound) return;//序号1-9业务逻辑的固定代码
+  (window._state_fb_ = window._state_fb_ || {}).translatePanelBound = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   const getThreadComposer = ctx.getThreadComposer;

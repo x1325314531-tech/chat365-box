@@ -1,8 +1,8 @@
 (() => {//9_ServiceBind.js 是最后加载的“总装配/总绑定文件”。它本身不实现具体业务，而是把前面拆好的模块统一启动起来。
   const ctx = window.__chat365_fb_ctx;//序号1-9业务逻辑的固定代码
   if (!ctx?.ipc) return;//序号1-9业务逻辑的固定代码
-  if (window.__chat365_fb_services_bound__) return;//序号1-9业务逻辑的固定代码
-  window.__chat365_fb_services_bound__ = true;//序号1-9业务逻辑的固定代码
+  if (window._state_fb_?.servicesBound) return;//序号1-9业务逻辑的固定代码
+  (window._state_fb_ = window._state_fb_ || {}).servicesBound = true;//序号1-9业务逻辑的固定代码
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   let servicesStarted = false;
@@ -18,13 +18,13 @@
 
   const startServicesWhenPageReady = () => {
     if (document.readyState === 'complete') {
-      window.setTimeout(startServices, 3000);
+      window.setTimeout(startServices, 2000);
       return; 
     }
     window.addEventListener(
       'load',
       () => {
-        window.setTimeout(startServices, 3000);
+        window.setTimeout(startServices, 2000);
       },
       { once: true }
     );
@@ -96,6 +96,19 @@
     } catch (error) {
       await window._sys_show_dialog_confirm_('自动处理失败', error?.message || '未知错误');
     }
+  });
+
+  /** 调试：请求主进程按当前 URL 重新执行 execute-js-operation 注入链（与首次加载一致）。 */
+  ipc.on('facebook-debug-reinject-scripts', () => {
+    try {
+      // 一键清理统一状态与旧上下文，保证重新注入时各分片能重新执行绑定。
+      delete window._state_fb_;
+      delete window.__chat365_fb_ctx;
+      const url = window.location.href;
+      if (url && url !== 'about:blank') {
+        ipc.send('execute-js-operation', url);
+      }
+    } catch (_) {}
   });
 })();
 

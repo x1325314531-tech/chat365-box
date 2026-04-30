@@ -5,14 +5,14 @@
  */
 (() => {
   if (!window.electronAPI?.ipcRenderer) return;
-  if (window.__facebook_Bootstrap__) return;
-  window.__facebook_Bootstrap__ = true;
+  if (window._state_fb_?.bootstrap) return;
+  (window._state_fb_ = window._state_fb_ || {}).bootstrap = true;
 
   const ipc = window.electronAPI.ipcRenderer;
 
   const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {}); 
   ctx.ipc = ipc;
-
+  console.log('！！！！！！！！！！成功注入！！！！！');
   /** 获取 Messenger 主输入区容器（Thread composer），尽量兼容不同语言/布局。 */
   const getThreadComposer = () =>
     document.querySelector('div[aria-label="Thread composer"]') ||

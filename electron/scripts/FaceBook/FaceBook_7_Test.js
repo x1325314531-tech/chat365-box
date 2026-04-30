@@ -5,8 +5,8 @@
 (() => {
   const ctx = window.__chat365_fb_ctx;//序号1-9业务逻辑的固定代码
   if (!ctx?.ipc) return;//序号1-9业务逻辑的固定代码
-  if (window.__facebook_Test__) return;//序号1-9业务逻辑的固定代码
-  window.__facebook_Test__ = true;//序号1-9业务逻辑的固定代码
+  if (window._state_fb_?.testBound) return;//序号1-9业务逻辑的固定代码
+  (window._state_fb_ = window._state_fb_ || {}).testBound = true;//序号1-9业务逻辑的固定代码
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   
@@ -19,8 +19,8 @@
   ctx.getPageMeta = getPageMeta;
 
   const runControllerEchoTestOnce = async () => {
-    if (window.__facebookControllerEchoTested__) return;
-    window.__facebookControllerEchoTested__ = true;
+    if (window._state_fb_?.controllerEchoTested) return;
+    (window._state_fb_ = window._state_fb_ || {}).controllerEchoTested = true;
     try {
       const res = await ipc.invoke('controller.facebookCtr.echo', {
         source: 'electron/scripts/FaceBook/FaceBook_1_Bootstrap.js',

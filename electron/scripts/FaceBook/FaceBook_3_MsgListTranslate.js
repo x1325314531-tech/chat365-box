@@ -1,8 +1,8 @@
 (() => {
   const ctx = window.__chat365_fb_ctx;//序号1-9业务逻辑的固定代码
   if (!ctx?.ipc) return;//序号1-9业务逻辑的固定代码
-  if (window.__chat365_fb_msg_translate_bound__) return;//序号1-9业务逻辑的固定代码
-  window.__chat365_fb_msg_translate_bound__ = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
+  if (window._state_fb_?.msgTranslateBound) return;//序号1-9业务逻辑的固定代码
+  (window._state_fb_ = window._state_fb_ || {}).msgTranslateBound = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   const getThreadComposer = ctx.getThreadComposer;
@@ -10,7 +10,6 @@
   const FB_MSG_TRANSLATION_CLASS = '__chat365_fb_msg_translation__';
   const FB_MSG_TRANSLATION_OUTGOING_CLASS = '__chat365_fb_msg_translation_outgoing__';
   const FB_MSG_TRANSLATION_INCOMING_CLASS = '__chat365_fb_msg_translation_incoming__';
-  const FB_MSG_TRANSLATION_BOUND_FLAG = '__chat365_fb_msg_translation_bound__';
   const FB_MSG_TRANSLATION_STYLE_ID = '__chat365_fb_msg_translation_style__';
   const FB_MSG_TRANSLATION_KEY_ATTR = 'data-chat365-message-key';
   const completedTranslationKeys = new Set();
@@ -308,8 +307,8 @@
   };
 
   const setupMessageTranslationUi = () => {
-    if (window[FB_MSG_TRANSLATION_BOUND_FLAG]) return;
-    window[FB_MSG_TRANSLATION_BOUND_FLAG] = true;
+    if (window._state_fb_?.msgTranslationUiBound) return;
+    (window._state_fb_ = window._state_fb_ || {}).msgTranslationUiBound = true;
     let scheduled = false;
     const run = () => {
       try {

@@ -28,15 +28,30 @@
 
     <div class="sidebar-div" :style="{ order: 2 }">
       <rightSidebar
+        class="sidebar-main"
         ref="rightSidebarRef"
         :ai-visible="aiDrawerVisible"
         :persona-visible="personaDrawerVisible"
         @open-drawer="handleOpenDrawer"
       />
-      <div class="sidebar-debug" aria-label="FaceBook 调试按钮">
-        <el-button size="small" type="primary" @click="handleLocationMonitor">定位</el-button>
-        <el-button size="small" @click="handleBehaviorMonitor">账号</el-button>
-        <el-button size="small" type="success" @click="handleAutoHandle">发送</el-button>
+      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none;" >
+        <el-button size="small" type="primary" @click="test_refreshSession">会话刷新</el-button>
+        <el-button size="small" type="primary" @click="test_pageRefresh">页面刷新</el-button>
+
+        <el-button size="small" @click="test_pageDoc">页面DOC</el-button>
+        <el-button size="small" @click="test_chatDoc">聊天DOC</el-button>
+        <el-button size="small" @click="test_inputDoc">输入DOC</el-button>
+
+        <el-button size="small" type="primary" @click="test_handleLocationMonitor">获取定位</el-button>
+        <el-button size="small" @click="test_handleBehaviorMonitor">获取账号</el-button>
+        <el-button size="small" @click="test_handleBehaviorMonitor">执行远程</el-button>
+        
+        <el-button size="small" type="primary" @click="test_handleAutoHandle">发送消息</el-button>
+        <el-button size="small"   @click="test_handleAutoHandle">重新翻译</el-button>
+
+        <el-button size="small" @click="test_deleteScripts">删除脚本</el-button> 
+
+        <el-button size="small" @click="test_scriptRefresh">重置脚本</el-button>
       </div>
     </div>
 
@@ -138,7 +153,210 @@ const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左�
   });
 };
 
-const handleLocationMonitor = async () => {
+const DOC_PREVIEW_MAX = 48000;
+
+const formatDocForDialog = (raw, hint = '') => {
+  const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+  const tail = s.length > DOC_PREVIEW_MAX ? `\n\n---\n（已截断，原长约 ${s.length} 字符）${hint}` : hint;
+  return (s.length > DOC_PREVIEW_MAX ? s.slice(0, DOC_PREVIEW_MAX) : s) + tail;
+};
+
+const jsOnActiveCard = async (code, emptyTip = '请先在左侧选择一个 FaceBook 会话') => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning(emptyTip);
+    return null;
+  }
+  const cardId = activeCard.card_id || activeCard.cardId;
+  return ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    cardId: String(cardId),
+    code,
+  });
+};
+
+const test_refreshSession = async () => {
+  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+  const accountId = userInfo.accountId;
+  const active = await getActiveCard();
+  if (!active) {
+    ElMessage.warning('请先在左侧选择一个 FaceBook 会话');
+    return;
+  }
+  const cardId = active.card_id || active.cardId;
+  try {
+    const res = await ipc.invoke('controller.window.refreshSession', {
+      cardId,
+      platform: 'FaceBook',
+      accountId,
+    });
+    if (res?.status) {
+      // ElMessage.success(res.message || '刷新成功');
+      ipc.invoke('controller.window.showDialogTip', { text: '刷新成功', time: 2000 }).catch(() => {});
+    } else {
+      await showSystemDialog('会话刷新失败', res?.message || '未知错误');
+    }
+  } catch (e) {
+    await showSystemDialog('会话刷新失败', e?.message || String(e));
+  }
+};
+
+const test_pageRefresh = async () => {
+      const refreshRes = await jsOnActiveCard(`(() => {
+        try {
+          window.location.reload();
+          return { status: true };
+        } catch (e) {
+          return { status: false, message: e?.message || String(e) };
+        }
+      })()`);
+      if (!refreshRes) return;
+      if (!refreshRes?.status) {
+        await showSystemDialog('页面刷新失败', `执行失败：${refreshRes?.message || '未知错误'}`);
+        return;
+      }
+      
+      ipc.invoke('controller.window.showDialogTip', { text: '已触发页面刷新', time: 2000 }).catch(() => {});
+};
+
+const test_scriptRefresh = async () => {
+      const resetRes = await jsOnActiveCard(`(() => {
+        delete window._state_fb_;
+        delete window.__chat365_fb_ctx;
+        return true;
+      })()`);
+      if (!resetRes) return;
+      if (!resetRes?.status) {
+        await showSystemDialog('脚本刷新失败', `清理注入状态失败：${resetRes?.message || '未知错误'}`);
+        return;
+      }
+
+      const injectResult = await sendToActiveCard('facebook-debug-reinject-scripts', {
+        from: 'FaceBook.vue',
+        triggeredAt: Date.now(),
+      });
+      if (!injectResult) return;
+      if (!injectResult?.status) {
+        await showSystemDialog('脚本刷新失败', `事件发送失败：${injectResult?.message || '未知错误'}`);
+        return;
+      }
+      showSystemDialog('提示', `已请求重新注入脚本`); 
+};
+
+const test_deleteScripts = async () => {
+  const clearRes = await jsOnActiveCard(`(() => {
+    try {
+      delete window._state_fb_;
+      delete window.__chat365_fb_ctx;
+    } catch (_) {}
+    try {
+      document.querySelectorAll('[data-chat365-trans-block="1"]').forEach((n) => n.remove());
+      document.querySelectorAll('[data-chat365-translated]').forEach((n) => n.removeAttribute('data-chat365-translated'));
+    } catch (_) {}
+    try {
+      const ids = ['__chat365_fy_setting__', '__chat365_fb_preview__', '__chat365_fb_ai_recommend__', '__chat365_fb_msg_translation_style__'];
+      ids.forEach((id) => document.getElementById(id)?.remove?.());
+    } catch (_) {}
+    try {
+      const root = document.body || document.documentElement;
+      if (root) {
+        root.removeAttribute('data-facebook-auto-test');
+        root.style.backgroundColor = '';
+        root.style.color = '';
+      }
+    } catch (_) {}
+    return { status: true };
+  })()`);
+  if (!clearRes) return;
+  if (!clearRes?.status) {
+    await showSystemDialog('删除脚本失败', `执行失败：${clearRes?.message || '未知错误'}`);
+    return;
+  }
+  await showSystemDialog('删除脚本完成', '已清理 FaceBook 注入状态与已挂载 UI；已绑定的页面事件需刷新页面后才能完全释放。');
+};
+
+const FB_PAGE_HTML_CODE = 'document.documentElement.outerHTML';
+
+const FB_CHAT_HTML_CODE = `(() => {
+  const ctx = window.__chat365_fb_ctx || {};
+  const getThreadComposer =
+    typeof ctx.getThreadComposer === 'function'
+      ? ctx.getThreadComposer
+      : () =>
+          document.querySelector('div[aria-label="Thread composer"]') ||
+          document.querySelector('[aria-label="Thread composer"]') ||
+          document.querySelector('div[aria-label="Message composer"]') ||
+          document.querySelector('[aria-label="Message composer"]');
+  const composer = getThreadComposer();
+  if (!composer) return { ok: false, reason: 'no_thread_composer', html: '' };
+  const root =
+    composer.closest('div[role="main"]') ||
+    composer.closest('main') ||
+    composer.closest('[aria-label*="conversation" i]') ||
+    composer.closest('[aria-label*="聊天"]') ||
+    document.querySelector('div[role="main"]') ||
+    document.body;
+  return { ok: true, reason: '', html: root ? root.outerHTML : '' };
+})()`;
+
+const FB_INPUT_HTML_CODE = `(() => {
+  const ctx = window.__chat365_fb_ctx || {};
+  const el =
+    typeof ctx.getMessengerThreadTextbox === 'function'
+      ? ctx.getMessengerThreadTextbox()
+      : null;
+  if (el) return { ok: true, html: el.outerHTML };
+  const thread =
+    typeof ctx.getThreadComposer === 'function'
+      ? ctx.getThreadComposer()
+      : document.querySelector('[aria-label="Thread composer"]') ||
+        document.querySelector('div[aria-label="Thread composer"]');
+  const tb = thread && thread.querySelector('[role="textbox"][contenteditable="true"]');
+  return { ok: !!tb, html: tb ? tb.outerHTML : '', reason: tb ? '' : 'no_input' };
+})()`;
+
+const test_pageDoc = async () => {
+  const res = await jsOnActiveCard(FB_PAGE_HTML_CODE);
+  if (!res) return;
+  if (!res?.status) {
+    await showSystemDialog('页面DOC', `执行失败：${res?.message || '未知错误'}`);
+    return;
+  }
+  await showSystemDialog('页面DOC（HTML）', formatDocForDialog(res.data));
+};
+
+const test_chatDoc = async () => {
+  const res = await jsOnActiveCard(FB_CHAT_HTML_CODE);
+  if (!res) return;
+  if (!res?.status) {
+    await showSystemDialog('聊天DOC', `执行失败：${res?.message || '未知错误'}`);
+    return;
+  }
+  const d = res.data;
+  if (d && typeof d === 'object' && d.ok === false) {
+    await showSystemDialog('聊天DOC', `未定位到聊天记录区域：${d.reason || ''}`);
+    return;
+  }
+  const html = typeof d === 'object' && d && 'html' in d ? d.html : d;
+  await showSystemDialog('聊天DOC（HTML）', formatDocForDialog(html));
+};
+
+const test_inputDoc = async () => {
+  const res = await jsOnActiveCard(FB_INPUT_HTML_CODE);
+  if (!res) return;
+  if (!res?.status) {
+    await showSystemDialog('输入DOC', `执行失败：${res?.message || '未知错误'}`);
+    return;
+  }
+  const d = res.data;
+  if (d && typeof d === 'object' && d.ok === false) {
+    await showSystemDialog('输入DOC', `未定位到输入框：${d.reason || ''}`);
+    return;
+  }
+  const html = typeof d === 'object' && d && 'html' in d ? d.html : d;
+  await showSystemDialog('输入DOC（HTML）', formatDocForDialog(html));
+};
+
+const test_handleLocationMonitor = async () => {
   const injectResult = await sendToActiveCard('facebook-location-monitor', {
     from: 'FaceBook.vue',
     triggeredAt: Date.now(),
@@ -149,7 +367,7 @@ const handleLocationMonitor = async () => {
   }
 };
 
-const handleBehaviorMonitor = async () => {
+const test_handleBehaviorMonitor = async () => {
   const injectResult = await sendToActiveCard('facebook-behavior-monitor', {
     from: 'FaceBook.vue',
     triggeredAt: Date.now(),
@@ -160,7 +378,7 @@ const handleBehaviorMonitor = async () => {
   }
 };
 
-const handleAutoHandle = async () => {
+const test_handleAutoHandle = async () => {
   const injectResult = await sendToActiveCard('facebook-auto-handle', {
     from: 'FaceBook.vue',
     triggeredAt: Date.now(),
@@ -407,15 +625,16 @@ const handlePolishingChangeEnabled = async () => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 6px 10px;
+  gap: 10px;
+  padding: 2px;
   border-top: 1px solid #e5e7eb;
+  margin : 10px  0px ;
 }
 
 .sidebar-debug .el-button {
   width: 100%;
   margin: 0;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .sidebar-div {
@@ -423,10 +642,17 @@ const handlePolishingChangeEnabled = async () => {
   height: 100%;
   background-color: #f8f9fa;
   border-left: 1px solid #e0e0e0;
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
   transition: width 0.2s ease;
   position: relative;
   z-index: 3;
+}
+
+.sidebar-main {
+  flex: 1;
+  min-height: 0;
 }
 
 .persona-drawer-container,

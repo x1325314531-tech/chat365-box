@@ -1,8 +1,8 @@
 (() => {
   const ctx = window.__chat365_fb_ctx;//序号1-9业务逻辑的固定代码
   if (!ctx?.ipc) return;//序号1-9业务逻辑的固定代码
-  if (window.__chat365_fb_ipgeo_bound__) return;//序号1-9业务逻辑的固定代码
-  window.__chat365_fb_ipgeo_bound__ = true; //序号1-9业务逻辑的固定代码
+  if (window._state_fb_?.ipgeoBound) return;//序号1-9业务逻辑的固定代码
+  (window._state_fb_ = window._state_fb_ || {}).ipgeoBound = true; //序号1-9业务逻辑的固定代码
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   const showTopGeoOverlay = (geo = {}) => {
