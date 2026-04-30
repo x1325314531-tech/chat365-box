@@ -92,8 +92,9 @@
     const label = (messageEl.getAttribute('aria-label') || '').trim();
     if (scope !== 'messages_table') return false;
     if (roleDesc.toLowerCase() !== 'message') return false;
-    const isAtPattern = /^At\s.+,\s[^:]+:\s.+/i.test(label);
-    const isSentPattern = /^Enter,\s*Message sent\s.+\sby\s[^:]+:\s.+/i.test(label);
+    // 兼容消息正文包含换行：这里使用 [\s\S]+ 进行跨行匹配
+    const isAtPattern = /^At\s[\s\S]+,\s[^:]+:\s[\s\S]+/i.test(label);
+    const isSentPattern = /^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s[\s\S]+/i.test(label);
     return isAtPattern || isSentPattern;
   };
 
@@ -123,7 +124,9 @@
 
   const getMessageDirection = (messageItem) => {
     const label = String(messageItem?.getAttribute?.('aria-label') || '');
-    const match = label.match(/^At\s.+,\s([^:]+):\s.+/i) || label.match(/^Enter,\s*Message sent\s.+\sby\s([^:]+):\s.+/i);
+    const match =
+      label.match(/^At\s[\s\S]+,\s([^:]+):\s[\s\S]+/i) ||
+      label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s([^:]+):\s[\s\S]+/i);
     const sender = String(match?.[1] || '').trim().toLowerCase();
     return sender === 'you' ? 'outgoing' : 'incoming';
   };
@@ -150,8 +153,8 @@
 
   const buildMessageKey = (messageItem, toLang) => {
     const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
-    const fromAt = label.match(/^At\s.+,\s([^:]+):\s(.+)$/i);
-    const fromSent = label.match(/^Enter,\s*Message sent\s.+\sby\s([^:]+):\s(.+)$/i);
+    const fromAt = label.match(/^At\s[\s\S]+,\s([^:]+):\s([\s\S]+)$/i);
+    const fromSent = label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s([^:]+):\s([\s\S]+)$/i);
     const sender = String(fromAt?.[1] || fromSent?.[1] || 'unknown').trim().toLowerCase();
     const content = String(fromAt?.[2] || fromSent?.[2] || '').trim();
     const direction = getMessageDirection(messageItem);
@@ -164,8 +167,8 @@
 
   const extractMessageSourceText = (messageItem) => {
     const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
-    const fromAt = label.match(/^At\s.+,\s[^:]+:\s(.+)$/i);
-    const fromSent = label.match(/^Enter,\s*Message sent\s.+\sby\s[^:]+:\s(.+)$/i);
+    const fromAt = label.match(/^At\s[\s\S]+,\s[^:]+:\s([\s\S]+)$/i);
+    const fromSent = label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s([\s\S]+)$/i);
     return String(fromAt?.[1] || fromSent?.[1] || '').trim();
   };
 

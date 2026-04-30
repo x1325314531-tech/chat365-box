@@ -145,6 +145,18 @@ const CHAT365_TABLES = {
     },
     constraints: []
   },
+  fb_translate_cache_receive: {
+    columns: {
+      cache_key: 'TEXT PRIMARY KEY',
+      to_lang: 'TEXT',
+      source_text: 'TEXT',
+      translated_text: 'TEXT',
+      hit_count: 'INTEGER',
+      created_at: 'INTEGER',
+      updated_at: 'INTEGER'
+    },
+    constraints: []
+  },
   whatsapp_user_persona: {
     columns: {
       phone: 'TEXT PRIMARY KEY',

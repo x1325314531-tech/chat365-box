@@ -1,10 +1,30 @@
 'use strict';
 
-const { BrowserWindow } = require('electron');
+const crypto = require('crypto');
+const { app, BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
 const { translateText } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
+
+const FB_RECEIVE_TRANSLATE_CACHE_TABLE = 'fb_translate_cache_receive';
+const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
+const receiveTranslateInFlightMap = new Map();
+
+const normalizeSourceTextForCache = (text) =>
+  String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const buildReceiveCacheKey = (sourceNorm, toLang) => {
+  const payload = `${sourceNorm}\n${toLang}`;
+  return crypto.createHash('sha256').update(payload).digest('hex');
+};
+
+const buildSourceTextPreview = (sourceNorm) => {
+  if (sourceNorm.length <= SOURCE_TEXT_PREVIEW_MAX_LEN) return sourceNorm;
+  return `${sourceNorm.slice(0, SOURCE_TEXT_PREVIEW_MAX_LEN)}...`;
+};
 
 /**
  * FaceBook 平台主进程侧能力（Ctr = controller 缩写，与 electron/scripts/FaceBook.js 注入脚本区分）。
@@ -56,27 +76,103 @@ class FacebookCtrController {
    * @returns {Promise<{success:boolean,data?:{translatedContent:string},msg?:string}>}
    */
   async translateMessage(args = {}) {
-    const { content, fyType, scene, translateConfigNew } = args;
+    const { content, fyType, scene } = args;
+    //Log.info('[facebookCtr.translateMessage] args:', content);//打印翻译！！
     if (typeof content !== 'string' || !content.trim()) {
       return { success: false, msg: 'content 为空' };
     }
-    const config = this._resolveTranslateConfigNew(translateConfigNew);
+    const config = this._resolveTranslateConfigNew();
     if (scene === 'receive') {//接收消息翻译
       const receive = config?.receiveSettings || {};
       const fromLang = this._normalizeLangCode(receive.rec_LanguageSource, 'auto');
       const toLang = this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
-      // Log.info('接收消息翻译:',   {fromLang, toLang,content:content.trim() } );
-      const result = await translateText(content.trim(), fromLang, toLang);
-      if (!result?.success) return result;
-      const rawTranslated = typeof result.data === 'string'
-        ? result.data
-        : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
-      return {
-        success: true,
-        data: {
-          translatedContent: String(rawTranslated || '').trim(),
-        },
-      };
+      // 中文注释：缓存主键使用 sha256(normalize(source_text) + '\n' + normalized_to_lang)
+      // 中文注释：当前先按“逐条检索”实现，后续如有需要可扩展为批量查询。
+      const sourceNorm = normalizeSourceTextForCache(content);
+      if (!sourceNorm) return { success: false, msg: 'content 为空' };
+      const cacheKey = buildReceiveCacheKey(sourceNorm, toLang);
+      const now = Date.now();
+
+      try {
+        const cached = await app.sdb.selectOne(FB_RECEIVE_TRANSLATE_CACHE_TABLE, { cache_key: cacheKey });
+        const cachedTranslated = String(cached?.translated_text || '').trim();
+        if (cachedTranslated) {
+          // 命中缓存时刷新 updated_at 并累计命中次数，方便后续做统计/LRU。
+          const hitCount = Number(cached?.hit_count) || 0;
+          await app.sdb.update(
+            FB_RECEIVE_TRANSLATE_CACHE_TABLE,
+            { updated_at: now, hit_count: hitCount + 1 },
+            { cache_key: cacheKey }
+          );
+          return {
+            success: true,
+            data: {
+              translatedContent: cachedTranslated,
+            },
+          };
+        }
+      } catch (error) {
+        Log.warn('[facebookCtr.receive] cache read failed:', error?.message || error);
+      }
+
+      if (receiveTranslateInFlightMap.has(cacheKey)) {
+        try {
+          const inflightTranslated = await receiveTranslateInFlightMap.get(cacheKey);
+          return {
+            success: true,
+            data: {
+              translatedContent: String(inflightTranslated || '').trim(),
+            },
+          };
+        } catch (error) {
+          Log.warn('[facebookCtr.receive] inflight wait failed:', error?.message || error);
+        }
+      }
+
+      const translatePromise = (async () => {
+        const result = await translateText(content.trim(), fromLang, toLang);
+        if (!result?.success) {
+          throw new Error(result?.msg || 'translate failed');
+        }
+        const rawTranslated = typeof result.data === 'string'
+          ? result.data
+          : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
+        const translatedText = String(rawTranslated || '').trim();
+        if (!translatedText) {
+          throw new Error('translatedContent empty');
+        }
+
+        try {
+          await app.sdb.replace(FB_RECEIVE_TRANSLATE_CACHE_TABLE, {
+            cache_key: cacheKey,
+            to_lang: toLang,
+            source_text: buildSourceTextPreview(sourceNorm),
+            translated_text: translatedText,
+            hit_count: 1,
+            created_at: now,
+            updated_at: now,
+          });
+        } catch (error) {
+          Log.warn('[facebookCtr.receive] cache write failed:', error?.message || error);
+        }
+
+        return translatedText;
+      })();
+
+      receiveTranslateInFlightMap.set(cacheKey, translatePromise);
+      try {
+        const translatedText = await translatePromise;
+        return {
+          success: true,
+          data: {
+            translatedContent: translatedText,
+          },
+        };
+      } catch (error) {
+        return { success: false, msg: error?.message || '翻译失败' };
+      } finally {
+        receiveTranslateInFlightMap.delete(cacheKey);
+      }
     }
 
     const send = config?.sendSettings || {};
