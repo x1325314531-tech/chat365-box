@@ -148,20 +148,20 @@
           <div v-if="!pagination.hasMore && messages.length > 0" class="history-none-status">
             已显示全部历史记录 
           </div>
-
+          {{ messages }}
           <div
             v-for="msg in messages"
             :key="msg.id || msg.tempId"
             class="message-wrapper"
-            :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messgeType == 21 }]"
+            :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 }]"
           >
-            <div v-if="msg.messgeType == 21" class="msg-system-text"><span>{{ msg.content }}</span></div>
+            <div v-if="msg.messageType == 21" class="msg-system-text"><span>{{ msg.content }}</span></div>
 
             <template v-else>
               <div class="msg-avatar">{{ isSelf(msg) ? 'ME' : 'U' }}</div>
               <div class="msg-content-box">
                 <div class="msg-bubble">
-                  <div v-if="msg.messgeType == 0 || !msg.messgeType" class="text-content">
+                  <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content">
                     <template v-if="msg.translatedContent">
                       <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
                                             <div class="translated-text">
@@ -185,7 +185,7 @@
                   </div>
 
                   <el-image
-                    v-else-if="msg.messgeType == 1"
+                    v-else-if="msg.messageType == '1'"
                     :src="msg.content"
                     :preview-src-list="[msg.content]"
                     class="img-content"
@@ -196,7 +196,7 @@
                   </template>
                   </el-image>
 
-                  <div v-else-if="msg.messgeType == 2" class="file-content">
+                  <div v-else-if="msg.messageType == '2'" class="file-content">
                     <div class="file-info">
                       <i class="el-icon-document"></i>
                       <span class="file-name">{{ msg.content.split('/').pop() }}</span>
@@ -204,11 +204,11 @@
                     <el-link :href="msg.content" target="_blank" type="primary" :underline="false">下载文件</el-link>
                   </div>
 
-                  <div v-else-if="msg.messgeType == 3" class="audio-content">
+                  <div v-else-if="msg.messageType == '3'" class="audio-content">
                     <audio :src="msg.content" controls style="height: 30px; max-width: 200px;"/>
                   </div>
 
-                  <div v-else-if="msg.messgeType == 4" class="video-content">
+                  <div v-else-if="msg.messageType == '4'" class="video-content">
                     <video :src="msg.content" controls style="max-width: 300px; border-radius: 4px;"/>
                   </div>
                 </div>
@@ -477,7 +477,7 @@ const normalizeMessageForCache = (sessionId, msg) => {
     tempId: msg.tempId || null,
     content: msg.content,
     translatedContent: msg.translatedContent || '',
-    messgeType: msg.messgeType,
+    messageType: msg.messageType,
     sendId: msg.sendId,
     createTime: msg.createTime
   };
@@ -486,10 +486,10 @@ const normalizeMessageForCache = (sessionId, msg) => {
 const getMessageMergeKey = (msg) => {
   if (!msg) return '';
   if (msg.id != null) return `id:${msg.id}`;
-  return `fallback:${msg.sendId || ''}:${msg.messgeType || 0}:${msg.createTime || ''}:${msg.content || ''}`;
+  return `fallback:${msg.sendId || ''}:${msg.messageType || 0}:${msg.createTime || ''}:${msg.content || ''}`;
 };
 
-const isTextMessage = (msg) => msg.messgeType == 0 || !msg.messgeType;
+const isTextMessage = (msg) => msg.messageType == 0 || !msg.messageType;
 const isSelf = (msg) => String(msg.sendId) === String(currentUserId.value);
 
 const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
@@ -539,7 +539,7 @@ const idbGetSessionMessages = async (sessionId) => {
               tempId: r.tempId,
               content: r.content,
               translatedContent: r.translatedContent,
-              messgeType: r.messgeType,
+              messageType: r.messageType,
               sendId: r.sendId,
               createTime: r.createTime
             }))
@@ -904,10 +904,12 @@ const sendMsg = (content, type = '0', options = {}) => {
     tempId: Date.now(),
     content: options.originalContent || content,
     translatedContent: options.translatedContent || '',
-    messageType: parseInt(type),
+    messageType: type,
     sendId: currentUserId.value,
     createTime: new Date().toLocaleString().replace(/\//g, '-')
   };
+  console.log('temp', typeof type, temp);
+  
   messages.value.push(temp);
   idbUpsertMessage(activeSession.value.id, temp);
   updateSidebarLastMsg(content, type);
@@ -979,7 +981,7 @@ const onWSMessage = async (msgData) => {
     const target = sessions.value[sIndex];
     target.lastContent = msgData.content;
     target.lastTime = msgData.createTime;
-    target.lastMessageType = msgData.messgeType;
+    target.lastMessageType = msgData.messageType;
     if (incomingSid !== activeSid) {
       target.user2Unread = (target.user2Unread || 0) + 1;
     }
