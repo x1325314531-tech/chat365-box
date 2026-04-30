@@ -203,9 +203,102 @@ async function sendToWv(args = {}, { app, Log }) {
   }
 }
 
+// 解析并返回当前可用的会话 WebView（按 cardId/chatId + 激活卡片兜底）。
+async function resolveGuestWebView(args = {}, { app, Log }) {
+  const chatIdRaw = args?.chatId || args?.cardId || '';
+  let targetChatId = chatIdRaw ? String(chatIdRaw) : '';
+  let view = targetChatId ? app.viewsMap.get(targetChatId) : null;
+
+  if (!view || !view.webContents || view.webContents.isDestroyed()) {
+    try {
+      const activeCard = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'WhatsApp' });
+      if (activeCard?.card_id) {
+        targetChatId = String(activeCard.card_id);
+        view = app.viewsMap.get(targetChatId);
+      }
+      if (!view || !view.webContents || view.webContents.isDestroyed()) {
+        const anyActiveCard = await app.sdb.selectOne('cards', { active_status: 'true' });
+        if (anyActiveCard?.card_id) {
+          targetChatId = String(anyActiveCard.card_id);
+          view = app.viewsMap.get(targetChatId);
+        }
+      }
+      if (!view || !view.webContents || view.webContents.isDestroyed()) {
+        for (const [key, v] of app.viewsMap) {
+          if (v && !v.webContents.isDestroyed()) {
+            targetChatId = key;
+            view = v;
+            break;
+          }
+        }
+      }
+    } catch (error) {
+      Log.error('[resolveGuestWebView] resolve active card failed:', error);
+    }
+  }
+
+  return { view, targetChatId };
+}
+
+
+// 向目标会话 WebView 发送 IPC 事件（复用统一的视图解析逻辑）。功能跟sendToWv一样，后期sendToWv改成sendToWebViewAndRunIpc
+async function sendToWebViewAndRunIpc(args = {}, helpers) {
+  const { app, Log } = helpers;
+  const channel = args?.channel;
+  const argsList = Array.isArray(args?.args)
+    ? args.args
+    : (args?.payload !== undefined ? [args.payload] : []);
+
+  if (!channel) {
+    return { status: false, message: 'channel is required' };
+  }
+
+  const chatIdRaw = args?.chatId || args?.cardId || '';
+  const { view, targetChatId } = await resolveGuestWebView(args, { app, Log });
+
+  if (!view || !view.webContents || view.webContents.isDestroyed()) {
+    Log.warn(`[sendToWebViewAndRunIpc] target webview not found. chatId=${chatIdRaw}`);
+    return { status: false, message: 'target webview not found' };
+  }
+
+  try {
+    view.webContents.send(channel, ...argsList);
+    return { status: true, chatId: targetChatId };
+  } catch (error) {
+    Log.error(`[sendToWebViewAndRunIpc] send failed. chatId=${targetChatId}, channel=${channel}:`, error);
+    return { status: false, message: error.message || 'send failed' };
+  }
+}
+
+// 在目标会话 WebView 中执行一段 JS 并返回执行结果。
+async function sendToWebViewAndRunJS(args = {}, { app, Log }) {
+  const code = args?.code;
+  if (typeof code !== 'string' || !code.trim()) {
+    return { status: false, message: 'code is required' };
+  }
+
+  const chatIdRaw = args?.chatId || args?.cardId || '';
+  const { view, targetChatId } = await resolveGuestWebView(args, { app, Log });
+
+  if (!view || !view.webContents || view.webContents.isDestroyed()) {
+    Log.warn(`[sendToWebViewAndRunJS] target webview not found. chatId=${chatIdRaw}`);
+    return { status: false, message: 'target webview not found' };
+  }
+
+  try {
+    const data = await view.webContents.executeJavaScript(code, true);
+    return { status: true, chatId: targetChatId, data };
+  } catch (error) {
+    Log.error('[sendToWebViewAndRunJS] execute failed:', error);
+    return { status: false, message: error.message || String(error) };
+  }
+}
+
 module.exports = {
   getSessionConfig,
   saveSessionConfig,
   getChatHistory,
   sendToWv,
+  sendToWebViewAndRunIpc,
+  sendToWebViewAndRunJS,
 };
