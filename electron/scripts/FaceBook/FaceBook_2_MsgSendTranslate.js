@@ -183,9 +183,9 @@
   // 判断文本是否包含中文汉字。
   const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''));
   const BLOCKED_MESSAGES = {
-    sourceChineseBlocked: '输入框含有中文，被禁止发送！<br/><br/>如要解除，请到设置取消。',
+    sourceChineseBlocked: '输入框含有中文，被禁止发送！<br/><br/>如要解除，请到右侧翻译设置中取消。',
     translatedChineseBlocked:
-      '对不起，翻译结果有中文，被禁止发送！您可以重新翻译或者编辑再发送。<br/>如要解除，请到设置中取消。',
+      '对不起，翻译结果有中文，被禁止发送！您可以重新翻译或者编辑再发送。<br/>如要解除，请到右侧翻译设置中取消。',
   };
   // 展示被中文拦截时的统一提示。
   const showBlockedSendNotification = (messageKey) => {

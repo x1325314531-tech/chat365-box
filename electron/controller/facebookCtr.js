@@ -25,25 +25,105 @@ const buildSourceTextPreview = (sourceNorm) => {
   if (sourceNorm.length <= SOURCE_TEXT_PREVIEW_MAX_LEN) return sourceNorm;
   return `${sourceNorm.slice(0, SOURCE_TEXT_PREVIEW_MAX_LEN)}...`;
 };
+const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''));
 
 /**
  * FaceBook 平台主进程侧能力（Ctr = controller 缩写，与 electron/scripts/FaceBook.js 注入脚本区分）。
  * IPC：controller.facebookCtr.*
  */
 class FacebookCtrController {
+  _defaultTranslateConfigNew() {
+    return {
+      "schemaVersion": 1,
+      "sendSettings": {
+        "send_normal_LanguageChannel": "Google",
+        "send_normal_LanguageSource": "zh",
+        "send_normal_LanguageTarget": "en",
+        "send_normal_blockChineseTranslation": true,
+        "send_normal_voiceLanguageChannel": "Google",
+        "send_normal_voiceLanguageSource": "zh",
+        "send_normal_voiceLanguageTarget": "en",
+        "send_ai_LanguageChannel": "Gemini",
+        "send_ai_LanguageSource": "",
+        "send_ai_LanguageTarget": "en",
+        "send_ai_blockChineseTranslation": true,
+        "send_ai_historyCountToggle": false,
+        "send_ai_historyCount": 3,
+        "send_msg_LanguageChannel": "Google",
+        "send_msg_LanguageSource": "zh",
+        "send_msg_LanguageTarget": "en",
+        "send_msg_blockChineseTranslation": true
+      },
+      "receiveSettings": {
+        "rec_LanguageChannel": "Google",
+        "rec_LanguageSource": "en",
+        "rec_LanguageTarget": "zh",
+        "rec_showTranslateConfigEntry": true,
+        "rec_auto_translate": true
+      },
+      "savedAt": "2026-04-30T09:05:47.468Z",
+      "uiState": {
+        "facebookFyType": 2
+      }
+    };
+  }
+
   _resolveTranslateConfigNew(passedConfig) {
+    const defaults = this._defaultTranslateConfigNew();
+    const mergeWithDefaults = (cfg) => ({
+      ...defaults,
+      ...(cfg || {}),
+      sendSettings: {
+        ...defaults.sendSettings,
+        ...((cfg && cfg.sendSettings) || {}),
+      },
+      receiveSettings: {
+        ...defaults.receiveSettings,
+        ...((cfg && cfg.receiveSettings) || {}),
+      },
+    });
+
     if (passedConfig && typeof passedConfig === 'object') {
-      return passedConfig;
+      return mergeWithDefaults(passedConfig);
     }
     try {
       const raw = getConfigJsonStorage().getItem('translateConfigNew');
       if (raw && typeof raw === 'object') {
-        return raw;
+        return mergeWithDefaults(raw);
       }
     } catch (_) {
       /* ignore */
     }
-    return null;
+    return mergeWithDefaults(null);
+  }
+
+  async getDefaultTranslateConfigNew(args = {}) {
+    return {
+      success: true,
+      data: this._defaultTranslateConfigNew(),
+    };
+  }
+
+  async ensureTranslateConfigNewInitialized(args = {}) {
+    const source = String(args?.source || 'unknown');
+    try {
+      const storage = getConfigJsonStorage();
+      const existing = storage.getItem('translateConfigNew');
+      const hasValidConfig = !!(existing && typeof existing === 'object');
+      if (hasValidConfig) {
+        return { success: true, initialized: false, source };
+      }
+      const defaults = this._defaultTranslateConfigNew();
+      const nextConfig = {
+        ...defaults,
+        savedAt: new Date().toISOString(),
+      };
+      storage.setItem('translateConfigNew', nextConfig);
+      return { success: true, initialized: true, source };
+    } catch (error) {
+      Log.error('[facebookCtr.ensureTranslateConfigNewInitialized] failed:', error);
+      return { success: false, initialized: false, source, msg: error?.message || String(error) };
+    }
   }
 
   _resolveSendPrefixByFyType(fyType) {
@@ -177,6 +257,9 @@ class FacebookCtrController {
 
     const send = config?.sendSettings || {};
     const prefix = this._resolveSendPrefixByFyType(fyType);
+    if (Number(fyType) === 9 && send.send_msg_blockChineseTranslation && containsChineseText(content)) {
+      return { success: false, msg: '输入框含有中文，被禁止发送' };
+    }
     const fromLang = this._normalizeLangCode(send[`${prefix}LanguageSource`], 'auto');
     const toLang = this._normalizeLangCode(send[`${prefix}LanguageTarget`], 'en');
     const result = await translateText(content.trim(), fromLang, toLang);
@@ -184,10 +267,18 @@ class FacebookCtrController {
     const rawTranslated = typeof result.data === 'string'
       ? result.data
       : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
+    const translated = String(rawTranslated || '').trim();
+    const shouldBlockChinese =
+      (prefix === 'send_normal_' && !!send.send_normal_blockChineseTranslation) ||
+      (prefix === 'send_ai_' && !!send.send_ai_blockChineseTranslation) ||
+      (prefix === 'send_msg_' && !!send.send_msg_blockChineseTranslation);
+    if (shouldBlockChinese && containsChineseText(translated)) {
+      return { success: false, msg: '翻译结果有中文，被禁止发送' };
+    }
     return {
       success: true,
       data: {
-        translatedContent: String(rawTranslated || '').trim(),
+        translatedContent: translated,
       },
     };
   }//end of translateMessage
@@ -224,11 +315,22 @@ class FacebookCtrController {
       return result;
     }
     const data = result.data || {};
+    const blockChinese = !!send.send_ai_blockChineseTranslation;
+    const finalContent = typeof data.content === 'string' ? data.content : '';
+    const finalSuggestions = Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === 'string') : [];
+    if (blockChinese) {
+      if (containsChineseText(finalContent)) {
+        return { success: false, msg: 'AI翻译结果有中文，被禁止发送' };
+      }
+      if (finalSuggestions.some((s) => containsChineseText(s))) {
+        return { success: false, msg: 'AI推荐结果含中文，被禁止发送' };
+      }
+    }
     return {
       success: true,
       data: {
-        content: typeof data.content === 'string' ? data.content : '',
-        suggestions: Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === 'string') : [],
+        content: finalContent,
+        suggestions: finalSuggestions,
       },
     };
   }
