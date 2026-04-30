@@ -12,7 +12,7 @@
 
   const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {}); 
   ctx.ipc = ipc;
-  console.log('！！！！！！！！！！成功注入！！！！！');
+  console.log('！！！！！！！！！！成功注入！！！！！');  
   /** 获取 Messenger 主输入区容器（Thread composer），尽量兼容不同语言/布局。 */
   const getThreadComposer = () =>
     document.querySelector('div[aria-label="Thread composer"]') ||

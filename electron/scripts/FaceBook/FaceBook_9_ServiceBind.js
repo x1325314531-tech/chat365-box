@@ -14,7 +14,7 @@
     ctx.runControllerEchoTestOnce?.();
     ctx.injectUiMutilSelecter?.();//?.()存在且是可调用的，不存在跳过
     ctx.setupMessageTranslationUi?.();
-  };
+  }; 
 
   const startServicesWhenPageReady = () => {
     if (document.readyState === 'complete') {

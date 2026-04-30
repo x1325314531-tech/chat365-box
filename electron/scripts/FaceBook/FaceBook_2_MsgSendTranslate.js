@@ -13,7 +13,7 @@
   const isMessengerComposerFocused = ctx.isMessengerComposerFocused;
   const FY_OPTIONS = [
     { value: 0, label: '不翻译' },
-    { value: 1, label: '普通翻译(直发)' },
+    { value: 1, label: '普通翻译(直发)' }, 
     { value: 2, label: '普通翻译(预览)' },
     { value: 5, label: 'AI翻译(直发)' },
     { value: 6, label: 'AI翻译(推荐)' },

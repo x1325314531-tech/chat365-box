@@ -13,7 +13,7 @@
   const FB_MSG_TRANSLATION_STYLE_ID = '__chat365_fb_msg_translation_style__';
   const FB_MSG_TRANSLATION_KEY_ATTR = 'data-chat365-message-key';
   const completedTranslationKeys = new Set();
-  const translationResultCache = new Map();
+  const translationResultCache = new Map(); 
   const translationPendingKeys = new Set();
   const CHAT_PLATFORM_KEY = 'facebook';
   const FB_MSG_TRANS_BLOCK_ATTR = 'data-chat365-trans-block';

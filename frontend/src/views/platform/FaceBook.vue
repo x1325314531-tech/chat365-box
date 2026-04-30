@@ -34,7 +34,7 @@
         :persona-visible="personaDrawerVisible"
         @open-drawer="handleOpenDrawer"
       />
-      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none;" >
+      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none;" > 
         <el-button size="small" type="primary" @click="test_refreshSession">会话刷新</el-button>
         <el-button size="small" type="primary" @click="test_pageRefresh">页面刷新</el-button>
 
@@ -155,7 +155,7 @@ const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左�
 
 const DOC_PREVIEW_MAX = 48000;
 
-const formatDocForDialog = (raw, hint = '') => {
+const formatDocForDialog = (raw, hint = '') => { 
   const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
   const tail = s.length > DOC_PREVIEW_MAX ? `\n\n---\n（已截断，原长约 ${s.length} 字符）${hint}` : hint;
   return (s.length > DOC_PREVIEW_MAX ? s.slice(0, DOC_PREVIEW_MAX) : s) + tail;

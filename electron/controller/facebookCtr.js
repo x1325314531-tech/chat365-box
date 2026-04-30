@@ -13,7 +13,7 @@ const receiveTranslateInFlightMap = new Map();
 
 const normalizeSourceTextForCache = (text) =>
   String(text || '')
-    .replace(/\s+/g, ' ')
+    .replace(/\s+/g, ' ') 
     .trim();
 
 const buildReceiveCacheKey = (sourceNorm, toLang) => {
