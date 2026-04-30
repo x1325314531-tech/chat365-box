@@ -261,8 +261,150 @@ async function showCustomDialog(args = {}, { BrowserWindow, Log, screen }) {
   }
 }
 
+function buildDialogTipHtml(text = '') {
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>消息提示</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Inter", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+    }
+    .tip {
+      box-sizing: border-box;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 20px;
+      color: #ffffff;
+      background: linear-gradient(135deg, rgba(36, 193, 125, 0.96), rgba(20, 167, 104, 0.94));
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 14px;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.4;
+      text-align: center;
+      word-break: break-word;
+      box-shadow: 0 16px 34px rgba(0, 0, 0, 0.24);
+      backdrop-filter: blur(8px);
+      user-select: none;
+    }
+    .content {
+      flex: 0 1 auto;
+      min-width: 0;
+      letter-spacing: 0.2px;
+      white-space: normal;
+      overflow: hidden;
+      text-overflow: clip;
+    }
+  </style>
+</head>
+<body>
+  <div class="tip">
+    <span class="content">${escapeHtml(text)}</span>
+  </div>
+</body>
+</html>`;
+}
+
+async function showDialogTip(args = {}, { BrowserWindow, Log, screen }) {
+  try {
+    const parentWin = BrowserWindow.getFocusedWindow();
+    if (!parentWin) {
+      return { status: false, message: 'no focused window found' };
+    }
+
+    const text = String(args?.text || '').trim() || '操作成功';
+    const rawTime = Number(args?.time);
+    const timeMs = Number.isFinite(rawTime) ? Math.max(300, Math.min(10000, rawTime)) : 2000;
+    const width = Math.max(260, Math.min(520, 180 + text.length * 14));
+    const height = 62;
+
+    // 位置以当前软件窗口为基准：未最大化时也能在窗口内居中显示，并略微靠上。
+    const parentBounds = parentWin.getBounds();
+    const display = screen?.getDisplayMatching?.(parentBounds);
+    const workArea = display?.workArea || parentBounds;
+    const idealX = Math.round(parentBounds.x + (parentBounds.width - width) / 2);
+    const idealY = Math.round(parentBounds.y + Math.max(24, Math.min(88, parentBounds.height * 0.12)));
+    const x = Math.max(workArea.x + 8, Math.min(idealX, workArea.x + workArea.width - width - 8));
+    const y = Math.max(workArea.y + 8, Math.min(idealY, workArea.y + workArea.height - height - 8));
+
+    const tipWin = new BrowserWindow({
+      parent: parentWin,
+      modal: false,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      width,
+      height,
+      x,
+      y,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+
+    const html = buildDialogTipHtml(text);
+    const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve({ status: true, data: true });
+      };
+
+      const closeTimer = setTimeout(() => {
+        if (!tipWin.isDestroyed()) {
+          tipWin.close();
+        } else {
+          done();
+        }
+      }, timeMs);
+
+      tipWin.on('closed', () => {
+        clearTimeout(closeTimer);
+        done();
+      });
+
+      tipWin.loadURL(dataUrl).then(() => {
+        if (!tipWin.isDestroyed()) tipWin.showInactive();
+      }).catch((error) => {
+        clearTimeout(closeTimer);
+        Log.error('showDialogTip loadURL error:', error);
+        if (!settled) {
+          settled = true;
+          resolve({ status: false, message: error.message || 'load dialog tip failed' });
+        }
+      });
+    });
+  } catch (error) {
+    Log.error('showDialogTip error:', error);
+    return { status: false, message: error.message || 'show dialog tip failed' };
+  }
+}
+
 module.exports = {
   buildCustomDialogHtml,
   showCustomDialog,
+  showDialogTip,
 };
 

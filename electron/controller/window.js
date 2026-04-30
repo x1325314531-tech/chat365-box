@@ -7,7 +7,7 @@ const path = require('path');
 const fs = require('fs');
 const { getWindowService } = require('../lib/runtime');
 const { getDictData } = require('../remote');
-const { showCustomDialog: runCustomDialog } = require('./window-support/custom-dialog-ui');
+const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
 class WindowController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -205,6 +205,15 @@ class WindowController extends Controller {
         } catch (error) {
             Log.error('sendToWv error:', error);
             return { status: false, message: 'send to webview failed' };
+        }
+    }
+
+    async sendToWebViewAndRunJS(args, event) {
+        try {
+            return await getWindowService().sendToWebViewAndRunJS(args);
+        } catch (error) {
+            Log.error('executeJavaScript error:', error);
+            return { status: false, message: error.message || 'executeJavaScript failed' };
         }
     }
 
@@ -502,6 +511,9 @@ class WindowController extends Controller {
     }
     async showCustomDialog(args = {}, event) {
         return runCustomDialog(args, { BrowserWindow, Log, screen });
+    }
+    async showDialogTip(args = {}, event) {
+        return await getWindowService().showDialogTip(args);
     }
     _isValidString(input) {
         return typeof input === 'string' && input.trim() !== '';

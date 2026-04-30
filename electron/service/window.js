@@ -2,12 +2,13 @@
 
 const { logger: Log } = require('ee-core/log');
 const axios = require('axios');
-const { app, session } = require('electron');
+const { app, session, BrowserWindow, screen } = require('electron');
 const { exec } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const { Service } = require('../lib/framework');
+const { showDialogTip: runDialogTip } = require('../controller/window-support/custom-dialog-ui');
 const { resolveMainWindow } = require('../lib/main-window');
 const { fetchIpGeo: runFetchIpGeo } = require('../utils/NetGetIpGeoGost');
 const { DEFAULT_PLATFORMS, getPlatformUrl } = require('./window-support/platforms');
@@ -16,6 +17,7 @@ const {
     saveSessionConfig: persistSessionConfig,
     getChatHistory: loadChatHistory,
     sendToWv: sendToWebView,
+    sendToWebViewAndRunJS: runSendToWebViewAndRunJS,
 } = require('./window-support/session-bridge');
 const {
     filterNumber: runFilterNumber,
@@ -266,6 +268,14 @@ class WindowService extends Service {
 
     async sendToWv(args = {}) {
         return sendToWebView(args, { app, Log });
+    }
+
+    async sendToWebViewAndRunJS(args = {}) {
+        return runSendToWebViewAndRunJS(args, { app, Log });
+    }
+
+    async showDialogTip(args = {}) {
+        return runDialogTip(args, { BrowserWindow, Log, screen });
     }
 
     async setRightOverlayWidth(width = 0) {
