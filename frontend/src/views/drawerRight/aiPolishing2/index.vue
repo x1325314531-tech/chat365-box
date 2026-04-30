@@ -188,7 +188,7 @@
           </div>
         </div>
 
-        <div class="config-section">
+        <div class="config-section" style="display: none;" >
           <div class="section-header" @click="toggleSection('chatList')">
             <span class="section-title">聊天列表翻译</span>
             <span class="section-tag">{{ expandedSections.chatList ? '收起' : '展开' }}</span>

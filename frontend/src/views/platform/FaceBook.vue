@@ -34,7 +34,7 @@
         :persona-visible="personaDrawerVisible"
         @open-drawer="handleOpenDrawer"
       />
-      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none;" > 
+      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none1;" > 
         <el-button size="small" type="primary" @click="test_refreshSession">会话刷新</el-button>
         <el-button size="small" type="primary" @click="test_pageRefresh">页面刷新</el-button>
 

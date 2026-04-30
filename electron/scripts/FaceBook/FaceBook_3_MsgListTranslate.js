@@ -20,6 +20,8 @@
   const FB_MSG_TRANSLATION_DONE_ATTR = 'data-chat365-translated';
   const FB_MSG_TRANSLATION_REAL_CLASS = '__chat365_fb_msg_translation_real__';
   const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
+  const FB_MSG_TRANSLATION_RETRY_CLASS = '__chat365_fb_msg_translation_retry__';
+  const FB_MSG_TRANSLATION_RETRY_BTN_CLASS = '__chat365_fb_msg_translation_retry_btn__';
 
   // 翻译缓存的 epoch：用于“切换目标语言时”避免旧请求把旧语言结果回填到新 UI 上。
   let translateEpoch = 0;
@@ -69,6 +71,14 @@
     return toLang;
   };
 
+  // 接收自动翻译开关：仅当 rec_auto_translate === true 时才允许调用翻译接口。
+  const isReceiveAutoTranslateEnabled = (cfg) => {
+    const raw = cfg?.receiveSettings?.rec_auto_translate;
+    if (raw === true) return true;
+    if (typeof raw === 'string') return raw.toLowerCase() === 'true';
+    return false;
+  };
+
   /** 仅作用于 __chat365_* 类，恢复虚线分隔与收发颜色（不影响 Messenger 其它节点）。 */
   const ensureMessageTranslationStyle = () => {
     if (document.getElementById(FB_MSG_TRANSLATION_STYLE_ID)) return;
@@ -80,6 +90,11 @@
       .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { border-top: 1px dashed rgba(0, 0, 0, 0.55); color: #1c1e21; }
       .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_DEBUG_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS},
       .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_DEBUG_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { margin-top: 4px; padding-top: 4px; border-top: none; font-size: 11px; line-height: 1.35; opacity: 0.88; }
+      .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_RETRY_CLASS} { pointer-events: auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+      .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { border: none; outline: none; cursor: pointer; line-height: 0; border-radius: 8px; padding: 7px; width: 31px; height: 31px; display: inline-flex; align-items: center; justify-content: center; }
+      .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} svg { width: 16px; height: 16px; display: block; }
+      .${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
+      .${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
     `;
     (document.head || document.documentElement).appendChild(style);
   };
@@ -220,6 +235,24 @@
     return leaf?.parentElement || messageItem.querySelector('[role="presentation"]') || messageItem;
   };
 
+  const mountTranslationWrapper = (messageItem, host, wrapper) => {
+    const leaf = pickMessageTextLeaf(messageItem);
+    const parent = leaf?.parentElement;
+    if (parent && leaf && messageItem.contains(parent) && parent.isConnected) {
+      parent.insertBefore(wrapper, leaf.nextSibling);
+    } else if (parent && messageItem.contains(parent) && parent.isConnected) {
+      parent.appendChild(wrapper);
+    } else if (host && host.isConnected && messageItem.contains(host)) {
+      host.appendChild(wrapper);
+    } else {
+      messageItem.appendChild(wrapper);
+    }
+  };
+
+  const removeTranslationBlock = (messageItem) => {
+    messageItem.querySelectorAll(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node?.remove?.());
+  };
+
   const insertTranslationBlock = (messageItem, host, realText, messageMeta, messageKey, debugTag) => {
     const direction = getMessageDirection(messageItem);
     const dirClass = direction === 'outgoing' ? FB_MSG_TRANSLATION_OUTGOING_CLASS : FB_MSG_TRANSLATION_INCOMING_CLASS;
@@ -239,21 +272,55 @@
     wrapper.appendChild(realLine);
     // wrapper.appendChild(debugLine);====>测试用的
     // 仅在正文父级内、紧跟正文叶子之后插入，避免破坏整行 flex；颜色与虚线由 ensureMessageTranslationStyle 注入的专用样式控制。
-    const leaf = pickMessageTextLeaf(messageItem);
-    const parent = leaf?.parentElement;
-    if (parent && leaf && messageItem.contains(parent) && parent.isConnected) {
-      parent.insertBefore(wrapper, leaf.nextSibling);
-    } else if (parent && messageItem.contains(parent) && parent.isConnected) {
-      parent.appendChild(wrapper);
-    } else if (host && host.isConnected && messageItem.contains(host)) {
-      host.appendChild(wrapper);
-    } else {
-      messageItem.appendChild(wrapper);
-    }
+    mountTranslationWrapper(messageItem, host, wrapper);
   };
 
-  const renderMessageTranslationLine = async (messageItem) => {
-    if (messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
+  const insertRetryBlock = (messageItem, host, messageMeta, messageKey, reasonText = '') => {
+    const direction = getMessageDirection(messageItem);
+    const dirClass = direction === 'outgoing' ? FB_MSG_TRANSLATION_OUTGOING_CLASS : FB_MSG_TRANSLATION_INCOMING_CLASS;
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(FB_MSG_TRANS_BLOCK_ATTR, '1');
+    wrapper.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);
+    wrapper.style.cssText = 'margin:0;padding:0;border:0;display:block;max-width:100%;';
+
+    const retryLine = document.createElement('div');
+    retryLine.className = `${FB_MSG_TRANSLATION_CLASS} ${FB_MSG_TRANSLATION_RETRY_CLASS} ${dirClass}`;
+    const retryBtn = document.createElement('button');
+    retryBtn.className = FB_MSG_TRANSLATION_RETRY_BTN_CLASS;
+    retryBtn.type = 'button';
+    retryBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 8l6 6"></path>
+      <path d="M4 14l6-6 2-3"></path>
+      <path d="M2 5h12"></path>
+      <path d="M7 2h1"></path>
+      <path d="M22 22l-5-10-5 10"></path>
+      <path d="M14 18h6"></path>
+    </svg>`;
+    retryBtn.title = reasonText ? `${reasonText}，点击翻译` : '点击翻译';
+    retryBtn.setAttribute('aria-label', reasonText ? `${reasonText}，点击翻译` : '点击翻译');
+    if (reasonText) {
+      retryBtn.setAttribute('data-retry-reason', reasonText);
+    }
+    retryBtn.addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (translationPendingKeys.has(messageKey)) return;
+      removeTranslationBlock(messageItem);
+      await renderMessageTranslationLine(messageItem, { force: true }).catch(() => {});
+    });
+
+    retryLine.appendChild(retryBtn);
+    wrapper.appendChild(retryLine);
+    mountTranslationWrapper(messageItem, host, wrapper);
+  };
+
+  const renderMessageTranslationLine = async (messageItem, options = {}) => {
+    const force = !!options?.force;
+    if (force) {
+      removeTranslationBlock(messageItem);
+    } else if (messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) {
+      return;
+    }
     const sourceText = extractMessageSourceText(messageItem);
     if (!sourceText) return;
     const messageMeta = buildMessageKey(messageItem, currentTargetLang);
@@ -261,6 +328,12 @@
     messageItem.setAttribute(FB_MSG_TRANSLATION_KEY_ATTR, messageKey);
     const host = resolveMessageTranslationHost(messageItem);
     if (!host) return;
+
+    // 监听仍保留，但当“接收自动翻译”关闭时不执行翻译调用与译文渲染。
+    const cfg = await fetchTranslateConfigNew();
+    if (!isReceiveAutoTranslateEnabled(cfg)) {
+      return;
+    }
 
     const fromCache = completedTranslationKeys.has(messageKey) && translationResultCache.has(messageKey);
     if (fromCache) {
@@ -282,7 +355,10 @@
       if (myEpoch !== translateEpoch) return;
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) {
-        window.electronAPI?.showNotification?.({ message: res?.msg || '聊天记录翻译失败', type: 'is-warning' });
+        if (!document.contains(messageItem) || messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
+        const hostFail = resolveMessageTranslationHost(messageItem);
+        if (!hostFail) return;
+        insertRetryBlock(messageItem, hostFail, messageMeta, messageKey, res?.msg || '翻译失败');
         return;
       }
       if (!document.contains(messageItem) || messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
@@ -294,7 +370,10 @@
       insertTranslationBlock(messageItem, hostAfter, translated, messageMeta, messageKey, 'NEW');
     } catch (err) {
       console.error('[FaceBook_3_MessageTranslate] message translation:', err);
-      window.electronAPI?.showNotification?.({ message: '聊天记录翻译异常', type: 'is-danger' });
+      if (!document.contains(messageItem) || messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
+      const hostFail = resolveMessageTranslationHost(messageItem);
+      if (!hostFail) return;
+      insertRetryBlock(messageItem, hostFail, messageMeta, messageKey, '翻译异常');
     } finally {
       translationPendingKeys.delete(messageKey);
     }
