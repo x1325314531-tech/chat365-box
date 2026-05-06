@@ -25,147 +25,88 @@
       </div>
 
       <template v-if="activeTopTab === 'send'">
-        <div class="group-header send-group">
-          <p class="group-desc">以下配置只作用于发送消息，切换后独立配置。</p>
-        </div>
-
-        <div class="mode-switch">
-          <el-radio-group v-model="activeMode" size="small">
-            <el-radio-button label="sendNormal">普通翻译</el-radio-button>
-            <el-radio-button label="sendAi">AI翻译</el-radio-button>
-            <el-radio-button label="sendMsg">发送消息译文</el-radio-button>
-          </el-radio-group>
-        </div>
-
-        <div class="config-section" v-if="activeMode === 'sendNormal'">
-          <div class="section-header" @click="toggleSection('send')">
-            <span class="section-title">文字翻译</span>
-            <span class="section-tag">{{ expandedSections.send ? '收起' : '展开' }}</span>
-          </div>
-          <div class="section-content" v-show="expandedSections.send">
-            <LanguageTripleSelectRow
-              v-if="modeForm.sendAutoTranslate"
-              v-model:channel="modeForm.channel"
-              v-model:source-lang="modeForm.sendSourceLang"
-              v-model:target-lang="modeForm.sendTargetLang"
-              :language-list="languageList"
-            />
-            <div class="form-item">
-              <div class="form-item-left">
-                <div class="form-label">禁止发中文</div>
-                <div class="form-desc">翻译结果中，如有中文将禁止发送</div>
+              <div class="section-content" v-show="expandedSections.sendBlock">
+                <div class="form-item">
+                  <div class="form-item-left">
+                    <div class="form-label">禁止发送中文</div>
+                    <div class="form-desc">翻译结果或消息包含中文时，禁止发送</div>
+                  </div>
+                  <el-switch v-model="sendForm.send_blockChinese" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+                </div>
               </div>
-              <el-switch v-model="modeForm.blockChineseTranslation" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
-            </div>
-          </div>
-        </div>
-
-        <div class="config-section" v-if="activeMode === 'sendMsg'">
-          <div class="section-header" @click="toggleSection('sendMessage')">
-            <span class="section-title">译文设置</span>
-            <span class="section-tag">{{ expandedSections.sendMessage ? '收起' : '展开' }}</span>
-          </div>
-          <div class="section-content" v-show="expandedSections.sendMessage">
-            <div class="form-item form-none">
-              <div class="form-item-left">
-                <div class="form-desc" style="margin-top: -10px;">发送翻译关闭！消息泽文，可在接收设置中开启！</div>
+              <div class="section-content" v-show="expandedSections.sendLang" style="margin-top: -15px;" >
+                <div class="form-row-lang">
+                  <div class="form-col">
+                    <div class="form-label">来源语言</div>
+                    <el-select v-model="sendForm.send_languageSource" placeholder="来源语言">
+                      <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
+                    </el-select>
+                  </div>
+                  <div class="form-col">
+                    <div class="form-label">目标语言</div>
+                    <el-select v-model="sendForm.send_languageTarget" placeholder="目标语言">
+                      <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
+                    </el-select>
+                  </div>
+                </div>
+                <div class="form-col" v-if="sendForm.send_languageTarget === 'en'" style="margin-top: 10px;margin-bottom: 15px;">
+                  <div class="form-label">英文类型</div>
+                  <el-select v-model="sendForm.send_englishDialect" placeholder="请选择英文类型">
+                    <el-option v-for="lang in enLangOptions" :key="lang.value" :label="lang.label" :value="lang.value" />
+                  </el-select>
+                </div>
               </div>
-            </div>
-            <LanguageTripleSelectRow
-            style=" display: none;"
-              v-if="modeForm.sendAutoTranslate"
-              v-model:channel="modeForm.channel"
-              v-model:source-lang="modeForm.sendSourceLang"
-              v-model:target-lang="modeForm.sendTargetLang"
-              :language-list="languageList"
-            />
-            <div class="form-item">
-              <div class="form-item-left">
-                <div class="form-label">禁止发中文</div>
-                <div class="form-desc">输入框如有中文，将被禁止发送</div>
-              </div>
-              <el-switch v-model="modeForm.blockChineseTranslation" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
-            </div>
-          </div>
-        </div>
 
-        <div class="config-section" v-if="activeMode === 'sendAi'">
-          <div class="section-header" @click="toggleSection('polishBasic')">
-            <span class="section-title">AI设置</span>
-            <span class="section-tag">{{ expandedSections.polishBasic ? '收起' : '展开' }}</span>
+        <div class="config-section">
+          <div class="section-header" @click="toggleSection('sendNormalCh')">
+            <span class="section-title">普通翻译通道</span>
+            <span class="section-tag">{{ expandedSections.sendNormalCh ? '收起' : '展开' }}</span>
           </div>
-          <div class="section-content" v-show="expandedSections.polishBasic">
-            <div class="form-col">
-              <div class="form-label">选择AI通道</div>
-              <el-select v-model="modeForm.model" placeholder="请选择模型">
-                <el-option v-for="item in modelOptions" :key="item.value" :label="item.label" :value="item.value" />
+          <div class="section-content" v-show="expandedSections.sendNormalCh">
+            <div class="form-col"> 
+              <el-select v-model="sendForm.send_normal_LanguageChannel" placeholder="请选择">
+                <el-option label="Google" value="Google" />
+                <el-option label="Baidu" value="Baidu" />
               </el-select> 
             </div>
-
-            <div class="form-col" style="margin-top: 10px;">
-              <div class="form-label">目标语言</div>
-              <el-select v-model="modeForm.aiTranslationTargetLang" placeholder="请选择AI翻译目标语言">
-                <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
-              </el-select>
-            </div>
-
-            <div class="form-col" v-if="modeForm.aiTranslationTargetLang === 'en'" style="margin-top: 10px;">
-              <div class="form-label">英文类型</div>
-              <el-select v-model="modeForm.enTargetLang" placeholder="请选择英文类型">
-                <el-option v-for="lang in enLangOptions" :key="lang.value" :label="lang.label" :value="lang.value" />
-              </el-select>
-            </div>
-
-            <div class="form-item">
-              <div class="form-item-left">
-                <div class="form-label">基于前条对话记录</div>
-              </div>
-              <el-switch v-model="modeForm.historyCountToggle" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
-            </div>
-            <div class="form-col" v-if="modeForm.historyCountToggle">
-              <el-select v-model="modeForm.historyCount">
-                <el-option v-for="item in historyOptions" :key="item.value" :label="item.label" :value="item.value" />
-              </el-select>
-            </div>
-
-            <div class="form-item">
-              <div class="form-item-left">
-                <div class="form-label">禁止发中文</div>
-                <div class="form-desc">AI翻译结果中，如有中文将禁止发送</div>
-              </div>
-              <el-switch v-model="modeForm.blockChineseTranslation" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
-            </div>
           </div>
-        </div>
-
-        <div class="config-section" v-if="activeMode === 'sendNormal'">
-          <div class="section-header section-header-sub" @click="toggleSection('sendVoice')">
-            <span class="section-title">语音翻译</span>
-            <span class="section-tag">{{ expandedSections.sendVoice ? '收起' : '展开' }}</span>
-          </div>
-          <div class="section-content" v-show="expandedSections.sendVoice">
-            <div class="form-item form-none">
-              <div class="form-item-left"  > 
-                <div class="form-desc" style="margin-top: -10px;">语音消息下面显示译文</div>
-              </div>
-            </div>
-            <LanguageTripleSelectRow
-              v-model:channel="modeForm.sendVoiceChannel"
-              v-model:source-lang="modeForm.sendVoiceSourceLang"
-              v-model:target-lang="modeForm.sendVoiceTargetLang"
-              :language-list="languageList" 
-            />
-          </div>
-        </div>
-      </template>
-
-      <template v-else>
-        <div class="group-header common-group">
-          <p class="group-desc">以下配置不区分发送模式，修改后所有模式通用。</p>
         </div>
 
         <div class="config-section">
-          <div class="section-header" @click="toggleSection('receive')">
+          <div class="section-header" @click="toggleSection('sendAiCh')">
+            <span class="section-title">AI翻译通道</span>
+            <span class="section-tag">{{ expandedSections.sendAiCh ? '收起' : '展开' }}</span>
+          </div>
+          <div class="section-content" v-show="expandedSections.sendAiCh">
+            <div class="form-col"> 
+              <el-select v-model="sendForm.send_ai_LanguageChannel" placeholder="请选择模型">
+                <el-option v-for="item in modelOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </div>
+
+            <div class="form-item" style="margin-top: 12px;">
+              <div class="form-item-left">
+                <div class="form-label">基于前条对话记录</div>
+              </div>
+              <el-switch v-model="sendForm.send_ai_historyCountToggle" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+            </div>
+            <div class="form-col" v-if="sendForm.send_ai_historyCountToggle" style="margin-top: 8px;">
+              <el-select v-model="sendForm.send_ai_historyCount">
+                <el-option v-for="item in historyOptions" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </div>
+          </div>
+        </div>
+
+      </template>
+
+      <template v-else>
+        <div class="group-header common-group" style="display: none;">
+          <p class="group-desc">以下为接收侧通用配置。</p>
+        </div>
+
+        <div class="config-section">
+          <div class="section-header" @click="toggleSection('receive')" style="display: none;">
             <span class="section-title">消息接收设置</span>
             <span class="section-tag">{{ expandedSections.receive ? '收起' : '展开' }}</span>
           </div>
@@ -176,13 +117,13 @@
                 <div class="form-label">接收自动翻译</div>
                 <div class="form-desc">收到消息后自动翻译为目标语言</div>
               </div>
-              <el-switch v-model="modeForm.receiveAutoTranslate" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+              <el-switch v-model="receiveForm.receiveAutoTranslate" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
             </div>
 
             <LanguageTripleSelectRow
-              v-model:channel="modeForm.receiveChannel"
-              v-model:source-lang="modeForm.receiveSourceLang"
-              v-model:target-lang="modeForm.receiveTargetLang"
+              v-model:channel="receiveForm.receiveChannel"
+              v-model:source-lang="receiveForm.receiveSourceLang"
+              v-model:target-lang="receiveForm.receiveTargetLang"
               :language-list="languageList"
             />
           </div>
@@ -200,7 +141,7 @@
                 <div class="form-label">显示翻译配置入口</div>
                 <div class="form-desc">在聊天列表中显示快速翻译设置入口</div>
               </div>
-              <el-switch v-model="modeForm.showTranslateConfig" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+              <el-switch v-model="receiveForm.showTranslateConfig" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
             </div>
           </div>
         </div>
@@ -231,12 +172,11 @@ const props = defineProps({
 const emit = defineEmits(['close', 'polishingChangeEnabled']);
 
 const activeTopTab = ref('send');
-const activeMode = ref('sendNormal');
 const expandedSections = reactive({
-  send: true,
-  sendMessage: true,
-  sendVoice: true,
-  polishBasic: true,
+  sendBlock: true,
+  sendLang: true,
+  sendNormalCh: true,
+  sendAiCh: true,
   receive: true,
   chatList: true,
 });
@@ -257,69 +197,29 @@ const enLangOptions = computed(() => [
   { label: '英式英语', value: 'british' },
 ]);
 
-const modeStates = ref({
-  sendNormal: {
-    sendAutoTranslate: true,
-    sendSourceLang: 'zh',
-    channel: 'Google',
-    sendTargetLang: 'en',
-    blockChineseTranslation: true,
-    sendVoiceSourceLang: 'zh',
-    sendVoiceTargetLang: 'en',
-    sendVoiceChannel: 'Google',
-    receiveAutoTranslate: true,
-    receiveChannel: 'Google',
-    receiveSourceLang: 'zh',
-    receiveTargetLang: 'zh',
-    showTranslateConfig: true,
-  },
-  sendAi: {
-    sendAutoTranslate: true,
-    sendSourceLang: 'zh',
-    channel: 'Google',
-    sendTargetLang: 'en',
-    blockChineseTranslation: true,
-    sendVoiceSourceLang: 'zh',
-    sendVoiceTargetLang: 'en',
-    sendVoiceChannel: 'Google',
-    receiveAutoTranslate: true,
-    receiveChannel: 'Google',
-    receiveSourceLang: 'zh',
-    receiveTargetLang: 'zh',
-    showTranslateConfig: true,
-    model: 'Gemini',
-    historyCountToggle: true,
-    historyCount: 3,
-    aiTranslationTargetLang: '',
-    enTargetLang: 'american',
-  },
-  sendMsg: {
-    sendAutoTranslate: true,
-    sendSourceLang: 'zh',
-    channel: 'Google',
-    sendTargetLang: 'en',
-    blockChineseTranslation: true,
-    sendVoiceSourceLang: 'zh',
-    sendVoiceTargetLang: 'en',
-    sendVoiceChannel: 'Google',
-    receiveAutoTranslate: true,
-    receiveChannel: 'Google',
-    receiveSourceLang: 'zh',
-    receiveTargetLang: 'zh',
-    showTranslateConfig: true,
-  },
+const sendForm = reactive({
+  send_blockChinese: true,
+  send_languageSource: 'zh',
+  send_languageTarget: 'en',
+  send_normal_LanguageChannel: 'Google',
+  send_ai_LanguageChannel: 'Gemini',
+  send_ai_historyCountToggle: false,
+  send_ai_historyCount: 3,
+  send_englishDialect: 'american',
 });
 
-const modeForm = computed(() => modeStates.value[activeMode.value]);
+const receiveForm = reactive({
+  receiveAutoTranslate: true,
+  receiveChannel: 'Google',
+  receiveSourceLang: 'en',
+  receiveTargetLang: 'zh',
+  showTranslateConfig: true,
+});
 
 const applySettingsTarget = (target) => {
   const topTab = target?.topTab;
-  const mode = target?.mode;
   if (topTab === 'send' || topTab === 'receive') {
     activeTopTab.value = topTab;
-  }
-  if (mode && ['sendNormal', 'sendAi', 'sendMsg'].includes(mode)) {
-    activeMode.value = mode;
   }
 };
 
@@ -345,49 +245,31 @@ const normalizeLanguageCodeForTranslation = (code) => {
 };
 
 const buildTranslateConfigPayload = () => {
-  const normalState = modeStates.value.sendNormal;
-  const aiState = modeStates.value.sendAi;
-  const messageState = modeStates.value.sendMsg;
-  const activeReceiveState = modeStates.value[activeMode.value];
-
   const sendSettings = {
-    send_normal_LanguageChannel: normalState.channel || 'Google',
-    send_normal_LanguageSource: normalizeLanguageCodeForTranslation(normalState.sendSourceLang),
-    send_normal_LanguageTarget: normalizeLanguageCodeForTranslation(normalState.sendTargetLang),
-    send_normal_blockChineseTranslation: !!normalState.blockChineseTranslation,
-    send_normal_voiceLanguageChannel: normalState.sendVoiceChannel,
-    send_normal_voiceLanguageSource: normalizeLanguageCodeForTranslation(normalState.sendVoiceSourceLang),
-    send_normal_voiceLanguageTarget: normalizeLanguageCodeForTranslation(normalState.sendVoiceTargetLang),
-
-    send_ai_LanguageChannel: aiState.model,
-    send_ai_LanguageSource: '',
-    send_ai_LanguageTarget: normalizeLanguageCodeForTranslation(aiState.aiTranslationTargetLang),
-    send_ai_blockChineseTranslation: !!aiState.blockChineseTranslation,
-    send_ai_historyCountToggle: !!aiState.historyCountToggle,
-    send_ai_historyCount: aiState.historyCount,
-
-    send_msg_LanguageChannel: messageState.channel,
-    send_msg_LanguageSource: normalizeLanguageCodeForTranslation(messageState.sendSourceLang),
-    send_msg_LanguageTarget: normalizeLanguageCodeForTranslation(messageState.sendTargetLang),
-    send_msg_blockChineseTranslation: !!messageState.blockChineseTranslation,
+    send_blockChinese: !!sendForm.send_blockChinese,
+    send_languageSource: normalizeLanguageCodeForTranslation(sendForm.send_languageSource),
+    send_languageTarget: normalizeLanguageCodeForTranslation(sendForm.send_languageTarget),
+    send_normal_LanguageChannel: sendForm.send_normal_LanguageChannel || 'Google',
+    send_ai_LanguageChannel: sendForm.send_ai_LanguageChannel || 'Gemini',
+    send_ai_historyCountToggle: !!sendForm.send_ai_historyCountToggle,
+    send_ai_historyCount: Number(sendForm.send_ai_historyCount) || 3,
+    send_englishDialect: sendForm.send_englishDialect === 'british' ? 'british' : 'american',
   };
 
   const receiveSettings = {
-    rec_LanguageChannel: activeReceiveState.receiveChannel,
-    rec_LanguageSource: normalizeLanguageCodeForTranslation(activeReceiveState.receiveSourceLang),
-    rec_LanguageTarget: normalizeLanguageCodeForTranslation(activeReceiveState.receiveTargetLang),
-    rec_showTranslateConfigEntry: !!activeReceiveState.showTranslateConfig,
-    rec_auto_translate: !!activeReceiveState.receiveAutoTranslate,
+    rec_LanguageChannel: receiveForm.receiveChannel,
+    rec_LanguageSource: normalizeLanguageCodeForTranslation(receiveForm.receiveSourceLang),
+    rec_LanguageTarget: normalizeLanguageCodeForTranslation(receiveForm.receiveTargetLang),
+    rec_showTranslateConfigEntry: !!receiveForm.showTranslateConfig,
+    rec_auto_translate: !!receiveForm.receiveAutoTranslate,
   };
 
-  const payload = {
-    schemaVersion: 1,
+  return {
+    schemaVersion: 2,
     sendSettings,
     receiveSettings,
     savedAt: new Date().toISOString(),
   };
-
-  return payload;
 };
 
 const applyTranslateConfigNew = (savedConfig) => {
@@ -397,52 +279,29 @@ const applyTranslateConfigNew = (savedConfig) => {
   if (uiState.activeTopTab === 'send' || uiState.activeTopTab === 'receive') {
     activeTopTab.value = uiState.activeTopTab;
   }
-  if (['sendNormal', 'sendAi', 'sendMsg'].includes(uiState.activeMode)) {
-    activeMode.value = uiState.activeMode;
+
+  const s = sendSettings || {};
+  sendForm.send_blockChinese = s.send_blockChinese === undefined ? true : !!s.send_blockChinese;
+
+  sendForm.send_languageSource = normalizeLanguageCodeForTranslation(s.send_languageSource || 'zh');
+  sendForm.send_languageTarget = normalizeLanguageCodeForTranslation(s.send_languageTarget || 'en');
+
+  sendForm.send_normal_LanguageChannel = s.send_normal_LanguageChannel || 'Google';
+  sendForm.send_ai_LanguageChannel = s.send_ai_LanguageChannel || 'Gemini';
+  sendForm.send_ai_historyCountToggle =
+    s.send_ai_historyCountToggle === undefined ? false : !!s.send_ai_historyCountToggle;
+  sendForm.send_ai_historyCount = [3, 5, 10].includes(Number(s.send_ai_historyCount))
+    ? Number(s.send_ai_historyCount)
+    : 3;
+  sendForm.send_englishDialect = s.send_englishDialect === 'british' ? 'british' : 'american';
+
+  receiveForm.receiveChannel = receiveSettings.rec_LanguageChannel;
+  receiveForm.receiveSourceLang = receiveSettings.rec_LanguageSource;
+  receiveForm.receiveTargetLang = receiveSettings.rec_LanguageTarget;
+  receiveForm.showTranslateConfig = !!receiveSettings.rec_showTranslateConfigEntry;
+  if (Object.prototype.hasOwnProperty.call(receiveSettings, 'rec_auto_translate')) {
+    receiveForm.receiveAutoTranslate = !!receiveSettings.rec_auto_translate;
   }
-
-  const sendNormal = modeStates.value.sendNormal;
-  sendNormal.channel = sendSettings.send_normal_LanguageChannel;
-  sendNormal.sendSourceLang = sendSettings.send_normal_LanguageSource;
-  sendNormal.sendTargetLang = sendSettings.send_normal_LanguageTarget;
-  sendNormal.blockChineseTranslation = !!sendSettings.send_normal_blockChineseTranslation;
-  sendNormal.sendVoiceChannel = sendSettings.send_normal_voiceLanguageChannel;
-  sendNormal.sendVoiceSourceLang = sendSettings.send_normal_voiceLanguageSource;
-  sendNormal.sendVoiceTargetLang = sendSettings.send_normal_voiceLanguageTarget;
-
-  const sendAi = modeStates.value.sendAi;
-  sendAi.model = sendSettings.send_ai_LanguageChannel;
-  sendAi.aiTranslationTargetLang = sendSettings.send_ai_LanguageTarget;
-  sendAi.blockChineseTranslation = !!sendSettings.send_ai_blockChineseTranslation;
-  sendAi.historyCountToggle = !!sendSettings.send_ai_historyCountToggle;
-  sendAi.historyCount = Number(sendSettings.send_ai_historyCount);
-
-  const sendMsg = modeStates.value.sendMsg;
-  sendMsg.channel = sendSettings.send_msg_LanguageChannel;
-  sendMsg.sendSourceLang = sendSettings.send_msg_LanguageSource;
-  sendMsg.sendTargetLang = sendSettings.send_msg_LanguageTarget;
-  sendMsg.blockChineseTranslation = !!sendSettings.send_msg_blockChineseTranslation;
-
-  const receiveChannel = receiveSettings.rec_LanguageChannel;
-  const receiveSource = receiveSettings.rec_LanguageSource;
-  const receiveTarget = receiveSettings.rec_LanguageTarget;
-  const showTranslateConfigEntry = !!receiveSettings.rec_showTranslateConfigEntry;
-  const receiveAutoTranslate = Object.prototype.hasOwnProperty.call(
-    receiveSettings,
-    'rec_auto_translate',
-  )
-    ? !!receiveSettings.rec_auto_translate
-    : undefined;
-  ['sendNormal', 'sendAi', 'sendMsg'].forEach((modeKey) => {
-    const mode = modeStates.value[modeKey];
-    mode.receiveChannel = receiveChannel;
-    mode.receiveSourceLang = receiveSource;
-    mode.receiveTargetLang = receiveTarget;
-    mode.showTranslateConfig = showTranslateConfigEntry;
-    if (receiveAutoTranslate !== undefined) {
-      mode.receiveAutoTranslate = receiveAutoTranslate;
-    }
-  });
 };
 
 const buildSavePreviewText = ({ payload, saveResult }) => {
@@ -493,8 +352,8 @@ const getModelOptions = async () => {
         label: item.dictLabel,
         value: item.dictValue,
       }));
-      if (!modeStates.value.sendAi.model && modelOptions.value[0]) {
-        modeStates.value.sendAi.model = modelOptions.value[0].value;
+      if (!sendForm.send_ai_LanguageChannel && modelOptions.value[0]) {
+        sendForm.send_ai_LanguageChannel = modelOptions.value[0].value;
       }
     }
   } catch (_) {}
@@ -539,6 +398,19 @@ watch(
   color: #8c8c8c;
   margin: 0;
   text-align: left;
+}
+
+.form-row-lang {
+  display: flex;
+  gap: 10px;
+  padding: 8px 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.form-row-lang .form-col {
+  flex: 1;
+  min-width: 0;
 }
 
 .mode-switch {

@@ -7,6 +7,10 @@
 
   const getThreadComposer = ctx.getThreadComposer;
   const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
+  const isPureEmojiText =
+    typeof ctx.isPureEmojiText === 'function' ? ctx.isPureEmojiText : () => false;
+  const isPureNumberText =
+    typeof ctx.isPureNumberText === 'function' ? ctx.isPureNumberText : () => false;
 
   const FB_MSG_TRANSLATION_CLASS = '__chat365_fb_msg_translation__';
   const FB_MSG_TRANSLATION_OUTGOING_CLASS = '__chat365_fb_msg_translation_outgoing__';
@@ -47,7 +51,7 @@
   // 重要：首屏翻译前先等待一次 toLang hydrate 完成，避免默认值导致“首屏用错语言”。
   let langHydratePromise = null;
 
-  // 读取 translateConfigNew，从中取 receiveSettings.rec_LanguageTarget 作为 toLang
+  // 读取 translateConfigNew（持久化键 translateConfigNewV2），从中取 receiveSettings.rec_LanguageTarget 作为 toLang
   const fetchTranslateConfigNew = async ({ force = false } = {}) => {
     if (!force && translateConfigNewCache) return translateConfigNewCache;
     try {
@@ -92,8 +96,8 @@
       .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_DEBUG_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS},
       .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_DEBUG_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { margin-top: 4px; padding-top: 4px; border-top: none; font-size: 11px; line-height: 1.35; opacity: 0.88; }
       .${FB_MSG_TRANSLATION_CLASS}.${FB_MSG_TRANSLATION_RETRY_CLASS} { pointer-events: auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-      .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { border: none; outline: none; cursor: pointer; line-height: 0; border-radius: 8px; padding: 7px; width: 31px; height: 31px; display: inline-flex; align-items: center; justify-content: center; }
-      .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} svg { width: 16px; height: 16px; display: block; }
+      .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { border: none; outline: none; cursor: pointer; line-height: 0; border-radius: 8px; padding: 5px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; }
+      .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} svg { width: 18px; height: 18px; display: block; }
       .${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
       .${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
     `;
@@ -185,6 +189,37 @@
     const fromAt = label.match(/^At\s[\s\S]+,\s[^:]+:\s([\s\S]+)$/i);
     const fromSent = label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s([\s\S]+)$/i);
     return String(fromAt?.[1] || fromSent?.[1] || '').trim();
+  };
+
+  /**
+   * 后端 history 约定（与业务文档一致）：
+   * - type `user`：对方发的消息（incoming）
+   * - type `assistant`：本人发的消息（outgoing）
+   */
+  const historyTypeFromMessageItem = (messageItem) =>
+    getMessageDirection(messageItem) === 'outgoing' ? 'assistant' : 'user';
+
+  /**
+   * 当前会话气泡正文中，文档顺序下最新的 N 条（列表末尾更接近当前输入）。
+   * @param {number} n 需要保留的条数（上限 50）
+   * @param {{ filterPureNumber?: boolean, filterPureEmoji?: boolean }} [options]
+   * @returns {{ type: 'user'|'assistant', content: string }[]} 时间正序 [较旧, ..., 较新]；type 语义见 historyTypeFromMessageItem 注释
+   */
+  const getLatestConversationMessageTexts = (n, options = {}) => {
+    const count = Math.max(0, Math.min(50, Math.floor(Number(n) || 0)));
+    if (!count) return [];
+    const { filterPureNumber = false, filterPureEmoji = false } = options;
+    const items = getConversationMessageItems();
+    const pickedNewestFirst = [];
+    for (let i = items.length - 1; i >= 0 && pickedNewestFirst.length < count; i--) {
+      const el = items[i];
+      const t = extractMessageSourceText(el);
+      if (!t) continue;
+      if (filterPureNumber && isPureNumberText(t)) continue;
+      if (filterPureEmoji && isPureEmojiText(t)) continue;
+      pickedNewestFirst.push({ type: historyTypeFromMessageItem(el), content: t });
+    }
+    return pickedNewestFirst.reverse();
   };
 
   const normMsgText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -500,6 +535,7 @@
   // 启动时先加载一次 toLang（用于首屏缓存 key 正确性）
   langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
 
+  ctx.getLatestConversationMessageTexts = getLatestConversationMessageTexts;
   ctx.setupMessageTranslationUi = setupMessageTranslationUi;
 })();
 

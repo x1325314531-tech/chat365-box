@@ -33,10 +33,10 @@
   ctx.isPureEmojiText = isPureEmojiText;
   ctx.shouldSkipTranslateContent = shouldSkipTranslateContent;
 
-  /** 启动自检：通知主进程确保 translateConfigNew 存在；若缺失则写入默认配置。 */
-  const ensureTranslateConfigOnStartup = async () => {
+  /** 启动自检：通知主进程确保翻译配置存在（config 键 translateConfigNewV2）；若缺失则写入默认配置。 */
+  const initCtrOnWebStartup = async () => {
     try {
-      await ipc.invoke('controller.facebookCtr.ensureTranslateConfigNewInitialized', {
+      await ipc.invoke('controller.facebookCtr.initCtrOnWebStartup', {
         source: 'electron/scripts/FaceBook/FaceBook_0_Bootstrap.js',
         triggeredAt: Date.now(),
       });
@@ -44,7 +44,7 @@
       console.error('[FaceBook_0_Bootstrap] ensure translate config failed:', error);
     }
   };
-  ensureTranslateConfigOnStartup();
+  initCtrOnWebStartup();
   /** 获取 Messenger 主输入区容器（Thread composer），尽量兼容不同语言/布局。 */
   const getThreadComposer = () =>
     document.querySelector('div[aria-label="Thread composer"]') ||
@@ -120,7 +120,7 @@
   ctx.getFacebookComposerElement = getFacebookComposerElement;
 
   /**
-   * 将文本替换到 Messenger 输入框：
+   * 将文本替换到 Messenger 输入框（getFacebookComposerElement）：
    * 优先使用 execCommand，失败时回退为 textContent + input 事件。
    */
   const replaceFacebookComposerText = (composerEl, text) =>

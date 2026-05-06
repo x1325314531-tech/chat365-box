@@ -7,10 +7,16 @@ const { logger: Log } = require('ee-core/log');
 const { translateText } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 
+const TRANSLATE_CONFIG_NEW_V2_KEY = 'translateConfigNewV2';
+
+function normalizeEnglishDialect(v) {
+  return v === 'british' ? 'british' : 'american';
+}
+
 const FB_RECEIVE_TRANSLATE_CACHE_TABLE = 'fb_translate_cache_receive';
 const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
 const receiveTranslateInFlightMap = new Map();
-
+const msg_tip_block_chinese = '对不起，翻译结果有中文！您在“发送设置”中开启了“禁止发送中文”。您可以重新翻译或者编辑再发送。如要解除中文限制，请到右侧翻译设置。';
 const normalizeSourceTextForCache = (text) =>
   String(text || '')
     .replace(/\s+/g, ' ') 
@@ -34,37 +40,28 @@ const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''))
 class FacebookCtrController {
   _defaultTranslateConfigNew() {
     return {
-      "schemaVersion": 1,
-      "sendSettings": {
-        "send_normal_LanguageChannel": "Google",
-        "send_normal_LanguageSource": "zh",
-        "send_normal_LanguageTarget": "en",
-        "send_normal_blockChineseTranslation": true,
-        "send_normal_voiceLanguageChannel": "Google",
-        "send_normal_voiceLanguageSource": "zh",
-        "send_normal_voiceLanguageTarget": "en",
-        "send_ai_LanguageChannel": "Gemini",
-        "send_ai_LanguageSource": "",
-        "send_ai_LanguageTarget": "en",
-        "send_ai_blockChineseTranslation": true,
-        "send_ai_historyCountToggle": false,
-        "send_ai_historyCount": 3,
-        "send_msg_LanguageChannel": "Google",
-        "send_msg_LanguageSource": "zh",
-        "send_msg_LanguageTarget": "en",
-        "send_msg_blockChineseTranslation": true
+      schemaVersion: 2,
+      sendSettings: {
+        send_blockChinese: true,
+        send_languageSource: 'zh',
+        send_languageTarget: 'en',
+        send_normal_LanguageChannel: 'Baidu',
+        send_ai_LanguageChannel: 'Gemini',
+        send_ai_historyCountToggle: false,
+        send_ai_historyCount: 3,
+        send_englishDialect: 'american',
       },
-      "receiveSettings": {
-        "rec_LanguageChannel": "Google",
-        "rec_LanguageSource": "en",
-        "rec_LanguageTarget": "zh",
-        "rec_showTranslateConfigEntry": true,
-        "rec_auto_translate": true
+      receiveSettings: {
+        rec_LanguageChannel: 'Baidu',
+        rec_LanguageSource: 'en',
+        rec_LanguageTarget: 'zh',
+        rec_showTranslateConfigEntry: true,
+        rec_auto_translate: true,
       },
-      "savedAt": "2026-04-30T09:05:47.468Z",
-      "uiState": {
-        "facebookFyType": 2
-      }
+      savedAt: '2026-04-30T09:05:47.468Z',
+      uiState: {
+        facebookFyType: 2,
+      },
     };
   }
 
@@ -81,13 +78,17 @@ class FacebookCtrController {
         ...defaults.receiveSettings,
         ...((cfg && cfg.receiveSettings) || {}),
       },
+      uiState: {
+        ...defaults.uiState,
+        ...((cfg && cfg.uiState) || {}),
+      },
     });
 
     if (passedConfig && typeof passedConfig === 'object') {
       return mergeWithDefaults(passedConfig);
     }
     try {
-      const raw = getConfigJsonStorage().getItem('translateConfigNew');
+      const raw = getConfigJsonStorage().getItem(TRANSLATE_CONFIG_NEW_V2_KEY);
       if (raw && typeof raw === 'object') {
         return mergeWithDefaults(raw);
       }
@@ -108,7 +109,7 @@ class FacebookCtrController {
     const source = String(args?.source || 'unknown');
     try {
       const storage = getConfigJsonStorage();
-      const existing = storage.getItem('translateConfigNew');
+      const existing = storage.getItem(TRANSLATE_CONFIG_NEW_V2_KEY);
       const hasValidConfig = !!(existing && typeof existing === 'object');
       if (hasValidConfig) {
         return { success: true, initialized: false, source };
@@ -118,23 +119,15 @@ class FacebookCtrController {
         ...defaults,
         savedAt: new Date().toISOString(),
       };
-      storage.setItem('translateConfigNew', nextConfig);
+      storage.setItem(TRANSLATE_CONFIG_NEW_V2_KEY, nextConfig);
       return { success: true, initialized: true, source };
     } catch (error) {
       Log.error('[facebookCtr.ensureTranslateConfigNewInitialized] failed:', error);
       return { success: false, initialized: false, source, msg: error?.message || String(error) };
     }
   }
-
-  _resolveSendPrefixByFyType(fyType) {
-    const map = {
-      1: 'send_normal_',
-      2: 'send_normal_',
-      5: 'send_ai_',
-      6: 'send_ai_',
-      9: 'send_msg_',
-    };
-    return map[Number(fyType)] || 'send_normal_';
+  async initCtrOnWebStartup(args = {}) {
+     return await this.ensureTranslateConfigNewInitialized(args);
   }
 
   _normalizeLangCode(code, fallback = 'zh') {
@@ -256,24 +249,20 @@ class FacebookCtrController {
     }
 
     const send = config?.sendSettings || {};
-    const prefix = this._resolveSendPrefixByFyType(fyType);
-    if (Number(fyType) === 9 && send.send_msg_blockChineseTranslation && containsChineseText(content)) {
+    if (Number(fyType) === 9 && send.send_blockChinese && containsChineseText(content)) {
       return { success: false, msg: '输入框含有中文，被禁止发送' };
     }
-    const fromLang = this._normalizeLangCode(send[`${prefix}LanguageSource`], 'auto');
-    const toLang = this._normalizeLangCode(send[`${prefix}LanguageTarget`], 'en');
+    const fromLang = this._normalizeLangCode(send.send_languageSource, 'auto');
+    const toLang = this._normalizeLangCode(send.send_languageTarget, 'en');
     const result = await translateText(content.trim(), fromLang, toLang);
     if (!result?.success) return result;
     const rawTranslated = typeof result.data === 'string'
       ? result.data
       : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
     const translated = String(rawTranslated || '').trim();
-    const shouldBlockChinese =
-      (prefix === 'send_normal_' && !!send.send_normal_blockChineseTranslation) ||
-      (prefix === 'send_ai_' && !!send.send_ai_blockChineseTranslation) ||
-      (prefix === 'send_msg_' && !!send.send_msg_blockChineseTranslation);
+    const shouldBlockChinese = !!send.send_blockChinese;
     if (shouldBlockChinese && containsChineseText(translated)) {
-      return { success: false, msg: '翻译结果有中文，被禁止发送' };
+      return { success: false, msg: msg_tip_block_chinese };
     }
     return {
       success: true,
@@ -296,7 +285,7 @@ class FacebookCtrController {
     const config = this._resolveTranslateConfigNew(translateConfigNew);
     const send = config?.sendSettings || {};
     const modelName = send.send_ai_LanguageChannel || 'Gemini';
-    const targetLanguage = this._normalizeLangCode(send.send_ai_LanguageTarget, 'en');
+    const targetLanguage = this._normalizeLangCode(send.send_languageTarget, 'en');
     const safeSuggestionCount = Number.isFinite(Number(suggestionCount))
       ? Math.max(0, Number(suggestionCount))
       : 0;
@@ -310,20 +299,23 @@ class FacebookCtrController {
       modelName,
       suggestionCount: safeSuggestionCount,
     };
+    if (targetLanguage === 'en') {
+      params.englishDialect = normalizeEnglishDialect(send.send_englishDialect);
+    }
     const result = await agentChat(params);
     if (!result?.success) {
       return result;
     }
     const data = result.data || {};
-    const blockChinese = !!send.send_ai_blockChineseTranslation;
+    const blockChinese = !!send.send_blockChinese;
     const finalContent = typeof data.content === 'string' ? data.content : '';
     const finalSuggestions = Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === 'string') : [];
     if (blockChinese) {
       if (containsChineseText(finalContent)) {
-        return { success: false, msg: 'AI翻译结果有中文，被禁止发送' };
+        return { success: false, msg: msg_tip_block_chinese };
       }
       if (finalSuggestions.some((s) => containsChineseText(s))) {
-        return { success: false, msg: 'AI推荐结果含中文，被禁止发送' };
+        return { success: false, msg: msg_tip_block_chinese};
       }
     }
     return {

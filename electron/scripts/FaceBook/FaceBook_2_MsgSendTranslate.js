@@ -12,13 +12,14 @@
   const replaceFacebookComposerTextLight = ctx.replaceFacebookComposerTextLight || ctx.replaceFacebookComposerText;
   const isMessengerComposerFocused = ctx.isMessengerComposerFocused;
   const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
+
   const FY_OPTIONS = [
-    { value: 0, label: '不翻译' },
+    { value: 9, label: '不翻译' },//    { value: 0, label: '不翻译' },
     { value: 1, label: '普通翻译(直发)' }, 
     { value: 2, label: '普通翻译(预览)' },
     { value: 5, label: 'AI翻译(直发)' },
     { value: 6, label: 'AI翻译(推荐)' },
-    { value: 9, label: '发送消息译文' },
+  
   ];
   let currentFyType = 2;
   // 规范化翻译模式值并兼容旧值映射。
@@ -102,7 +103,7 @@
     }
   };
 
-  // 将当前翻译模式写回 translateConfigNew.uiState。
+  // 将当前翻译模式写回 translateConfigNew（config.json 键 translateConfigNewV2）的 uiState。
   const persistFyTypeToConfigNew = async (fyType) => {
     try {
       const baseConfig = (await fetchTranslateConfigNew({ force: true })) || {};
@@ -184,9 +185,9 @@
   // 判断文本是否包含中文汉字。
   const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''));
   const BLOCKED_MESSAGES = {
-    sourceChineseBlocked: '输入框含有中文，被禁止发送！<br/><br/>如要解除，请到右侧翻译设置中取消。',
+    sourceChineseBlocked: '您在“发送设置”中开启了“禁止发送中文”。如要解除，请到右侧翻译设置中取消。',
     translatedChineseBlocked:
-      '对不起，翻译结果有中文，被禁止发送！您可以重新翻译或者编辑再发送。<br/>如要解除，请到右侧翻译设置中取消。',
+      '对不起，翻译结果有中文，被禁止发送！您可以重新翻译或者编辑再发送。如要解除，请到右侧翻译设置中取消。',
   };
   // 展示被中文拦截时的统一提示。
   const showBlockedSendNotification = (messageKey) => {
@@ -380,7 +381,7 @@
       isSendingAiRecommend = false;
       return;
     }
-    const aiBlockChinese = !!translateConfigNewCache?.sendSettings?.send_ai_blockChineseTranslation;
+    const aiBlockChinese = !!translateConfigNewCache?.sendSettings?.send_blockChinese;
     if (aiBlockChinese && containsChineseText(selected)) {
       showBlockedSendNotification('translatedChineseBlocked'); 
       isSendingAiRecommend = false;
@@ -487,7 +488,7 @@
     if (_isConfirmingPreview || !lastPreviewedSource || !currentPreviewText) return;
     _isConfirmingPreview = true;
     try {
-      const normalBlockChinese = !!translateConfigNewCache?.sendSettings?.send_normal_blockChineseTranslation;
+      const normalBlockChinese = !!translateConfigNewCache?.sendSettings?.send_blockChinese;
       if (normalBlockChinese && containsChineseText(currentPreviewText)) {
         showBlockedSendNotification('translatedChineseBlocked');
         return;
@@ -512,13 +513,12 @@
     lastConfigFyType = fyType;
     const sendSettings = translateConfigNew?.sendSettings || {};
     const receiveSettings = translateConfigNew?.receiveSettings || {};
-    const sendPrefix = fyType === 5 || fyType === 6 ? 'send_ai_' : fyType === 9 ? 'send_msg_' : 'send_normal_';
     debugFbTranslate('fyType/config selected', {
       fyType,
-      sendPrefix,
-      sendLanguageChannel: sendSettings[`${sendPrefix}LanguageChannel`],
-      sendLanguageSource: sendSettings[`${sendPrefix}LanguageSource`],
-      sendLanguageTarget: sendSettings[`${sendPrefix}LanguageTarget`],
+      sendLanguageChannel:
+        fyType === 5 || fyType === 6 ? sendSettings.send_ai_LanguageChannel : sendSettings.send_normal_LanguageChannel,
+      sendLanguageSource: sendSettings.send_languageSource,
+      sendLanguageTarget: sendSettings.send_languageTarget,
       receiveLanguageChannel: receiveSettings.rec_LanguageChannel,
       receiveLanguageSource: receiveSettings.rec_LanguageSource,
       receiveLanguageTarget: receiveSettings.rec_LanguageTarget,
@@ -540,7 +540,7 @@
       return;
     }
     if (fyType === 9) {
-      const blockChinese = !!translateConfigNew?.sendSettings?.send_msg_blockChineseTranslation;
+      const blockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
       if (blockChinese && containsChineseText(source)) {
         showBlockedSendNotification('sourceChineseBlocked');
         return;
@@ -561,18 +561,39 @@
           ? (p) => window.electronAPI.facebookAiTranslateMessage(p)
           : (p) => ipc.invoke('controller.facebookCtr.aiTranslateMessage', p);
       const suggestionCount = fyType === 5 ? 0 : 3;
+
+      let history = [];
+      if (
+        !!sendSettings.send_ai_historyCountToggle &&
+        typeof ctx.getLatestConversationMessageTexts === 'function'
+      ) {
+        let historyCount = Math.floor(Number(sendSettings.send_ai_historyCount) || 0);
+        if (!historyCount) historyCount = 3;
+        history = ctx.getLatestConversationMessageTexts(historyCount, {
+          filterPureEmoji: true,
+          filterPureNumber: false,
+        });
+      }
       debugFbTranslate('ai translate request', {
         suggestionCount,
         model: sendSettings.send_ai_LanguageChannel,
-        aiTarget: sendSettings.send_ai_LanguageTarget,
+        aiTarget: sendSettings.send_languageTarget,
+        historyLen: history.length,
+        historyToggle: !!sendSettings.send_ai_historyCountToggle,
       });
-      const aiRes = await aiTranslate({ content: source, suggestionCount, fyType, translateConfigNew });
+      const aiRes = await aiTranslate({
+        content: source,
+        suggestionCount,
+        fyType,
+        translateConfigNew,
+        history: Array.isArray(history) ? history : [],
+      });
       const aiContent = String(aiRes?.data?.content || '').trim();
       if (!aiRes?.success || !aiContent) {
         window.electronAPI?.showNotification?.({ message: aiRes?.msg || 'AI 翻译失败，未发送', type: 'is-danger' });
-        return;
+        return;   
       }
-      const aiBlockChinese = !!translateConfigNew?.sendSettings?.send_ai_blockChineseTranslation;
+      const aiBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
       if (fyType === 5 && aiBlockChinese && containsChineseText(aiContent)) {
         showBlockedSendNotification('translatedChineseBlocked');
         return;
@@ -597,8 +618,8 @@
     hideAiRecommendUI();
     debugFbTranslate('normal/msg translate request', {
       fyType,
-      from: sendSettings[`${sendPrefix}LanguageSource`],
-      to: sendSettings[`${sendPrefix}LanguageTarget`],
+      from: sendSettings.send_languageSource,
+      to: sendSettings.send_languageTarget,
     });
     const res = await translate({ content: source, fyType, translateConfigNew });
     if (!res?.success || !res.data?.translatedContent) {
@@ -614,7 +635,7 @@
       updatePreviewUI(translated, composer);
       return;
     }
-    const normalBlockChinese = !!translateConfigNew?.sendSettings?.send_normal_blockChineseTranslation;
+    const normalBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
     if (normalBlockChinese && containsChineseText(translated)) {
       showBlockedSendNotification('translatedChineseBlocked');
       return;
@@ -630,7 +651,7 @@
       fySettingRoot = document.createElement('div');
       fySettingRoot.id = '__chat365_fy_setting__';
       fySettingRoot.style.cssText = 'display:none;font-family:Helvetica, Arial, sans-serif;user-select:none;';
-      fySettingRoot.innerHTML = `<div id="fySettingBtn" style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border:1px solid rgba(0,0,0,.1);border-radius:12px;padding:7px 10px;box-shadow:0 8px 24px rgba(0,0,0,.12);cursor:pointer;color:#1c1e21;"><div style="display:flex;align-items:center;min-width:0;"><span id="fySettingLabel" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">翻译设置</span></div></div><div id="fySettingMenu" style="margin-bottom:4px;background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.16);padding:6px;opacity:0;pointer-events:none;transform:translateY(6px) scale(.98);transform-origin:bottom left;transition:all .16s ease;position:absolute;left:0;bottom:100%;min-width:120px;width:max-content;max-width:min(320px,calc(100vw - 24px));">${FY_OPTIONS.map((opt) => {
+      fySettingRoot.innerHTML = `<div id="fySettingBtn" style="display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border:1px solid rgba(0,0,0,.1);border-radius:12px;padding:7px 10px;box-shadow:0 8px 24px rgba(0,0,0,.12);cursor:pointer;color:#1c1e21;"><div style="display:flex;align-items:center;justify-content:center;min-width:0;flex:1;"><span id="fySettingLabel" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;max-width:100%;">翻译设置</span></div></div><div id="fySettingMenu" style="margin-bottom:4px;background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.16);padding:6px;opacity:0;pointer-events:none;transform:translateY(6px) scale(.98);transform-origin:bottom left;transition:all .16s ease;position:absolute;left:0;bottom:100%;min-width:120px;width:max-content;max-width:min(320px,calc(100vw - 24px));">${FY_OPTIONS.map((opt) => {
         const hasGear = opt.value !== 0;
         const gearBtn = hasGear ? `<button type="button" data-fy-gear="${opt.value}" title="设置" aria-label="设置" style="flex-shrink:0;border:none;background:transparent;padding:4px;margin:0 -2px 0 2px;cursor:pointer;color:#65676b;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;line-height:0;">${FY_GEAR_SVG}</button>` : '';
         return `<div data-fy-option data-value="${opt.value}" style="display:flex;align-items:center;gap:2px;padding:8px 9px;border-radius:9px;cursor:pointer;font-size:12px;color:#1c1e21;"><span style="flex:1;min-width:0;white-space:nowrap">${opt.label}</span>${gearBtn}</div>`;
@@ -666,12 +687,6 @@
             platform: 'FaceBook',
             settingsTarget: {
               topTab: 'send',
-              mode:
-                mode === 5 || mode === 6
-                  ? 'sendAi'
-                  : mode === 9
-                    ? 'sendMsg'
-                    : 'sendNormal',
             },
           });
           closeFyMenu();

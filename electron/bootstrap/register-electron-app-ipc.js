@@ -213,12 +213,32 @@ function registerElectronAppIpc({
     }
   });
 
+  // IPC 仍用 translateConfigNew；config.json 顶层键用 translateConfigNewV2，避免与历史键冲突。
   ipcMain.handle('save-translate-configNew', async (event, args) => {
     try {
-      Log.info('保存翻译配置(新)到 config.json:', args);
+      Log.info('保存翻译配置(新)到 config.json（键 translateConfigNewV2）:', args);
       const configStorage = getConfigJsonStorage();
-      configStorage.setItem('translateConfigNew', args);
-      app.translateConfigNew = args;
+      const prev = configStorage.getItem('translateConfigNewV2');
+      const prevObj = prev && typeof prev === 'object' ? prev : {};
+      const nextArg = args && typeof args === 'object' ? args : {};
+      const merged = {
+        ...prevObj,
+        ...nextArg,
+        sendSettings: {
+          ...(prevObj.sendSettings || {}),
+          ...(nextArg.sendSettings || {}),
+        },
+        receiveSettings: {
+          ...(prevObj.receiveSettings || {}),
+          ...(nextArg.receiveSettings || {}),
+        },
+        uiState: {
+          ...(prevObj.uiState || {}),
+          ...(nextArg.uiState || {}),
+        },
+      };
+      configStorage.setItem('translateConfigNewV2', merged);
+      app.translateConfigNew = merged;
       broadcastConfigUpdated(webContents, 'translateConfigNew');
       return { success: true };
     } catch (err) {
@@ -256,7 +276,7 @@ function registerElectronAppIpc({
   ipcMain.handle('get-translate-configNew', async () => {
     try {
       const configStorage = getConfigJsonStorage();
-      const config = configStorage.getItem('translateConfigNew');
+      const config = configStorage.getItem('translateConfigNewV2');
       if (config) app.translateConfigNew = config;
       return config;
     } catch (err) {
