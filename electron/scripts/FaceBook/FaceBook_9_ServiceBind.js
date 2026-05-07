@@ -58,11 +58,38 @@
 
   ipc.on('facebook-behavior-monitor', async () => {
     try {
+      const parseFriendIdFromMessengerE2eeUrl = (href) => {
+        if (!href || typeof href !== 'string') return null;
+        try {
+          const pathname = new URL(href, window.location.origin).pathname || '';
+          const m = pathname.match(/\/messages\/e2ee\/t\/(\d+)/);
+          if (!m) return null;
+          const n = Number(m[1]);
+          return Number.isFinite(n) ? n : null;
+        } catch {
+          return null;
+        }
+      };
+      const parseUserIdFromFbPageHtml = (html) => {
+        if (!html || typeof html !== 'string') return null;
+        const m = html.match(/"USER_ID"\s*:\s*"(\d+)"/);
+        if (!m) return null;
+        const n = Number(m[1]);
+        return Number.isFinite(n) ? n : null;
+      };
+
+      const href = window.location.href || '';
+      const friendId = parseFriendIdFromMessengerE2eeUrl(href);
+      const userId = parseUserIdFromFbPageHtml(document.documentElement?.innerHTML || '');
+
       const activeElement = document.activeElement;
       const activeTag = activeElement?.tagName || '';
       const activeText = (activeElement?.innerText || activeElement?.value || '').slice(0, 120);
+      
       const content = [
-        `URL：${window.location.href || '-'}`,
+        `URL：${href || '-'}`,
+        `friendId：${friendId != null ? friendId : '-'}`,
+        `userId：${userId != null ? userId : '-'}`,
         `页面标题：${document.title || '-'}`,
         `来源页：${document.referrer || '-'}`,
         `页面可见性：${document.visibilityState || '-'}`,

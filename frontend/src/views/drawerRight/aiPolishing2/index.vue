@@ -1,7 +1,16 @@
 <template>
   <div class="translate-config">
     <div class="config-header">
-      <h3>翻译设置(全局)</h3> 
+      <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
+
+    </div>
+
+    <div class="form-item form-item--independent">
+      <div class="form-item-left">
+        <div class="form-label">独立翻译配置</div>
+        
+      </div>
+      <el-switch v-model="IsIndependentConfig" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
     </div>
 
     <div class="config-scroll-area">
@@ -172,6 +181,8 @@ const props = defineProps({
 const emit = defineEmits(['close', 'polishingChangeEnabled']);
 
 const activeTopTab = ref('send');
+/** 独立翻译配置开关：与发送/接收表单并列，持久化在 translateConfig 根级 */
+const IsIndependentConfig = ref(false);
 const expandedSections = reactive({
   sendBlock: true,
   sendLang: true,
@@ -266,6 +277,7 @@ const buildTranslateConfigPayload = () => {
 
   return {
     schemaVersion: 2,
+    IsIndependentConfig: !!IsIndependentConfig.value,
     sendSettings,
     receiveSettings,
     savedAt: new Date().toISOString(),
@@ -281,6 +293,13 @@ const applyTranslateConfigNew = (savedConfig) => {
   }
 
   const s = sendSettings || {};
+  if (Object.prototype.hasOwnProperty.call(savedConfig, 'IsIndependentConfig')) {
+    IsIndependentConfig.value = !!savedConfig.IsIndependentConfig;
+  } else if (Object.prototype.hasOwnProperty.call(s, 'IsIndependentConfig')) {
+    IsIndependentConfig.value = !!s.IsIndependentConfig;
+  } else {
+    IsIndependentConfig.value = false;
+  }
   sendForm.send_blockChinese = s.send_blockChinese === undefined ? true : !!s.send_blockChinese;
 
   sendForm.send_languageSource = normalizeLanguageCodeForTranslation(s.send_languageSource || 'zh');
@@ -552,6 +571,15 @@ watch(
   padding: 10px 0;
   border-bottom: 1px solid #f5f5f5;
   gap: 12px;
+}
+
+.form-item--independent {
+  align-items: center;
+  padding: 10px 6px;
+}
+
+.form-item--independent .form-label {
+  font-weight: 600;
 }
 
 .form-item-left {

@@ -18,7 +18,7 @@
     { value: 1, label: '普通翻译(直发)' }, 
     { value: 2, label: '普通翻译(预览)' },
     { value: 5, label: 'AI翻译(直发)' },
-    { value: 6, label: 'AI翻译(推荐)' },
+    { value: 6, label: 'AI翻译(润色)' },
   
   ];
   let currentFyType = 2;
@@ -68,6 +68,7 @@
   let isBlock = false; // 全局发送拦截锁，防重复进入。
   let isSendingAiRecommend = false; // AI 推荐发送流程进行中标记。
   let aiRecommendSendWatchdog = null; // AI 推荐发送看门狗定时器。
+  let aiRecommendZhLineState = []; // AI 推荐「显示中文」各行状态（仅内存）。
   let translateConfigNewCache = null; // translateConfigNew 本地缓存。
   let lastConfigFyType = null; // 上次读取配置时对应的翻译模式。
 
@@ -423,17 +424,118 @@
   const hasActiveAiRecommendPanel = () =>
     !!(aiRecommendNode && aiRecommendNode.style.display !== 'none' && aiRecommendOptions.length && aiRecommendOptions[aiRecommendSelectedIndex]);
 
+  // AI 推荐「显示中文」：会话内开关落在 window._state_fb_.aiRecommendShowZh；重试按钮 class 与 FaceBook_3 列表翻译一致。
+  const FB_AI_RECOMMEND_RETRY_BTN_CLASS = '__chat365_fb_msg_translation_retry_btn__';
+  const FB_AI_RECOMMEND_RETRY_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 8l6 6"></path>
+      <path d="M4 14l6-6 2-3"></path>
+      <path d="M2 5h12"></path>
+      <path d="M7 2h1"></path>
+      <path d="M22 22l-5-10-5 10"></path>
+      <path d="M14 18h6"></path>
+    </svg>`;
+  const escapeHtmlForZhLine = (s) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/"/g, '&quot;');
+  const getAiRecommendShowZh = () => !!(window._state_fb_ && window._state_fb_.aiRecommendShowZh);
+  const setAiRecommendShowZh = (v) => {
+    (window._state_fb_ = window._state_fb_ || {}).aiRecommendShowZh = !!v;
+  };
+  const buildZhRowInnerHtml = (index) => {
+    const st = aiRecommendZhLineState[index];
+    if (!st || st.status === 'loading') {
+      return `<span style="color:#65676b;">翻译中…</span>`;
+    }
+    if (st.status === 'ok') {
+      return `<span style="color:#1c1e21;">${escapeHtmlForZhLine(st.text)}</span>`;
+    }
+    const reason = escapeHtmlForZhLine(st.msg || '翻译失败');
+    return `<button type="button" data-ai-zh-retry="${index}" class="${FB_AI_RECOMMEND_RETRY_BTN_CLASS}" title="${reason}，点击重试" aria-label="重试翻译" style="border:none;outline:none;cursor:pointer;line-height:0;border-radius:8px;padding:5px;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;background:#25D366;color:#ffffff;">${FB_AI_RECOMMEND_RETRY_SVG}</button><span style="font-size:11px;color:#e41e3f;margin-left:6px;">${reason}</span>`;
+  };
+  const buildZhRowHtml = (index) => {
+    if (!getAiRecommendShowZh()) return '';
+    return `<div data-ai-zh-row="${index}" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(0,0,0,.06);font-size:12px;line-height:1.45;display:flex;align-items:center;flex-wrap:wrap;">${buildZhRowInnerHtml(index)}</div>`;
+  };
+  const bindAiRecommendZhRetryHandlers = () => {
+    if (!aiRecommendNode) return;
+    aiRecommendNode.querySelectorAll('[data-ai-zh-retry]').forEach((btn) => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const idx = Number(btn.getAttribute('data-ai-zh-retry'));
+        if (!Number.isFinite(idx)) return;
+        aiRecommendZhLineState[idx] = { status: 'loading' };
+        updateAiRecommendZhRow(idx);
+        await fetchAiRecommendZhOne(idx);
+      };
+    });
+  };
+  const updateAiRecommendZhRow = (index) => {
+    if (!aiRecommendNode || !getAiRecommendShowZh()) return;
+    const row = aiRecommendNode.querySelector(`[data-ai-zh-row="${index}"]`);
+    if (!row) return;
+    row.innerHTML = buildZhRowInnerHtml(index);
+    bindAiRecommendZhRetryHandlers();
+  };
+  const resolveFacebookTranslateInvoker = () =>
+    typeof window.electronAPI?.facebookTranslateMessage === 'function'
+      ? (p) => window.electronAPI.facebookTranslateMessage(p)
+      : (p) => ipc.invoke('controller.facebookCtr.translateMessage', p);
+  const fetchAiRecommendZhOne = async (index, sharedFromLang, sharedTranslate) => {
+    const translate = sharedTranslate || resolveFacebookTranslateInvoker();
+    let fromLang = sharedFromLang;
+    if (fromLang == null || fromLang === '') {
+      const cfg = await fetchTranslateConfigNew();
+      fromLang = cfg?.sendSettings?.send_languageTarget || 'en';
+    }
+    const text = aiRecommendOptions[index];
+    if (!text || !String(text).trim()) {
+      aiRecommendZhLineState[index] = { status: 'error', msg: '内容为空' };
+      updateAiRecommendZhRow(index);
+      return;
+    }
+    try {
+      const res = await translate({
+        content: String(text).trim(),
+        fromLang,
+        toLang: 'zh',
+        skipChineseBlock: true,
+      });
+      const okText = String(res?.data?.translatedContent || '').trim();
+      if (res?.success && okText) {
+        aiRecommendZhLineState[index] = { status: 'ok', text: okText };
+      } else {
+        aiRecommendZhLineState[index] = { status: 'error', msg: res?.msg || '翻译失败' };
+      }
+    } catch (e) {
+      aiRecommendZhLineState[index] = { status: 'error', msg: e?.message || '翻译异常' };
+    }
+    updateAiRecommendZhRow(index);
+  };
+  const syncAiRecommendZhLines = async () => {
+    if (!getAiRecommendShowZh() || !aiRecommendOptions.length) return;
+    const cfg = await fetchTranslateConfigNew();
+    const fromLang = cfg?.sendSettings?.send_languageTarget || 'en';
+    const translate = resolveFacebookTranslateInvoker();
+    await Promise.all(aiRecommendOptions.map((_, i) => fetchAiRecommendZhOne(i, fromLang, translate)));
+  };
+
   // 渲染 AI 推荐候选项列表与交互按钮。
   const renderAiRecommendItems = () => {
     if (!aiRecommendNode) return;
+    const zhOn = getAiRecommendShowZh();
+    const toggleTrackBg = zhOn ? '#1877f2' : '#ccc';
+    const toggleKnobX = zhOn ? 'translateX(16px)' : 'translateX(0)';
     const list = aiRecommendOptions
       .map((text, index) => {
         const active = index === aiRecommendSelectedIndex;
         const title = index === aiRecommendOptions.length - 1 ? '默认' : `建议${index + 1}`;
-        return `<div data-ai-item="${index}" style="border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><button type="button" data-ai-send="${index}" style="border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:7px;padding:1px 6px;font-size:10px;line-height:16px;height:18px;cursor:pointer;">发送</button></div><div style="font-size:13px;word-break:break-word;">${text}</div></div>`;
+        return `<div data-ai-item="${index}" style="border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><button type="button" data-ai-send="${index}" style="border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:7px;padding:1px 6px;font-size:10px;line-height:16px;height:18px;cursor:pointer;">发送</button></div><div style="font-size:13px;word-break:break-word;">${text}</div>${buildZhRowHtml(index)}</div>`;
       })
       .join('');
-    aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;"><span style="font-size:12px;font-weight:700;color:#1877f2;">AI翻译推荐</span><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
+    aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;"><span style="font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><div style="display:flex;align-items:center;gap:20px;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
     aiRecommendNode.querySelectorAll('[data-ai-item]').forEach((item) => {
       item.onclick = () => {
         aiRecommendSelectedIndex = Number(item.getAttribute('data-ai-item'));
@@ -447,6 +549,23 @@
         await sendAiRecommendSelection(undefined, Number(btn.getAttribute('data-ai-send')));
       };
     });
+    const zhToggle = aiRecommendNode.querySelector('[data-ai-zh-toggle]');
+    if (zhToggle) {
+      zhToggle.onclick = async (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const next = !getAiRecommendShowZh();
+        setAiRecommendShowZh(next);
+        if (!next) {
+          aiRecommendZhLineState = [];
+        } else {
+          aiRecommendZhLineState = aiRecommendOptions.map(() => ({ status: 'loading' }));
+        }
+        renderAiRecommendItems();
+        if (next) void syncAiRecommendZhLines();
+      };
+    }
+    bindAiRecommendZhRetryHandlers();
     const closeBtn = aiRecommendNode.querySelector('[data-ai-close]');
     if (closeBtn) {
       closeBtn.onclick = async (ev) => {
@@ -478,7 +597,13 @@
       hideAiRecommendUI();
       return;
     }
+    if (getAiRecommendShowZh()) {
+      aiRecommendZhLineState = aiRecommendOptions.map(() => ({ status: 'loading' }));
+    } else {
+      aiRecommendZhLineState = [];
+    }
     renderAiRecommendItems();
+    if (getAiRecommendShowZh()) void syncAiRecommendZhLines();
     aiRecommendNode.style.display = 'block';
     placeAiRecommendNearComposer(composerEl || getFacebookComposerElement());
   };
@@ -659,12 +784,13 @@
       document.body.appendChild(fySettingRoot);
       fySettingMenu = fySettingRoot.querySelector('#fySettingMenu');
       fySettingLabel = fySettingRoot.querySelector('#fySettingLabel');
-      const btn = fySettingRoot.querySelector('#fySettingBtn');
-      btn.onclick = (ev) => {
+      fySettingRoot.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-fy-gear]')) return;
+        if (ev.target.closest('[data-fy-option]')) return;
         ev.stopPropagation();
         if (fySettingMenu.style.pointerEvents === 'auto') closeFyMenu();
         else openFyMenu();
-      };
+      });
       fySettingMenu.querySelectorAll('[data-fy-option]').forEach((node) => {
         node.onclick = (ev) => {
           if (ev.target.closest('[data-fy-gear]')) return;
@@ -697,13 +823,20 @@
     positionFyTypeUi();
     if (_fyUiBound) return;
     _fyUiBound = true;
-    document.addEventListener('click', () => closeFyMenu(), true);
+    document.addEventListener(
+      'click',
+      (e) => {
+        if (fySettingRoot?.contains(e.target)) return;
+        closeFyMenu();
+      },
+      true
+    );
     window.addEventListener('resize', positionFyTypeUi, { passive: true });
     window.addEventListener('scroll', positionFyTypeUi, { passive: true });
     const obs = new MutationObserver(() => positionFyTypeUi());
     obs.observe(document.body, { childList: true, subtree: true });
     _fyRepositionTimer = window.setInterval(positionFyTypeUi, 1200);
-  };
+  };//end injectUiMutilSelecter
 
   document.addEventListener(
     'click',

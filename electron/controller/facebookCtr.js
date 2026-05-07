@@ -62,6 +62,7 @@ class FacebookCtrController {
       uiState: {
         facebookFyType: 2,
       },
+      IsIndependentConfig: false,
     };
   }
 
@@ -252,15 +253,23 @@ class FacebookCtrController {
     if (Number(fyType) === 9 && send.send_blockChinese && containsChineseText(content)) {
       return { success: false, msg: '输入框含有中文，被禁止发送' };
     }
-    const fromLang = this._normalizeLangCode(send.send_languageSource, 'auto');
-    const toLang = this._normalizeLangCode(send.send_languageTarget, 'en');
+    const overrideFrom = args.fromLang;
+    const overrideTo = args.toLang;
+    const fromLang =
+      overrideFrom != null && String(overrideFrom).trim() !== ''
+        ? this._normalizeLangCode(overrideFrom, 'auto')
+        : this._normalizeLangCode(send.send_languageSource, 'auto');
+    const toLang =
+      overrideTo != null && String(overrideTo).trim() !== ''
+        ? this._normalizeLangCode(overrideTo, 'en')
+        : this._normalizeLangCode(send.send_languageTarget, 'en');
     const result = await translateText(content.trim(), fromLang, toLang);
     if (!result?.success) return result;
     const rawTranslated = typeof result.data === 'string'
       ? result.data
       : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
     const translated = String(rawTranslated || '').trim();
-    const shouldBlockChinese = !!send.send_blockChinese;
+    const shouldBlockChinese = !!send.send_blockChinese && args.skipChineseBlock !== true;
     if (shouldBlockChinese && containsChineseText(translated)) {
       return { success: false, msg: msg_tip_block_chinese };
     }

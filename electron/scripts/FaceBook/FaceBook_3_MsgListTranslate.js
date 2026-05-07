@@ -27,6 +27,10 @@
   const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
   const FB_MSG_TRANSLATION_RETRY_CLASS = '__chat365_fb_msg_translation_retry__';
   const FB_MSG_TRANSLATION_RETRY_BTN_CLASS = '__chat365_fb_msg_translation_retry_btn__';
+  /** 插在列表容器末尾的白色占位条（仅占底部一条，不给整个列表容器设 background，避免盖住气泡） */
+  const FB_MSG_LIST_BOTTOM_SPACER_ATTR = 'data-chat365-fb-msglist-bottom-spacer';
+  /** 列表底部留白高度（px） */
+  const FB_MSG_LIST_BOTTOM_GAP_PX = 30;
 
   // 翻译缓存的 epoch：用于“切换目标语言时”避免旧请求把旧语言结果回填到新 UI 上。
   let translateEpoch = 0;
@@ -139,6 +143,59 @@
       const rect = item.getBoundingClientRect();
       return !!rect && rect.width >= 30 && rect.height >= 12;
     });
+  };
+
+  /**
+   * 列表译文渲染成功后，为消息列表区域留出底部间距，避免 FaceBook_2 注入的发送区控件挡住末尾消息。
+   * 从首条消息向上找到 aria-live="polite" 的祖先，再按其 DOM 层级取列表内层容器（见 .1planning/归档/0427#3）。
+   * 在 target 末尾插入窄条占位节点单独铺白底；若 spacer 后仍有节点或不在最后一位则删掉重建，保证永远在容器最底部。
+   */
+  const ensureMessageListBottomMargin = () => {
+    const searchRoot = getConversationSearchRoot();
+    const items = getConversationMessageItems();
+    if (!searchRoot || !items.length) return;
+
+    let roleNoneNode = null;
+    let walk = items[0];
+    while (walk) {
+      if (walk.getAttribute?.('aria-live') === 'polite') {
+        roleNoneNode = walk;
+        break;
+      }
+      walk = walk.parentElement;
+    }
+    if (!roleNoneNode?.parentElement) return;
+    const target = roleNoneNode.firstElementChild.firstElementChild.firstElementChild;
+    if (!target || !searchRoot.contains(target)) return;
+
+    const spacerSel = `[${FB_MSG_LIST_BOTTOM_SPACER_ATTR}]`;
+    const allSpacers = [...target.querySelectorAll(spacerSel)];
+    const soleSpacer = allSpacers.length === 1 ? allSpacers[0] : null;
+    const spacerAtBottom =
+      soleSpacer &&
+      soleSpacer.parentElement === target &&
+      soleSpacer.nextSibling === null &&
+      soleSpacer === target.lastChild;
+
+    let spacer = soleSpacer;
+    if (!spacerAtBottom) {
+      allSpacers.forEach((el) => el.remove());
+      spacer = document.createElement('div');
+      spacer.setAttribute(FB_MSG_LIST_BOTTOM_SPACER_ATTR, '1');
+      spacer.setAttribute('aria-hidden', 'true');
+      target.appendChild(spacer);
+    }
+
+    spacer.style.cssText = [
+      'display:block',
+      'flex-shrink:0',
+      `height:${FB_MSG_LIST_BOTTOM_GAP_PX}px`,
+      `min-height:${FB_MSG_LIST_BOTTOM_GAP_PX}px`,
+      'width:100%',
+      'background-color:#ffffff',
+      'pointer-events:none',
+      'box-sizing:border-box',
+    ].join(';');
   };
 
   const getMessageDirection = (messageItem) => {
@@ -309,6 +366,7 @@
     // wrapper.appendChild(debugLine);====>测试用的
     // 仅在正文父级内、紧跟正文叶子之后插入，避免破坏整行 flex；颜色与虚线由 ensureMessageTranslationStyle 注入的专用样式控制。
     mountTranslationWrapper(messageItem, host, wrapper);
+  
   };
 
   const insertRetryBlock = (messageItem, host, messageMeta, messageKey, reasonText = '') => {
@@ -423,80 +481,82 @@
   };
 
   const setupMessageTranslationUi = () => {
-    if (window._state_fb_?.msgTranslationUiBound) return;
-    (window._state_fb_ = window._state_fb_ || {}).msgTranslationUiBound = true;
-    let scheduled = false;
-    let lastHref = String(window.location.href || '');
-    const run = () => {
-      try {
-        // 重要：确保在 toLang ready 后再执行，避免首屏 key 用错语言。
-        if (langHydratePromise) {
-          langHydratePromise
-            .then(() => renderTranslationUiForMessages())
-            .catch(() => renderTranslationUiForMessages());
-        } else {
-          renderTranslationUiForMessages();
+      if (window._state_fb_?.msgTranslationUiBound) return;
+      (window._state_fb_ = window._state_fb_ || {}).msgTranslationUiBound = true;
+      let scheduled = false;
+      let lastHref = String(window.location.href || '');
+      const run = () => {
+        try {
+          // 重要：确保在 toLang ready 后再执行，避免首屏 key 用错语言。
+          if (langHydratePromise) {
+            langHydratePromise
+              .then(() => renderTranslationUiForMessages())
+              .catch(() => renderTranslationUiForMessages());
+          } else {
+            renderTranslationUiForMessages();
+          }
+
+          ensureMessageListBottomMargin();
+        } catch (error) {
+          console.error('[FaceBook_3_MessageTranslate] render failed:', error);
         }
-      } catch (error) {
-        console.error('[FaceBook_3_MessageTranslate] render failed:', error);
-      }
-    };
-    const scheduleRun = () => {
-      if (scheduled) return;
-      scheduled = true;
-      window.setTimeout(() => {
-        scheduled = false;
-        run();
-      }, 500);//每次 DOM 变化不会立刻重跑，而是 setTimeout(500ms) 节流调度，减少抖动。
-    };
-    run();//首次先 run() 一次，把当前可见消息扫一遍。
-    const observer = new MutationObserver((mutations) => { 
-      let shouldRun = false;
-      for (const mutation of mutations) {
-        const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
-        if (targetEl?.closest?.(`.${FB_MSG_TRANSLATION_CLASS}`)) continue;
-        shouldRun = true;
-        break;
-      }
-      if (shouldRun) scheduleRun();
-    });
-    // 关键修复：始终监听 document.body，避免“从 Messenger 切到首页再回来”时旧容器销毁导致 observer 失效。
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['aria-label', 'class'],
-    });//observer 回调里会跳过自身翻译节点，避免“自己改自己”导致死循环。
-
-    // URL 变更兜底（事件驱动，无轮询）：监听 history 路由与页面可见事件。
-    const onUrlMaybeChanged = () => {
-      const nextHref = String(window.location.href || '');
-      if (nextHref === lastHref) return;
-      lastHref = nextHref;
-      scheduleRun();
-    };
-    window.addEventListener('popstate', onUrlMaybeChanged, { passive: true });
-    window.addEventListener('hashchange', onUrlMaybeChanged, { passive: true });
-    window.addEventListener('pageshow', onUrlMaybeChanged, { passive: true });
-
-    // 单页路由常见场景：劫持 pushState/replaceState 后派发自定义事件。
-    if (!window._state_fb_?.msgTranslateRouteHookBound) {
-      (window._state_fb_ = window._state_fb_ || {}).msgTranslateRouteHookBound = true;
-      const rawPushState = history.pushState;
-      const rawReplaceState = history.replaceState;
-      history.pushState = function (...args) {
-        const ret = rawPushState.apply(this, args);
-        window.dispatchEvent(new Event('chat365-fb-route-change'));
-        return ret;
       };
-      history.replaceState = function (...args) {
-        const ret = rawReplaceState.apply(this, args);
-        window.dispatchEvent(new Event('chat365-fb-route-change'));
-        return ret;
+      const scheduleRun = () => {
+        if (scheduled) return;
+        scheduled = true;
+        window.setTimeout(() => {
+          scheduled = false;
+          run();
+        }, 500);//每次 DOM 变化不会立刻重跑，而是 setTimeout(500ms) 节流调度，减少抖动。
       };
-    }
-    window.addEventListener('chat365-fb-route-change', onUrlMaybeChanged, { passive: true });
+      run();//首次先 run() 一次，把当前可见消息扫一遍。
+      const observer = new MutationObserver((mutations) => { 
+        let shouldRun = false;
+        for (const mutation of mutations) {
+          const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
+          if (targetEl?.closest?.(`.${FB_MSG_TRANSLATION_CLASS}`)) continue;
+          shouldRun = true;
+          break;
+        }
+        if (shouldRun) scheduleRun();
+      });
+      // 关键修复：始终监听 document.body，避免“从 Messenger 切到首页再回来”时旧容器销毁导致 observer 失效。
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['aria-label', 'class'],
+      });//observer 回调里会跳过自身翻译节点，避免“自己改自己”导致死循环。
+
+      // URL 变更兜底（事件驱动，无轮询）：监听 history 路由与页面可见事件。
+      const onUrlMaybeChanged = () => {
+        const nextHref = String(window.location.href || '');
+        if (nextHref === lastHref) return;
+        lastHref = nextHref;
+        scheduleRun();
+      };
+      window.addEventListener('popstate', onUrlMaybeChanged, { passive: true });
+      window.addEventListener('hashchange', onUrlMaybeChanged, { passive: true });
+      window.addEventListener('pageshow', onUrlMaybeChanged, { passive: true });
+
+      // 单页路由常见场景：劫持 pushState/replaceState 后派发自定义事件。
+      if (!window._state_fb_?.msgTranslateRouteHookBound) {
+        (window._state_fb_ = window._state_fb_ || {}).msgTranslateRouteHookBound = true;
+        const rawPushState = history.pushState;
+        const rawReplaceState = history.replaceState;
+        history.pushState = function (...args) {
+          const ret = rawPushState.apply(this, args);
+          window.dispatchEvent(new Event('chat365-fb-route-change'));
+          return ret;
+        };
+        history.replaceState = function (...args) {
+          const ret = rawReplaceState.apply(this, args);
+          window.dispatchEvent(new Event('chat365-fb-route-change'));
+          return ret;
+        };
+      }
+      window.addEventListener('chat365-fb-route-change', onUrlMaybeChanged, { passive: true });
   };
 
   // 初始化目标语言 + 监听翻译配置变更（切换目标语言时刷新译文块）
