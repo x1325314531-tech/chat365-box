@@ -12,6 +12,10 @@
   const replaceFacebookComposerTextLight = ctx.replaceFacebookComposerTextLight || ctx.replaceFacebookComposerText;
   const isMessengerComposerFocused = ctx.isMessengerComposerFocused;
   const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
+  const getElement_ChatSendBtn =
+    typeof ctx.getElement_ChatSendBtn === 'function'
+      ? ctx.getElement_ChatSendBtn.bind(ctx)
+      : () => document.querySelector('div[aria-label="Press enter to send"]');
 
   const FY_OPTIONS = [
     { value: 9, label: '不翻译' },//    { value: 0, label: '不翻译' },
@@ -366,7 +370,7 @@
   const sendAiRecommendSelection = async (sendBtnEl, optionIndex) => {
     if (isSendingAiRecommend) return;
     isSendingAiRecommend = true;
-    const sendBtn = sendBtnEl || document.querySelector('div[aria-label="Press enter to send"]');
+    const sendBtn = sendBtnEl || getElement_ChatSendBtn();
     if (!sendBtn) {
       isSendingAiRecommend = false;
       return;
@@ -532,7 +536,7 @@
       .map((text, index) => {
         const active = index === aiRecommendSelectedIndex;
         const title = index === aiRecommendOptions.length - 1 ? '默认' : `建议${index + 1}`;
-        return `<div data-ai-item="${index}" style="border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><button type="button" data-ai-send="${index}" style="border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:7px;padding:1px 6px;font-size:10px;line-height:16px;height:18px;cursor:pointer;">发送</button></div><div style="font-size:13px;word-break:break-word;">${text}</div>${buildZhRowHtml(index)}</div>`;
+        return `<div data-ai-item="${index}" style="display:flex;flex-direction:row;align-items:center;gap:10px;border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><div style="font-size:13px;word-break:break-word;">${text}</div>${buildZhRowHtml(index)}</div><button type="button" data-ai-send="${index}" style="flex-shrink:0;align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-height:45px;padding:6px 14px;border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:8px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;box-sizing:border-box;">发送</button></div>`;
       })
       .join('');
     aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;"><span style="font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><div style="display:flex;align-items:center;gap:20px;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
@@ -850,7 +854,8 @@
         e.preventDefault();
         return;
       }
-      const el = e.target.closest('div[aria-label="Press enter to send"]');
+      const sendRoot = getElement_ChatSendBtn();
+      const el = sendRoot?.contains(e.target) ? sendRoot : null;
       if (!el) return;
       if (isBlock) {
         e.stopImmediatePropagation();
@@ -899,7 +904,7 @@
         return;
       }
       if (e.key !== 'Enter' || e.shiftKey) return;
-      const sendBtn = document.querySelector('div[aria-label="Press enter to send"]');
+      const sendBtn = getElement_ChatSendBtn();
       if (!sendBtn || !isMessengerComposerFocused()) return;
       if (isBlock) {
         e.stopImmediatePropagation();

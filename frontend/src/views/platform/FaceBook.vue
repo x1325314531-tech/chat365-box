@@ -41,9 +41,14 @@
         <el-button size="small" @click="test_pageDoc">页面DOC</el-button>
         <el-button size="small" @click="test_chatDoc">聊天DOC</el-button>
         <el-button size="small" @click="test_inputDoc">输入DOC</el-button>
+        <el-button size="small" @click="test_getAriaRoledescriptionElements">获取元素1</el-button>
+        <el-button size="small" @click="test_getDataScopeElements">获取元素2</el-button>
+        <el-button size="small" @click="test_getDirAutoDivInnerHtml">获取元素3</el-button>
+
+  
 
         <el-button size="small" type="primary" @click="test_handleLocationMonitor">获取定位</el-button>
-        <el-button size="small" @click="test_handleBehaviorMonitor">获取账号</el-button>
+        <el-button size="small" @click="test_handleBehaviorMonitor">基本信息</el-button>
         <el-button size="small" @click="test_handleBehaviorMonitor">执行远程</el-button>
         
         <el-button size="small" type="primary" @click="test_handleAutoHandle">发送消息</el-button>
@@ -313,6 +318,102 @@ const FB_INPUT_HTML_CODE = `(() => {
   const tb = thread && thread.querySelector('[role="textbox"][contenteditable="true"]');
   return { ok: !!tb, html: tb ? tb.outerHTML : '', reason: tb ? '' : 'no_input' };
 })()`;
+
+/**
+ * 在活跃 FaceBook 会话 WebView 内按 CSS 选择器匹配节点，对话框展示每个匹配元素的全部属性（一行一个）。
+ * @param {string} selector - 传给 document.querySelectorAll 的选择器
+ * @param {string} dialogTitleBase - 对话框标题描述（会追加「（共 n 个）」）
+ */
+const dumpActiveCardElementsBySelector = async (selector, dialogTitleBase) => {
+  const code = `(() => {
+    try {
+      var __sel = ${JSON.stringify(selector)};
+      const nodes = document.querySelectorAll(__sel);
+      const lines = [];
+      nodes.forEach((el, i) => {
+        lines.push('--- #' + (i + 1) + ' <' + el.tagName.toLowerCase() + '> ---');
+        const attrs = el.attributes;
+        for (let j = 0; j < attrs.length; j++) {
+          const a = attrs[j];
+          lines.push(a.name + '=' + JSON.stringify(a.value));
+        }
+        lines.push('');
+      });
+      return { ok: true, text: lines.join('\\n'), count: nodes.length };
+    } catch (e) {
+      return { ok: false, message: e && e.message ? e.message : String(e) };
+    }
+  })()`;
+
+  const res = await jsOnActiveCard(code);
+  if (!res) return;
+  if (!res?.status) {
+    await showSystemDialog(dialogTitleBase, `执行失败：${res?.message || '未知错误'}`);
+    return;
+  }
+  const d = res.data;
+  if (d && typeof d === 'object' && d.ok === false) {
+    await showSystemDialog(dialogTitleBase, d.message || '未知错误');
+    return;
+  }
+  const text =
+    typeof d === 'object' && d && typeof d.text === 'string'
+      ? d.text
+      : String(d ?? '');
+  const count = typeof d === 'object' && d && typeof d.count === 'number' ? d.count : 0;
+  const title = `${dialogTitleBase}（共 ${count} 个）`;
+  await showSystemDialog(title, formatDocForDialog(text, ''));
+};
+
+/**
+ * 匹配节点的 innerHTML，每个节点一行（innerHTML 经 JSON.stringify，避免内容换行打乱「一行一个」）。
+ */
+const dumpActiveCardElementsInnerHtmlBySelector = async (selector, dialogTitleBase) => {
+  const code = `(() => {
+    try {
+      var __sel = ${JSON.stringify(selector)};
+      const nodes = document.querySelectorAll(__sel);
+      const lines = [];
+      nodes.forEach((el, i) => {
+        lines.push('#' + (i + 1) + ' ' + JSON.stringify(el.innerHTML));
+      });
+      return { ok: true, text: lines.join('\\n'), count: nodes.length };
+    } catch (e) {
+      return { ok: false, message: e && e.message ? e.message : String(e) };
+    }
+  })()`;
+
+  const res = await jsOnActiveCard(code);
+  if (!res) return;
+  if (!res?.status) {
+    await showSystemDialog(dialogTitleBase, `执行失败：${res?.message || '未知错误'}`);
+    return;
+  }
+  const d = res.data;
+  if (d && typeof d === 'object' && d.ok === false) {
+    await showSystemDialog(dialogTitleBase, d.message || '未知错误');
+    return;
+  }
+  const text =
+    typeof d === 'object' && d && typeof d.text === 'string'
+      ? d.text
+      : String(d ?? '');
+  const count = typeof d === 'object' && d && typeof d.count === 'number' ? d.count : 0;
+  const title = `${dialogTitleBase}（共 ${count} 个）`;
+  await showSystemDialog(title, formatDocForDialog(text, ''));
+};
+
+const test_getAriaRoledescriptionElements = async () => {
+  await dumpActiveCardElementsBySelector('[aria-roledescription]', '带 aria-roledescription 的元素');
+};
+
+const test_getDataScopeElements = async () => {
+  await dumpActiveCardElementsBySelector('[data-scope]', '带 data-scope 的元素');
+};
+
+const test_getDirAutoDivInnerHtml = async () => {
+  await dumpActiveCardElementsInnerHtmlBySelector('div[dir="auto"]', 'div[dir=auto] 内部 HTML');
+};
 
 const test_pageDoc = async () => {
   const res = await jsOnActiveCard(FB_PAGE_HTML_CODE);

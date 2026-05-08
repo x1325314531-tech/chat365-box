@@ -73,7 +73,7 @@
           </div>
           <div class="section-content" v-show="expandedSections.sendNormalCh">
             <div class="form-col"> 
-              <el-select v-model="sendForm.send_normal_LanguageChannel" placeholder="请选择">
+              <el-select v-model="sendForm.send_normal_LanguageChannel" placeholder="请选择" disabled>
                 <el-option label="Google" value="Google" />
                 <el-option label="Baidu" value="Baidu" />
               </el-select> 

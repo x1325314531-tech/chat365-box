@@ -13,7 +13,122 @@
   const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {}); 
   ctx.ipc = ipc;
   console.log('！！！！！！！！！！成功注入！！！！！');  
+  //-----------------------------------------------通用：获取元素---------------------------------------------------//
+  /** Messenger 会话页统一 DOM 入口（与界面语言无关）。 */
+  const getElement_ChatMain = () => document.querySelector('[role="main"]');
 
+  const getElement_ChatInput = () => {
+    const main = getElement_ChatMain();
+    if (!main) return null;
+    return main.querySelector('[role="textbox"][contenteditable="true"]');
+  };
+
+  /** 从输入框沿父链向上，第一个 role="region" 即为串文区域（见 .1planning/0508）。 */
+  const getElement_ChatInputWrap = () => {
+    const tb = getElement_ChatInput();
+    if (!tb || tb.nodeType !== Node.ELEMENT_NODE) return null;
+    const main = tb.closest?.('[role="main"]');
+    let n = tb.parentElement;
+    for (let depth = 0; depth < 32 && n; depth++) {
+      if (n.getAttribute?.('role') === 'region') {
+        if (!main || main.contains(n)) return n;
+      }
+      n = n.parentElement;
+    }
+    return tb.parentElement || null;
+  };
+
+  /**
+   * 发送按钮相关节点：在串文容器内取首个 `title`（多为 SVG 无障碍标题），返回其父级的父级（见 .1planning/0508）。
+   */
+  const getElement_ChatSendBtn = () => {
+    const wrap = getElement_ChatInputWrap();
+    if (!wrap) return null;
+    const titleEl = wrap.querySelector('title');
+    const pp = titleEl?.parentElement?.parentElement;
+    return pp || null;
+  };
+
+  ctx.getElement_ChatMain = getElement_ChatMain;
+  ctx.getElement_ChatInput = getElement_ChatInput;
+  ctx.getElement_ChatInputWrap = getElement_ChatInputWrap;
+  ctx.getElement_ChatSendBtn = getElement_ChatSendBtn;
+  /** 串文容器（同 getElement_ChatInputWrap）。 */
+  const getThreadComposer = () => getElement_ChatInputWrap();
+  ctx.getThreadComposer = getThreadComposer;
+  //-----------------------------------------------通用：获取内容---------------------------------------------------//
+  const getContent_UserId = () => {
+      const html = document.documentElement?.innerHTML || '';
+      if (!html || typeof html !== 'string') return null;
+      const m = html.match(/"USER_ID"\s*:\s*"(\d+)"/);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+  };
+  /** 当前会话线程 ID：从地址栏 URL 中取第一段连续数字（≥8 位），不依赖 /messages、e2ee 等前缀。 */
+  const getContent_ChatId_CurrentChat = () => {
+    const href = String(window.location?.href || '');
+    const m = href.match(/\d{8,}/);
+    return m ? m[0] : '';
+  };
+
+  /** pathname 为 `/连续数字(≥6 位)/` 的个人主页式链接（与 FriendId / Name / Avatar 共用同一锚点）。 */
+  const FRIEND_PROFILE_PATH_RE = /^\/(\d{6,})\/?$/;
+
+  const getElement_FriendProfileLink_CurrentChat = () => {
+    const main = getElement_ChatMain();
+    if (!main) return null;
+    const base = window.location?.origin || '';
+    for (const a of main.querySelectorAll('a[href]')) {
+      const raw = String(a.getAttribute('href') || '').trim();
+      if (!raw) continue;
+      try {
+        const path = new URL(raw, base).pathname || '';
+        if (FRIEND_PROFILE_PATH_RE.test(path)) return a;
+      } catch (_) {}
+    }
+    return null;
+  };
+
+  /**
+   * 当前聊天「对方用户 ID」：在 main 内取上述链接 pathname 中的数字段。
+   */
+  const getContent_FriendId_CurrentChat = () => {
+    const a = getElement_FriendProfileLink_CurrentChat();
+    if (!a) return '';
+    const base = window.location?.origin || '';
+    try {
+      const path = new URL(String(a.getAttribute('href') || '').trim(), base).pathname || '';
+      const m = path.match(FRIEND_PROFILE_PATH_RE);
+      return m ? m[1] : '';
+    } catch (_) {
+      return '';
+    }
+  };
+
+  /** 对方显示名：同上链接节点 `a` 的文本（trim）。 */
+  const getContent_FriendName_CurrentChat = () => {
+    const a = getElement_FriendProfileLink_CurrentChat();
+    if (!a) return '';
+    return String(a.textContent || '').trim();
+  };
+
+  /** 对方头像 URL：同上链接节点 `a` 内首个 `img` 的 `src`。 */
+  const getContent_FriendAvatar_CurrentChat = () => {
+    const a = getElement_FriendProfileLink_CurrentChat();
+    if (!a) return '';
+    const img = a.querySelector('img');
+    if (!img) return '';
+    return String(img.getAttribute('src') || img.src || '').trim();
+  };
+
+  ctx.getContent_UserId = getContent_UserId;
+  ctx.getContent_FriendId_CurrentChat = getContent_FriendId_CurrentChat;
+  ctx.getContent_ChatId_CurrentChat = getContent_ChatId_CurrentChat;
+  ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
+  ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
+
+  //-----------------------------------------------通用：内容判断---------------------------------------------------//
   /** 通用判断：去空白后是否纯数字。 */
   const isPureNumberText = (text) => /^\d+$/.test(String(text || '').trim());
   /** 通用判断：去空白后是否纯表情。 */
@@ -45,24 +160,12 @@
     }
   };
   initCtrOnWebStartup();
-  /** 获取 Messenger 主输入区容器（Thread composer），尽量兼容不同语言/布局。 */
-  const getThreadComposer = () =>
-    document.querySelector('div[aria-label="Thread composer"]') ||
-    document.querySelector('[aria-label="Thread composer"]') ||
-    document.querySelector('div[aria-label="Message composer"]') ||
-    document.querySelector('[aria-label="Message composer"]');
-  ctx.getThreadComposer = getThreadComposer;
 
-  /** 当前会话输入框：优先 Thread composer 内，避免命中搜索框等其它 contenteditable。 */
-  const getMessengerThreadTextbox = (sendBtnEl) => {
-    const thread = getThreadComposer();
-    if (!thread) return null;
-    const tb = thread.querySelector('[role="textbox"][contenteditable="true"]');
-    if (!tb) return null;
-    if (sendBtnEl && typeof sendBtnEl.closest === 'function' && !thread.contains(sendBtnEl)) return null;
-    return tb;
-  };
+  /** 当前会话输入框（同 getElement_ChatInput）。 */
+  const getMessengerThreadTextbox = () => getElement_ChatInput();
   ctx.getMessengerThreadTextbox = getMessengerThreadTextbox;
+
+
 
   /**
    * 读取当前会话输入框文本：
@@ -70,7 +173,7 @@
    */
   const getFacebookComposerText = (sendBtnEl) => {
     const normalize = (s) => String(s || '').replace(/\u200b/g, '').replace(/\r\n/g, '\n').trimEnd();
-    const threadTb = getMessengerThreadTextbox(sendBtnEl);
+    const threadTb = getElement_ChatInput();
     const active = document.activeElement;
     if (threadTb) {
       if (active && threadTb.contains(active) && active.isContentEditable) {
@@ -99,7 +202,7 @@
 
   /** 定位当前会话输入框 DOM（用于写入翻译后的内容）。 */
   const getFacebookComposerElement = (sendBtnEl) => {
-    const threadTb = getMessengerThreadTextbox(sendBtnEl);
+    const threadTb = getElement_ChatInput();
     if (threadTb) return threadTb;
     const active = document.activeElement;
     if (active) {
@@ -244,7 +347,18 @@
   /** 同步 FaceBook 个人在线状态/头像到主进程（用于卡片状态更新）。 */
   const syncFaceBookProfileStatus = () => {
     try {
-      const profileSvg = document.querySelector('svg[aria-label="Your profile"]');
+      /** Messenger 侧栏「我的头像」SVG：aria-label 随界面语言变化 */
+      const MY_PROFILE_SVG_ARIA_LABELS = [
+        'Your profile',
+        '你的个人主页',
+        '自分のプロフィール',
+        'Trang cá nhân của bạn',
+      ];
+      let profileSvg = null;
+      for (const label of MY_PROFILE_SVG_ARIA_LABELS) {
+        profileSvg = document.querySelector(`svg[aria-label="${label.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`);
+        if (profileSvg) break;
+      }
       const avatarImage = profileSvg ? profileSvg.querySelector('image') : null;
       const avatarUrl = avatarImage?.getAttribute('xlink:href') || avatarImage?.getAttribute('href') || '';
       const isBlobAvatar = avatarUrl.startsWith('blob:');

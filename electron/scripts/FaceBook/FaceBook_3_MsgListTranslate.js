@@ -6,6 +6,10 @@
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
   const getThreadComposer = ctx.getThreadComposer;
+  const getContent_FriendName_CurrentChat =
+    typeof ctx.getContent_FriendName_CurrentChat === 'function'
+      ? ctx.getContent_FriendName_CurrentChat
+      : () => '';
   const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
   const isPureEmojiText =
     typeof ctx.isPureEmojiText === 'function' ? ctx.isPureEmojiText : () => false;
@@ -20,7 +24,6 @@
   const completedTranslationKeys = new Set();
   const translationResultCache = new Map(); 
   const translationPendingKeys = new Set();
-  const CHAT_PLATFORM_KEY = 'facebook';
   const FB_MSG_TRANS_BLOCK_ATTR = 'data-chat365-trans-block';
   const FB_MSG_TRANSLATION_DONE_ATTR = 'data-chat365-translated';
   const FB_MSG_TRANSLATION_REAL_CLASS = '__chat365_fb_msg_translation_real__';
@@ -36,6 +39,8 @@
   let translateEpoch = 0;
   // 当前目标语言（用于 buildMessageKey，保证缓存按语言维度区分）
   let currentTargetLang = 'zh';
+  /** 当前会话对方显示名（getContent_FriendName_CurrentChat），供 getMessageDirection 与界面语言解耦 */
+  let cachedFriendDisplayName = '';
 
   const normalizeLangCode = (code, fallback = 'zh') => {
     if (!code) return fallback;
@@ -110,15 +115,14 @@
 
   const isChatMessageItem = (messageEl) => {
     if (!messageEl) return false;
-    const scope = messageEl.getAttribute('data-scope') || '';
-    const roleDesc = messageEl.getAttribute('aria-roledescription') || '';
-    const label = (messageEl.getAttribute('aria-label') || '').trim();
-    if (scope !== 'messages_table') return false;
-    if (roleDesc.toLowerCase() !== 'message') return false;
-    // 兼容消息正文包含换行：这里使用 [\s\S]+ 进行跨行匹配
-    const isAtPattern = /^At\s[\s\S]+,\s[^:]+:\s[\s\S]+/i.test(label);
-    const isSentPattern = /^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s[\s\S]+/i.test(label);
-    return isAtPattern || isSentPattern;
+    // aria-roledescription 随界面语言变化，只判断「是否存在该属性」，不比对文案。
+    if (!messageEl.hasAttribute('aria-roledescription')) return false;
+    // const label = (messageEl.getAttribute('aria-label') || '').trim();
+    // // 兼容消息正文包含换行：这里使用 [\s\S]+ 进行跨行匹配
+    // const isAtPattern = /^At\s[\s\S]+,\s[^:]+:\s[\s\S]+/i.test(label);
+    // const isSentPattern = /^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s[\s\S]+/i.test(label);
+    // return isAtPattern || isSentPattern;
+    return true;
   };
 
   const getConversationSearchRoot = () => {
@@ -136,10 +140,9 @@
   const getConversationMessageItems = () => {
     const searchRoot = getConversationSearchRoot();
     if (!searchRoot) return [];
-    const items = Array.from(searchRoot.querySelectorAll('[aria-roledescription="message"][data-scope="messages_table"]'));
+    const items = Array.from(searchRoot.querySelectorAll('[aria-roledescription]'));
     return items.filter((item) => {
       if (!isChatMessageItem(item)) return false;
-      if (item.closest('div[aria-label="Thread composer"]')) return false;
       const rect = item.getBoundingClientRect();
       return !!rect && rect.width >= 30 && rect.height >= 12;
     });
@@ -198,19 +201,53 @@
     ].join(';');
   };
 
-  const getMessageDirection = (messageItem) => {
+  /**
+   * 收发方向：从 aria-label 解析「时间后逗号～首冒号」之间的发送者片段，与 cachedFriendDisplayName（全称）做包含匹配；本人 you/你/tú 等为 outgoing。
+   * 解析规则见 .1planning/开发文档-facebook。
+   */
+  const getMessageDirection = (messageItem) => {//判断可能不全！！！
     const label = String(messageItem?.getAttribute?.('aria-label') || '');
-    const match =
-      label.match(/^At\s[\s\S]+,\s([^:]+):\s[\s\S]+/i) ||
-      label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s([^:]+):\s[\s\S]+/i);
-    const sender = String(match?.[1] || '').trim().toLowerCase();
-    return sender === 'you' ? 'outgoing' : 'incoming';
-  };
+    const fullName = String(cachedFriendDisplayName || '').trim();
 
-  const getConversationIdFromUrl = () => {
-    const href = String(window.location.href || '');
-    const match = href.match(/\/messages\/(?:e2ee\/)?t\/([^/?#]+)/i);
-    return String(match?.[1] || 'unknown');
+    let extracted = '';
+    const s = label;
+    if (s) {
+      const timeRe = /\d{1,2}:\d{2}(?:\s*[AaPp][Mm]|[AaPp][Mm])?/g;
+      let m;
+      while ((m = timeRe.exec(s)) !== null) {
+        const afterTime = s.slice(m.index + m[0].length);
+        const commaLead = afterTime.match(/^[，,、]\s*/);
+        if (!commaLead) continue;
+        const afterComma = afterTime.slice(commaLead[0].length);
+        const colonPos = afterComma.search(/[：:]/);
+        if (colonPos < 0) continue;
+        const token = afterComma.slice(0, colonPos).trim();
+        if (token) {
+          extracted = token;
+          break;
+        }
+      }
+    }
+    extracted = String(extracted || '').trim();
+    console.log('昵称对比：', extracted,"<->",fullName);
+    if (extracted) {
+      const selfTok = String(extracted)
+        .trim()
+        .normalize('NFD')
+        .replace(/\p{M}+/gu, '')
+        .toLowerCase();
+      if (selfTok === 'you' || selfTok === '你' || selfTok === 'tú' || selfTok === 'tu'  || selfTok === 'vous'  || selfTok === 'ты' || selfTok === 'du'
+        || selfTok === 'あなた' || selfTok === 'anata'   || selfTok === '너' || selfTok === '당신' ||     selfTok === 'você' || selfTok === 'sie'  || selfTok === 'ты ty'  || selfTok === 'คุณ' || selfTok === 'أنتَ'     || selfTok === 'तुम'    || selfTok === 'εσύ esý'  
+      ) return 'outgoing';
+      if (fullName) {
+        const fn = fullName.toLowerCase();
+        const ex = extracted.toLowerCase();
+        if (fn.includes(ex) || ex.includes(fn)) return 'incoming';
+      }  else{
+        return 'incoming';
+      }
+    } 
+    return 'outgoing';
   };
 
   const toShortHash = (input = '') => {
@@ -229,23 +266,42 @@
 
   const buildMessageKey = (messageItem, toLang) => {
     const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
-    const fromAt = label.match(/^At\s[\s\S]+,\s([^:]+):\s([\s\S]+)$/i);
-    const fromSent = label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s([^:]+):\s([\s\S]+)$/i);
-    const sender = String(fromAt?.[1] || fromSent?.[1] || 'unknown').trim().toLowerCase();
-    const content = String(fromAt?.[2] || fromSent?.[2] || '').trim();
-    const direction = getMessageDirection(messageItem);
-    const conversationId = getConversationIdFromUrl();
-    // 关键：把 toLang 拼进 key，避免切换目标语言后复用旧语言缓存。
     const normalizedToLang = normalizeLangCode(toLang, 'zh');
-    const raw = `${CHAT_PLATFORM_KEY}|${conversationId}|${direction}|${sender}|${content}|${normalizedToLang}`;
-    return { key: `mk_${toShortHash(raw)}`, raw }; 
+    // aria-label 随界面语言变化，不做正则拆分；整体与目标语言组成 raw 再哈希。
+    const raw = `${label}|${normalizedToLang}`;
+    return { key: `mk_${toShortHash(raw)}`, raw };
   };
 
+  const normMsgText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+  /** 排除 Sent 行、以及底部「Enter, Message sent …」无障碍副本等，避免误当成气泡正文（见 .1planning/0427#4）。 */
+  const isLikelyMessengerChromeText = (text) => {
+    const t = normMsgText(text);
+    if (!t) return true;
+    if (/^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(t)) return true;
+    if (/^enter,?\s*message sent\b/i.test(t)) return true;
+    return false;
+  };
+
+  /** 消息气泡内主正文：Messenger 通常挂在 div[dir="auto"] 上（与 extractMessageSourceText / pickMessageTextLeaf 共用）。 */
+  const getPrimaryMessageBodyDivDirAuto = (messageItem) => {
+    if (!messageItem) return null;
+    const candidates = Array.from(messageItem.querySelectorAll('div[dir="auto"]')).filter((node) => {
+      if (!messageItem.contains(node)) return false;
+      if (node.closest(`.${FB_MSG_TRANSLATION_CLASS}`)) return false;
+      if (node.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
+      const t = normMsgText(node.textContent || '');
+      if (!t || isLikelyMessengerChromeText(t)) return false;
+      return true;
+    });
+    return candidates.length ? candidates[candidates.length - 1] : null;
+  };
+
+  /** 正文：取消息体内主正文 div[dir="auto"] 的 innerHTML（与界面语言无关）。 */
   const extractMessageSourceText = (messageItem) => {
-    const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
-    const fromAt = label.match(/^At\s[\s\S]+,\s[^:]+:\s([\s\S]+)$/i);
-    const fromSent = label.match(/^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s([\s\S]+)$/i);
-    return String(fromAt?.[1] || fromSent?.[1] || '').trim();
+    const leaf = getPrimaryMessageBodyDivDirAuto(messageItem);
+    if (!leaf) return '';
+    return String(leaf.innerHTML || '').trim();
   };
 
   /**
@@ -279,17 +335,6 @@
     return pickedNewestFirst.reverse();
   };
 
-  const normMsgText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-
-  /** 排除 Sent 行、以及底部「Enter, Message sent …」无障碍副本等，避免误当成气泡正文（见 .1planning/0427#4）。 */
-  const isLikelyMessengerChromeText = (text) => {
-    const t = normMsgText(text);
-    if (!t) return true;
-    if (/^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(t)) return true;
-    if (/^enter,?\s*message sent\b/i.test(t)) return true;
-    return false;
-  };
-
   const invokeFacebookTranslateMessage = (content) => {
     const translate =
       typeof window.electronAPI?.facebookTranslateMessage === 'function'
@@ -299,29 +344,7 @@
   };
 
   /** 定位气泡正文对应的叶子节点（dir=auto 的正文 div），供宿主解析与「只在气泡父级内」插入译文。 */
-  const pickMessageTextLeaf = (messageItem) => {
-    if (!messageItem) return null;
-    const sourceText = normMsgText(extractMessageSourceText(messageItem));
-    const candidates = Array.from(messageItem.querySelectorAll('[dir="auto"]')).filter((node) => {
-      if (!messageItem.contains(node)) return false;
-      if (node.closest(`.${FB_MSG_TRANSLATION_CLASS}`)) return false;
-      if (node.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
-      const t = normMsgText(node.textContent || '');
-      if (!t || isLikelyMessengerChromeText(t)) return false;
-      return true;
-    });
-    let targetTextNode = null;
-    if (sourceText) {
-      targetTextNode =
-        candidates.find((n) => normMsgText(n.textContent) === sourceText) ||
-        candidates.find((n) => {
-          const nt = normMsgText(n.textContent);
-          return nt.startsWith(sourceText) || sourceText.startsWith(nt);
-        });
-    }
-    if (!targetTextNode && candidates.length) targetTextNode = candidates[candidates.length - 1];
-    return targetTextNode;
-  };
+  const pickMessageTextLeaf = (messageItem) => getPrimaryMessageBodyDivDirAuto(messageItem);
 
   const resolveMessageTranslationHost = (messageItem) => {
     const leaf = pickMessageTextLeaf(messageItem);
@@ -481,12 +504,14 @@
   };
 
   const setupMessageTranslationUi = () => {
+      cachedFriendDisplayName = String(getContent_FriendName_CurrentChat() || '').trim();
       if (window._state_fb_?.msgTranslationUiBound) return;
       (window._state_fb_ = window._state_fb_ || {}).msgTranslationUiBound = true;
       let scheduled = false;
       let lastHref = String(window.location.href || '');
       const run = () => {
         try {
+          cachedFriendDisplayName = String(getContent_FriendName_CurrentChat() || '').trim();
           // 重要：确保在 toLang ready 后再执行，避免首屏 key 用错语言。
           if (langHydratePromise) {
             langHydratePromise
