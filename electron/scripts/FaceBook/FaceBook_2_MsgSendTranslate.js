@@ -16,6 +16,26 @@
     typeof ctx.getElement_ChatSendBtn === 'function'
       ? ctx.getElement_ChatSendBtn.bind(ctx)
       : () => document.querySelector('div[aria-label="Press enter to send"]');
+  const getElement_ChatInput =
+    typeof ctx.getElement_ChatInput === 'function'
+      ? ctx.getElement_ChatInput.bind(ctx)
+      : () => null;
+
+  /** 聚焦 Messenger 输入框并将光标移到正文末尾（contenteditable）。 */
+  const focusChatInputCaretEnd = () => {
+    const input = getElement_ChatInput();
+    if (!input || typeof input.focus !== 'function') return;
+    try {
+      input.focus();
+      const range = document.createRange();
+      range.selectNodeContents(input);
+      range.collapse(false);
+      const sel = window.getSelection();
+      if (!sel) return;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (_) {}
+  };
 
   const FY_OPTIONS = [
     { value: 9, label: '不翻译' },//    { value: 0, label: '不翻译' },
@@ -306,6 +326,7 @@
     const editBtn = previewNode.querySelector('#fbPreviewEditBtn');
     const startEdit = () => {
       if (!textEl) return;
+      let blurFromEnter = false;
       textEl.contentEditable = 'true';
       textEl.style.outline = 'none';
       textEl.style.background = '#f5f7fa';
@@ -322,10 +343,20 @@
         textEl.style.background = 'transparent';
         textEl.style.padding = '0';
         currentPreviewText = (textEl.innerText || '').trim();
+        const refocusComposer = blurFromEnter;
+        blurFromEnter = false;
+        if (refocusComposer) {
+          requestAnimationFrame(() => {
+            try {
+              focusChatInputCaretEnd();
+            } catch (_) {}
+          });
+        }
       };
       textEl.onkeydown = (ev) => {
         if (ev.key === 'Enter') {
           ev.preventDefault();
+          blurFromEnter = true;
           textEl.blur();
         }
       };

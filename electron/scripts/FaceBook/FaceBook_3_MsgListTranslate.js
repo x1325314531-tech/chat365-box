@@ -202,7 +202,7 @@
   };
 
   /**
-   * 收发方向：从 aria-label 解析「时间后逗号～首冒号」之间的发送者片段，与 cachedFriendDisplayName（全称）做包含匹配；本人 you/你/tú 等为 outgoing。
+   * 收发方向：从 aria-label 解析发送者——先匹配时间，再在时间之后找第一个 ， / , / 、，取其与下一冒号之间的片段；与 cachedFriendDisplayName 做包含匹配。
    * 解析规则见 .1planning/开发文档-facebook。
    */
   const getMessageDirection = (messageItem) => {//判断可能不全！！！
@@ -216,9 +216,9 @@
       let m;
       while ((m = timeRe.exec(s)) !== null) {
         const afterTime = s.slice(m.index + m[0].length);
-        const commaLead = afterTime.match(/^[，,、]\s*/);
-        if (!commaLead) continue;
-        const afterComma = afterTime.slice(commaLead[0].length);
+        const commaIdx = afterTime.search(/[，,、]/);
+        if (commaIdx < 0) continue;
+        const afterComma = afterTime.slice(commaIdx + 1).replace(/^\s+/, '');
         const colonPos = afterComma.search(/[：:]/);
         if (colonPos < 0) continue;
         const token = afterComma.slice(0, colonPos).trim();
@@ -229,7 +229,6 @@
       }
     }
     extracted = String(extracted || '').trim();
-    console.log('昵称对比：', extracted,"<->",fullName);
     if (extracted) {
       const selfTok = String(extracted)
         .trim()
@@ -238,7 +237,8 @@
         .toLowerCase();
       if (selfTok === 'you' || selfTok === '你' || selfTok === 'tú' || selfTok === 'tu'  || selfTok === 'vous'  || selfTok === 'ты' || selfTok === 'du'
         || selfTok === 'あなた' || selfTok === 'anata'   || selfTok === '너' || selfTok === '당신' ||     selfTok === 'você' || selfTok === 'sie'  || selfTok === 'ты ty'  || selfTok === 'คุณ' || selfTok === 'أنتَ'     || selfTok === 'तुम'    || selfTok === 'εσύ esý'  
-      ) return 'outgoing';
+      ) 
+        return 'outgoing';
       if (fullName) {
         const fn = fullName.toLowerCase();
         const ex = extracted.toLowerCase();
@@ -246,8 +246,10 @@
       }  else{
         return 'incoming';
       }
-    } 
-    return 'outgoing';
+    }else{
+      return 'incoming';//匹配到，就黑色自填吧，免得白色。
+    }
+    
   };
 
   const toShortHash = (input = '') => {
