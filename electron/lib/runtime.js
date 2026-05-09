@@ -8,6 +8,7 @@ const TrayService = require('../service/system/tray');
 const SecurityService = require('../service/system/security');
 const AwakenService = require('../service/system/awaken');
 const ChromeExtensionService = require('../service/system/chrome-extension');
+const SettingService = require('../service/setting');
 
 const emptyCtx = {};
 
@@ -20,6 +21,7 @@ const services = {
   security: null,
   awaken: null,
   chromeExtension: null,
+  setting: null,
 };
 
 function getWindowService() {
@@ -62,6 +64,11 @@ function getChromeExtensionService() {
   return services.chromeExtension;
 }
 
+function getSettingService() {
+  if (!services.setting) services.setting = new SettingService(emptyCtx);
+  return services.setting;
+}
+
 module.exports = {
   getWindowService,
   getUserService,
@@ -71,4 +78,5 @@ module.exports = {
   getSecurityService,
   getAwakenService,
   getChromeExtensionService,
+  getSettingService,
 };

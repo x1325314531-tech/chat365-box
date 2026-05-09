@@ -59,7 +59,7 @@ const configLabel = computed(() => {
   if (isTranslationEnabled && isReplyEnabled) {
     return t('quickItems.aiTranslationAndAiPolish');
   }
-    if (isTranslationEnabled) {
+  if (isTranslationEnabled) {
     return t('quickItems.aiTranslation');
   }
   if (isReplyEnabled) {

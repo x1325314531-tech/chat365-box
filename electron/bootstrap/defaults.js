@@ -125,9 +125,80 @@ const DEFAULT_PLATFORMS = [
   { platform: 'Browser', url: 'about:blank' },
 ];
 
+const DEFAULT_PLATFORM_TRANSLATION_CONFIG = {
+  send: {
+    text: {
+      isAuto: true,
+      autoOptions: {
+        channel: 'google',
+        sourceLang: 'zh',
+        targetLang: 'en',
+        showPreview: true,
+        blockContainsZh: false
+      },
+      manualOptions: {
+        showTranslationBelow: true,
+        channel: 'google',
+        sourceLang: 'zh',
+        targetLang: 'en',
+        blockZhMessage: false
+      },
+      aiConfig: {
+        model: 'Gemini',
+        englishDialect: "british",
+        historyContext: {
+          isEnabled: false,
+          count: 0
+        },
+        polish: {
+          isEnabled: false,
+          model: 'Gemini',
+          historyContext: {
+            isEnabled: false,
+            count: 0
+          },
+          style: {
+            tone: 'professional',
+            theme: 'general',
+            role: 'customer_service'
+          }
+        }
+      }
+    },
+    voice: {
+      showTranslationBelow: true,
+      channel: 'google',
+      sourceLang: 'zh',
+      targetLang: 'en'
+    }
+  },
+  receive: {
+    text: {
+      isAuto: true,
+      autoOptions: {
+        channel: 'google',
+        sourceLang: 'en',
+        targetLang: 'zh'
+      }
+    },
+    voice: {
+      showTranslationBelow: true,
+      channel: 'google',
+      sourceLang: 'en',
+      targetLang: 'zh'
+    }
+  },
+  chat: {
+    manualTranslation: true,
+    showConfigInChat: true,
+    showSourcePlatform: false
+  }
+};
+
 module.exports = {
   DEFAULT_TRANSLATE_CONFIG,
   DEFAULT_AI_CONFIG,
   DEFAULT_AI_TRANSLATE_CONFIG,
   DEFAULT_PLATFORMS,
+  DEFAULT_PLATFORM_TRANSLATION_CONFIG,
 };
