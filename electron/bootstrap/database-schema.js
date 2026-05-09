@@ -157,6 +157,15 @@ const CHAT365_TABLES = {
     },
     constraints: []
   },
+  /** FaceBook 独立翻译配置（键 fb_${userId}_${messengerChatId}，config_json 为 translateConfigNew 形状快照） */
+  translate_config_session: {
+    columns: {
+      session_key: 'TEXT PRIMARY KEY',
+      config_json: 'TEXT',
+      updated_at: 'INTEGER',
+    },
+    constraints: [],
+  },
   whatsapp_user_persona: {
     columns: {
       phone: 'TEXT PRIMARY KEY',
