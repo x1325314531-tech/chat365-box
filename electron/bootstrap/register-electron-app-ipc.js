@@ -213,39 +213,7 @@ function registerElectronAppIpc({
     }
   });
 
-  // IPC 仍用 translateConfigNew；config.json 顶层键用 translateConfigNewV2，避免与历史键冲突。
-  ipcMain.handle('save-translate-configNew', async (event, args) => {
-    try {
-      Log.info('保存翻译配置(新)到 config.json（键 translateConfigNewV2）:', args);
-      const configStorage = getConfigJsonStorage();
-      const prev = configStorage.getItem('translateConfigNewV2');
-      const prevObj = prev && typeof prev === 'object' ? prev : {};
-      const nextArg = args && typeof args === 'object' ? args : {};
-      const merged = {
-        ...prevObj,
-        ...nextArg,
-        sendSettings: {
-          ...(prevObj.sendSettings || {}),
-          ...(nextArg.sendSettings || {}),
-        },
-        receiveSettings: {
-          ...(prevObj.receiveSettings || {}),
-          ...(nextArg.receiveSettings || {}),
-        },
-        uiState: {
-          ...(prevObj.uiState || {}),
-          ...(nextArg.uiState || {}),
-        },
-      };
-      configStorage.setItem('translateConfigNewV2', merged);
-      app.translateConfigNew = merged;
-      broadcastConfigUpdated(webContents, 'translateConfigNew');
-      return { success: true };
-    } catch (err) {
-      Log.error('保存翻译配置(新)失败:', err);
-      return { success: false, error: err.message };
-    }
-  });
+  /** translateConfigNewV2 / 独立会话：见 controller.translateConfigCtr.saveTranslateConfigNew、getTranslateConfigNew */
 
   ipcMain.handle('save-tenant-config', async (event, args) => {
     try {
@@ -269,18 +237,6 @@ function registerElectronAppIpc({
       return config;
     } catch (err) {
       Log.error('读取翻译配置失败:', err);
-      return null;
-    }
-  });
-
-  ipcMain.handle('get-translate-configNew', async () => {
-    try {
-      const configStorage = getConfigJsonStorage();
-      const config = configStorage.getItem('translateConfigNewV2');
-      if (config) app.translateConfigNew = config;
-      return config;
-    } catch (err) {
-      Log.error('读取翻译配置(新)失败:', err);
       return null;
     }
   });
@@ -377,6 +333,30 @@ function registerElectronAppIpc({
       colno,
       stack,
     });
+  });
+
+  /** 嵌入 WebView 内 URL 变化 → 转发给主窗口（通用通道；FaceBook 等用于外壳同步会话/路由） */
+  ipcMain.on('webview-url-changed', (event, payload) => {
+    //一句话：WebView 内的路由变化 → 主进程定位所属窗口 → 转发给主界面 Vue，用来同步当前会话 ChatId。
+    try {
+      const sender = event.sender;
+      let win = BrowserWindow.fromWebContents(sender);
+      if (!win && sender.hostWebContents) {
+        win = BrowserWindow.fromWebContents(sender.hostWebContents);
+      }
+      if (!win || win.isDestroyed()) {
+        const mw = typeof getMainWindow === 'function' ? getMainWindow() : null;
+        if (mw && !mw.isDestroyed()) win = mw;
+      }
+      if (!win || win.isDestroyed()) return;
+      const base = payload && typeof payload === 'object' ? payload : {};
+      win.webContents.send('webview-url-changed', {
+        ...base,
+        webContentsId: sender.id,
+      });
+    } catch (err) {
+      Log.warn('[webview-url-changed] forward failed:', err?.message || err);
+    }
   });
 
   ipcMain.handle('open-external-url', async (event, url) => {
