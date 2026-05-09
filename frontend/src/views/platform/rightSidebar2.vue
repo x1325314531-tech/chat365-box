@@ -3,7 +3,7 @@ import { ipc } from '@/utils/ipcRenderer';
 import Notification from "@/utils/notification";
 import { useI18n } from 'vue-i18n';
 import { User } from '@element-plus/icons-vue';
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, computed, ref, watch } from 'vue'
 
 const { t } = useI18n();
 
@@ -15,6 +15,16 @@ const props = defineProps({
   personaVisible: {
     type: Boolean,
     default: false
+  },
+  /** FaceBook：Messenger URL 解析出的线程 ChatId，随 webview-url-changed 更新 */
+  messengerChatId: {
+    type: String,
+    default: ''
+  },
+  /** FaceBook：`fb_${userId}_${chatId}`，随 Bootstrap 与 chatId 一并更新 */
+  messengerSessionKey: {
+    type: String,
+    default: ''
   }
 });
 
@@ -81,6 +91,15 @@ const handlePersonaClick = () => {
 onMounted(async () => {
   await initConfig();
 });
+
+watch(
+  () => [props.messengerChatId, props.messengerSessionKey],
+  async ([nextC, nextSk], [prevC, prevSk]) => {
+    if (nextC === prevC && nextSk === prevSk) return;
+    await initConfig();
+  }
+);
+
 defineExpose({
   initConfig
 })

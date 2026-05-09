@@ -5,6 +5,21 @@
   (window._state_fb_ = window._state_fb_ || {}).msgTranslateBound = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
+  /** 独立翻译配置 sessionKey，与 FaceBook_0_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
+  const buildFbTranslateSessionKey = () => {
+    try {
+      if (typeof ctx.buildFbTranslateSessionKey === 'function') {
+        return String(ctx.buildFbTranslateSessionKey() || '').trim();
+      }
+    } catch (_) {}
+    return '';
+  };
+
+  const optionalSessionKeyPayload = () => {
+    const sk = buildFbTranslateSessionKey();
+    return sk ? { sessionKey: sk } : {};
+  };
+
   const getThreadComposer = ctx.getThreadComposer;
   const getContent_FriendName_CurrentChat =
     typeof ctx.getContent_FriendName_CurrentChat === 'function'
@@ -56,23 +71,34 @@
   };
 
   let translateConfigNewCache = null;
+  let translateConfigNewCacheSessionKey = '';
   let lastToLang = currentTargetLang;
   // 重要：首屏翻译前先等待一次 toLang hydrate 完成，避免默认值导致“首屏用错语言”。
   let langHydratePromise = null;
 
   // 读取 translateConfigNew（持久化键 translateConfigNewV2），从中取 receiveSettings.rec_LanguageTarget 作为 toLang
   const fetchTranslateConfigNew = async ({ force = false } = {}) => {
-    if (!force && translateConfigNewCache) return translateConfigNewCache;
+    const sessionKey = buildFbTranslateSessionKey();
+    if (
+      !force &&
+      translateConfigNewCache &&
+      sessionKey === translateConfigNewCacheSessionKey
+    ) {
+      return translateConfigNewCache;
+    }
     try {
+      const opts = sessionKey ? { sessionKey } : {};
       const getConfig =
         typeof window.electronAPI?.getTranslateConfigNew === 'function'
-          ? () => window.electronAPI.getTranslateConfigNew()
-          : () => ipc.invoke('get-translate-configNew');
+          ? () => window.electronAPI.getTranslateConfigNew(opts)
+          : () => ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', opts);
       const latest = await getConfig();
       translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
+      translateConfigNewCacheSessionKey = sessionKey;
       return translateConfigNewCache;
     } catch (_) {
       translateConfigNewCache = null;
+      translateConfigNewCacheSessionKey = '';
       return null;
     }
   };
@@ -127,6 +153,7 @@
 
   const getConversationSearchRoot = () => {
     const composer = getThreadComposer();
+    console.log('url变化触发：4444444444444444444==>composer是否为空：'+(!composer) );
     if (!composer) return null;
     return (
       composer.closest('div[role="main"]') ||
@@ -299,11 +326,12 @@
     return candidates.length ? candidates[candidates.length - 1] : null;
   };
 
-  /** 正文：取消息体内主正文 div[dir="auto"] 的 innerHTML（与界面语言无关）。 */
+  /** 正文：取消息体内主正文 div[dir="auto"] 的纯文本（innerText，回退 textContent）。 */
   const extractMessageSourceText = (messageItem) => {
     const leaf = getPrimaryMessageBodyDivDirAuto(messageItem);
     if (!leaf) return '';
-    return String(leaf.innerHTML || '').trim();
+    const text = leaf.innerText != null ? leaf.innerText : leaf.textContent;
+    return String(text || '').trim();
   };
 
   /**
@@ -337,12 +365,13 @@
     return pickedNewestFirst.reverse();
   };
 
-  const invokeFacebookTranslateMessage = (content) => {
+  const invokeFacebookTranslateMessage = async (content) => {
+    await fetchTranslateConfigNew();
     const translate =
       typeof window.electronAPI?.facebookTranslateMessage === 'function'
         ? (p) => window.electronAPI.facebookTranslateMessage(p)
         : (p) => ipc.invoke('controller.facebookCtr.translateMessage', p);
-    return translate({ content, scene: 'receive' });
+    return translate({ content, scene: 'receive', ...optionalSessionKeyPayload() });
   };
 
   /** 定位气泡正文对应的叶子节点（dir=auto 的正文 div），供宿主解析与「只在气泡父级内」插入译文。 */
@@ -500,8 +529,10 @@
   };
 
   const renderTranslationUiForMessages = () => {
+    
     ensureMessageTranslationStyle();
     const items = getConversationMessageItems();
+    console.log('url变化触发：33333333333333=>'+items.length);
     items.forEach((item) => renderMessageTranslationLine(item).catch(() => {}));
   };
 
@@ -558,6 +589,7 @@
 
       // URL 变更兜底（事件驱动，无轮询）：监听 history 路由与页面可见事件。
       const onUrlMaybeChanged = () => {
+        console.log('url变化触发：111111111111111');
         const nextHref = String(window.location.href || '');
         if (nextHref === lastHref) return;
         lastHref = nextHref;

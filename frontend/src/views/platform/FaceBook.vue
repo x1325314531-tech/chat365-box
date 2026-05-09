@@ -32,9 +32,11 @@
         ref="rightSidebarRef"
         :ai-visible="aiDrawerVisible"
         :persona-visible="personaDrawerVisible"
+        :messenger-chat-id="messengerChatIdFromUrl"
+        :messenger-session-key="messengerSessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
       />
-      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none1;" > 
+      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none;" > 
         <el-button size="small" type="primary" @click="test_refreshSession">会话刷新</el-button>
         <el-button size="small" type="primary" @click="test_pageRefresh">页面刷新</el-button>
 
@@ -81,8 +83,10 @@
     >
       <aiPolishing
         v-if="currentCardId"
-        :key="`${currentCardId}-${currentConversationId}-${aiDrawerNavNonce}`"
+        :key="`${currentCardId}-${currentConversationId}-${String(messengerChatIdFromUrl || '')}-${String(messengerSessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
         :chat-id="currentCardId"
+        :messenger-chat-id="messengerChatIdFromUrl"
+        :messenger-session-key="messengerSessionKeyFromWebview"
         :conversation-id="currentConversationId"
         :initial-text="polishText"
         :settings-target="aiDrawerSettingsTarget"
@@ -116,6 +120,13 @@ const polishText = ref('');
 const isMaximized = ref(false);
 const aiDrawerSettingsTarget = ref({ topTab: '', mode: '' });
 const aiDrawerNavNonce = ref(0);
+/** Messenger 地址栏解析出的线程 ChatId（≥8 位数字），供翻译独立配置主键 */
+const messengerChatIdFromUrl = ref('');
+/** WebView Bootstrap 下发的 `fb_${userId}_${chatId}`，与 DB / 配置一致 */
+const messengerSessionKeyFromWebview = ref('');
+/** WebView 解析的 FaceBook USER_ID（字符串），随 webview-url-changed 可选携带 */
+const messengerUserIdFromWebview = ref('');
+
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 
@@ -142,6 +153,22 @@ const getActiveCard = async () => {
     return null;
   }
   return res.data.find((card) => String(card.active_status) === 'true') || null;
+};
+
+/**
+ * 仅当事件来自「当前激活」FaceBook 会话的 WebContents 时更新 UI（与主进程转发的 webContentsId 一致）。
+ * 无 webContentsId（旧载荷）或库中尚无 window_id 时不做强校验，避免误拦。
+ */
+const handleFbMessengerUrlChanged = async (_event, payload) => {
+
+  // const cid2 = String(payload?.chatId || '').trim();
+  // ipc.invoke('controller.window.showDialogTip', { text: 'webview-url-changed:'+cid2, time: 2000 }).catch(() => {});
+
+  if (payload?.platform != null && payload.platform !== 'FaceBook') return;
+  const cid = String(payload?.chatId || '').trim();
+  messengerChatIdFromUrl.value = cid;
+  messengerSessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
+  messengerUserIdFromWebview.value = String(payload?.userId ?? '').trim();
 };
 
 const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左侧选择一个 FaceBook 会话') => {
@@ -626,6 +653,9 @@ onMounted(() => {
   ipc.on('facebook-main-push', (_event, payload) => {
     console.log('[FaceBook.vue] facebook-main-push:', payload);
   });
+
+  ipc.on('webview-url-changed', handleFbMessengerUrlChanged);
+
   runFacebookControllerExample();
 });
 
@@ -647,7 +677,7 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
-
+  ipc.removeListener('webview-url-changed', handleFbMessengerUrlChanged);
 }); 
 
 

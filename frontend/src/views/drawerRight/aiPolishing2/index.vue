@@ -176,7 +176,70 @@ const props = defineProps({
     type: Object,
     default: () => ({ topTab: '', mode: '' }),
   },
+  /** FaceBook 会话卡片 ID，用于向 WebView 取 fb_${userId}_${chatId} 独立配置主键 */
+  chatId: {
+    type: String,
+    default: '',
+  },
+  /** Messenger URL 解析出的线程 ChatId（与地址栏一致，如 …/t/1223135639674726） */
+  messengerChatId: {
+    type: String,
+    default: '',
+  },
+  /**
+   * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（`fb_${userId}_${chatId}`），
+   * 有值时优先使用，避免再 invoke 页内 JS 解析。
+   */
+  messengerSessionKey: {
+    type: String,
+    default: '',
+  },
 });
+
+/** 仅从页面取 USER_ID（ChatId 优先用 props.messengerChatId，与 URL 监听一致） */
+const FB_USER_ID_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||!c.getContent_UserId)return '';var u=c.getContent_UserId();return u!=null?String(u):'';}catch(e){return '';}})()`;
+
+/** 回退：页内 getContent_UserId + getContent_ChatId_CurrentChat */
+const FB_SESSION_KEY_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||!c.getContent_UserId||!c.getContent_ChatId_CurrentChat)return JSON.stringify({ok:false});var u=c.getContent_UserId();var id=c.getContent_ChatId_CurrentChat()||'';return JSON.stringify({ok:true,userId:u!=null?String(u):'',chatId:String(id||'')});}catch(e){return JSON.stringify({ok:false});}})()`;
+
+const resolveIndependentSessionKey = async () => {
+  const fromShell = String(props.messengerSessionKey || '').trim();
+  if (fromShell) return fromShell;
+  if (!props.chatId) return '';
+  const urlChat = String(props.messengerChatId || '').trim();
+  if (urlChat) {
+    try {
+      const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+        cardId: props.chatId,
+        code: FB_USER_ID_JS,
+      });
+      const uid = res?.status ? String(res.data ?? '').trim() : '';
+      if (uid && urlChat) return `fb_${uid}_${urlChat}`;
+    } catch (_) {}
+  }
+  try {
+    const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+      cardId: props.chatId,
+      code: FB_SESSION_KEY_JS,
+    });
+    if (!res?.status) return '';
+    let data = res.data;
+    if (typeof data === 'string') {
+      try {
+        data = JSON.parse(data);
+      } catch (_) {
+        return '';
+      }
+    }
+    if (!data?.ok) return '';
+    const uid = String(data.userId || '').trim();
+    const cid = String(data.chatId || '').trim();
+    if (!uid || !cid) return '';
+    return `fb_${uid}_${cid}`;
+  } catch (_) {
+    return '';
+  }
+};
 
 const emit = defineEmits(['close', 'polishingChangeEnabled']);
 
@@ -278,6 +341,9 @@ const buildTranslateConfigPayload = () => {
   return {
     schemaVersion: 2,
     IsIndependentConfig: !!IsIndependentConfig.value,
+    uiState: {
+      independentTranslateEnabled: !!IsIndependentConfig.value,
+    },
     sendSettings,
     receiveSettings,
     savedAt: new Date().toISOString(),
@@ -293,13 +359,8 @@ const applyTranslateConfigNew = (savedConfig) => {
   }
 
   const s = sendSettings || {};
-  if (Object.prototype.hasOwnProperty.call(savedConfig, 'IsIndependentConfig')) {
-    IsIndependentConfig.value = !!savedConfig.IsIndependentConfig;
-  } else if (Object.prototype.hasOwnProperty.call(s, 'IsIndependentConfig')) {
-    IsIndependentConfig.value = !!s.IsIndependentConfig;
-  } else {
-    IsIndependentConfig.value = false;
-  }
+  /** 开关只跟数据来源一致：合并 DB 后为库里的 IsIndependentConfig；仅 config.json 时为 translateConfigNewV2.IsIndependentConfig */
+  IsIndependentConfig.value = !!savedConfig.IsIndependentConfig;
   sendForm.send_blockChinese = s.send_blockChinese === undefined ? true : !!s.send_blockChinese;
 
   sendForm.send_languageSource = normalizeLanguageCodeForTranslation(s.send_languageSource || 'zh');
@@ -336,9 +397,29 @@ const buildSavePreviewText = ({ payload, saveResult }) => {
 const handleSave = async () => {
   try {
     const payload = buildTranslateConfigPayload();
-    const saveResult = await ipc.invoke('save-translate-configNew', payload);
+    let saveResult;
+    if (IsIndependentConfig.value) {
+      const sessionKey = await resolveIndependentSessionKey();
+      if (!sessionKey) {
+        Notification.message({
+          type: 'warning',
+          message: '无法获取当前 Messenger 会话，请先打开具体聊天再保存独立配置',
+        });
+        return;
+      }
+      saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', { ...payload, _sessionKey: sessionKey });
+    } else {
+      const sessionKeyForClear = await resolveIndependentSessionKey();
+      saveResult = await ipc.invoke(
+        'controller.translateConfigCtr.saveTranslateConfigNew',
+        sessionKeyForClear ? { ...payload, _sessionKey: sessionKeyForClear } : payload,
+      );
+    }
     if (saveResult?.success) {
       Notification.message({ type: 'success', message: '已保存' });
+    } else {
+      Notification.message({ type: 'error', message: saveResult?.error || '保存失败' });
+      return;
     }
 
     // 测试弹窗先注释保留：如需恢复，取消以下注释即可。
@@ -378,14 +459,43 @@ const getModelOptions = async () => {
   } catch (_) {}
 };
 
-onMounted(async () => {
-  await Promise.all([fetchLanguageList(), getModelOptions()]);
+/** 能解析当前会话键时优先读合并结果（含 DB，开关与 DB 快照 IsIndependentConfig 一致）；否则仅读 translateConfigNewV2（开关与其 IsIndependentConfig 一致） */
+const reloadTranslateSettingsUi = async () => {
   try {
-    const savedConfig = await ipc.invoke('get-translate-configNew');
+    const sessionKey = await resolveIndependentSessionKey();
+    if (sessionKey) {
+      const merged = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', { sessionKey });
+      applyTranslateConfigNew(merged);
+      return;
+    }
+    const savedConfig = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew');
     applyTranslateConfigNew(savedConfig);
   } catch (_) {}
+};
+
+/** 独立翻译：启用 → 禁用 时，表单立即按 translateConfigNewV2 全局配置回填（不合并会话库） */
+watch(IsIndependentConfig, async (enabled, wasEnabled) => {
+  if (wasEnabled !== true || enabled !== false) return;
+  try {
+    const globalCfg = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew');
+    applyTranslateConfigNew(globalCfg);
+  } catch (_) {}
+});
+
+onMounted(async () => {
+  await Promise.all([fetchLanguageList(), getModelOptions()]);
+  await reloadTranslateSettingsUi();
   applySettingsTarget(props.settingsTarget);
 });
+
+watch(
+  () => [props.messengerChatId, props.messengerSessionKey],
+  async ([nextC, nextSk], [prevC, prevSk]) => {
+    if (nextC === prevC && nextSk === prevSk) return;
+    if (!props.chatId && !String(props.messengerSessionKey || '').trim()) return;
+    await reloadTranslateSettingsUi();
+  },
+);
 
 watch(
   () => props.settingsTarget,

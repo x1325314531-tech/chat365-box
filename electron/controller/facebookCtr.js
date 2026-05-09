@@ -14,6 +14,7 @@ function normalizeEnglishDialect(v) {
 }
 
 const FB_RECEIVE_TRANSLATE_CACHE_TABLE = 'fb_translate_cache_receive';
+const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
 const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
 const receiveTranslateInFlightMap = new Map();
 const msg_tip_block_chinese = '对不起，翻译结果有中文！您在“发送设置”中开启了“禁止发送中文”。您可以重新翻译或者编辑再发送。如要解除中文限制，请到右侧翻译设置。';
@@ -61,9 +62,75 @@ class FacebookCtrController {
       savedAt: '2026-04-30T09:05:47.468Z',
       uiState: {
         facebookFyType: 2,
+        independentTranslateEnabled: false,
       },
       IsIndependentConfig: false,
     };
+  }
+
+  /**
+   * 读取 config.json 中的 translateConfigNew，并在开启独立配置时用 session.db 中的会话快照覆盖。
+   * opts.sessionKey：fb_${userId}_${getContent_ChatId_CurrentChat()}
+   * 配置文件 translateConfigNewV2 顶层 IsIndependentConfig 恒为 false；是否合并 DB 由 uiState.independentTranslateEnabled（旧数据无该字段时回退顶层 IsIndependentConfig）。
+   */
+  async getTranslateConfigNewResolved(opts = {}) {
+    const base = this._resolveTranslateConfigNew(null);
+    const sessionKey = String(opts.sessionKey || '').trim();
+    const ui = base.uiState || {};
+    const useIndependent =
+      !!ui.independentTranslateEnabled ||
+      (!Object.prototype.hasOwnProperty.call(ui, 'independentTranslateEnabled') &&
+        !!base.IsIndependentConfig);
+    if (!sessionKey || !useIndependent) return base;
+    try {
+      const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
+      const raw = row?.config_json;
+      if (!raw) return base;
+      const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return this._resolveTranslateConfigNew({
+        ...base,
+        ...rowObj,
+        sendSettings: { ...base.sendSettings, ...(rowObj.sendSettings || {}) },
+        receiveSettings: { ...base.receiveSettings, ...(rowObj.receiveSettings || {}) },
+        uiState: { ...base.uiState, ...(rowObj.uiState || {}) },
+        IsIndependentConfig: true,
+      });
+    } catch (err) {
+      Log.warn('[facebookCtr.getTranslateConfigNewResolved] merge session failed:', err?.message || err);
+      return base;
+    }
+  }
+
+  async saveIndependentTranslateConfigSession(args = {}) {
+    const sessionKey = String(args.sessionKey || '').trim();
+    const payload = args.payload;
+    if (!sessionKey || !payload || typeof payload !== 'object') {
+      return { success: false, msg: 'sessionKey or payload missing' };
+    }
+    try {
+      await app.sdb.replace(TRANSLATE_CONFIG_SESSION_TABLE, {
+        session_key: sessionKey,
+        config_json: JSON.stringify(payload),
+        updated_at: Date.now(),
+      });
+      return { success: true };
+    } catch (err) {
+      Log.error('[facebookCtr.saveIndependentTranslateConfigSession]', err);
+      return { success: false, msg: err?.message || String(err) };
+    }
+  }
+
+  /** 取消独立翻译时移除 session.db 中该会话的快照 */
+  async deleteIndependentTranslateConfigSession(args = {}) {
+    const sessionKey = String(args.sessionKey || '').trim();
+    if (!sessionKey) return { success: false, msg: 'sessionKey missing' };
+    try {
+      await app.sdb.delete(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
+      return { success: true };
+    } catch (err) {
+      Log.error('[facebookCtr.deleteIndependentTranslateConfigSession]', err);
+      return { success: false, msg: err?.message || String(err) };
+    }
   }
 
   _resolveTranslateConfigNew(passedConfig) {
@@ -146,7 +213,10 @@ class FacebookCtrController {
 
   /**
    * Messenger 发送前翻译：读取本地 AI 翻译配置并调用 {@link ../remote/ai.js} `agentChatTranslate`
-   * ipc.invoke('controller.facebookCtr.translateMessage', { content, history? })
+   * ipc.invoke('controller.facebookCtr.translateMessage', { content, sessionKey?, scene?, ... })
+   * - 有 sessionKey：始终以 getTranslateConfigNewResolved 为准（独立会话合并 DB，否则全局 translateConfigNewV2），忽略前端传入的 translateConfigNew，避免与持久化不一致。
+   * - 无 sessionKey：可用 translateConfigNew 临时覆盖；否则读全局配置文件。
+   * scene === 'receive' 时用 receiveSettings；否则用 sendSettings。
    * @returns {Promise<{success:boolean,data?:{translatedContent:string},msg?:string}>}
    */
   async translateMessage(args = {}) {
@@ -155,7 +225,15 @@ class FacebookCtrController {
     if (typeof content !== 'string' || !content.trim()) {
       return { success: false, msg: 'content 为空' };
     }
-    const config = this._resolveTranslateConfigNew();
+    const sk = String(args.sessionKey || '').trim();
+    let config;
+    if (sk) {
+      config = await this.getTranslateConfigNewResolved({ sessionKey: sk });
+    } else if (args.translateConfigNew && typeof args.translateConfigNew === 'object') {
+      config = this._resolveTranslateConfigNew(args.translateConfigNew);
+    } else {
+      config = this._resolveTranslateConfigNew();
+    }
     if (scene === 'receive') {//接收消息翻译
       const receive = config?.receiveSettings || {};
       const fromLang = this._normalizeLangCode(receive.rec_LanguageSource, 'auto');
@@ -291,7 +369,10 @@ class FacebookCtrController {
     if (typeof content !== 'string' || !content.trim()) {
       return { success: false, msg: 'content 为空' };
     }
-    const config = this._resolveTranslateConfigNew(translateConfigNew);
+    const sk = String(args.sessionKey || '').trim();
+    const config = sk
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
+      : this._resolveTranslateConfigNew(translateConfigNew);
     const send = config?.sendSettings || {};
     const modelName = send.send_ai_LanguageChannel || 'Gemini';
     const targetLanguage = this._normalizeLangCode(send.send_languageTarget, 'en');

@@ -5,6 +5,22 @@
   (window._state_fb_ = window._state_fb_ || {}).translatePanelBound = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
+  /** 独立翻译配置 sessionKey，与 FaceBook_0_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
+  const buildFbTranslateSessionKey = () => {
+    try {
+      if (typeof ctx.buildFbTranslateSessionKey === 'function') {
+        return String(ctx.buildFbTranslateSessionKey() || '').trim();
+      }
+    } catch (_) {}
+    return '';
+  };
+
+  /** IPC 传入后主进程按 sessionKey 解析全局/独立 translateConfigNew，发送侧与接收侧分别用 sendSettings / receiveSettings */
+  const optionalSessionKeyPayload = () => {
+    const sk = buildFbTranslateSessionKey();
+    return sk ? { sessionKey: sk } : {};
+  };
+
   const getThreadComposer = ctx.getThreadComposer;
   const getFacebookComposerText = ctx.getFacebookComposerText;
   const getFacebookComposerElement = ctx.getFacebookComposerElement;
@@ -62,6 +78,7 @@
     currentFyType = next;
     if (prev !== next) {
       translateConfigNewCache = null;
+      translateConfigNewCacheSessionKey = '';
       lastConfigFyType = null;
       fetchTranslateConfigNew({ force: true }).catch(() => {});
     }
@@ -94,6 +111,8 @@
   let aiRecommendSendWatchdog = null; // AI 推荐发送看门狗定时器。
   let aiRecommendZhLineState = []; // AI 推荐「显示中文」各行状态（仅内存）。
   let translateConfigNewCache = null; // translateConfigNew 本地缓存。
+  /** 与缓存对应的会话键；切换聊天后与当前 sessionKey 不一致时会强制重新拉配置 */
+  let translateConfigNewCacheSessionKey = '';
   let lastConfigFyType = null; // 上次读取配置时对应的翻译模式。
 
   // 判断是否开启 Facebook 翻译调试日志。
@@ -113,17 +132,27 @@
 
   // 读取并缓存 translateConfigNew 配置（支持强制刷新）。
   const fetchTranslateConfigNew = async ({ force = false } = {}) => {
-    if (!force && translateConfigNewCache) return translateConfigNewCache;
+    const sessionKey = buildFbTranslateSessionKey();
+    if (
+      !force &&
+      translateConfigNewCache &&
+      sessionKey === translateConfigNewCacheSessionKey
+    ) {
+      return translateConfigNewCache;
+    }
     try {
+      const opts = sessionKey ? { sessionKey } : {};
       const getConfig =
         typeof window.electronAPI?.getTranslateConfigNew === 'function'
-          ? () => window.electronAPI.getTranslateConfigNew()
-          : () => ipc.invoke('get-translate-configNew');
+          ? () => window.electronAPI.getTranslateConfigNew(opts)
+          : () => ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', opts);
       const latest = await getConfig();
       translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
+      translateConfigNewCacheSessionKey = sessionKey;
       return translateConfigNewCache;
     } catch (_) {
       translateConfigNewCache = null;
+      translateConfigNewCacheSessionKey = '';
       return null;
     }
   };
@@ -139,7 +168,7 @@
           facebookFyType: Number(fyType),
         },
       };
-      await ipc.invoke('save-translate-configNew', nextConfig);
+      await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', nextConfig);
       translateConfigNewCache = nextConfig;
     } catch (_) {}
   };
@@ -537,6 +566,7 @@
         fromLang,
         toLang: 'zh',
         skipChineseBlock: true,
+        ...optionalSessionKeyPayload(),
       });
       const okText = String(res?.data?.translatedContent || '').trim();
       if (res?.success && okText) {
@@ -745,8 +775,8 @@
         content: source,
         suggestionCount,
         fyType,
-        translateConfigNew,
         history: Array.isArray(history) ? history : [],
+        ...optionalSessionKeyPayload(),
       });
       const aiContent = String(aiRes?.data?.content || '').trim();
       if (!aiRes?.success || !aiContent) {
@@ -781,7 +811,7 @@
       from: sendSettings.send_languageSource,
       to: sendSettings.send_languageTarget,
     });
-    const res = await translate({ content: source, fyType, translateConfigNew });
+    const res = await translate({ content: source, fyType, ...optionalSessionKeyPayload() });
     if (!res?.success || !res.data?.translatedContent) {
       window.electronAPI?.showNotification?.({ message: res?.msg || '翻译失败，未发送', type: 'is-danger' });
       return;
@@ -989,6 +1019,7 @@
   ipc.on('config-updated', (_event, payload) => {
     if (payload?.type !== 'translateConfigNew') return;
     translateConfigNewCache = null;
+    translateConfigNewCacheSessionKey = '';
     lastConfigFyType = null;
     fetchTranslateConfigNew({ force: true }).catch(() => {});
     hydrateFyTypeFromConfigNew().catch(() => {});

@@ -14,8 +14,8 @@
   ctx.ipc = ipc;
   console.log('！！！！！！！！！！成功注入！！！！！');  
   //-----------------------------------------------通用：获取元素---------------------------------------------------//
-  /** Messenger 会话页统一 DOM 入口（与界面语言无关）。 */
-  const getElement_ChatMain = () => document.querySelector('[role="main"]');
+  /** Messenger 会话页统一 DOM 入口：带 `[aria-hidden]` 的 main（属性存在即可，不限定取值）。 */
+  const getElement_ChatMain = () => document.querySelector('[role="main"][aria-hidden]');
 
   const getElement_ChatInput = () => {
     const main = getElement_ChatMain();
@@ -26,6 +26,7 @@
   /** 从输入框沿父链向上，第一个 role="region" 即为串文区域（见 .1planning/0508）。 */
   const getElement_ChatInputWrap = () => {
     const tb = getElement_ChatInput();
+    //console.log('url变化触发：555555555555555555555555==>输入框为空：'+(!tb) );
     if (!tb || tb.nodeType !== Node.ELEMENT_NODE) return null;
     const main = tb.closest?.('[role="main"]');
     let n = tb.parentElement;
@@ -125,6 +126,17 @@
   ctx.getContent_UserId = getContent_UserId;
   ctx.getContent_FriendId_CurrentChat = getContent_FriendId_CurrentChat;
   ctx.getContent_ChatId_CurrentChat = getContent_ChatId_CurrentChat;
+  /** 与主进程 `fb_${userId}_${chatId}` 独立翻译配置主键一致，供各子脚本/IPC 传 sessionKey */
+  ctx.buildFbTranslateSessionKey = () => {
+    try {
+      const uid = getContent_UserId();
+      const cid = String(getContent_ChatId_CurrentChat() || '').trim();
+      if (uid == null || !cid) return '';
+      return `fb_${String(uid)}_${cid}`;
+    } catch (_) {
+      return '';
+    }
+  };
   ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
   ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
 
@@ -392,6 +404,34 @@
     window.addEventListener('load', execute, { once: true });
   };
   ctx.runProfileSyncOnPageReady = runProfileSyncOnPageReady;
+
+  /** 通知外壳：Messenger URL / 会话线程变化（翻译独立配置主键 `fb_${userId}_${chatId}` 与 aiPolishing2 一致）。 */
+  const emitFbMessengerUrlToShell = () => {
+    console.log('url变化触发：222222222222222222');
+    try {
+      const href = String(window.location?.href || '');
+      const chatId = String(getContent_ChatId_CurrentChat() || '').trim();
+      const uidRaw = getContent_UserId();
+      const userId = uidRaw != null && uidRaw !== '' ? String(uidRaw) : '';
+      const sessionKey =
+        typeof ctx.buildFbTranslateSessionKey === 'function' ? String(ctx.buildFbTranslateSessionKey() || '').trim() : '';
+      ipc.send('webview-url-changed', {
+        platform: 'FaceBook',
+        href,
+        chatId,
+        userId,
+        sessionKey,
+      });
+    } catch (_) {}
+  };
+  window.addEventListener('popstate', emitFbMessengerUrlToShell);
+  window.addEventListener('hashchange', emitFbMessengerUrlToShell);
+  window.addEventListener('chat365-fb-route-change', emitFbMessengerUrlToShell);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => emitFbMessengerUrlToShell(), { once: true });
+  } else {
+    emitFbMessengerUrlToShell();
+  }
   
 })();
 
