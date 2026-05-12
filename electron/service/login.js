@@ -10,6 +10,8 @@ const { logger: Log } = require('ee-core/log');
 const { Service } = require('../lib/framework');
 const {app} = require("electron");
 const { resolveMainWindow } = require('../lib/main-window');
+const { getConfigJsonStorage } = require('../lib/config-json-storage');
+
 /**
  * 示例服务（service层为单例）
  * @class
@@ -75,6 +77,30 @@ class LoginService extends Service {
         }
         app.boxToken = token;
         Log.info('Token saved to app.boxToken');
+    }
+
+    /**
+     * 保存用户信息
+     */
+    async saveUserInfo(userInfo) {
+        if (!userInfo) return;
+        app.userInfo = userInfo;
+        const configStorage = getConfigJsonStorage();
+        configStorage.setItem('userInfo', userInfo);
+        Log.info('UserInfo saved to app.userInfo and config.json');
+    }
+
+    /**
+     * 获取用户信息
+     */
+    async getUserInfo() {
+        if (app.userInfo) return app.userInfo;
+        const configStorage = getConfigJsonStorage();
+        const userInfo = configStorage.getItem('userInfo');
+        if (userInfo) {
+            app.userInfo = userInfo;
+        }
+        return userInfo;
     }
       
     formatTimestamp(timestamp) {

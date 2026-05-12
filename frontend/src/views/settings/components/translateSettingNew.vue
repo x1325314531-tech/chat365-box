@@ -3,12 +3,12 @@
     <!-- 顶部的通用 Header (跨越右边两栏) -->
     <div class="translation-header-full">
       <h2>翻译配置</h2>
-      <p>以下设置将作为全局翻译配置</p>
+      <p>以下设置将作为 {{!props.conversationId?'全局':'独立'}}翻译配置</p>
     </div>
     
     <div class="translation-body">
       <!-- 平台列表 -->
-      <div class="platform-list">
+      <div v-if="!isDrawer" class="platform-list">
         <div class="platform-scroll">
           <div 
             v-for="p in platforms" 
@@ -27,7 +27,7 @@
       <div class="config-form-area">
         <!-- 使用 v-show 保证每个平台都有独立的 DOM 和状态，互相完全不干扰，切走也不会丢失未保存的内容 -->
         <template v-for="p in platforms" :key="p.id">
-          <TranslationConfigForm v-show="currentPlatform === p.id" :platform-id="p.id" />
+          <TranslationConfigForm v-show="currentPlatform === p.id" :platform-id="p.id" :chat-id="chatId" :conversationId="conversationId" />
         </template>
       </div>
     </div>
@@ -38,6 +38,21 @@
 import { ref, onMounted } from 'vue'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigForm from './TranslationConfigForm.vue'
+
+const props = defineProps({
+  chatId: {
+    type: String,
+    default: ''
+  },
+  conversationId: {
+    type: String,
+    default: ''
+  },
+  isDrawer: {
+    type: Boolean,
+    default: false
+  }
+})
 
 // 自动化资源扫描 (参考 AppSidebar.vue)
 const assets = import.meta.glob('@/assets/svgs/*.svg', { eager: true, import: 'default' });
@@ -82,10 +97,12 @@ onMounted(async () => {
 
 /* 贯穿右侧两栏的顶部 Header */
 .translation-header-full {
-  padding: 24px 30px 20px;
+  padding: 6px 12px;
   border-bottom: 1px solid #ebeef5;
   background-color: #fff;
   z-index: 10;
+  display: flex;
+  align-items: baseline;
 }
 .translation-header-full h2 {
   margin: 0 0 8px 0;
@@ -96,6 +113,7 @@ onMounted(async () => {
   margin: 0;
   font-size: 13px;
   color: #909399;
+  margin-left: 8px;
 }
 
 .translation-body {

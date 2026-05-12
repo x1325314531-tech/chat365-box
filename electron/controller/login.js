@@ -47,6 +47,24 @@ class LoginController extends Controller {
         }
     }
 
+    async saveUserInfo (args, event) {
+        try {
+            await getLoginService().saveUserInfo(args);
+            return {status:true,message:'用户信息保存成功'};
+        } catch(err) {
+            return {status:false,message:`用户信息保存失败: ${err.message}`};
+        }
+    }
+
+    async getUserInfo (args, event) {
+        try {
+            const userInfo = await getLoginService().getUserInfo();
+            return {status:true,message:'操作成功',data: userInfo};
+        } catch(err) {
+            return {status:false,message:`获取用户信息失败: ${err.message}`};
+        }
+    }
+
 
 
 }

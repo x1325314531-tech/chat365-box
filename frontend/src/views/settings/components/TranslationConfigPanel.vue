@@ -47,8 +47,8 @@
                 </el-select>
               </div>
               <div class="setting-block flex-1" v-if="config.send.text.autoOptions.targetLang === 'en' && config.send.text.autoOptions.channel === 'ai'">
-                <div class="setting-label-small">英语类型</div>
-                <el-select v-model="config.send.text.autoOptions.enLangOption" class="w-full" :disabled="disabled">
+                <div class="setting-label-small">英语类型 </div>
+                <el-select v-model="config.send.text.aiConfig.englishDialect" class="w-full" :disabled="disabled">
                   <el-option v-for="item in options.enLangOptions" :key="item.value" :label="item.label" :value="item.value" />
                 </el-select>
               </div>
@@ -146,26 +146,44 @@
                     <div class="setting-block flex-1 mr-4">
                       <div class="setting-label-small">回复语调 tone</div>
                       <el-select v-model="config.send.text.aiConfig.polish.style.tone" class="w-full" :disabled="disabled">
-                        <el-option label="幽默" value="humorous" />
+                        <el-option
+                        v-for="item in options.toneOptions"
+                        :key="item.value"
+                        :label="item.label"
+                         :value="item.value"
+                        />
+                        <!-- <el-option label="幽默" value="humorous" />
                         <el-option label="正式" value="formal" />
                         <el-option label="亲切" value="friendly" />
-                        <el-option label="专业" value="professional" />
+                        <el-option label="专业" value="professional" /> -->
                       </el-select>
                     </div>
                     <div class="setting-block flex-1 mr-4">
                       <div class="setting-label-small">回复主题 theme</div>
                       <el-select v-model="config.send.text.aiConfig.polish.style.theme" class="w-full" :disabled="disabled">
-                        <el-option label="商务" value="business" />
+                        <el-option
+                        v-for="item in options.themeOptions"
+                        :key="item.value"
+                        :label="item.label"
+                         :value="item.value"
+                        />
+                        <!-- <el-option label="商务" value="business" />
                         <el-option label="日常" value="daily" />
-                        <el-option label="常规沟通" value="general" />
+                        <el-option label="常规沟通" value="general" /> -->
                       </el-select>
                     </div>
                     <div class="setting-block flex-1">
                       <div class="setting-label-small">回复角色 role</div>
                       <el-select v-model="config.send.text.aiConfig.polish.style.role" class="w-full" :disabled="disabled">
-                        <el-option label="客服" value="customer_service" />
+                        <el-option
+                        v-for="item in options.roleOptions"
+                        :key="item.value"
+                        :label="item.label"
+                         :value="item.value"
+                        />
+                        <!-- <el-option label="客服" value="customer_service" />
                         <el-option label="朋友" value="friend" />
-                        <el-option label="销售" value="sales" />
+                        <el-option label="销售" value="sales" /> -->
                       </el-select>
                     </div>
                   </div>
@@ -422,7 +440,7 @@ const props = defineProps({
 })
 
 // 默认展开所有面板
-const activeCollapseNames = ref(['send', 'receive', 'chat'])
+const activeCollapseNames = ref(['send'])
 </script>
 
 <style scoped>
@@ -440,7 +458,7 @@ const activeCollapseNames = ref(['send', 'receive', 'chat'])
   font-size: 15px;
   color: #333;
   padding-left: 10px;
-  border-left: 3px solid #10a37f;
+  border-left: 3px solid  #2ed36a;
   line-height: 1;
 }
 
@@ -513,7 +531,8 @@ const activeCollapseNames = ref(['send', 'receive', 'chat'])
   font-size: 13px;
   color: #606266;
   margin-bottom: 4px;
-  display: inline-block;
+  display: flex;
+  align-items: baseline;
 }
 
 /* 多行组合块的间距优化 */
@@ -538,7 +557,7 @@ const activeCollapseNames = ref(['send', 'receive', 'chat'])
 .sub-settings.nested {
   margin: 6px 0 10px;
   background-color: #f6f8f7;
-  border-left: 3px solid #10a37f;
+  border-left: 3px solid #2ed36a;
   border-radius: 0 4px 4px 0;
   border-top: none;
   border-bottom: none;

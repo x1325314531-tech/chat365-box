@@ -13,13 +13,13 @@ const defaultTranslationConfig = {
         sourceLang: 'zh',
         targetLang: 'en',        // 默认目标语言: 英语
         showPreview: true,       // 默认开启翻译预览
-        blockContainsZh: false   // 默认不拦截含中文的翻译结果
+        blockContainsZh: false   // 默认不拦截含中文的翻译结果 
       },
 
       // 自动翻译（关）时的手动默认选项
       manualOptions: {
         showTranslationBelow: true, // 默认显示消息下方译文
-        channel: 'google',          // 默认通道
+        channel: 'google',          // 默认通道 
         sourceLang: 'zh',         // 默认来源语言: 自动识别
         targetLang: 'en',           // 默认目标语言: 英语
         blockZhMessage: false       // 默认不拦截含中文的原始消息
@@ -49,9 +49,9 @@ const defaultTranslationConfig = {
 
           // 润色风格设置字典
           style: {
-            tone: 'professional',   // 默认语调: 专业
-            theme: 'general',       // 默认主题: 常规沟通
-            role: 'customer_service'// 默认角色: 客服
+            tone: 'default',   // 默认语调: 专业
+            theme: 'default',       // 默认主题: 常规沟通
+            role: 'default'// 默认角色: 客服
           }
         }
       }

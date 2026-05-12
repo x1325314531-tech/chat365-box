@@ -1,9 +1,9 @@
 const { SqliteStorage } = require('ee-core/storage');
 const { logger: Log } = require('ee-core/log');
-
+const verbose = true
 class DatabaseUtils {
     constructor() {
-        const storage = new SqliteStorage('session.db', { timeout: 6000 });
+        const storage = new SqliteStorage('session.db', { timeout: 6000, ...(verbose ? { verbose: console.log } : {}) });
         this.db = storage.db;
         Log.info('数据库对象实例成功：', this.db);
     }

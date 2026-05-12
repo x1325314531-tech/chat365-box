@@ -182,6 +182,7 @@ const ipcApiRoute = {
   getMachineCode: 'controller.login.getMachineCode',
   saveAuthCode: 'controller.login.saveAuthCode',
   saveAuthToken: 'controller.login.saveAuthToken',
+  saveUserInfo: 'controller.login.saveUserInfo',
 }
 
 onMounted(()=>{
@@ -297,6 +298,8 @@ const handleAccountLogin = async () => {
       // 处理用户信息
       if (infoRes.code === 200) {
         localStorage.setItem('userInfo', JSON.stringify(infoRes.data));
+        // 同步用户信息到主进程
+        await ipc.invoke(ipcApiRoute.saveUserInfo, infoRes.data);
       }
 
       // 处理租户配置

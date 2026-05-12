@@ -28,7 +28,9 @@
       <rightSidebar
          ref="rightSidebarRef"
         :ai-visible="aiDrawerVisible"
+         :conversation-id="currentConversationId"
         :persona-visible="personaDrawerVisible"
+        :translation-visible="translationDrawerVisible"
         @open-drawer="handleOpenDrawer"
       />
     </div>
@@ -52,6 +54,7 @@
     <!-- AI polish drawer -->
     <!-- 全屏/最大化时 order:1 → 在 sidebar 左边 -->
     <!-- 非全屏/非最大化时 order:3 → 在 sidebar 右边 -->
+    
     <div
       v-if="aiDrawerVisible"
       :class="!isMaximized?'ai-polish-drawer-auto':''"
@@ -65,7 +68,21 @@
         :conversation-id="currentConversationId"
         :initial-text="polishText"
         @close="aiDrawerVisible = false"
-        @polishingChangeEnabled="handlsePolishingChangeEnabled"
+        @polishingChangeEnabled="handlePolishingChangeEnabled"
+      />
+    </div>
+
+    <!-- Translation drawer -->
+    <div
+      v-if="translationDrawerVisible"
+      class="translation-drawer-container ai-polish-drawer-auto"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <translateSettingNew
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="currentConversationId"
+        :is-drawer="true"
       />
     </div>
   </div>
@@ -78,6 +95,7 @@ import SessionSettings from "@/views/components/SessionSettings.vue";
 import rightSidebar from "@/views/platform/rightSidebar.vue";
 import aiPolishing from "@/views/drawerRight/aiPolishing/index.vue";
 import UserPersona from "@/views/drawerRight/UserPersona/index.vue";
+import translateSettingNew from "@/views/settings/components/translateSettingNew.vue";
 import { ipc } from '@/utils/ipcRenderer';
 
 const { t } = useI18n();
@@ -91,6 +109,7 @@ const rightSidebarRef= ref(null)
 // AI drawer state
 const aiDrawerVisible = ref(false);
 const personaDrawerVisible = ref(false);
+const translationDrawerVisible = ref(false);
 const currentCardId = ref('');
 const currentConversationId = ref('');
 const polishText = ref('');
@@ -125,16 +144,26 @@ const handleOpenDrawer = async (id) => {
     if (nextVisible) {
       await syncActiveChatId();
       polishText.value = ''; 
-      personaDrawerVisible.value = false; // Mutually exclusive
+      personaDrawerVisible.value = false;
+      translationDrawerVisible.value = false;
     }
     aiDrawerVisible.value = nextVisible;
   } else if (id === 'persona') {
     const nextVisible = !personaDrawerVisible.value;
     if (nextVisible) {
       await syncActiveChatId();
-      aiDrawerVisible.value = false; // Mutually exclusive
+      aiDrawerVisible.value = false;
+      translationDrawerVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
+  } else if (id === 'translation') {
+    const nextVisible = !translationDrawerVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      aiDrawerVisible.value = false;
+      personaDrawerVisible.value = false;
+    }
+    translationDrawerVisible.value = nextVisible;
   }
 };
 
@@ -186,8 +215,8 @@ onMounted(async () => {
   syncActiveChatId();
 });
 
-watch([aiDrawerVisible, personaDrawerVisible], ([aiVis, personaVis]) => {
-  const isAnyDrawerOpen = aiVis || personaVis;
+watch([aiDrawerVisible, personaDrawerVisible, translationDrawerVisible], ([aiVis, personaVis, transVis]) => {
+  const isAnyDrawerOpen = aiVis || personaVis || transVis;
   const reservedWidth = isAnyDrawerOpen
     ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
     : RIGHT_SIDEBAR_WIDTH;
@@ -246,7 +275,7 @@ const handleSettingsCancel = () => {
     asideCardRef.value.setActiveStatus();
   }
 };
-const handlsePolishingChangeEnabled=async()=> { 
+const handlePolishingChangeEnabled=async()=> { 
   await nextTick()
    rightSidebarRef.value?.initConfig()
 }
@@ -319,7 +348,8 @@ const receiveCardId = (card)=> {
 }
 
 .persona-drawer-container,
-.ai-polish-drawer-container {
+.ai-polish-drawer-container,
+.translation-drawer-container {
   width: 330px;
   height: 100%;
   flex-shrink: 0;

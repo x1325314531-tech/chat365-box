@@ -158,9 +158,9 @@ const DEFAULT_PLATFORM_TRANSLATION_CONFIG = {
             count: 0
           },
           style: {
-            tone: 'professional',
-            theme: 'general',
-            role: 'customer_service'
+            tone: 'default',
+            theme: 'default',
+            role: 'default'
           }
         }
       }

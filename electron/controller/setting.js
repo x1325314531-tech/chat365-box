@@ -19,6 +19,7 @@ class SettingController extends Controller {
     }
 
     try {
+      Log.info('[SettingController] getTranslationConfig called with:', args);
       return await getSettingService().getTranslationConfig(args);
     } catch (error) {
       Log.error('[SettingController] getTranslationConfig error:', error);

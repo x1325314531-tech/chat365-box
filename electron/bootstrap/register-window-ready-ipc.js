@@ -15,6 +15,8 @@ function ensureTempDir(fs, path, baseDir) {
   return baseDir;
 }
 
+let isWindowReadyIpcRegistered = false;
+
 function registerWindowReadyIpc({
   Log,
   app,
@@ -38,6 +40,12 @@ function registerWindowReadyIpc({
   agentChatTranslate,
   getDictData,
 }) {
+  if (isWindowReadyIpcRegistered) {
+    Log.warn('⚠️ [registerWindowReadyIpc] 已注册过，跳过重复注册');
+    return;
+  }
+  isWindowReadyIpcRegistered = true;
+
   const { getSessionGeoProviderDefs } = require('../utils/NetGetIpGeoProviders');
   ipcMain.handle('language-list', async () => getLanguages());
 
@@ -386,10 +394,10 @@ function registerWindowReadyIpc({
     try {
       const senderWebContents = event.sender;
       const fileName = resolvePlatformScriptNameByUrl(url, platforms);
-      Log.info(`[execute-js-operation] url: ${url}, identified platform: ${fileName}, total platforms: ${platforms.length}`);
+      Log.info(`[execute-js-operation] 收到注入请求: url=${url}, identified platform=${fileName}`);
 
       if (!fileName) {
-        Log.error('没有找到该地址对应的js代码：', url);
+        Log.warn('[execute-js-operation] 没有找到该地址对应的js代码：', url);
         return;
       }
 
@@ -433,8 +441,19 @@ function registerWindowReadyIpc({
 
       for (const scriptPath of pathsToInject) {
         const rel = path.relative(scriptsDir, scriptPath);
-        Log.info(`🚀 [Chat365] 正向 ${url} 注入脚本: ${rel}`);
-        await senderWebContents.executeJavaScript(fs.readFileSync(scriptPath, 'utf-8'));
+        try {
+          if (!fs.existsSync(scriptPath)) {
+            Log.error(`❌ [Chat365] [Injection] 脚本文件不存在: ${scriptPath}`);
+            return;
+          }
+          const content = fs.readFileSync(scriptPath, 'utf-8');
+          Log.info(`📄 [Chat365] [Injection] 读取脚本成功: ${rel}, 长度: ${content.length}`);
+          
+          await senderWebContents.executeJavaScript(content);
+          Log.info(`✅ [Chat365] [Injection] 注入执行成功: ${rel}`);
+        } catch (err) {
+          Log.error(`❌ [Chat365] [Injection] 注入失败: ${rel}, Error: ${err.message}`);
+        }
       }
       Log.info('脚本已成功在渲染进程中执行');
     } catch (error) {

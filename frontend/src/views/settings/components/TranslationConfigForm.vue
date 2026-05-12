@@ -4,12 +4,12 @@
       
       <!-- 系统默认提示 -->
       <div v-if="isUsingSystemDefault" class="system-default-alert" style="margin-bottom: 15px;">
-        <el-alert
-          title="当前平台尚未独立配置，正使用后台系统全局默认值"
-          type="info"
-          show-icon
-          :closable="false"
-        />
+<el-alert
+  :title="'当前' + (!props.conversationId ? '正使用后台系统全局默认值' : '平台独立配置')"
+  type="info"
+  show-icon
+  :closable="false"
+/>
       </div>
 
       <TranslationConfigPanel 
@@ -38,6 +38,7 @@ import { ref, reactive, watch, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigPanel from './TranslationConfigPanel.vue'
+import { get } from "@/utils/request"
 // import { getSharedLanguageOptions } from '@/utils/languageCache'
 
 // 深度合并辅助函数，避免覆盖响应式结构
@@ -57,6 +58,14 @@ const props = defineProps({
   platformId: {
     type: String,
     required: true
+  },
+  chatId: {
+    type: String,
+    default: ''
+  },
+  conversationId: {
+    type: String,
+    default: ''
   }
 })
 
@@ -89,10 +98,12 @@ const sendAutoChannelOptions = [
 ]
 
 const enLangOptions = [
-  { label: '美式英语', value: 'en-US' },
-  { label: '英式英语', value: 'en-GB' },
+  { label: '美式英语', value: 'american' },
+  { label: '英式英语', value: 'british' },
 ]
-
+const toneOptions = ref([])
+const themeOptions = ref([])
+const roleOptions = ref([])
 const languageOptions = ref([])
 
 const sourceLanguageOptions = computed(() => {
@@ -109,7 +120,10 @@ const computedOptions = computed(() => ({
   sendAutoChannelOptions,
   enLangOptions,
   languageOptions: languageOptions.value,
-  sourceLanguageOptions: sourceLanguageOptions.value
+  sourceLanguageOptions: sourceLanguageOptions.value,
+  toneOptions: toneOptions.value,
+  themeOptions:  themeOptions.value,
+   roleOptions: roleOptions.value
 }))
 
 const loadLanguages = async () => {
@@ -117,12 +131,80 @@ const loadLanguages = async () => {
   languageOptions.value =[]
 }
 
+ 
+const fetchLanguageList = () => {
+  get('/app/languageList/languageList').then(res => {
+    if (res.code === 200) {
+      languageOptions.value = res.data
+    }
+  }).catch(error => {
+    console.error('获取语言列表失败:', error)
+  })
+}
+//获取回复语调
+const  getagentToneDict = async()=> { 
+  try {
+    const dictType='box_agent_tone'
+    const res = await get(`/app/dict/listData?dictType=${dictType}`)  
+    if (res && res.code === 200) {
+      toneOptions.value = res.data.map(item=> {
+        return{
+          label:item.dictLabel,
+          value:item.dictValue
+        }
+      }) || []
+    }
+  } catch (err) {
+    console.error('获取回复语调失败:', err)
+  }
+}
+//获取回复主题
+const  getAgentThemeDict =async() => { 
+try {
+    const dictType='box_agent_theme'
+    const res = await get(`/app/dict/listData?dictType=${dictType}`)  
+    if (res && res.code === 200) {
+       themeOptions.value = res.data.map(item=> {
+        return{
+          label:item.dictLabel,
+          value:item.dictValue
+        }
+      }) || []
+    }
+  } catch (err) {
+    console.error('获取回复语调失败:', err)
+  }
+}
+//获取回复角色
+const getAgentRoleDict = async() =>{ 
+try {
+    const dictType='box_agent_role'
+    const res = await get(`/app/dict/listData?dictType=${dictType}`)  
+    if (res && res.code === 200) {
+      roleOptions.value = res.data.map(item=> {
+        return{
+          label:item.dictLabel,
+          value:item.dictValue
+        }
+      }) || []
+    }
+  } catch (err) {
+    console.error('获取回复语调失败:', err)
+  }
+}
 // 加载当前平台的配置
 const loadConfig = async () => {
   if (!props.platformId) return
   isLoading.value = true
   try {
-    const res = await ipc.invoke('controller.setting.getTranslationConfig', { platformId: props.platformId })
+    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+    const accountId = userInfo.accountId || 'default';
+    const sessionId = props.conversationId || 'default';
+    const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
+      platformId: props.platformId,
+      accountId: accountId,
+      sessionId: sessionId
+    })
     if (res && res.status && res.data) {
       // 安全的深度合并，不丢失前端特有的字段
       deepMerge(config, res.data)
@@ -150,10 +232,19 @@ const loadConfig = async () => {
 // 提交保存该平台的配置
 const saveConfig = async () => {
   try {
+    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+    const accountId = userInfo.accountId || 'default';
+      const sessionId = props.conversationId || 'default';
+
     // 构建要保存的真实数据
     const configData = JSON.parse(JSON.stringify(config))
+    console.log('eeeeeeeeeeeeee', configData);
+    console.log('props.chatId', props.chatId);
+     console.log('props.conversationId', props.conversationId);
     const res = await ipc.invoke('controller.setting.saveTranslationConfig', { 
       platformId: props.platformId,
+      accountId: accountId,
+      sessionId: sessionId,
       configData 
     })
     
@@ -176,9 +267,13 @@ watch(() => props.platformId, (newVal) => {
 })
 
 // 初始加载
-onMounted(() => {
-  loadLanguages()
-  loadConfig()
+onMounted(async() => {
+   loadConfig()
+ fetchLanguageList()
+ await getagentToneDict()
+ await getAgentThemeDict()
+ await getAgentRoleDict()
+
 })
 </script>
 
@@ -205,12 +300,12 @@ onMounted(() => {
 
 .save-btn {
   width: 100px;
-  background-color: #10a37f;
-  border-color: #10a37f;
+  background-color: #2ed36a;
+  border-color: #2ed36a;
 }
 
 .save-btn:hover {
-  background-color: #0e8c6d;
-  border-color: #0e8c6d;
+  background-color:#2ed36a;
+  border-color:#2ed36a;
 }
 </style>

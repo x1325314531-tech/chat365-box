@@ -2,7 +2,7 @@
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from "@/utils/notification";
 import { useI18n } from 'vue-i18n';
-import { User } from '@element-plus/icons-vue';
+import { User, ChatDotSquare } from '@element-plus/icons-vue';
 import { onMounted, computed, ref } from 'vue'
 
 const { t } = useI18n();
@@ -15,46 +15,52 @@ const props = defineProps({
   personaVisible: {
     type: Boolean,
     default: false
-  }
+  },
+  translationVisible: {
+    type: Boolean,
+    default: false
+  },
+  conversationId: {
+    type: String,
+    default: ''
+  },
 });
 
 const emits = defineEmits(['open-drawer']);
 
-const aiConfig = ref(null);
-const aiTranslateConfig = ref(null);
+const translationConfig = ref(null);
 
-const readLocalJson = (key) => {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
-  } catch (error) {
-    console.error(`parse ${key} failed:`, error);
-    return null;
-  }
-};
 
 const initConfig = async () => {
   try {
-    const [latestAiConfig, latestAiTranslateConfig] = await Promise.all([
-      ipc.invoke('get-ai-config'),
-      ipc.invoke('get-ai-translate-config')
-    ]);
-
-    aiConfig.value = latestAiConfig || readLocalJson('aiConfig');
-    aiTranslateConfig.value = latestAiTranslateConfig || readLocalJson('aiTranslateConfig');
+    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+    const accountId = userInfo.accountId || 'default';
+      const sessionId = props.conversationId || 'default';
+    const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
+      platformId: 'whatsapp',
+      accountId: accountId,
+      sessionId:sessionId
+    });
+  console.log('wwwwwwww', res);
+  
+    if (res && res.status && res.data) {
+      translationConfig.value = res.data;
+    }
   } catch (error) {
     console.error('initConfig failed:', error);
-    aiConfig.value = readLocalJson('aiConfig');
-    aiTranslateConfig.value = readLocalJson('aiTranslateConfig');
   }
 };
 
 
 
 const configLabel = computed(() => {
-  const isTranslationEnabled = aiTranslateConfig.value?.whatsapp?.aiTranslationToggle === true;
-  const isReplyEnabled = aiConfig.value?.whatsapp?.aiReplyToggle === true;
-  console.log('init', isTranslationEnabled, isReplyEnabled);
+  const config = translationConfig.value;
+  if (!config) return t('quickItems.aiTranslation');
+
+  // AI 翻译开启条件：自动翻译开启且通道为 AI
+  const isTranslationEnabled = config.send?.text?.isAuto && config.send?.text?.autoOptions?.channel === 'ai';
+  // AI 润色开启条件：润色设置已启用
+  const isReplyEnabled = isTranslationEnable && config.send?.text?.aiConfig?.polish?.isEnabled
   
   if (isTranslationEnabled && isReplyEnabled) {
     return t('quickItems.aiTranslationAndAiPolish');
@@ -71,15 +77,16 @@ const configLabel = computed(() => {
 
 const handleAiClick = async () => {
   await initConfig();
+  const config = translationConfig.value;
   
-  const isTranslationEnabled = aiTranslateConfig.value?.whatsapp?.aiTranslationToggle === true;
-  const isReplyEnabled = aiConfig.value?.whatsapp?.aiReplyToggle === true;
-
+  const isTranslationEnabled = config?.send?.text?.isAuto && config?.send?.text?.autoOptions?.channel === 'ai';
+  const isReplyEnabled = isTranslationEnabled&&config?.send?.text?.aiConfig?.polish?.isEnabled;
+  
   if (isTranslationEnabled || isReplyEnabled) {
     emits('open-drawer', 'ai');
   } else {
     Notification.message({
-      message: !isTranslationEnabled ? t('settings.aiTranslationNotEnabled'): t('settings.aiPolishNotEnabled')  ,
+      message: !isTranslationEnabled ? t('settings.aiTranslationNotEnabled'): t('settings.aiPolishNotEnabled'),
       type: 'warning'
     });
   }
@@ -87,6 +94,10 @@ const handleAiClick = async () => {
 
 const handlePersonaClick = () => {
   emits('open-drawer', 'persona');
+};
+
+const handleTranslationClick = () => {
+  emits('open-drawer', 'translation');
 };
 
 onMounted(async () => {
@@ -126,6 +137,18 @@ defineExpose({
           <el-icon :size="18"><User /></el-icon>
         </div>
         <span class="label">当前画像</span>
+      </div>
+
+      <!-- 文本翻译按钮 -->
+      <div
+        class="menu-item translate-item"
+        :class="{ active: props.translationVisible }"
+        @click="handleTranslationClick"
+      >
+        <div class="icon-wrapper translate-icon-bg">
+          <el-icon :size="18"><ChatDotSquare /></el-icon>
+        </div>
+        <span class="label">文本翻译</span>
       </div>
     </div>
   </div>
@@ -216,6 +239,22 @@ defineExpose({
   font-weight: 500;
 }
 
+.translate-icon-bg {
+  background: #f39c12 !important;
+  color: white !important;
+  box-shadow: 0 4px 10px rgba(243, 156, 18, 0.2);
+}
+
+.translate-item:hover .icon-wrapper {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(243, 156, 18, 0.3);
+}
+
+.translate-item .label {
+  color: #f39c12;
+  font-weight: 500;
+}
+
 .ai-logo {
   display: flex;
   justify-content: center;
@@ -229,6 +268,11 @@ defineExpose({
 
 .persona-item.active .icon-wrapper {
   outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+
+.translate-item.active .icon-wrapper {
+  outline: 2px solid #f39c12;
   outline-offset: 2px;
 }
 </style>

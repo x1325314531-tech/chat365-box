@@ -22,14 +22,14 @@
 
       <!-- 右侧内容�?-->
       <div class="settings-main">
-        <el-tabs v-model="activeTab" v-if="activeMenu === 'translate'" class="translate-tabs" >
+        <!-- <el-tabs v-model="activeTab" v-if="activeMenu === 'translate'" class="translate-tabs" >
          <el-tab-pane :label="$t('settings.generalTranslation') " name="translate">
                 <TranslateConfig  />
          </el-tab-pane>
          <el-tab-pane :label="$t('settings.aiTranslation')" name="aiTranslation">
          <AiTranslationParent />
          </el-tab-pane>
-        </el-tabs>
+        </el-tabs> -->
         <!-- 翻译配置 -->
         <!-- <TranslateConfig v-if="activeMenu === 'translate'" /> -->
         
@@ -38,7 +38,7 @@
         <!--AI翻译设置-->
         <!-- <AiTraslateConfig v-if="activeMenu=== 'aiTranslation'" /> -->
    
-         <!-- <translateSettingNew :platformId="$t('whatsapp.title')" v-if="activeMenu === 'translateNew'" /> -->
+         <translateSettingNew :platformId="$t('whatsapp.title')"  />
       </div>
     </div>
   </div>
@@ -62,11 +62,11 @@ import aiTranslationIcon from '@/assets/home/ai-translate.svg'
 
 const { t } = useI18n()
 const route = useRoute()
-const activeTab = ref('translate')
+const activeTab = ref('translateNew')
 // 左侧导航菜单
 const sidebarMenus = ref([
-  { id: 'translate', title: t('settings.translateSettings'), icon: translateIcon },
-  //  { id: 'translateNew', title: t('settings.translateSettings'), icon: translateIcon },
+  // { id: 'translate', title: t('settings.translateSettings'), icon: translateIcon },
+ { id: 'translateNew', title: t('settings.translateSettings'), icon: translateIcon },
   // { id: 'aiReply', title: t('settings.aiReplySettings'), icon: aiReplyIcon },
   // {id:'aiTranslation', title:t('settings.aiTranslationSetting'), icon:aiTranslationIcon}
 ])
@@ -75,7 +75,11 @@ const handleClick=(tab)=> {
   
 
 }
-const activeMenu = ref(route.query.activeMenu || 'translate')
+const activeMenu = ref(route.query.activeMenu || 'translateNew')
+// 兼容旧的 translate 菜单 ID，确保侧边栏选中和内容显示一致
+if (activeMenu.value === 'translate') {
+  activeMenu.value = 'translateNew'
+}
 
 onMounted(async () => {
   // 确保进入设置页面时，隐藏所有可能遮挡的活跃视图
@@ -92,7 +96,7 @@ onMounted(async () => {
 }
 
 .settings-header {
-  padding: 16px 24px;
+  padding: 6px 24px;
   background: #fff;
   border-bottom: 1px solid #e8e8e8;
   text-align: left;
@@ -146,7 +150,7 @@ onMounted(async () => {
 .settings-main {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  padding: 0;
 }
 .translate-tabs {
   flex: 1;

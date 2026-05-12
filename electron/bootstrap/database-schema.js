@@ -216,12 +216,32 @@ const CHAT365_TABLES = {
       migratedAt: 'INTEGER'
     },
     constraints: []
+  },
+  translation_configs: {
+    columns: {
+      id: 'INTEGER PRIMARY KEY AUTOINCREMENT',
+      account_id: 'VARCHAR(50) NOT NULL',
+      platform_id: 'VARCHAR(50) NOT NULL',
+      session_id: 'VARCHAR(100) NOT NULL',
+      config_data: 'TEXT NOT NULL',
+      updated_at: 'DATETIME DEFAULT CURRENT_TIMESTAMP'
+    },
+    constraints: []
   }
 };
 
 async function initializeChat365Database(app) {
   for (const [tableName, { columns, constraints }] of Object.entries(CHAT365_TABLES)) {
     await app.sdb.syncTableStructure(tableName, columns, constraints);
+  }
+
+  try {
+    app.sdb.db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_account_platform_session 
+        ON translation_configs (account_id, platform_id, session_id)
+    `);
+  } catch (err) {
+    console.error('Failed to create index for translation_configs:', err);
   }
 }
 
