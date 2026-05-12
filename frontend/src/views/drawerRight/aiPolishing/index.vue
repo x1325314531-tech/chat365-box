@@ -212,6 +212,10 @@ watch(
   (newVal)=>{
     if(!newVal) {
       config.value.enabled = false
+      // 如果润色和翻译都关闭了，自动关闭面板
+      if (!globalAiTranslationConfig.value.aiTranslationToggle) {
+        emit('close');
+      }
     }
   }, { immediate: true }
  )
@@ -219,7 +223,11 @@ watch(
   ()=> globalAiTranslationConfig.value.aiTranslationToggle,
   (newVal)=>{
     if(!newVal) {
-    aiTranslateConfig.value.enabled = false
+      aiTranslateConfig.value.enabled = false
+      // 如果润色和翻译都关闭了，自动关闭面板
+      if (!globalConfig.value.aiReplyToggle) {
+        emit('close');
+      }
     }
   }, { immediate: true }
  )

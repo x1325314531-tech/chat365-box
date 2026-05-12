@@ -1179,11 +1179,11 @@ async function syncGlobalConfig() {
             console.log('🔄 AI配置同步成功:', globalAiConfig);
         }
         if(aiTranslateConfig) { 
-             globalAiTranslateConfig= aiTranslateConfig.whatsapp || aiConfig;
+             globalAiTranslateConfig= aiTranslateConfig.whatsapp || aiTranslateConfig;
              if (window._chat365_state) {
                  window._chat365_state.imageScreenshotToggle = !!globalAiTranslateConfig.imageScreenshotToggle;
              }
-            console.log('🔄 AI配置同步成功:', globalAiConfig); 
+            console.log('🔄 AI翻译配置同步成功:', globalAiTranslateConfig); 
         }
     } catch (e) {
         console.error('❌ 同步全局配置失败:', e);
@@ -1335,7 +1335,7 @@ async function confirmPreviewAndSend() {
     const original = lastPreviewedSource;
 
     // --- 新增：中文消息拦截逻辑 ---
-    if (globalConfig?.blockChineseMessage && containsChinese(original)) {
+    if (shouldBlockChinese(original)) {
         console.warn('🚫 [Confirm] 原消息包含中文，拦截发送');
         window.electronAPI.showNotification({
             message: '开启了禁用中文消息，无法发送',
@@ -1346,7 +1346,7 @@ async function confirmPreviewAndSend() {
     }
 
     // --- 新增：翻译结果中文拦截逻辑 ---
-    if (globalConfig?.blockChineseTranslation && containsChinese(finalTranslated)) {
+    if (shouldBlockChinese(finalTranslated, true)) {
         console.warn('🚫 [Confirm] 译文包含中文，拦截发送');
         window.electronAPI.showNotification({
             message: '翻译后消息包含中文无法发送',
@@ -1576,6 +1576,19 @@ function startMonitor() {
 
                 // --- 场景3: AI 润色模式拦截 ---
                 if (globalAiConfig?.aiReplyToggle && inputText !== lastPolishedText) {
+                    // --- 即使在 AI 模式下，也需先校验中文拦截 (如果用户输入的是中文) ---
+                    if (shouldBlockChinese(inputText)) {
+                        console.warn('🚫 AI 模式拦截 - 原消息包含中文');
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.stopImmediatePropagation();
+                        window.electronAPI.showNotification({
+                            message: '开启了禁用中文消息，无法发送',
+                            type: 'is-danger'
+                        });
+                        return;
+                    }
+
                     console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
                     e.preventDefault();
                     e.stopPropagation();
@@ -1624,6 +1637,19 @@ function handleInput(event) {
 // 检查文本是否包含中文
 function containsChinese(text) {
     return /[\u4e00-\u9fa5]/.test(text || '');
+}
+
+/**
+ * 统一的中文字符拦截校验
+ * @param {string} text - 待检查的文本
+ * @param {boolean} isTranslation - 是否为翻译结果
+ * @returns {boolean} 是否应拦截
+ */
+function shouldBlockChinese(text, isTranslation = false) {
+    if (isTranslation) {
+        return !!(globalConfig?.blockChineseTranslation && containsChinese(text));
+    }
+    return !!(globalConfig?.blockChineseMessage && containsChinese(text));
 }
 
 // 归一化文本，将所有空白字符（含换行、制表符、多个空格）统一处理为单个半角空格并修剪首尾
@@ -1854,7 +1880,7 @@ async function handleKeyDown(event) {
         }
 
        // --- 新增：中文消息拦截逻辑 ---
-    if (globalConfig?.blockChineseMessage && containsChinese(inputText)) {
+    if (shouldBlockChinese(inputText)) {
         console.warn('🚫 [Confirm] 原消息包含中文，拦截发送');
         event.preventDefault();
         event.stopPropagation();
@@ -1943,7 +1969,7 @@ async function handleKeyDown(event) {
             // 记录原文,用于后续翻译
             const originalText = inputText;
 
-            if (globalConfig?.blockChineseMessage && containsChinese(originalText)) {
+            if (shouldBlockChinese(originalText)) {
                 console.warn('🚫 原消息包含中文，拦截发送');
                 event.preventDefault();
                 event.stopPropagation();
@@ -1988,7 +2014,7 @@ async function handleKeyDown(event) {
         // ========== 场景3: 两个开关都关闭 - 直接发送,不做任何处理 ==========
         console.log('➡️ 场景3: 直接发送原文,不翻译');
         // --- 新增：中文消息拦截逻辑 ---
-        if (globalConfig?.blockChineseMessage && containsChinese(inputText)) {
+        if (shouldBlockChinese(inputText)) {
             console.warn('🚫 原消息包含中文，拦截发送');
             event.preventDefault();
             event.stopPropagation();
@@ -2048,7 +2074,7 @@ async function executeTranslationFlow(inputText) {
         console.log('🔄 开始翻译流程，原文:', inputText);
         
         // --- 新增：中文消息拦截逻辑 ---
-        if (globalConfig?.blockChineseMessage && containsChinese(inputText)) {
+        if (shouldBlockChinese(inputText)) {
             console.warn('🚫 [Execute] 原消息包含中文，拦截发送');
             window.electronAPI.showNotification({
                 message: '开启了禁用中文消息，无法发送',
@@ -2090,7 +2116,7 @@ async function executeTranslationFlow(inputText) {
             finalInput = result.data;
 
             // --- 新增：翻译结果中文拦截逻辑 ---
-            if (globalConfig?.blockChineseTranslation && containsChinese(finalInput)) {
+            if (shouldBlockChinese(finalInput, true)) {
                 console.warn('🚫 [Execute] 译文包含中文，拦截发送');
                 window.electronAPI.showNotification({
                     message: '翻译后消息包含中文无法发送',
@@ -2098,7 +2124,7 @@ async function executeTranslationFlow(inputText) {
                 });
                 // 移除加载状态
                 operationNode('remove', document.getElementById('editDivLoadingNode'));
-                // 如果开启了预览且拦截，更新预览显示（可选：也可以不显示）
+                // 如果开启了预览且拦截，更新预览显示
                 if (globalConfig?.translatePreview) {
                     updatePreviewUI(null);
                 }
@@ -2923,6 +2949,16 @@ function replaceInputWithPdrSuggestion(suggestion) {
  * 直接将润色后的文本作为消息发送
  */
 function sendPolishedMessage(text) {
+    // --- 增加中文消息拦截校验 ---
+    if (shouldBlockChinese(text)) {
+        console.warn('🚫 [AI] 润色后的消息包含中文，拦截发送');
+        window.electronAPI.showNotification({
+            message: '翻译/润色后的内容包含中文，根据配置已拦截发送',
+            type: 'is-danger'
+        });
+        return;
+    }
+
     const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
     if (editableDiv) {
         lastPolishedText = text; // 记录，避免被 handleSendButtonClick 再次拦截
@@ -7022,6 +7058,9 @@ function initGlobalDomObserver() {
                 if (typeof processImageMessageList === 'function') processImageMessageList();
                 if (typeof processVoiceMessageList === 'function') processVoiceMessageList();
                 if (typeof initSidebarResize === 'function') initSidebarResize();
+                
+                // --- 核心修复：重新绑定输入框及按钮监听器，防止切换联系人后监听丢失 ---
+                if (typeof startMonitor === 'function') startMonitor();
             }
         }, 800); // 800ms 节流，平衡灵敏度与性能
 

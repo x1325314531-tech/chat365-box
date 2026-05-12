@@ -352,6 +352,11 @@ onMounted(async() => {
   // 标记初始化完成
   isLoaded.value = true
 
+  // 立即通知父组件最新的润色开关状态，解决初始化不同步问题
+  if (aiTranslateConfig[activeAiPlatform.value]) {
+    emit('polishing-change', !!aiTranslateConfig[activeAiPlatform.value].aiPolishingSwitch)
+  }
+
   await getModelOptions()
   await fetchLanguageList() 
 })

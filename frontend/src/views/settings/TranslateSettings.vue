@@ -22,7 +22,7 @@
 
       <!-- 右侧内容�?-->
       <div class="settings-main">
-        <el-tabs v-model="activeTab" class="translate-tabs" >
+        <el-tabs v-model="activeTab" v-if="activeMenu === 'translate'" class="translate-tabs" >
          <el-tab-pane :label="$t('settings.generalTranslation') " name="translate">
                 <TranslateConfig  />
          </el-tab-pane>
@@ -37,6 +37,8 @@
         <!-- <AiReplyConfig v-if="activeMenu === 'aiReply'" /> -->
         <!--AI翻译设置-->
         <!-- <AiTraslateConfig v-if="activeMenu=== 'aiTranslation'" /> -->
+   
+         <!-- <translateSettingNew :platformId="$t('whatsapp.title')" v-if="activeMenu === 'translateNew'" /> -->
       </div>
     </div>
   </div>
@@ -50,6 +52,7 @@ import TranslateConfig from './components/TranslateConfig.vue'
 import AiReplyConfig from './components/AiReplyConfig.vue'
 import AiTraslateConfig from './components/AiTraslateConfig.vue'
 import AiTranslationParent from './components/AiTranslationParent.vue'
+import translateSettingNew from './components/translateSettingNew.vue'
 import { useRoute } from 'vue-router'
 import { ipc } from '@/utils/ipcRenderer'
 // 导入图标
@@ -63,6 +66,7 @@ const activeTab = ref('translate')
 // 左侧导航菜单
 const sidebarMenus = ref([
   { id: 'translate', title: t('settings.translateSettings'), icon: translateIcon },
+  //  { id: 'translateNew', title: t('settings.translateSettings'), icon: translateIcon },
   // { id: 'aiReply', title: t('settings.aiReplySettings'), icon: aiReplyIcon },
   // {id:'aiTranslation', title:t('settings.aiTranslationSetting'), icon:aiTranslationIcon}
 ])
