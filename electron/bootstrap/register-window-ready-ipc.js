@@ -263,7 +263,11 @@ function registerWindowReadyIpc({
       let card = processId ? await app.sdb.selectOne('cards', { window_id: processId }) : null;
       if (!card) {
         card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'WhatsApp' });
-        Log.info('[open-ai-drawer] Find card via active_status fallback');
+        Log.info('[open-ai-drawer] Find card via active_status fallback (WhatsApp)');
+      }
+      if (!card) {
+        card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'FaceBook' });
+        Log.info('[open-ai-drawer] Find card via active_status fallback (FaceBook)');
       }
 
       const conversationId = String(data.chatId || data.conversationId || '');
@@ -305,6 +309,9 @@ function registerWindowReadyIpc({
       let card = processId ? await app.sdb.selectOne('cards', { window_id: processId }) : null;
       if (!card) {
         card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'WhatsApp' });
+      }
+      if (!card) {
+        card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'FaceBook' });
       }
 
       const resolvedCardId = String(card?.card_id || '');
