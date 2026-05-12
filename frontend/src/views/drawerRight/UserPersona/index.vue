@@ -19,6 +19,11 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  /** 本地画像/跟进记录所用平台键，须与 cards.platform、user_portrait.platform 一致（如 FaceBook、WhatsApp） */
+  profilePlatform: {
+    type: String,
+    default: 'WhatsApp'
+  },
   cardData: {
     type: Object,
     default: () => ({})
@@ -99,7 +104,7 @@ const getUserPortraitData = () => {
   // First fetch local IPC records if needed, then fetch from API
   const args = { 
     card_id: props.chatId, 
-    platform: 'WhatsApp', 
+    platform: props.profilePlatform, 
     phone_number: targetPhone
   }
   
@@ -254,7 +259,7 @@ const addFollowUp = () => {
   const args = {
     time,
     content,
-    platform: 'WhatsApp',
+    platform: props.profilePlatform,
     card_id: props.chatId,
     phone_number: formData.value.phone_number
   };
@@ -323,7 +328,7 @@ const confirmClick = () => {
     email: formData.value.email,
     vocation: formData.value.occupation,
     income: formData.value.income,
-    appSource: 'WhatsApp',
+    appSource: props.profilePlatform,
     tag: Array.isArray(formData.value.tags) ? formData.value.tags.join(',') : '',
     record: null,
     remark: null
@@ -339,8 +344,12 @@ const confirmClick = () => {
       getUserPortraitData()
       isEditProfile.value = true;
       
-      // Notify WhatsApp WebView to update nickname in UI
-      if (formData.value.phone_number && formData.value.nickname) {
+      // 通知对应平台 WebView 刷新联系人昵称（WhatsApp / Messenger 注入脚本各自监听）
+      if (
+        formData.value.phone_number &&
+        formData.value.nickname &&
+        (props.profilePlatform === 'WhatsApp' || props.profilePlatform === 'FaceBook')
+      ) {
         const sexOption = sexOptions.value.find(item => item.dictValue === formData.value.gender);
         const sexLabel = sexOption ? sexOption.dictLabel : formData.value.gender;
 
