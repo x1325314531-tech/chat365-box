@@ -177,6 +177,19 @@ const CHAT365_TABLES = {
     },
     constraints: []
   },
+  /** Messenger 用户画像本地缓存：app_id 为线程 ChatId（与 UserPersona appId 一致），大数字一律 TEXT */
+  fb_user_persona: {
+    columns: {
+      app_id: 'TEXT PRIMARY KEY',
+      nick_name: 'TEXT',
+      profile_data: 'TEXT',
+      user_id: 'TEXT',
+      chat_id: 'TEXT',
+      opt_time: 'INTEGER',
+      sync_time: 'INTEGER',
+    },
+    constraints: [],
+  },
   whatsapp_voice_cache: {
     columns: {
       msgId: 'TEXT PRIMARY KEY',
