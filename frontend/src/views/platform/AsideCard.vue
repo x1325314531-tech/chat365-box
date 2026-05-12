@@ -33,6 +33,21 @@ const executeCode = (card)=>{
   })
 }
 const emits = defineEmits(['open-settings', 'refresh', 'layout-change', 'active-card-change']);
+
+/**
+ * `active-card-change` 第二参 `phase`，便于父组件区分触发时机：
+ * immediate — 已选中目标卡、即将调用 selectSession（点击即达）
+ * settled — selectSession 成功且无过期竞争
+ * sync — setActiveStatus 根据会话列表同步出的当前激活卡
+ * reselect — 再次点击已是 active 的同一张卡
+ */
+const ACTIVE_CARD_CHANGE_PHASE = Object.freeze({
+  IMMEDIATE: 'immediate',
+  SETTLED: 'settled',
+  SYNC: 'sync',
+  RESELECT: 'reselect',
+});
+
 const importPanel = ref(false)
 const userPortraitPanel = ref(false)
 const userPortraitPanelData = ref({})
@@ -376,7 +391,7 @@ function setActiveStatus() {
   selectedCardIndex.value = activeCardIndex !== -1 ? activeCardIndex : null;
   const activeCard = conversations.find((card) => card.active_status==='true');
   console.log('activeCard', activeCard);
-  emits('active-card-change', activeCard || null);
+  emits('active-card-change', activeCard || null, ACTIVE_CARD_CHANGE_PHASE.SYNC);
   
   if (activeCard) {
     ipc.invoke(ipcApiRoute.selectSession, {cardId:activeCard.card_id, platform:props.title, accountId: accountId}).then(res => {
@@ -457,7 +472,7 @@ function selectCard(index, card) {
   return new Promise((resolve) => {
     // 如果当前卡片已被选中，则直接返回
     if (card.active_status === 'true') {
-      emits('active-card-change', card);
+      emits('active-card-change', card, ACTIVE_CARD_CHANGE_PHASE.RESELECT);
       resolve();
       return;
     }
@@ -472,6 +487,9 @@ function selectCard(index, card) {
 
     // 更新选中的卡片索引
     selectedCardIndex.value = index;
+
+    // 点击即通知父组件（不必等 selectSession 完成），便于 FaceBook 等立刻关抽屉、清状态
+    emits('active-card-change', card, ACTIVE_CARD_CHANGE_PHASE.IMMEDIATE);
 
     // 通过 IPC 调用 selectSession 接口以更新选中的会话状态
     ipc.invoke(ipcApiRoute.selectSession, { cardId: card.card_id, platform: props.title, accountId: accountId })
@@ -493,7 +511,7 @@ function selectCard(index, card) {
             resolve();
             return;
           }
-          emits('active-card-change', card);
+          emits('active-card-change', card, ACTIVE_CARD_CHANGE_PHASE.SETTLED);
           resolve();
         })
         .catch((error) => {
