@@ -105,6 +105,7 @@
   let lastAiRecommendedSource = ''; // 最近一次生成 AI 推荐时的原文。
   let _isConfirmingPreview = false; // 预览确认发送流程锁。
   let _previewPosBound = false; // 预览/推荐面板定位事件是否已绑定。
+  let _translateDialogsUrlHookBound = false; // popstate + History API 关闭翻译浮层是否已绑定。
   let allowNativeComposerSendOnce = false; // 允许原生发送事件放行一次。
   let isBlock = false; // 全局发送拦截锁，防重复进入。
   let isSendingAiRecommend = false; // AI 推荐发送流程进行中标记。
@@ -239,14 +240,95 @@
   // 判断文本是否包含中文汉字。
   const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''));
   const BLOCKED_MESSAGES = {
-    sourceChineseBlocked: '您在“发送设置”中开启了“禁止发送中文”。如要解除，请到右侧翻译设置中取消。',
+    sourceChineseBlocked: '禁止发送中文！如要解除，请到右侧“翻译”设置中取消。',
     translatedChineseBlocked:
-      '对不起，翻译结果有中文，被禁止发送！您可以重新翻译或者编辑再发送。如要解除，请到右侧翻译设置中取消。',
+      '翻译结果有中文，禁止发送！您可以重新翻译或编辑再发送。如要解除，请到右侧“翻译”设置中取消。',
   };
   // 展示被中文拦截时的统一提示。
   const showBlockedSendNotification = (messageKey) => {
     const message = BLOCKED_MESSAGES[messageKey] || BLOCKED_MESSAGES.translatedChineseBlocked;
     window.electronAPI?.showNotification?.({ message, type: 'is-warning' });
+  };
+
+  /** 耗时日志中的正文摘要（与 WhatsApp 敏感拦截思路一致，便于排查）。 */
+  const truncateFbTimingContent = (text, maxLen = 160) => {
+    const t = String(text || '').replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim();
+    if (!t) return '（空）';
+    if (t.length <= maxLen) return t;
+    return `${t.slice(0, maxLen)}…`;
+  };
+
+  /** 输出：敏感词校验 / 翻译 / 累计毫秒 + 内容摘要（控制台）。 */
+  const buildFbTranslateTimingLogLine = (sensitiveMs, translateMs, sourceText) => {
+    const total = sensitiveMs + translateMs;
+    const body = truncateFbTimingContent(sourceText);
+    return `敏感词校验用${sensitiveMs}毫秒，翻译用${translateMs}毫秒，累计总时间${total}毫秒。内容是：${body}`;
+  };
+
+  /** 拉取租户触发/拦截开关（与 WhatsApp `initTenantConfig` 同源）。 */
+  const initFbTenantConfigMerged = async () => {
+    try {
+      const fetchFn =
+        typeof window.electronAPI?.fetchTenantSetting === 'function'
+          ? () => window.electronAPI.fetchTenantSetting({})
+          : () => ipc.invoke('fetch-tenant-setting', {});
+      const result = await fetchFn();
+      if (result && result.success && result.data) {
+        return {
+          ...JSON.parse(result.data.triggerSetting || '{}'),
+          ...JSON.parse(result.data.interceptedSetting || '{}'),
+        };
+      }
+    } catch (e) {
+      console.warn('[FaceBook_2_MsgSendTranslate] initFbTenantConfigMerged:', e);
+    }
+    return {};
+  };
+
+  const invokeCheckSensitiveContent = async (payload) => {
+    if (typeof window.electronAPI?.checkSensitiveContent === 'function') {
+      return window.electronAPI.checkSensitiveContent(payload);
+    }
+    return ipc.invoke('check-sensitive-content', payload);
+  };
+
+  /** 发送/翻译前敏感与合规检测（主进程 remote/tenant.checkSensitiveContent）。异常时放行，与 WhatsApp 注入脚本一致。 */
+  const runFbSensitiveCheckForSend = async (text) => {
+    try {
+      const tenantConfig = await initFbTenantConfigMerged();
+      const result = await invokeCheckSensitiveContent({
+        content: String(text || ''),
+        tenantConfig,
+      });
+      console.log('敏感词result', result);
+      if (result && result.success && result.data) {
+        return {
+          isSensitive: !!result.data.isSensitive,
+          reason: String(result.data.reason || ''),
+        };
+      }
+      return { isSensitive: false, reason: '' };
+    } catch (err) {
+      console.error('[FaceBook_2_MsgSendTranslate] runFbSensitiveCheckForSend:', err);
+      return { isSensitive: false, reason: '' };
+    }
+  };
+
+  /** 命中敏感策略时：FaceBook 统一确认框 + 角标通知（对齐 WhatsApp 提醒）。 */
+  const showFbSensitiveBlockedUi = async (reason, timingLine) => {
+    const title = '发送拦截';
+    const body = `${reason || '检测到敏感或受限内容，已禁止翻译或发送。'}\n\n${timingLine}`;
+    // try {
+    //   if (typeof window._sys_show_dialog_confirm_ === 'function') {
+    //     await window._sys_show_dialog_confirm_(title, body);
+    //   } else {
+    //     window._inner_show_dialog_tip_?.(body);
+    //   }
+    // } catch (_) {
+    //   window._inner_show_dialog_tip_?.(body);
+    // }
+    // window._inner_show_dialog_tip_?.(body);
+    window.electronAPI?.showNotification?.({ message: `⚠️ ${reason || '敏感内容'}`, type: 'is-danger' });
   };
 
   // 关闭翻译模式下拉菜单。
@@ -320,7 +402,7 @@
   };
 
   // 更新普通翻译预览面板内容与编辑交互。
-  const updatePreviewUI = (text, composerEl) => {
+  const showDialog_NormalTranslate = (text, composerEl) => {
     const resolvedComposer = composerEl || getFacebookComposerElement();
     const host = ensurePreviewHost();
     if (!host) return;
@@ -399,17 +481,89 @@
     lastPreviewedSource = '';
     lastPreviewedTranslation = '';
     currentPreviewText = '';
-    updatePreviewUI(null);
+    showDialog_NormalTranslate(null);
+  };
+
+  /** 与 FaceBook_3 `ensureMessageListBottomMargin` 联动：AI 面板打开时用面板高度撑开列表底留白；关闭后清除状态并恢复默认高度 */
+  const syncAiRecommendMessageListBottomMargin = () => {
+    try {
+      const gapDefault =
+        typeof ctx.FB_MSG_LIST_BOTTOM_GAP_PX === 'number' ? ctx.FB_MSG_LIST_BOTTOM_GAP_PX : 30;
+      window._state_fb_ = window._state_fb_ || {};
+      if (!aiRecommendNode || aiRecommendNode.style.display === 'none') {
+        delete window._state_fb_.fbAiRecommendBottomGapPx;
+        if (typeof ctx.ensureMessageListBottomMargin === 'function') ctx.ensureMessageListBottomMargin();
+        return;
+      }
+      const h = Math.ceil(aiRecommendNode.getBoundingClientRect().height);
+      window._state_fb_.fbAiRecommendBottomGapPx = Math.max(gapDefault, h);
+      if (typeof ctx.ensureMessageListBottomMargin === 'function') ctx.ensureMessageListBottomMargin();
+    } catch (_) {}
+  };
+
+  const scheduleSyncAiRecommendMessageListBottomMargin = () => {
+    const run = () => syncAiRecommendMessageListBottomMargin();
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    window.setTimeout(run, 60);
+    window.setTimeout(run, 280);
+    window.setTimeout(run, 600);
   };
 
   // 隐藏并清空 AI 推荐面板状态。
   const hideAiRecommendUI = () => {
+    try {
+      if (window._state_fb_) delete window._state_fb_.fbAiRecommendBottomGapPx;
+      if (typeof ctx.ensureMessageListBottomMargin === 'function') ctx.ensureMessageListBottomMargin();
+    } catch (_) {}
     if (!aiRecommendNode) return;
     aiRecommendNode.style.display = 'none';
     aiRecommendNode.innerHTML = '';
     aiRecommendOptions = [];
     aiRecommendSelectedIndex = 0;
     lastAiRecommendedSource = '';
+  };
+
+  /** 无串文输入框时关闭普通翻译预览与 AI 翻译浮层（供 URL/路由变化使用）。 */
+  const hideTranslateDialogsIfNoChatInput = () => {
+    console.log('hideTranslateDialogsIfNoChatInput----------------------------------------------');
+    try {
+      const input = typeof getElement_ChatInput === 'function' ? getElement_ChatInput() : null;
+      if (input) return;
+    } catch (_) {
+      return;
+    }
+    resetPreviewState();
+    hideAiRecommendUI();
+    isSendingAiRecommend = false;
+    if (aiRecommendSendWatchdog) {
+      clearTimeout(aiRecommendSendWatchdog);
+      aiRecommendSendWatchdog = null;
+    }
+  };
+
+  // 路由或地址变化时：若无聊天输入框则关闭翻译预览/AI 浮层；脚本末尾调用一次，内部防重复绑定。
+  // 除 popstate 外再包一层 pushState/replaceState（SPA 改址不触发 popstate）。
+  const bindTranslateDialogsPopstate = () => {
+    if (_translateDialogsUrlHookBound) return;
+    _translateDialogsUrlHookBound = true;
+    window.addEventListener('popstate', hideTranslateDialogsIfNoChatInput, { passive: true });
+    const scheduleHide = () => {
+      setTimeout(hideTranslateDialogsIfNoChatInput, 0);
+    };
+    try {
+      const origPush = History.prototype.pushState;
+      const origReplace = History.prototype.replaceState;
+      History.prototype.pushState = function patchedPushState(...args) {
+        const ret = origPush.apply(this, args);
+        scheduleHide();
+        return ret;
+      };
+      History.prototype.replaceState = function patchedReplaceState(...args) {
+        const ret = origReplace.apply(this, args);
+        scheduleHide();
+        return ret;
+      };
+    } catch (_) {}
   };
 
   // 将 AI 推荐面板定位到输入框附近。
@@ -600,7 +754,7 @@
         return `<div data-ai-item="${index}" style="display:flex;flex-direction:row;align-items:center;gap:10px;border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><div style="font-size:13px;word-break:break-word;">${text}</div>${buildZhRowHtml(index)}</div><button type="button" data-ai-send="${index}" style="flex-shrink:0;align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-height:45px;padding:6px 14px;border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:8px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;box-sizing:border-box;">发送</button></div>`;
       })
       .join('');
-    aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;"><span style="font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><div style="display:flex;align-items:center;gap:20px;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
+    aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:0;font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><div data-ai-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:20px;flex-shrink:0;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
     aiRecommendNode.querySelectorAll('[data-ai-item]').forEach((item) => {
       item.onclick = () => {
         aiRecommendSelectedIndex = Number(item.getAttribute('data-ai-item'));
@@ -627,7 +781,8 @@
           aiRecommendZhLineState = aiRecommendOptions.map(() => ({ status: 'loading' }));
         }
         renderAiRecommendItems();
-        if (next) void syncAiRecommendZhLines();
+        if (next) void syncAiRecommendZhLines().then(() => scheduleSyncAiRecommendMessageListBottomMargin());
+        else scheduleSyncAiRecommendMessageListBottomMargin();
       };
     }
     bindAiRecommendZhRetryHandlers();
@@ -639,10 +794,46 @@
         await closeAiRecommendAndClearComposer();
       };
     }
+    const dragHandle = aiRecommendNode.querySelector('[data-ai-drag-handle]');
+    if (dragHandle) {
+      dragHandle.onmousedown = (ev) => {
+        if (ev.button !== 0 || !aiRecommendNode) return;
+        ev.preventDefault();
+        const rect = aiRecommendNode.getBoundingClientRect();
+        const startX = ev.clientX;
+        const startY = ev.clientY;
+        const startLeft = rect.left;
+        const startBottom = window.innerHeight - rect.bottom;
+        const onMove = (e) => {
+          const dx = e.clientX - startX;
+          const dy = e.clientY - startY;
+          let nextLeft = startLeft + dx;
+          let nextBottom = startBottom - dy;
+          const w = aiRecommendNode.offsetWidth;
+          const h = aiRecommendNode.offsetHeight;
+          nextLeft = Math.max(4, Math.min(nextLeft, window.innerWidth - w - 4));
+          nextBottom = Math.max(10, Math.min(nextBottom, window.innerHeight - h - 10));
+          aiRecommendNode.style.left = `${nextLeft}px`;
+          aiRecommendNode.style.bottom = `${nextBottom}px`;
+          aiRecommendNode.style.right = 'auto';
+          aiRecommendNode.style.top = 'auto';
+        };
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          scheduleSyncAiRecommendMessageListBottomMargin();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      };
+    }
+    if (aiRecommendNode && aiRecommendNode.style.display !== 'none') {
+      scheduleSyncAiRecommendMessageListBottomMargin();
+    }
   };
 
   // 展示 AI 推荐面板并注入候选译文。
-  const showAiRecommendUI = (options = [], composerEl) => {
+  const showDialog_AiTranslate = (options = [], composerEl) => {
     if (!Array.isArray(options) || !options.length) {
       hideAiRecommendUI();
       return;
@@ -668,9 +859,13 @@
       aiRecommendZhLineState = [];
     }
     renderAiRecommendItems();
-    if (getAiRecommendShowZh()) void syncAiRecommendZhLines();
     aiRecommendNode.style.display = 'block';
     placeAiRecommendNearComposer(composerEl || getFacebookComposerElement());
+    if (getAiRecommendShowZh()) {
+      void syncAiRecommendZhLines().then(() => scheduleSyncAiRecommendMessageListBottomMargin());
+    } else {
+      scheduleSyncAiRecommendMessageListBottomMargin();
+    }
   };
 
   // 普通翻译预览确认发送：校验后写入并发送。
@@ -735,10 +930,34 @@
         showBlockedSendNotification('sourceChineseBlocked');
         return;
       }
+      const tSens9 = performance.now();
+      const sens9 = await runFbSensitiveCheckForSend(source);
+      const sensitiveMs9 = Math.round(performance.now() - tSens9);
+      if (sens9.isSensitive) {
+        const line9 = buildFbTranslateTimingLogLine(sensitiveMs9, 0, source);
+        console.log(line9);
+        await showFbSensitiveBlockedUi(sens9.reason, line9);
+        return;
+      }
+      console.log(buildFbTranslateTimingLogLine(sensitiveMs9, 0, source));
       allowNativeComposerSendOnce = true;
       sendBtnEl.click();
       return;
     }
+    const tSensitive0 = performance.now();
+    const sensitivePeek = await runFbSensitiveCheckForSend(source);
+    const sensitiveMs = Math.round(performance.now() - tSensitive0);
+    if (sensitivePeek.isSensitive) {
+      const lineBlock = buildFbTranslateTimingLogLine(sensitiveMs, 0, source);
+      console.log(lineBlock);
+      await showFbSensitiveBlockedUi(sensitivePeek.reason, lineBlock);
+      return;
+    }
+    const logTranslateTiming = (translateMs) => {
+      console.log(buildFbTranslateTimingLogLine(sensitiveMs, translateMs, source));
+      debugFbTranslate('translate-timing-ms', { sensitiveMs, translateMs, total: sensitiveMs + translateMs });
+    };
+
     const translate =
       typeof window.electronAPI?.facebookTranslateMessage === 'function'
         ? (p) => window.electronAPI.facebookTranslateMessage(p)
@@ -771,6 +990,7 @@
         historyLen: history.length,
         historyToggle: !!sendSettings.send_ai_historyCountToggle,
       });
+      const tTranslate0 = performance.now();
       const aiRes = await aiTranslate({
         content: source,
         suggestionCount,
@@ -778,17 +998,21 @@
         history: Array.isArray(history) ? history : [],
         ...optionalSessionKeyPayload(),
       });
+      const translateMs = Math.round(performance.now() - tTranslate0);
       const aiContent = String(aiRes?.data?.content || '').trim();
       if (!aiRes?.success || !aiContent) {
+        logTranslateTiming(translateMs);
         window.electronAPI?.showNotification?.({ message: aiRes?.msg || 'AI 翻译失败，未发送', type: 'is-danger' });
-        return;   
+        return;
       }
       const aiBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
       if (fyType === 5 && aiBlockChinese && containsChineseText(aiContent)) {
+        logTranslateTiming(translateMs);
         showBlockedSendNotification('translatedChineseBlocked');
         return;
       }
       if (fyType === 5) {
+        logTranslateTiming(translateMs);
         hideAiRecommendUI();
         await replaceFacebookComposerText(composer, aiContent);
         allowNativeComposerSendOnce = true;
@@ -798,11 +1022,13 @@
       const suggestions = Array.isArray(aiRes?.data?.suggestions) ? aiRes.data.suggestions : [];
       const candidateList = [...suggestions, aiContent].filter((text) => typeof text === 'string' && text.trim());
       if (!candidateList.length) {
+        logTranslateTiming(translateMs);
         window.electronAPI?.showNotification?.({ message: 'AI 推荐为空，请重试', type: 'is-warning' });
         return;
       }
+      logTranslateTiming(translateMs);
       lastAiRecommendedSource = source;
-      showAiRecommendUI(candidateList, composer);
+      showDialog_AiTranslate(candidateList, composer);
       return;
     }
     hideAiRecommendUI();
@@ -811,25 +1037,31 @@
       from: sendSettings.send_languageSource,
       to: sendSettings.send_languageTarget,
     });
+    const tTranslate0 = performance.now();
     const res = await translate({ content: source, fyType, ...optionalSessionKeyPayload() });
+    const translateMs = Math.round(performance.now() - tTranslate0);
     if (!res?.success || !res.data?.translatedContent) {
+      logTranslateTiming(translateMs);
       window.electronAPI?.showNotification?.({ message: res?.msg || '翻译失败，未发送', type: 'is-danger' });
       return;
     }
     const translated = String(res.data.translatedContent).trim();
     //window._inner_show_dialog_tip_?.(`原文：${source}\n译文：${translated}`);===》测试
     if (fyType === 2) {
+      logTranslateTiming(translateMs);
       lastPreviewedSource = source;
       lastPreviewedTranslation = translated;
       currentPreviewText = translated;
-      updatePreviewUI(translated, composer);
+      showDialog_NormalTranslate(translated, composer);
       return;
     }
     const normalBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
     if (normalBlockChinese && containsChineseText(translated)) {
+      logTranslateTiming(translateMs);
       showBlockedSendNotification('translatedChineseBlocked');
       return;
     }
+    logTranslateTiming(translateMs);
     await replaceFacebookComposerText(composer, translated);
     allowNativeComposerSendOnce = true;
     sendBtnEl.click();
@@ -1016,7 +1248,7 @@
 
   ctx.injectUiMutilSelecter = injectUiMutilSelecter;
 
-  ipc.on('config-updated', (_event, payload) => {
+  ipc.on('translate-config-updated', (_event, payload) => {
     if (payload?.type !== 'translateConfigNew') return;
     translateConfigNewCache = null;
     translateConfigNewCacheSessionKey = '';
@@ -1025,5 +1257,6 @@
     hydrateFyTypeFromConfigNew().catch(() => {});
   });
   hydrateFyTypeFromConfigNew().catch(() => {});
+  bindTranslateDialogsPopstate();
 })();
 

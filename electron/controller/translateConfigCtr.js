@@ -9,7 +9,7 @@ function broadcastTranslateConfigUpdated(type) {
   try {
     webContents.getAllWebContents().forEach((wc) => {
       if (!wc.isDestroyed()) {
-        wc.send('config-updated', { type });
+        wc.send('translate-config-updated', { type });
       }
     });
   } catch (err) {

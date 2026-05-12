@@ -14,6 +14,7 @@
     ctx.runControllerEchoTestOnce?.();
     ctx.injectUiMutilSelecter?.();//?.()存在且是可调用的，不存在跳过
     ctx.setupMessageTranslationUi?.();
+    ctx.setupFriendListPersonaSync?.();
   }; 
 
   const startServicesWhenPageReady = () => {
@@ -110,6 +111,29 @@
       await window._sys_show_dialog_confirm_('自动处理结果', '已应用测试样式：深色背景 + 亮色字体');
     } catch (error) {
       await window._sys_show_dialog_confirm_('自动处理失败', error?.message || '未知错误');
+    }
+  });
+
+  ipc.on('facebook-set-user-nickname', async () => {
+    try {
+      const fn = ctx.fbFriendListSetNicknameForCurrentUrl;
+      if (typeof fn !== 'function') {
+        await window._sys_show_dialog_confirm_('设置用户昵称', 'FriendList 脚本未就绪');
+        return;
+      }
+      const res = fn();
+      if (!res || res.ok === false) {
+        await window._sys_show_dialog_confirm_('设置用户昵称', res?.reason || '操作失败');
+        return;
+      }
+      const extra = res.headerSynced
+        ? '\n聊天区标题已同步。'
+        : res.headerSyncDetail
+          ? `\n聊天区标题未同步：${res.headerSyncDetail}`
+          : '';
+      await window._sys_show_dialog_confirm_('设置用户昵称', `已设置为：${res.newLabel || ''}${extra}`);
+    } catch (error) {
+      await window._sys_show_dialog_confirm_('设置用户昵称', error?.message || '未知错误');
     }
   });
 

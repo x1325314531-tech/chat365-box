@@ -224,7 +224,7 @@ const getActiveCard = async () => {
   return res.data.find((card) => String(card.active_status) === 'true') || null;
 };
 
-const handleActiveCardChange = (card) => {
+const handleActiveCardChange = (card, _phase) => {
   const activeUrl = String(card?.platform_url || '').trim();
   urlInput.value = activeUrl && activeUrl !== 'about:blank' ? activeUrl : '';
   sessionSwitchLoading.value = false;

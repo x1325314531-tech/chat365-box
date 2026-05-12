@@ -6,7 +6,8 @@
           ref="asideCardRef"
           title="FaceBook"
           @open-settings="handleOpenSettings"
-          @layout-change="handleLayoutChange" 
+          @layout-change="handleLayoutChange"
+          @active-card-change="handleActiveFaceBookCardChange"
         ></AsideCard>
       </div>
       <div class="right-div">
@@ -35,8 +36,17 @@
         :messenger-chat-id="messengerChatIdFromUrl"
         :messenger-session-key="messengerSessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
+        @open-messenger-inbox="handleOpenMessengerInbox"
       />
-      <div class="sidebar-debug" aria-label="FaceBook 调试按钮" style="display: none;" > 
+
+
+
+
+      <div
+        v-show="sidebarDebugVisible"
+        class="sidebar-debug"
+        aria-label="FaceBook 调试按钮"
+      >
         <el-button size="small" type="primary" @click="test_refreshSession">会话刷新</el-button>
         <el-button size="small" type="primary" @click="test_pageRefresh">页面刷新</el-button>
 
@@ -51,7 +61,8 @@
 
         <el-button size="small" type="primary" @click="test_handleLocationMonitor">获取定位</el-button>
         <el-button size="small" @click="test_handleBehaviorMonitor">基本信息</el-button>
-        <el-button size="small" @click="test_handleBehaviorMonitor">执行远程</el-button>
+        
+        <el-button size="small" @click="test_setUserNickname">设置用户昵称</el-button>
         
         <el-button size="small" type="primary" @click="test_handleAutoHandle">发送消息</el-button>
         <el-button size="small"   @click="test_handleAutoHandle">重新翻译</el-button>
@@ -59,7 +70,15 @@
         <el-button size="small" @click="test_deleteScripts">删除脚本</el-button> 
 
         <el-button size="small" @click="test_scriptRefresh">重置脚本</el-button>
+        <el-button size="small"  > 远程注入 </el-button>
       </div>
+      <el-button
+        size="small"
+        class="sidebar-debug-unlock-trigger"
+        aria-hidden="true"
+        tabindex="-1"
+        @click="onSidebarDebugUnlockClick"
+      />
     </div>
 
     <div
@@ -71,6 +90,7 @@
         v-if="currentCardId"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
+        profile-platform="FaceBook"
         @close="personaDrawerVisible = false"
       />
     </div>
@@ -127,6 +147,17 @@ const messengerSessionKeyFromWebview = ref('');
 /** WebView 解析的 FaceBook USER_ID（字符串），随 webview-url-changed 可选携带 */
 const messengerUserIdFromWebview = ref('');
 
+const sidebarDebugVisible = ref(false);
+const sidebarDebugUnlockCount = ref(0);
+
+const onSidebarDebugUnlockClick = () => {
+  if (sidebarDebugVisible.value) return;
+  sidebarDebugUnlockCount.value += 1;
+  if (sidebarDebugUnlockCount.value >= 21) {
+    sidebarDebugVisible.value = true;
+  }
+};
+
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 
@@ -169,6 +200,8 @@ const handleFbMessengerUrlChanged = async (_event, payload) => {
   messengerChatIdFromUrl.value = cid;
   messengerSessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
   messengerUserIdFromWebview.value = String(payload?.userId ?? '').trim();
+  // 用户画像等与翻译 session 一致：用 Messenger 会话线程 ID（URL / 列表 href 可解析），不用依赖资料页 friendId
+  currentConversationId.value = cid || '';
 };
 
 const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左侧选择一个 FaceBook 会话') => {
@@ -184,15 +217,6 @@ const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左�
     args: [payload],
   });
 };
-
-const DOC_PREVIEW_MAX = 48000;
-
-const formatDocForDialog = (raw, hint = '') => { 
-  const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
-  const tail = s.length > DOC_PREVIEW_MAX ? `\n\n---\n（已截断，原长约 ${s.length} 字符）${hint}` : hint;
-  return (s.length > DOC_PREVIEW_MAX ? s.slice(0, DOC_PREVIEW_MAX) : s) + tail;
-};
-
 const jsOnActiveCard = async (code, emptyTip = '请先在左侧选择一个 FaceBook 会话') => {
   const activeCard = await getActiveCard();
   if (!activeCard) {
@@ -205,6 +229,87 @@ const jsOnActiveCard = async (code, emptyTip = '请先在左侧选择一个 Face
     code,
   });
 };
+
+/** 从 Messenger 聊天 URL 解析线程 ID（appId），如 …/messages/t/123、…/messages/e2ee/t/123 */
+const parseFbMessengerThreadIdFromUrl = (href) => {
+  const s = String(href || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    const m = (u.pathname || '').match(/\/messages\/(?:e2ee\/)?t\/(\d{8,})(?:\/|$|\?|#)/i);
+    return m ? String(m[1]).trim() : '';
+  } catch (_) {
+    const m = s.match(/\/messages\/(?:e2ee\/)?t\/(\d{8,})(?:\/|$|\?|#)/i);
+    return m ? String(m[1]).trim() : '';
+  }
+};
+
+/**
+ * 从当前激活 FaceBook WebView 的地址栏同步线程 ID（从其他平台切回时可能没有 webview-url-changed，画像缺 appId）。
+ * 仅 FaceBook.vue 内使用，不改动 UserPersona。
+ */
+const syncMessengerThreadFromActiveWebviewForPersona = async () => {
+  const jsRes = await jsOnActiveCard(`(() => {
+    try {
+      return { ok: true, href: String(window.location && window.location.href || '') };
+    } catch (e) {
+      return { ok: false, href: '' };
+    }
+  })()`);
+  if (!jsRes?.status) return;
+  const d = jsRes.data;
+  const href = d && typeof d === 'object' && d.href != null ? String(d.href) : '';
+  const tid = parseFbMessengerThreadIdFromUrl(href);
+  if (!tid) return;
+  currentConversationId.value = tid;
+  messengerChatIdFromUrl.value = tid;
+};
+
+const MESSENGER_INBOX_URL = 'https://www.facebook.com/messages/t/';
+
+/** 当前激活会话 WebView 跳转到 Messenger 线程列表（先站内 location，失败再 loadURL+写库） */
+const handleOpenMessengerInbox = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning('请先在左侧选择一个 FaceBook 会话');
+    return;
+  }
+  const urlLit = JSON.stringify(MESSENGER_INBOX_URL);
+  const jsRes = await jsOnActiveCard(`(() => {
+    try {
+      window.location.href = ${urlLit};
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e?.message || String(e) };
+    }
+  })()`);
+  if (jsRes?.status === true && jsRes.data?.ok !== false) {
+    return;
+  }
+
+  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+  const accountId = userInfo.accountId;
+  const cardId = activeCard.card_id || activeCard.cardId;
+  const result = await ipc.invoke('controller.window.openSessionWithUrl', {
+    platform: 'FaceBook',
+    cardId: String(cardId),
+    accountId,
+    url: MESSENGER_INBOX_URL,
+  });
+  if (!result?.status) {
+    ElMessage.error(result?.message || '打开 Messenger 失败');
+  }
+};
+
+const DOC_PREVIEW_MAX = 48000;
+
+const formatDocForDialog = (raw, hint = '') => { 
+  const s = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+  const tail = s.length > DOC_PREVIEW_MAX ? `\n\n---\n（已截断，原长约 ${s.length} 字符）${hint}` : hint;
+  return (s.length > DOC_PREVIEW_MAX ? s.slice(0, DOC_PREVIEW_MAX) : s) + tail;
+};
+
+
 
 const test_refreshSession = async () => {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -517,6 +622,17 @@ const test_handleAutoHandle = async () => {
   }
 };
 
+const test_setUserNickname = async () => {
+  const injectResult = await sendToActiveCard('facebook-set-user-nickname', {
+    from: 'FaceBook.vue',
+    triggeredAt: Date.now(),
+  });
+  if (!injectResult) return;
+  if (!injectResult?.status) {
+    await showSystemDialog('设置用户昵称', `事件发送失败：${injectResult?.message || '未知错误'}`);
+  }
+};
+
 const syncActiveChatId = async () => {
   try {
     const active = await getActiveCard();
@@ -525,6 +641,38 @@ const syncActiveChatId = async () => {
   } catch (error) {
     console.error('sync active chat id failed:', error);
   }
+};
+
+/**
+ * 切换左侧 FaceBook 会话卡片后的 UI 初始化：关闭画像 / 翻译抽屉，清空线程级状态，避免沿用上一会话数据。
+ * @param {object|null|undefined} targetCard - AsideCard 点击时传入；用于在 selectSession 完成前即对齐 currentCardId（避免 getActiveCard 仍返回旧会话）。
+ */
+const initFaceBookSessionUiForActiveCard = async (targetCard) => {
+  personaDrawerVisible.value = false;
+  aiDrawerVisible.value = false;
+  polishText.value = '';
+  aiDrawerNavNonce.value += 1;
+  aiDrawerSettingsTarget.value = { topTab: '', mode: '' };
+  currentConversationId.value = '';
+  messengerChatIdFromUrl.value = '';
+  messengerSessionKeyFromWebview.value = '';
+  messengerUserIdFromWebview.value = '';
+  const fromEmit = targetCard ? String(targetCard.card_id || targetCard.cardId || '').trim() : '';
+  if (fromEmit) {
+    currentCardId.value = fromEmit;
+  } else {
+    await syncActiveChatId();
+  }
+};
+
+/** AsideCard `active-card-change` 第二参 phase：immediate / settled / sync / reselect，见 AsideCard.vue 常量说明 */
+const handleActiveFaceBookCardChange = async (card, _phase) => {
+  const nextId = card ? String(card.card_id || card.cardId || '').trim() : '';
+  const prevId = String(currentCardId.value || '').trim();
+  if (nextId && prevId && nextId === prevId) {
+    return;
+  }
+  await initFaceBookSessionUiForActiveCard(card);
 };
 
 const handleOpenDrawer = async (id) => {
@@ -540,6 +688,7 @@ const handleOpenDrawer = async (id) => {
     const nextVisible = !personaDrawerVisible.value;
     if (nextVisible) {
       await syncActiveChatId();
+      await syncMessengerThreadFromActiveWebviewForPersona();
       aiDrawerVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
@@ -766,6 +915,29 @@ const handlePolishingChangeEnabled = async () => {
   width: 100%;
   margin: 0;
   font-size: 12px;
+}
+
+.sidebar-debug-unlock-trigger {
+  flex-shrink: 0;
+  opacity: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 32px;
+  width: 100%;
+  padding: 0 !important;
+  margin: 0 !important;
+  pointer-events: auto;
+}
+
+.sidebar-debug-unlock-trigger:hover,
+.sidebar-debug-unlock-trigger:focus,
+.sidebar-debug-unlock-trigger:focus-visible {
+  opacity: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
 }
 
 .sidebar-div {

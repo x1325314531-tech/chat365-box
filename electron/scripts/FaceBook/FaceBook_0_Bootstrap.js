@@ -126,6 +126,209 @@
   ctx.getContent_UserId = getContent_UserId;
   ctx.getContent_FriendId_CurrentChat = getContent_FriendId_CurrentChat;
   ctx.getContent_ChatId_CurrentChat = getContent_ChatId_CurrentChat;
+
+  //-----------------------------------------------Messenger 左侧好友列表（tabpanel 唯一；供 FaceBook_4 画像列表）---------------------------------------------------//
+  const normalizeHrefPath_FB = (hrefAttr) => {
+    try {
+      const u = new URL(String(hrefAttr || '').trim(), window.location.origin || 'https://www.facebook.com');
+      return u.pathname || '';
+    } catch (_) {
+      return String(hrefAttr || '');
+    }
+  };
+
+  /** 列表容器已应用画像同步；缺失表示 DOM 已换（切 tab / 重绘）需 FaceBook_4 重新拉取 */
+  const FB_FRIEND_LIST_WRAP_SYNC_ATTR = 'chat_365_friend_list';
+
+  /** 好友列表外层：产品确认唯一 `tabpanel`。 */
+  const getElement_FriendListWrap = () => document.querySelector('div[role="tabpanel"]');
+
+  const clearFriendListWrapSynced = () => {
+    const w = getElement_FriendListWrap();
+    if (w) w.removeAttribute(FB_FRIEND_LIST_WRAP_SYNC_ATTR);
+  };
+
+  const markFriendListWrapSynced = () => {
+    const w = getElement_FriendListWrap();
+    if (w && w.isConnected) w.setAttribute(FB_FRIEND_LIST_WRAP_SYNC_ATTR, '1');
+  };
+
+  const getContent_ChatId_ByFriendListItem = (item) => {
+    if (!item || typeof item.getAttribute !== 'function') return '';
+    const path = normalizeHrefPath_FB(item.getAttribute('href'));
+    const m = path.match(/\/t\/(\d{8,})(?:\/|$)/);
+    return m ? m[1] : '';
+  };
+
+  const getElements_FriendListItem = () => {
+    const wrap = getElement_FriendListWrap();
+    if (!wrap) return [];
+    return Array.from(wrap.querySelectorAll('a[href*="/messages/"][href*="/t/"]'));
+  };
+
+  const getElement_FriendListItem_ByChatId = (chatId) => {
+    const tid = String(chatId || '').trim();
+    if (!tid) return null;
+    const wrap = getElement_FriendListWrap();
+    if (!wrap) return null;
+    const hits = [];
+    for (const a of wrap.querySelectorAll('a[href*="/messages/"][href*="/t/"]')) {
+      if (getContent_ChatId_ByFriendListItem(a) === tid) hits.push(a);
+    }
+    if (hits.length > 2) {
+      console.warn('[Chat365][FB] getElement_FriendListItem_ByChatId 匹配超过 2 个锚点', tid, hits.length);
+    }
+    return hits[0] || null;
+  };
+
+  /** 与 FaceBook_4 一致：8px 占位 div 的上一同级节点内取展示昵称 span。 */
+  const getElement_nickname_ByFriendListItem = (item) => {
+    if (!item) return null;
+    const divs = item.querySelectorAll('div[style]');
+    for (const div of divs) {
+      if (!/height\s*:\s*8px/i.test(String(div.getAttribute('style') || ''))) continue;
+      const prev = div.previousElementSibling;
+      if (!prev) continue;
+      const nested = prev.querySelector('span span');
+      if (nested) return nested;
+      const one = prev.querySelector('span');
+      if (one) return one;
+    }
+    return null;
+  };
+
+  const getElement_headImg_ByFriendListItem = (item) => (item && item.querySelector ? item.querySelector('img') : null);
+
+  const getContent_AllChatId = () => {
+    const wrap = getElement_FriendListWrap();
+    if (!wrap) return [];
+    const seen = new Set();
+    const ids = [];
+    for (const a of wrap.querySelectorAll('a[href*="/messages/"][href*="/t/"]')) {
+      const id = getContent_ChatId_ByFriendListItem(a);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    return ids;
+  };
+
+  ctx.getElement_FriendListWrap = getElement_FriendListWrap;
+  ctx.getElements_FriendListItem = getElements_FriendListItem;
+  ctx.getElement_FriendListItem_ByChatId = getElement_FriendListItem_ByChatId;
+  ctx.getElement_nickname_ByFriendListItem = getElement_nickname_ByFriendListItem;
+  ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
+  ctx.getContent_ChatId_ByFriendListItem = getContent_ChatId_ByFriendListItem;
+  ctx.getContent_AllChatId = getContent_AllChatId;
+  ctx.clearFriendListWrapSynced = clearFriendListWrapSynced;
+  ctx.markFriendListWrapSynced = markFriendListWrapSynced;
+  ctx.FB_FRIEND_LIST_WRAP_SYNC_ATTR = FB_FRIEND_LIST_WRAP_SYNC_ATTR;
+
+  
+  //-----------------------------------------------Messenger 消息列表底部留白（列表容器末尾 spacer；FaceBook_2/3 只调 ctx）---------------------------------------------------//
+  const FB_MSG_LIST_BOTTOM_SPACER_ATTR = 'data-chat365-fb-msglist-bottom-spacer';
+  const FB_MSG_LIST_BOTTOM_GAP_PX = 30;
+
+  const isFbMessengerChatMessageItem = (messageEl) => {
+    if (!messageEl) return false;
+    if (!messageEl.hasAttribute('aria-roledescription')) return false;
+    return true;
+  };
+
+  /** 从串文容器向上找会话主区域（与 FaceBook_3 原 getConversationSearchRoot 一致）。 */
+  const getFbMessengerConversationSearchRoot = () => {
+    const composer = getThreadComposer();
+    if (!composer) return null;
+    return (
+      composer.closest('div[role="main"]') ||
+      composer.closest('main') ||
+      composer.closest('[aria-label*="conversation" i]') ||
+      composer.closest('[aria-label*="聊天"]') ||
+      document.body
+    );
+  };
+
+  /** 当前可见消息气泡节点列表（与 FaceBook_3 原 getConversationMessageItems 一致）。 */
+  const getFbMessengerConversationMessageItems = () => {
+    const searchRoot = getFbMessengerConversationSearchRoot();
+    if (!searchRoot) return [];
+    const items = Array.from(searchRoot.querySelectorAll('[aria-roledescription]'));
+    return items.filter((item) => {
+      if (!isFbMessengerChatMessageItem(item)) return false;
+      const rect = item.getBoundingClientRect();
+      return !!rect && rect.width >= 30 && rect.height >= 12;
+    });
+  };
+
+  /** 列表底部占位条高度（px）：显式参数 > AI 面板覆盖 `_state_fb_.fbAiRecommendBottomGapPx` > 默认 FB_MSG_LIST_BOTTOM_GAP_PX。 */
+  const resolveFbMessengerMessageListBottomGapPx = (explicitPx) => {
+    if (typeof explicitPx === 'number' && Number.isFinite(explicitPx) && explicitPx >= 0) {
+      return Math.round(explicitPx);
+    }
+    const ov = window._state_fb_?.fbAiRecommendBottomGapPx;
+    if (typeof ov === 'number' && Number.isFinite(ov) && ov >= 0) return Math.round(ov);
+    return FB_MSG_LIST_BOTTOM_GAP_PX;
+  };
+
+  /**
+   * 在消息列表内层容器末尾插入/更新白底占位条，避免底部浮层挡住末尾消息；FaceBook_2 打开 AI 面板时通过 `_state_fb_.fbAiRecommendBottomGapPx` 撑高。
+   * @param {number} [explicitPx] 可选像素高度
+   */
+  const ensureMessageListBottomMargin = (explicitPx) => {
+    const gapPx = resolveFbMessengerMessageListBottomGapPx(explicitPx);
+    const searchRoot = getFbMessengerConversationSearchRoot();
+    const items = getFbMessengerConversationMessageItems();
+    if (!searchRoot || !items.length) return;
+
+    let roleNoneNode = null;
+    let walk = items[0];
+    while (walk) {
+      if (walk.getAttribute?.('aria-live') === 'polite') {
+        roleNoneNode = walk;
+        break;
+      }
+      walk = walk.parentElement;
+    }
+    if (!roleNoneNode?.parentElement) return;
+    const target = roleNoneNode.firstElementChild?.firstElementChild?.firstElementChild;
+    if (!target || !searchRoot.contains(target)) return;
+
+    const spacerSel = `[${FB_MSG_LIST_BOTTOM_SPACER_ATTR}]`;
+    const allSpacers = [...target.querySelectorAll(spacerSel)];
+    const soleSpacer = allSpacers.length === 1 ? allSpacers[0] : null;
+    const spacerAtBottom =
+      soleSpacer &&
+      soleSpacer.parentElement === target &&
+      soleSpacer.nextSibling === null &&
+      soleSpacer === target.lastChild;
+
+    let spacer = soleSpacer;
+    if (!spacerAtBottom) {
+      allSpacers.forEach((el) => el.remove());
+      spacer = document.createElement('div');
+      spacer.setAttribute(FB_MSG_LIST_BOTTOM_SPACER_ATTR, '1');
+      spacer.setAttribute('aria-hidden', 'true');
+      target.appendChild(spacer);
+    }
+
+    spacer.style.cssText = [
+      'display:block',
+      'flex-shrink:0',
+      `height:${gapPx}px`,
+      `min-height:${gapPx}px`,
+      'width:100%',
+      'background-color:#ffffff',
+      'pointer-events:none',
+      'box-sizing:border-box',
+    ].join(';');
+  };
+
+  ctx.ensureMessageListBottomMargin = ensureMessageListBottomMargin;
+  ctx.FB_MSG_LIST_BOTTOM_GAP_PX = FB_MSG_LIST_BOTTOM_GAP_PX;
+  ctx.getFbMessengerConversationSearchRoot = getFbMessengerConversationSearchRoot;
+  ctx.getFbMessengerConversationMessageItems = getFbMessengerConversationMessageItems;
+
+
   /** 与主进程 `fb_${userId}_${chatId}` 独立翻译配置主键一致，供各子脚本/IPC 传 sessionKey */
   ctx.buildFbTranslateSessionKey = () => {
     try {
@@ -139,6 +342,7 @@
   };
   ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
   ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
+  ctx.getElement_FriendProfileLink_CurrentChat = getElement_FriendProfileLink_CurrentChat;
 
   //-----------------------------------------------通用：内容判断---------------------------------------------------//
   /** 通用判断：去空白后是否纯数字。 */
@@ -414,13 +618,15 @@
       const uidRaw = getContent_UserId();
       const userId = uidRaw != null && uidRaw !== '' ? String(uidRaw) : '';
       const sessionKey =
-        typeof ctx.buildFbTranslateSessionKey === 'function' ? String(ctx.buildFbTranslateSessionKey() || '').trim() : '';
+      typeof ctx.buildFbTranslateSessionKey === 'function' ? String(ctx.buildFbTranslateSessionKey() || '').trim() : '';
+      const friendId = String(getContent_FriendId_CurrentChat() || '').trim();
       ipc.send('webview-url-changed', {
         platform: 'FaceBook',
         href,
         chatId,
         userId,
         sessionKey,
+        friendId,
       });
     } catch (_) {}
   };

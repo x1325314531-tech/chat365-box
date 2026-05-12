@@ -6,6 +6,7 @@ const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
 const { translateText } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
+const request = require('../utils/request');
 
 const TRANSLATE_CONFIG_NEW_V2_KEY = 'translateConfigNewV2';
 
@@ -15,6 +16,7 @@ function normalizeEnglishDialect(v) {
 
 const FB_RECEIVE_TRANSLATE_CACHE_TABLE = 'fb_translate_cache_receive';
 const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
+const FB_USER_PERSONA_TABLE = 'fb_user_persona';
 const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
 const receiveTranslateInFlightMap = new Map();
 const msg_tip_block_chinese = '对不起，翻译结果有中文！您在“发送设置”中开启了“禁止发送中文”。您可以重新翻译或者编辑再发送。如要解除中文限制，请到右侧翻译设置。';
@@ -196,6 +198,92 @@ class FacebookCtrController {
   }
   async initCtrOnWebStartup(args = {}) {
      return await this.ensureTranslateConfigNewInitialized(args);
+  }
+
+  /**
+   * 按线程 ChatId（appId）批量读取本地画像摘要，供 Messenger 列表首屏渲染。
+   * ipc.invoke('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds: string[] })
+   */
+  async getFbUserPersonaSummariesByAppIds(args = {}) {
+    const appIds = Array.isArray(args.appIds)
+      ? args.appIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (!appIds.length) {
+      return { success: true, data: [] };
+    }
+    const data = [];
+    try {
+      for (const appId of appIds) {
+        const row = await app.sdb.selectOne(FB_USER_PERSONA_TABLE, { app_id: appId });
+        const nick = String(row?.nick_name || '').trim();
+        if (nick) {
+          data.push({ appId, nickName: nick });
+        }
+      }
+      return { success: true, data };
+    } catch (err) {
+      Log.error('[facebookCtr.getFbUserPersonaSummariesByAppIds]', err);
+      return { success: false, data: [], msg: err?.message || String(err) };
+    }
+  }
+
+  /**
+   * 拉取远端画像列表并写入 fb_user_persona；走主进程 request（box-token 与前端一致）。
+   * ipc.invoke('controller.facebookCtr.listFbProfilesAndSyncDb', { appIds, userId? })
+   */
+  async listFbProfilesAndSyncDb(args = {}) {
+    const appIds = Array.isArray(args.appIds)
+      ? args.appIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (!appIds.length) {
+      return { success: true, data: [] };
+    }
+    let apiData = [];
+    try {
+      const res = await request.post('/app/profiles/listProfiles', {
+        appIds,
+        platform: 'FaceBook',
+      });
+      if (res && res.code === 200 && Array.isArray(res.data)) {
+        apiData = res.data;
+      } else {
+        return {
+          success: false,
+          data: [],
+          msg: res?.msg || res?.message || 'listProfiles 未返回成功',
+        };
+      }
+    } catch (err) {
+      Log.error('[facebookCtr.listFbProfilesAndSyncDb] request', err);
+      return { success: false, data: [], msg: err?.message || String(err) };
+    }
+
+    const now = Date.now();
+    const userId = args.userId != null && String(args.userId).trim() !== '' ? String(args.userId).trim() : '';
+    const bulkRows = [];
+    for (const p of apiData) {
+      const appId = String(p.appId || '').trim();
+      if (!appId) continue;
+      const nickName = String(p.nickName || '').trim();
+      bulkRows.push({
+        app_id: appId,
+        nick_name: nickName,
+        profile_data: JSON.stringify(p),
+        user_id: userId,
+        chat_id: appId,
+        opt_time: now,
+        sync_time: now,
+      });
+    }
+    if (bulkRows.length) {
+      try {
+        await app.sdb.bulkReplace(FB_USER_PERSONA_TABLE, bulkRows);
+      } catch (err) {
+        Log.error('[facebookCtr.listFbProfilesAndSyncDb] bulkReplace', err);
+        return { success: false, data: apiData, msg: err?.message || String(err) };
+      }
+    }
+    return { success: true, data: apiData };
   }
 
   _normalizeLangCode(code, fallback = 'zh') {

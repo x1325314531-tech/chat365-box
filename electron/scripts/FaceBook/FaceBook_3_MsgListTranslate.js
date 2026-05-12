@@ -20,7 +20,6 @@
     return sk ? { sessionKey: sk } : {};
   };
 
-  const getThreadComposer = ctx.getThreadComposer;
   const getContent_FriendName_CurrentChat =
     typeof ctx.getContent_FriendName_CurrentChat === 'function'
       ? ctx.getContent_FriendName_CurrentChat
@@ -45,10 +44,12 @@
   const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
   const FB_MSG_TRANSLATION_RETRY_CLASS = '__chat365_fb_msg_translation_retry__';
   const FB_MSG_TRANSLATION_RETRY_BTN_CLASS = '__chat365_fb_msg_translation_retry_btn__';
-  /** 插在列表容器末尾的白色占位条（仅占底部一条，不给整个列表容器设 background，避免盖住气泡） */
-  const FB_MSG_LIST_BOTTOM_SPACER_ATTR = 'data-chat365-fb-msglist-bottom-spacer';
-  /** 列表底部留白高度（px） */
-  const FB_MSG_LIST_BOTTOM_GAP_PX = 30;
+
+  /** 当前可见消息气泡（实现见 FaceBook_0_Bootstrap `ctx.getFbMessengerConversationMessageItems`） */
+  const getConversationMessageItems = () =>
+    typeof ctx.getFbMessengerConversationMessageItems === 'function'
+      ? ctx.getFbMessengerConversationMessageItems()
+      : [];
 
   // 翻译缓存的 epoch：用于“切换目标语言时”避免旧请求把旧语言结果回填到新 UI 上。
   let translateEpoch = 0;
@@ -137,95 +138,6 @@
       .${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
     `;
     (document.head || document.documentElement).appendChild(style);
-  };
-
-  const isChatMessageItem = (messageEl) => {
-    if (!messageEl) return false;
-    // aria-roledescription 随界面语言变化，只判断「是否存在该属性」，不比对文案。
-    if (!messageEl.hasAttribute('aria-roledescription')) return false;
-    // const label = (messageEl.getAttribute('aria-label') || '').trim();
-    // // 兼容消息正文包含换行：这里使用 [\s\S]+ 进行跨行匹配
-    // const isAtPattern = /^At\s[\s\S]+,\s[^:]+:\s[\s\S]+/i.test(label);
-    // const isSentPattern = /^Enter,\s*Message sent\s[\s\S]+\sby\s[^:]+:\s[\s\S]+/i.test(label);
-    // return isAtPattern || isSentPattern;
-    return true;
-  };
-
-  const getConversationSearchRoot = () => {
-    const composer = getThreadComposer();
-    console.log('url变化触发：4444444444444444444==>composer是否为空：'+(!composer) );
-    if (!composer) return null;
-    return (
-      composer.closest('div[role="main"]') ||
-      composer.closest('main') ||
-      composer.closest('[aria-label*="conversation" i]') ||
-      composer.closest('[aria-label*="聊天"]') ||
-      document.body
-    );
-  };
-
-  const getConversationMessageItems = () => {
-    const searchRoot = getConversationSearchRoot();
-    if (!searchRoot) return [];
-    const items = Array.from(searchRoot.querySelectorAll('[aria-roledescription]'));
-    return items.filter((item) => {
-      if (!isChatMessageItem(item)) return false;
-      const rect = item.getBoundingClientRect();
-      return !!rect && rect.width >= 30 && rect.height >= 12;
-    });
-  };
-
-  /**
-   * 列表译文渲染成功后，为消息列表区域留出底部间距，避免 FaceBook_2 注入的发送区控件挡住末尾消息。
-   * 从首条消息向上找到 aria-live="polite" 的祖先，再按其 DOM 层级取列表内层容器（见 .1planning/归档/0427#3）。
-   * 在 target 末尾插入窄条占位节点单独铺白底；若 spacer 后仍有节点或不在最后一位则删掉重建，保证永远在容器最底部。
-   */
-  const ensureMessageListBottomMargin = () => {
-    const searchRoot = getConversationSearchRoot();
-    const items = getConversationMessageItems();
-    if (!searchRoot || !items.length) return;
-
-    let roleNoneNode = null;
-    let walk = items[0];
-    while (walk) {
-      if (walk.getAttribute?.('aria-live') === 'polite') {
-        roleNoneNode = walk;
-        break;
-      }
-      walk = walk.parentElement;
-    }
-    if (!roleNoneNode?.parentElement) return;
-    const target = roleNoneNode.firstElementChild.firstElementChild.firstElementChild;
-    if (!target || !searchRoot.contains(target)) return;
-
-    const spacerSel = `[${FB_MSG_LIST_BOTTOM_SPACER_ATTR}]`;
-    const allSpacers = [...target.querySelectorAll(spacerSel)];
-    const soleSpacer = allSpacers.length === 1 ? allSpacers[0] : null;
-    const spacerAtBottom =
-      soleSpacer &&
-      soleSpacer.parentElement === target &&
-      soleSpacer.nextSibling === null &&
-      soleSpacer === target.lastChild;
-
-    let spacer = soleSpacer;
-    if (!spacerAtBottom) {
-      allSpacers.forEach((el) => el.remove());
-      spacer = document.createElement('div');
-      spacer.setAttribute(FB_MSG_LIST_BOTTOM_SPACER_ATTR, '1');
-      spacer.setAttribute('aria-hidden', 'true');
-      target.appendChild(spacer);
-    }
-
-    spacer.style.cssText = [
-      'display:block',
-      'flex-shrink:0',
-      `height:${FB_MSG_LIST_BOTTOM_GAP_PX}px`,
-      `min-height:${FB_MSG_LIST_BOTTOM_GAP_PX}px`,
-      'width:100%',
-      'background-color:#ffffff',
-      'pointer-events:none',
-      'box-sizing:border-box',
-    ].join(';');
   };
 
   /**
@@ -554,7 +466,7 @@
             renderTranslationUiForMessages();
           }
 
-          ensureMessageListBottomMargin();
+          if (typeof ctx.ensureMessageListBottomMargin === 'function') ctx.ensureMessageListBottomMargin();
         } catch (error) {
           console.error('[FaceBook_3_MessageTranslate] render failed:', error);
         }
@@ -645,7 +557,7 @@
 
   // 注意：config-updated 事件在 FaceBook_2_MsgSendTranslate.js 中已有用法，这里复用同通道。
   try {
-    ipc.on('config-updated', (_event, payload) => {
+    ipc.on('translate-config-updated', (_event, payload) => {
       if (payload?.type !== 'translateConfigNew') return;
       onTranslateConfigNewUpdated().catch(() => {});
     });
