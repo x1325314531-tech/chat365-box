@@ -461,7 +461,7 @@ const openAll = async () => {
   await asyncPool(5, conversations, initSessionForCard);
 
   // 所有会话初始化完毕，关闭按钮的加载状态
-  activeButtonLoading.value = false;
+  activeButtonLoading.value = false; 
 };
 
 // 选择卡片
