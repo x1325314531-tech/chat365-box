@@ -2,7 +2,7 @@
   <div class="translation-layout">
     <!-- 顶部的通用 Header (跨越右边两栏) -->
     <div class="translation-header-full">
-      <h2>{{ $t('settings.translateConfig') }}</h2>
+      <span>{{ $t('settings.translateConfig') }}</span>
       <p>{{ $t('settings.configDescription', { type: !props.conversationId ? $t('settings.global') : $t('settings.independent') }) }}</p>
     </div>
     
@@ -136,7 +136,7 @@ onMounted(async () => {
   overflow-y: auto;
   padding: 10px 0;
 }
-
+  
 .platform-item {
   padding: 12px 20px;
   display: flex;

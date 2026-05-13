@@ -21,7 +21,7 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">{{ $t('settings.channel') }}</div>
+                <div class="setting-label-small ">{{ $t('settings.channel') }}</div>
               </div>
               <el-select v-model="config.send.text.autoOptions.channel" style="width: 140px" :disabled="disabled">
                 <el-option 
@@ -56,7 +56,7 @@
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">{{ $t('settings.translatePreview') }}</div>
+                <div class="setting-label-small setting-label-size">{{ $t('settings.translatePreview') }}</div>
                 <div class="setting-desc">{{ $t('settings.translatePreviewDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.autoOptions.showPreview" active-color="#00c853" :disabled="disabled" />
@@ -64,7 +64,7 @@
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">{{ $t('settings.blockChineseTrans') }}</div>
+                <div class="setting-label-small setting-label-size">{{ $t('settings.blockChineseTrans') }}</div>
                 <div class="setting-desc">{{ $t('settings.blockChineseTransDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.autoOptions.blockContainsZh" active-color="#00c853" :disabled="disabled" />
@@ -74,7 +74,7 @@
             <template v-if="config.send.text.autoOptions.channel === 'ai'">
               <div class="setting-row compact">
                 <div class="setting-info">
-                  <div class="setting-label-small">{{ $t('settings.selectModel') }}</div>
+                  <div class="setting-label-small ">{{ $t('settings.selectModel') }}</div>
                   <div class="setting-desc">{{ $t('settings.AImodelDesc') }}</div>
                 </div>
                 <el-select v-model="config.send.text.aiConfig.model" style="width: 140px" :disabled="disabled">
@@ -104,7 +104,7 @@
 
               <div class="setting-row compact">
                 <div class="setting-info">
-                  <div class="setting-label-small">{{ $t('settings.aiPolishingSwitch') }}</div>
+                  <div class="setting-label-small setting-label-size">{{ $t('settings.aiPolishingSwitch') }}</div>
                   <div class="setting-desc">{{ $t('settings.aiPolishingSwitchTerm') }}</div>
                 </div>
                 <el-switch v-model="config.send.text.aiConfig.polish.isEnabled" active-color="#00c853" :disabled="disabled" />
@@ -198,7 +198,7 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">{{ $t('settings.sendMsgSettings') }}</div>
+                <div class="setting-label-small setting-label-size ">{{ $t('settings.sendMsgSettings') }}</div>
                 <div class="setting-desc">{{ $t('settings.sendMsgSettingsDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.manualOptions.showTranslationBelow" active-color="#00c853" :disabled="disabled" />
@@ -235,7 +235,7 @@
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">{{ $t('settings.blockChinese') }}</div>
+                <div class="setting-label-small setting-label-size">{{ $t('settings.blockChinese') }}</div>
                 <div class="setting-desc">{{ $t('settings.blockChineseDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.manualOptions.blockZhMessage" active-color="#00c853" :disabled="disabled" />
@@ -455,16 +455,18 @@ const activeCollapseNames = ref(['send'])
   container-type: inline-size;
   container-name: configPanel;
 }
+.config-scroll::-webkit-scrollbar-button {
+  display: none;
+}
 .config-collapse { 
   width: 600px;
 }
 /* 优化折叠面板标题 */
 .collapse-title {
-  font-weight: 600;
+  font-weight: 500;
   font-size: 15px;
   color: #333;
   padding-left: 10px;
-  border-left: 3px solid  #2ed36a;
   line-height: 1;
 }
 
@@ -474,13 +476,23 @@ const activeCollapseNames = ref(['send'])
   border-bottom: none;
 }
 :deep(.el-collapse-item__header) {
-  background-color: #f9fbfa;
+  background-color: #F0FFF0;
   border-bottom: 1px solid #ebeef5;
   border-radius: 4px;
   margin-bottom: 8px;
-  padding: 0 12px;
+  padding: 0 12px 0 0;
   height: 40px;
   line-height: 40px;
+
+}
+:deep(.el-collapse-item__header)::before{
+  background-color: #2ed36a;
+   content: '';
+   display: block;
+   width: 3px;
+   height: 100%;
+
+  
 }
 :deep(.el-collapse-item__wrap) {
   border-bottom: none;
@@ -515,8 +527,8 @@ const activeCollapseNames = ref(['send'])
 
 /* 主标题 */
 .setting-label {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   color: #333;
   margin-bottom: 2px;
 }
@@ -542,7 +554,11 @@ const activeCollapseNames = ref(['send'])
   display: flex;
   align-items: baseline;
 }
-
+.setting-label-size {
+  font-size: 14px;
+  color: #333;
+  font-weight: 600;
+}
 /* 多行组合块的间距优化 */
 .setting-row-multi {
   display: flex;

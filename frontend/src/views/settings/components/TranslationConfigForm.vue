@@ -1,29 +1,33 @@
 <template>
   <div class="config-form-container">
-    <div v-if="config.send" class="config-scroll-wrapper" style="display: flex; flex-direction: column; height: 100%; overflow: hidden;">
-      
-      <!-- 系统默认提示 -->
-      <div v-if="isUsingSystemDefault" class="system-default-alert" style="margin-bottom: 15px;">
-<el-alert
-  :title="!props.conversationId ? $t('settings.usingSystemDefault') : $t('settings.platformIndependentConfig')"
-  type="info"
-  show-icon
-  :closable="false"
-/>
+    <div v-if="config.send" class="config-form-inner">
+      <!-- 顶部提醒区域 (非滚动) -->
+      <div v-if="isUsingSystemDefault" class="system-default-alert">
+        <el-alert
+          :title="!props.conversationId ? $t('settings.usingSystemDefault') : $t('settings.platformIndependentConfig')"
+          type="info"
+          show-icon
+          :closable="false"
+        />
       </div>
 
-      <TranslationConfigPanel 
-        :config="config" 
-        :conversationId="conversationId"
-        :options="computedOptions" 
-        :disabled="false" 
-      />
+      <!-- 中间滚动区域 -->
+      <div class="scroll-area">
+        <TranslationConfigPanel 
+          :config="config" 
+          :conversationId="conversationId"
+          :options="computedOptions" 
+          :disabled="false" 
+        />
+      </div>
 
-      <!-- 底部操作按钮 -->
+      <!-- 底部固定操作按钮 -->
       <div class="form-actions">
-        <el-button type="success"  @click="saveConfig" class="save-btn">
+        <div class="footer-body">
+        <el-button type="success" @click="saveConfig" class="save-btn">
           {{ $t('settings.apply') }}
         </el-button>
+        </div>
       </div>
     </div>
     
@@ -286,22 +290,48 @@ onMounted(async() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 15px 30px;
+  padding: 0; /* 移除容器外层 padding，改为内部处理 */
   overflow: hidden;
 }
 
-.config-scroll-wrapper {
-  /* 使得包裹层自适应 */
+.config-form-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+}
+
+.system-default-alert {
+  padding: 15px 30px 0;
+  margin-bottom: 5px;
+}
+
+.scroll-area {
+  flex: 1;
+  overflow: hidden; /* 由内部 TranslationConfigPanel 处理滚动 */
+  padding: 10px 30px 60px; /* 增加底部 padding，为绝对定位按钮留出空间 */
+  display: flex;
+  flex-direction: column;
 }
 
 .form-actions {
-  margin-top: 15px;
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 10px;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 12px 30px;
+ 
+  background-color: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(4px);
   border-top: 1px solid #ebeef5;
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.05);
+  z-index: 100;
 }
-
+.footer-body{
+   max-width: 600px;
+    display: flex;
+  justify-content: flex-end;
+}
 .save-btn {
   width: 100px;
   background-color: #2ed36a;

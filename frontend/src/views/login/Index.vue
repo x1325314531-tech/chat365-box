@@ -318,16 +318,39 @@ const handleAccountLogin = async () => {
       }
 
       Notification.message({ message: '登录成功', type: 'success' });
-      // 登录成功后跳转到主页
-    
-      if (localStorage.getItem('translateConfig')) {
-           router.replace({ name: 'HomeIndex' });
-           firstTranslateSetting.value = false
-      }else { 
-           router.replace({name:'SettingsIndex'})
-           firstTranslateSetting.value = true
+      
+      // 清除旧版本本地缓存配置（迁移至 session.db）
+      localStorage.removeItem('translateConfig');
+      localStorage.removeItem('aiConfig');
+      localStorage.removeItem('aiTranslateConfig');
+
+      // 登录成功后跳转逻辑：优先检查 session.db 中是否有该用户的翻译配置
+      const userInfoObj = JSON.parse(localStorage.getItem('userInfo') || '{}');
+      const accountId = userInfoObj.accountId || 'default';
+      
+      try {
+        const transRes = await ipc.invoke('controller.setting.getTranslationConfig', {
+          platformId: 'whatsapp',
+          accountId: accountId,
+          sessionId: 'default'
+        });
+
+        if (transRes && transRes.status && !transRes.data?._isSystemDefault) {
+          // 已经有保存过的非默认配置，跳转到首页
+          router.replace({ name: 'HomeIndex' });
+          firstTranslateSetting.value = false;
+        } else {
+          // 第一次登录或未曾配置（使用的是系统默认值），强制跳转到设置页进行配置
+          router.replace({ name: 'SettingsIndex' });
+          firstTranslateSetting.value = true;
         }
-        localStorage.setItem('firstTranslateSetting', firstTranslateSetting.value);
+      } catch (e) {
+        console.error('获取翻译配置失败，默认跳转到设置页:', e);
+        router.replace({ name: 'SettingsIndex' });
+        firstTranslateSetting.value = true;
+      }
+
+      localStorage.setItem('firstTranslateSetting', firstTranslateSetting.value);
            // 记住密码逻辑
       if (form.agree) {
         localStorage.setItem('rememberedUser', JSON.stringify({
