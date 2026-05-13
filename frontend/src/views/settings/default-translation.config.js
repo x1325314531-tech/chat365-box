@@ -12,8 +12,8 @@ const defaultTranslationConfig = {
         channel: 'google',       // 默认通道: google (可选: google, deepl, baidu, ai)
         sourceLang: 'zh',
         targetLang: 'en',        // 默认目标语言: 英语
-        showPreview: true,       // 默认开启翻译预览
-        blockContainsZh: false   // 默认不拦截含中文的翻译结果 
+        showPreview: false,       // 默认关闭翻译预览
+        blockContainsZh: true   // 默认不拦截含中文的翻译结果 
       },
 
       // 自动翻译（关）时的手动默认选项
@@ -22,7 +22,7 @@ const defaultTranslationConfig = {
         channel: 'google',          // 默认通道 
         sourceLang: 'zh',         // 默认来源语言: 自动识别
         targetLang: 'en',           // 默认目标语言: 英语
-        blockZhMessage: false       // 默认不拦截含中文的原始消息
+        blockZhMessage: true       // 默认不拦截含中文的原始消息
       },
 
       // AI 通道专属配置 (当 channel === 'ai' 时生效)

@@ -1,5 +1,18 @@
 <template>
   <div class="config-scroll">
+    <!-- 独立配置开关：仅在指定会话时显示 -->
+    <div v-if="conversationId" class="setting-independent  independent-config-row">
+      <div class="setting-info">
+        <div class="setting-label">{{ $t('settings.independentConfig') }}</div>
+        <div class="setting-desc">{{ $t('settings.independentConfigDesc') }}</div>
+      </div>
+      <el-switch 
+        :model-value="isIndependent" 
+        active-color="#00c853" 
+        @update:model-value="$emit('update:isIndependent', $event)" 
+      />
+    </div>
+        
     <el-collapse v-model="activeCollapseNames" :class="{ 'config-collapse': !conversationId }">
       
       <!-- 1. 发送翻译设置 -->
@@ -418,6 +431,7 @@
 </template>
 
 <script setup>
+
 import { ref } from 'vue'
 
 const props = defineProps({
@@ -440,8 +454,14 @@ const props = defineProps({
   conversationId: {
     type: String,
     default: ''
+  },
+  isIndependent: {
+    type: Boolean,
+    default: false
   }
 })
+
+const emit = defineEmits(['update:isIndependent'])
 
 // 默认展开所有面板
 const activeCollapseNames = ref(['send'])
@@ -451,9 +471,18 @@ const activeCollapseNames = ref(['send'])
 .config-scroll {
   flex: 1;
   overflow-y: auto;
-  padding-right: 10px; /* 留出一点滚动条空间防止太贴边 */
+  padding-bottom: 20px;
+  padding-right: 10px;
   container-type: inline-size;
   container-name: configPanel;
+}
+
+.independent-config-row {
+  margin-bottom: 15px;
+  background: #fcfdfc;
+  padding: 12px 15px;
+  border-radius: 8px;
+  border: 1px dashed #2ed36a;
 }
 .config-scroll::-webkit-scrollbar-button {
   display: none;
@@ -509,7 +538,11 @@ const activeCollapseNames = ref(['send'])
   padding: 10px 0;
   border-bottom: 1px solid #f0f2f5;
 }
-
+.setting-independent { 
+    display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
 .setting-row:last-child {
   border-bottom: none;
 }

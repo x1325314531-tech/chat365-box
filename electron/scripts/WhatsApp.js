@@ -682,9 +682,6 @@ function getUnreadCount() {
     return Math.max(titleCount, domCount);
 }
 
-/**
- * 获取当前的手机号
- */
 function getMyPhone() {
     let myPhone = '';
     try {
@@ -714,6 +711,26 @@ function getMyPhone() {
     }
 
     return myPhone;
+}
+
+/**
+ * 格式化会话 ID
+ * 规则：
+ * - 独立配置：whatsapp:{当前登录手机号}:{联系人手机号}
+ * - 全局配置：''
+ */
+function formatSessionId(chatId) {
+    if (!chatId || chatId === 'default' || chatId === '') return '';
+    
+    const myPhone = (getMyPhone() || '').replace(/\D/g, '');
+    const contactPhone = chatId.replace(/\D/g, '');
+    
+    if (!myPhone || !contactPhone) {
+        // 如果无法获取手机号，退而求其次使用原始 ID，但加上前缀
+        return `whatsapp:unknown:${contactPhone || 'unknown'}`;
+    }
+    
+    return `whatsapp:${myPhone}:${contactPhone}`;
 }
 
 let languages = []
@@ -1185,8 +1202,9 @@ async function syncGlobalConfig(targetId = null) {
         const accountId = userInfo.accountId || userInfo.id || 'default';
         console.log('🔍 [Chat365] 当前账户 ID:', accountId);
 
-        const sessionId = targetId || getCurrentChatId() || 'default';
-        console.log('🔍 [Chat365] 当前会话 ID:',  sessionId);
+        const rawChatId = targetId || getCurrentChatId() || 'default';
+        const sessionId = formatSessionId(rawChatId);
+        console.log('🔍 [Chat365] 当前会话 ID (格式化后):',  sessionId);
         const res = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', {
             platformId: 'whatsapp',
             accountId: accountId,
@@ -1271,8 +1289,31 @@ async function syncGlobalConfig(targetId = null) {
                 console.log('🔄 检测到同步配置变更，重新初始化定时器...');
                 if (typeof initFansSyncTimer === 'function') initFansSyncTimer();
             }
-        } else {
-            console.warn('⚠️ [Chat365] 同步配置成功但返回数据无效:', res);
+
+            // 核心同步逻辑：将来自 session.db 的独立配置状态同步到 AI 工具栏的本地缓存中
+            if (window._chat365_state && window._chat365_state._local_ai_configs) {
+                const isIndependent = !!res.data._isIndependent;
+                // 确保当前会话的配置对象存在，并更新其状态
+                window._chat365_state._local_ai_configs[sessionId] = {
+                    ...(window._chat365_state._local_ai_configs[sessionId] || {}),
+                    enabled: isIndependent,
+                    tone: globalAiConfig.tone,
+                    theme: globalAiConfig.theme,
+                    role: globalAiConfig.role
+                };
+                
+                // 如果当前操作的是当前活跃会话，则更新实时引用
+                const activeId = window._chat365_state.currentChatId || getCurrentChatId();
+                if (sessionId === activeId) {
+                    window._local_ai_config = window._chat365_state._local_ai_configs[sessionId];
+                    console.log('🔄 [Sync] 已同步独立配置状态到工具栏变量:', isIndependent);
+                }
+            }
+        }
+        
+        // 核心修复：配置同步成功后，主动触发 AI 工具栏刷新，确保 UI 与全局设置同步
+        if (typeof injectAiToolbar === 'function') {
+            injectAiToolbar();
         }
     } catch (e) {
         console.error('❌ [Chat365] 同步翻译配置过程中发生异常:', e);
@@ -3025,32 +3066,25 @@ function injectAiToolbar() {
     // 获取当前会话 ID
     const chatId = window._chat365_state.currentChatId || getCurrentChatId();
     if (!chatId) return;
+    
     if (typeof window._chat365_state.aiToolbarCollapsed !== 'boolean') {
         try {
             window._chat365_state.aiToolbarCollapsed = localStorage.getItem(AI_TOOLBAR_COLLAPSE_STORAGE_KEY) === '1';
         } catch (error) {
             window._chat365_state.aiToolbarCollapsed = false;
-            console.warn('读取 AI 工具栏折叠状态失败:', error);
         }
     }
 
     // 初始化该会话的独立配置 (如果不存在)
+    // 核心变更：不再异步从 SQLite 加载旧缓存，而是依赖 syncGlobalConfig 同步的最准确状态
     if (!window._chat365_state._local_ai_configs[chatId]) {
-        window._chat365_state._local_ai_configs[chatId] = { ...DEFAULT_LOCAL_AI_CONFIG };
-        getSessionIndependentAiConfig(chatId).then((cachedConfig) => {
-            if (!cachedConfig || typeof cachedConfig !== 'object') return;
-            const latestChatId = window._chat365_state.currentChatId || getCurrentChatId();
-            if (latestChatId !== chatId) return;
-            window._chat365_state._local_ai_configs[chatId] = {
-                ...DEFAULT_LOCAL_AI_CONFIG,
-                ...cachedConfig
-            };
-            window._local_ai_config = window._chat365_state._local_ai_configs[chatId];
-            injectAiToolbar();
-        });
+        window._chat365_state._local_ai_configs[chatId] = { 
+            ...DEFAULT_LOCAL_AI_CONFIG,
+            enabled: false // 默认为全局，等待 syncGlobalConfig 更新
+        };
     }
 
-    // 为了兼容旧代码，将当前会话的配置引用赋值给 window._local_ai_config
+    // 更新全局引用
     window._local_ai_config = window._chat365_state._local_ai_configs[chatId];
 
     window._dictTone = window._dictTone || [];
@@ -3201,9 +3235,15 @@ function injectAiToolbar() {
             return;
         }
         
-        const gTone = globalAiConfig?.toneName || '默认';
-        const gTheme = globalAiConfig?.themeName || '默认';
-        const gRole = globalAiConfig?.roleName || '默认';
+        const getDictLabel = (dict, value) => {
+            if (!dict || !dict.length) return '默认';
+            const item = dict.find(i => i.dictValue === value);
+            return item ? item.dictLabel : '默认';
+        };
+
+        const gTone = getDictLabel(window._dictTone, globalAiConfig?.tone);
+        const gTheme = getDictLabel(window._dictTheme, globalAiConfig?.theme);
+        const gRole = getDictLabel(window._dictRole, globalAiConfig?.role);
 
         if (!window._local_ai_config.enabled) {
             area.innerHTML = `
@@ -3939,7 +3979,8 @@ function monitorMainNode() {
                     const targetNode = mutation.target;
                     if (targetNode.getAttribute('aria-selected') === 'true') {
                         // 1. 立即获取一次 ID (优先从当前点击的列表项识别)
-                        const initialChatId = getChatIdFromNode(targetNode) || getCurrentChatId();
+                        const rawChatId = getChatIdFromNode(targetNode) || getCurrentChatId();
+                        const initialChatId = formatSessionId(rawChatId);
                         window._chat365_state.currentChatId = initialChatId;
                         console.log('📬 [Session] 切换到会话 (精准同步):', initialChatId);
 
@@ -3948,12 +3989,12 @@ function monitorMainNode() {
                         });
 
                         // 切换联系人时立即同步翻译配置 (传入明确 ID 避免竞态)
-                        syncGlobalConfig(initialChatId);
+                        syncGlobalConfig(rawChatId);
 
                         // 2. 延迟 300ms 再次验证 (此时 Header 头部通常已加载完成，可获取更准确的号码)
                         setTimeout(() => {
-                            const refinedId = getCurrentChatId();
-                            if (refinedId !== 'default' && refinedId !== initialChatId) {
+                            const refinedId = formatSessionId(getCurrentChatId());
+                            if (refinedId !== '' && refinedId !== initialChatId) {
                                 console.log('🔄 [Session] 修正会话 ID (Header 已更新):', refinedId);
                                 window._chat365_state.currentChatId = refinedId;
                                 

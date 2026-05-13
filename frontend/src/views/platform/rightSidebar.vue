@@ -3,7 +3,7 @@ import { ipc } from '@/utils/ipcRenderer';
 import Notification from "@/utils/notification";
 import { useI18n } from 'vue-i18n';
 import { User, ChatDotSquare } from '@element-plus/icons-vue';
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, computed, ref, watch, onBeforeUnmount } from 'vue'
 
 const { t } = useI18n();
 
@@ -35,7 +35,7 @@ const initConfig = async () => {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
-      const sessionId = props.conversationId || 'default';
+      const sessionId = props.conversationId || '';
     const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
       platformId: 'whatsapp',
       accountId: accountId,
@@ -102,7 +102,21 @@ const handleTranslationClick = () => {
 
 onMounted(async () => {
   await initConfig();
+  
+  // 监听全局配置更新通知，实时同步按钮状态
+  ipc.on('config-updated', async () => {
+    await initConfig();
+  });
 });
+
+watch(() => props.conversationId, async () => {
+  await initConfig();
+});
+
+onBeforeUnmount(() => {
+  ipc.removeAllListeners('config-updated');
+});
+
 defineExpose({
   initConfig
 })

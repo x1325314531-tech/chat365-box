@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, toRaw, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, toRaw, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ipc } from '@/utils/ipcRenderer';
 import { get, post } from '@/utils/request';
@@ -145,7 +145,7 @@ const roleDisplayName = computed(() => {
 
 const hasActiveConversation = computed(() => {
   const cid = String(props.conversationId || '').trim();
-  return !!cid && cid !== 'default' && cid !== 'null' && cid !== 'undefined';
+  return !!cid && cid !== '' && cid !== 'null' && cid !== 'undefined';
 });
 
 const tabLabel = computed(() => {
@@ -181,9 +181,22 @@ onMounted(async () => {
   await loadTranslationConfigs();
   await loadSessionConfig();
   await fetchLanguageList()
+
+  // 监听配置更新通知，实时同步面板数据
+  ipc.on('config-updated', async () => {
+    await Promise.all([
+      loadTranslationConfigs(),
+      loadSessionConfig()
+    ]);
+  });
+
   if (hasActiveConversation.value && originalText.value) {
     handleAiTranslationAndPolishing();
   }
+});
+
+onBeforeUnmount(() => {
+  ipc.removeAllListeners('config-updated');
 });
 
 watch(
@@ -237,7 +250,10 @@ watch(
 watch(
   () => sessionConfigKey.value,
   async () => {
-    await loadSessionConfig();
+    await Promise.all([
+      loadTranslationConfigs(),
+      loadSessionConfig()
+    ]);
   }
 );
 
@@ -256,7 +272,7 @@ async function loadTranslationConfigs() {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
-    const sessionId = props.conversationId || 'default';
+    const sessionId = props.conversationId || '';
     const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
       platformId: 'whatsapp',
       accountId: accountId,
@@ -316,7 +332,7 @@ async function loadSessionConfig() {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
-    const sessionId = props.conversationId || 'default';
+    const sessionId = props.conversationId || '';
 
     const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
       platformId: 'whatsapp',
@@ -372,7 +388,7 @@ async function loadSessionConfig() {
 async function syncSessionConfigToMain() {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   const accountId = userInfo.accountId || 'default';
-  const sessionId = props.conversationId || 'default';
+  const sessionId = props.conversationId || '';
 
   // 构建统一格式的数据保存到 session.db
   const configData = {
@@ -572,7 +588,7 @@ async function handlePolish() {
       role: resolvedRole,
       targetLanguage: 'en',
       modelName: globalConfig.value.model || 'Gemini',
-      suggestionCount:resolvedHistoryCount
+      suggestionCount:5
     };
 console.log('params', params)
     const res = await post('/app/agentChat', params, { showError: false });

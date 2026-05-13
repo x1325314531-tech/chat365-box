@@ -17,7 +17,9 @@
           :config="config" 
           :conversationId="conversationId"
           :options="computedOptions" 
-          :disabled="false" 
+          :disabled="!!conversationId && !isIndependent"
+          :isIndependent="isIndependent"
+          @update:isIndependent="handleIndependentChange"
         />
       </div>
 
@@ -79,6 +81,7 @@ const props = defineProps({
 
 const isLoading = ref(false)
 const isUsingSystemDefault = ref(false)
+const isIndependent = ref(false)
 
 // 表单配置对象 (初始为空，由 loadConfig 异步填充，配合 v-if 保护渲染)
 const config = reactive({})
@@ -207,7 +210,7 @@ const loadConfig = async () => {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
-    const sessionId = props.conversationId || 'default';
+    const sessionId = props.conversationId || '';
     const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
       platformId: props.platformId,
       accountId: accountId,
@@ -216,6 +219,7 @@ const loadConfig = async () => {
     if (res && res.status && res.data) {
       // 安全的深度合并，不丢失前端特有的字段
       deepMerge(config, res.data)
+      isIndependent.value = res.data._isIndependent || false
       // 如果后端没有返回 chat，初始化一个以避免报错
       if (!config.chat) {
         config.chat = {
@@ -237,12 +241,43 @@ const loadConfig = async () => {
   }
 }
 
+// 处理独立配置切换
+const handleIndependentChange = async (val) => {
+  if (!val) {
+    // 关闭独立配置：删除数据库中的对应记录
+    try {
+      const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+      const accountId = userInfo.accountId || 'default';
+      const sessionId = props.conversationId;
+      
+      if (sessionId && sessionId !== '') {
+        const res = await ipc.invoke('controller.setting.deleteTranslationConfig', {
+          platformId: props.platformId,
+          accountId: accountId,
+          sessionId: sessionId
+        });
+        if (res.status) {
+          ElMessage.success(t('settings.independentConfigDisabled'))
+          // 重新加载配置（会自动回退到全局配置）
+          await loadConfig();
+        }
+      }
+    } catch (error) {
+      console.error('Failed to delete independent config:', error)
+      isIndependent.value = true; // 恢复状态
+    }
+  } else {
+    // 开启独立配置：当前 UI 已有的配置即为编辑基础
+    isIndependent.value = true;
+  }
+}
+
 // 提交保存该平台的配置
 const saveConfig = async () => {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
-      const sessionId = props.conversationId || 'default';
+      const sessionId = props.conversationId || '';
 
     // 构建要保存的真实数据
     const configData = JSON.parse(JSON.stringify(config))
@@ -267,9 +302,9 @@ const saveConfig = async () => {
   }
 }
 
-// 监听 platformId 变化重新加载
-watch(() => props.platformId, (newVal) => {
-  if (newVal) {
+// 监听 platformId 或 conversationId 变化重新加载
+watch([() => props.platformId, () => props.conversationId], ([newPlatform, newConv]) => {
+  if (newPlatform) {
     loadConfig()
   }
 })
@@ -309,7 +344,7 @@ onMounted(async() => {
 .scroll-area {
   flex: 1;
   overflow: hidden; /* 由内部 TranslationConfigPanel 处理滚动 */
-  padding: 10px 30px 60px; /* 增加底部 padding，为绝对定位按钮留出空间 */
+  padding: 10px 10px  60px 30px; /* 增加底部 padding，为绝对定位按钮留出空间 */
   display: flex;
   flex-direction: column;
 }

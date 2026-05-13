@@ -43,6 +43,18 @@ class SettingController extends Controller {
       return { status: false, message: error.message };
     }
   }
+
+  /**
+   * 删除指定平台的翻译配置
+   */
+  async deleteTranslationConfig(args) {
+    try {
+      return await getSettingService().deleteTranslationConfig(args);
+    } catch (error) {
+      Log.error('[SettingController] deleteTranslationConfig error:', error);
+      return { status: false, message: error.message };
+    }
+  }
 }
 
 SettingController.toString = () => '[class SettingController]';

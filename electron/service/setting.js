@@ -17,7 +17,7 @@ class SettingService extends Service {
   async getTranslationConfig(args) {
     const platformId = String(args.platformId || '').toLowerCase();
     const accountId = String(args.accountId || 'default');
-    const sessionId = String(args.sessionId || 'default');
+    const sessionId = String(args.sessionId || '');
     
     try {
       let record = app.sdb.selectOne('translation_configs', {
@@ -32,11 +32,11 @@ class SettingService extends Service {
       if (record && record.config_data) {
         config = JSON.parse(record.config_data);
       } else {
-        if (sessionId !== 'default') {
+        if (sessionId !== '') {
           record = app.sdb.selectOne('translation_configs', {
             platform_id: platformId,
             account_id: accountId,
-            session_id: 'default'
+            session_id: ''
           });
         }
 
@@ -52,7 +52,8 @@ class SettingService extends Service {
         status: true,
         data: {
           ...config,
-          _isSystemDefault: isSystemDefault
+          _isSystemDefault: isSystemDefault,
+          _isIndependent: (record && record.session_id !== '') ? true : false
         }
       };
     } catch (err) {
@@ -61,8 +62,49 @@ class SettingService extends Service {
         status: true,
         data: {
           ...DEFAULT_PLATFORM_TRANSLATION_CONFIG,
-          _isSystemDefault: true
+          _isSystemDefault: true,
+          _isIndependent: false
         }
+      };
+    }
+  }
+
+  /**
+   * 删除指定平台的翻译配置
+   */
+  async deleteTranslationConfig(args) {
+    const platformId = String(args.platformId || '').toLowerCase();
+    const accountId = String(args.accountId || 'default');
+    const sessionId = String(args.sessionId || '');
+    
+    try {
+      Log.info(`[SettingService] deleteTranslationConfig for platform: ${platformId}, account: ${accountId}, session: ${sessionId}`);
+      app.sdb.delete('translation_configs', {
+        account_id: accountId,
+        platform_id: platformId,
+        session_id: sessionId
+      });
+
+      // 核心修复：删除独立配置后，也要实时通知所有窗口配置已更新，以便 UI 同步回退到全局配置
+      const { BrowserWindow } = require('electron');
+      const allWindows = BrowserWindow.getAllWindows();
+      allWindows.forEach(win => {
+        win.webContents.send('config-updated', {
+          platformId,
+          accountId,
+          sessionId
+        });
+      });
+
+      return {
+        status: true,
+        message: '删除成功'
+      };
+    } catch (err) {
+      Log.error('[SettingService] deleteTranslationConfig error:', err);
+      return {
+        status: false,
+        message: '删除失败: ' + err.message
       };
     }
   }
@@ -73,7 +115,7 @@ class SettingService extends Service {
   async saveTranslationConfig(args) {
     const platformId = String(args.platformId || '').toLowerCase();
     const accountId = String(args.accountId || 'default');
-    const sessionId = String(args.sessionId || 'default');
+    const sessionId = String(args.sessionId || '');
     const configData = args.configData;
     
     try {

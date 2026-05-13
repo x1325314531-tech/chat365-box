@@ -176,12 +176,21 @@ const getUserPortraitData = () => {
   });
 }
 
+const parseRawId = (cid) => {
+  if (!cid) return '';
+  const strId = String(cid);
+  // 新格式：whatsapp:myPhone:contactPhone
+  if (strId.includes(':')) {
+    const parts = strId.split(':');
+    return '+' + parts[parts.length - 1];
+  }
+  // 旧格式：86123456789@c.us
+  return strId.split('@')[0];
+};
+
 onMounted(() => {
   if (props.conversationId) {
-    // WhatsApp's conversationId sometimes ends with @c.us or similar suffixes,
-    // we extract just the number part as the phone_number.
-    const rawId = String(props.conversationId).split('@')[0];
-    formData.value.phone_number = rawId;
+    formData.value.phone_number = parseRawId(props.conversationId);
   }
   getUserPortraitData();
   getplatformList()
@@ -190,8 +199,7 @@ onMounted(() => {
 
 watch(() => [props.chatId, props.conversationId], ([newChatId, newConvId]) => {
   if (newConvId) {
-    const rawId = String(newConvId).split('@')[0];
-    formData.value.phone_number = rawId;
+    formData.value.phone_number = parseRawId(newConvId);
   } else {
     // 收到空 ID（代表退出登录或离开会话），强制清空本机缓存特征码，回归空状态
     formData.value.phone_number = '';

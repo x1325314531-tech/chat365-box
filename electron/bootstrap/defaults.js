@@ -133,15 +133,15 @@ const DEFAULT_PLATFORM_TRANSLATION_CONFIG = {
         channel: 'google',
         sourceLang: 'zh',
         targetLang: 'en',
-        showPreview: true,
-        blockContainsZh: false
+        showPreview: false,
+        blockContainsZh: true
       },
       manualOptions: {
         showTranslationBelow: true,
         channel: 'google',
         sourceLang: 'zh',
         targetLang: 'en',
-        blockZhMessage: false
+        blockZhMessage: true
       },
       aiConfig: {
         model: 'Gemini',
