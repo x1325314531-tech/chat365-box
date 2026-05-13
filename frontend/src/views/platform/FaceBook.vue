@@ -80,7 +80,9 @@
         @click="onSidebarDebugUnlockClick"
       />
     </div>
-
+    <!-- User Persona drawer -->
+    <!-- 全屏/最大化时 order:1 → 在 sidebar 左边 -->
+    <!-- 非全屏/非最大化时 order:3 → 在 sidebar 右边 -->
     <div
       v-if="personaDrawerVisible"
       class="persona-drawer-container"

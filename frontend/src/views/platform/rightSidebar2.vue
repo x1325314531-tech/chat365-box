@@ -3,7 +3,7 @@ import { ipc } from '@/utils/ipcRenderer';
 import Notification from "@/utils/notification";
 import { useI18n } from 'vue-i18n';
 import { User } from '@element-plus/icons-vue';
-import { onMounted, computed, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, computed, ref, watch } from 'vue'
 
 const { t } = useI18n();
 
@@ -88,9 +88,35 @@ const handlePersonaClick = () => {
   emits('open-drawer', 'persona');
 };
 
+const messengerRipplePlaying = ref(false);
+let messengerRippleTimer = null;
+
+const runMessengerRipple = () => {
+  if (messengerRippleTimer) {
+    clearTimeout(messengerRippleTimer);
+    messengerRippleTimer = null;
+  }
+  messengerRipplePlaying.value = false;
+  requestAnimationFrame(() => {
+    messengerRipplePlaying.value = true;
+    messengerRippleTimer = setTimeout(() => {
+      messengerRipplePlaying.value = false;
+      messengerRippleTimer = null;
+    }, 900);
+  });
+};
+
 const handleMessengerShortcutClick = () => {
+  runMessengerRipple();
   emits('open-messenger-inbox');
 };
+
+onBeforeUnmount(() => {
+  if (messengerRippleTimer) {
+    clearTimeout(messengerRippleTimer);
+    messengerRippleTimer = null;
+  }
+});
 
 onMounted(async () => {
   await initConfig();
@@ -114,25 +140,31 @@ defineExpose({
     <div class="menu-container">
       <div
         class="menu-item messenger-item"
+        :class="{ 'messenger-ripple-playing': messengerRipplePlaying }"
         role="button"
         tabindex="0"
         aria-label="打开 Messenger 列表"
         @click="handleMessengerShortcutClick"
         @keydown.enter.prevent="handleMessengerShortcutClick"
       >
-        <div class="icon-wrapper messenger-icon-bg">
-          <svg
-            class="messenger-logo-svg"
-            viewBox="0 0 24 24"
-            width="22"
-            height="22"
-            aria-hidden="true"
-          >
-            <path
-              fill="#ffffff"
-              d="M12 0C5.24 0 0 4.952 0 11.64c0 3.499 1.434 6.521 3.769 8.61a.96.96 0 0 1 .323.683l.065 2.135a.96.96 0 0 0 1.347.85l2.381-1.053a.96.96 0 0 1 .641-.046A13 13 0 0 0 12 23.28c6.76 0 12-4.952 12-11.64S18.76 0 12 0m6.806 7.44c.522-.03.971.567.63 1.094l-4.178 6.457a.707.707 0 0 1-.977.208l-3.87-2.504a.44.44 0 0 0-.49.007l-4.363 3.01c-.637.438-1.415-.317-.995-.966l4.179-6.457a.706.706 0 0 1 .977-.21l3.87 2.505c.15.097.344.094.491-.007l4.362-3.008a.7.7 0 0 1 .364-.13"
-            />
-          </svg>
+        <div class="messenger-icon-outer">
+          <span class="messenger-ripple-ring messenger-ripple-ring--d0" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d1" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d2" aria-hidden="true" />
+          <div class="icon-wrapper messenger-icon-bg">
+            <svg
+              class="messenger-logo-svg"
+              viewBox="0 0 24 24"
+              width="22"
+              height="22"
+              aria-hidden="true"
+            >
+              <path
+                fill="#ffffff"
+                d="M12 0C5.24 0 0 4.952 0 11.64c0 3.499 1.434 6.521 3.769 8.61a.96.96 0 0 1 .323.683l.065 2.135a.96.96 0 0 0 1.347.85l2.381-1.053a.96.96 0 0 1 .641-.046A13 13 0 0 0 12 23.28c6.76 0 12-4.952 12-11.64S18.76 0 12 0m6.806 7.44c.522-.03.971.567.63 1.094l-4.178 6.457a.707.707 0 0 1-.977.208l-3.87-2.504a.44.44 0 0 0-.49.007l-4.363 3.01c-.637.438-1.415-.317-.995-.966l4.179-6.457a.706.706 0 0 1 .977-.21l3.87 2.505c.15.097.344.094.491-.007l4.362-3.008a.7.7 0 0 1 .364-.13"
+              />
+            </svg>
+          </div>
         </div>
         <span class="label">Messenger</span>
       </div>
@@ -267,6 +299,59 @@ defineExpose({
 .persona-item.active .icon-wrapper {
   outline: 2px solid #409eff;
   outline-offset: 2px;
+}
+
+.messenger-icon-outer {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.messenger-icon-outer .icon-wrapper {
+  margin-bottom: 0;
+  position: relative;
+  z-index: 1;
+}
+
+.messenger-ripple-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 132, 255, 0.5);
+  opacity: 0;
+  transform: scale(1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.messenger-item.messenger-ripple-playing .messenger-ripple-ring--d0 {
+  animation: messengerRippleExpand 0.72s ease-out forwards;
+}
+
+.messenger-item.messenger-ripple-playing .messenger-ripple-ring--d1 {
+  animation: messengerRippleExpand 0.72s ease-out 0.1s forwards;
+}
+
+.messenger-item.messenger-ripple-playing .messenger-ripple-ring--d2 {
+  animation: messengerRippleExpand 0.72s ease-out 0.2s forwards;
+}
+
+@keyframes messengerRippleExpand {
+  0% {
+    transform: scale(1);
+    opacity: 0.62;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
 }
 
 .messenger-icon-bg {

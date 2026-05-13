@@ -46,7 +46,7 @@ class FacebookCtrController {
       schemaVersion: 2,
       sendSettings: {
         send_blockChinese: true,
-        send_languageSource: 'zh',
+        send_languageSource: 'auto',
         send_languageTarget: 'en',
         send_normal_LanguageChannel: 'Baidu',
         send_ai_LanguageChannel: 'Gemini',
@@ -56,7 +56,7 @@ class FacebookCtrController {
       },
       receiveSettings: {
         rec_LanguageChannel: 'Baidu',
-        rec_LanguageSource: 'en',
+        rec_LanguageSource: 'auto',
         rec_LanguageTarget: 'zh',
         rec_showTranslateConfigEntry: true,
         rec_auto_translate: true,

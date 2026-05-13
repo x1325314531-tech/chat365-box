@@ -48,6 +48,7 @@
                   <div class="form-col">
                     <div class="form-label">来源语言</div>
                     <el-select v-model="sendForm.send_languageSource" placeholder="来源语言">
+                      <el-option label="自动识别" value="auto" />
                       <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
                     </el-select>
                   </div>
@@ -75,7 +76,7 @@
             <div class="form-col"> 
               <el-select v-model="sendForm.send_normal_LanguageChannel" placeholder="请选择" disabled>
                 <el-option label="Google" value="Google" />
-                <el-option label="Baidu" value="Baidu" />
+                <el-option label="Google" value="Baidu" />
               </el-select> 
             </div>
           </div>
@@ -318,10 +319,17 @@ const normalizeLanguageCodeForTranslation = (code) => {
   return languageCodeMapping[normalizedCode] || normalizedCode.split('-')[0] || 'zh';
 };
 
+/** 发送/接收「来源语言」：空或 auto 均落库为 auto，其它走统一编码规范化 */
+const normalizeSourceLangAutoForSave = (code) => {
+  const raw = String(code ?? '').trim().toLowerCase();
+  if (!raw || raw === 'auto') return 'auto';
+  return normalizeLanguageCodeForTranslation(code);
+};
+
 const buildTranslateConfigPayload = () => {
   const sendSettings = {
     send_blockChinese: !!sendForm.send_blockChinese,
-    send_languageSource: normalizeLanguageCodeForTranslation(sendForm.send_languageSource),
+    send_languageSource: normalizeSourceLangAutoForSave(sendForm.send_languageSource),
     send_languageTarget: normalizeLanguageCodeForTranslation(sendForm.send_languageTarget),
     send_normal_LanguageChannel: sendForm.send_normal_LanguageChannel || 'Google',
     send_ai_LanguageChannel: sendForm.send_ai_LanguageChannel || 'Gemini',
@@ -332,7 +340,7 @@ const buildTranslateConfigPayload = () => {
 
   const receiveSettings = {
     rec_LanguageChannel: receiveForm.receiveChannel,
-    rec_LanguageSource: normalizeLanguageCodeForTranslation(receiveForm.receiveSourceLang),
+    rec_LanguageSource: normalizeSourceLangAutoForSave(receiveForm.receiveSourceLang),
     rec_LanguageTarget: normalizeLanguageCodeForTranslation(receiveForm.receiveTargetLang),
     rec_showTranslateConfigEntry: !!receiveForm.showTranslateConfig,
     rec_auto_translate: !!receiveForm.receiveAutoTranslate,
@@ -363,7 +371,14 @@ const applyTranslateConfigNew = (savedConfig) => {
   IsIndependentConfig.value = !!savedConfig.IsIndependentConfig;
   sendForm.send_blockChinese = s.send_blockChinese === undefined ? true : !!s.send_blockChinese;
 
-  sendForm.send_languageSource = normalizeLanguageCodeForTranslation(s.send_languageSource || 'zh');
+  const ss = s.send_languageSource;
+  if (ss === undefined || ss === null) {
+    sendForm.send_languageSource = 'zh';
+  } else if (!String(ss).trim() || String(ss).toLowerCase() === 'auto') {
+    sendForm.send_languageSource = 'auto';
+  } else {
+    sendForm.send_languageSource = normalizeLanguageCodeForTranslation(ss);
+  }
   sendForm.send_languageTarget = normalizeLanguageCodeForTranslation(s.send_languageTarget || 'en');
 
   sendForm.send_normal_LanguageChannel = s.send_normal_LanguageChannel || 'Google';
@@ -376,7 +391,13 @@ const applyTranslateConfigNew = (savedConfig) => {
   sendForm.send_englishDialect = s.send_englishDialect === 'british' ? 'british' : 'american';
 
   receiveForm.receiveChannel = receiveSettings.rec_LanguageChannel;
-  receiveForm.receiveSourceLang = receiveSettings.rec_LanguageSource;
+  const rs = receiveSettings.rec_LanguageSource;
+  receiveForm.receiveSourceLang =
+    rs === undefined || rs === null
+      ? 'en'
+      : !String(rs).trim() || String(rs).toLowerCase() === 'auto'
+        ? 'auto'
+        : rs;
   receiveForm.receiveTargetLang = receiveSettings.rec_LanguageTarget;
   receiveForm.showTranslateConfig = !!receiveSettings.rec_showTranslateConfigEntry;
   if (Object.prototype.hasOwnProperty.call(receiveSettings, 'rec_auto_translate')) {

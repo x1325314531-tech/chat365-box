@@ -44,6 +44,9 @@
   const FB_MSG_TRANSLATION_DEBUG_CLASS = '__chat365_fb_msg_translation_debug__';
   const FB_MSG_TRANSLATION_RETRY_CLASS = '__chat365_fb_msg_translation_retry__';
   const FB_MSG_TRANSLATION_RETRY_BTN_CLASS = '__chat365_fb_msg_translation_retry_btn__';
+  /** 语音消息：在气泡内挂载与翻译 retry 同形的按钮（暂不绑定业务点击）。 */
+  const FB_VOICE_BLOB_WRAP_ATTR = 'data-chat365-voice-blob-wrap';
+  const FB_VOICE_BLOB_BTN_ATTR = 'data-chat365-voice-blob-btn';
 
   /** 当前可见消息气泡（实现见 FaceBook_0_Bootstrap `ctx.getFbMessengerConversationMessageItems`） */
   const getConversationMessageItems = () =>
@@ -246,6 +249,130 @@
     return String(text || '').trim();
   };
 
+  /** 是否为语音/音频类气泡（与 .1planning 中 Audio scrubber / audio 结构一致）。 */
+  const isVoiceMessageBubble = (messageItem) => {
+    if (!messageItem || typeof messageItem.querySelector !== 'function') return false;
+    try {
+      const article = messageItem.closest?.('[role="article"]');
+      if (messageItem.querySelector('audio') || article?.querySelector?.('audio')) return true;
+      if (messageItem.querySelector('[aria-label="Audio scrubber"]') || article?.querySelector?.('[aria-label="Audio scrubber"]'))
+        return true;
+    } catch (_) {}
+    return false;
+  };
+
+  /** Messenger 里 `<audio>` 常在 `role="article"` 整卡内，而不一定在带 aria-roledescription 的子节点下。 */
+  const getVoiceBubbleArticleRoot = (messageItem) => {
+    try {
+      return messageItem?.closest?.('[role="article"]') || messageItem;
+    } catch (_) {
+      return messageItem;
+    }
+  };
+
+  /**
+   * Messenger 语音条外层：常见为 `cursor:pointer` + 固定高度（与 scrubber 同一条横向控件行）。
+   * 按钮必须插在该行之后，勿插在 `<audio>` 与同 flex 行子节点之间，否则会叠在同一行或跑到上方。
+   */
+  const findMessengerVoiceControlRow = (messageItem, article) => {
+    const scrub =
+      messageItem.querySelector('[aria-label="Audio scrubber"]') ||
+      article.querySelector('[aria-label="Audio scrubber"]');
+    const audio = article.querySelector('audio') || messageItem.querySelector('audio');
+    let n = scrub || audio;
+    if (!n) return null;
+    for (let d = 0; d < 20 && n; d++) {
+      const st = String(n.getAttribute?.('style') || '');
+      if (/cursor\s*:\s*pointer/i.test(st) && /\d+\s*px/.test(st)) return n;
+      n = n.parentElement;
+      if (!n || !(messageItem.contains(n) || article.contains(n))) break;
+    }
+    return null;
+  };
+
+  /** 在整条语音控件行下方插入节点（DOM 上位于该行 nextSibling 之前）。 */
+  const mountWrapperAfterVoiceUi = (messageItem, wrapper) => {
+    if (!messageItem || !wrapper) return;
+    try {
+      const article = getVoiceBubbleArticleRoot(messageItem);
+      const row = findMessengerVoiceControlRow(messageItem, article);
+      if (row && row.parentElement && (messageItem.contains(row.parentElement) || article.contains(row.parentElement))) {
+        const pp = row.parentElement;
+        if (row.nextSibling) pp.insertBefore(wrapper, row.nextSibling);
+        else pp.appendChild(wrapper);
+        return;
+      }
+      const scrub =
+        messageItem.querySelector('[aria-label="Audio scrubber"]') ||
+        article.querySelector('[aria-label="Audio scrubber"]');
+      if (scrub?.parentElement?.parentElement) {
+        const host = scrub.parentElement;
+        const pp = host.parentElement;
+        if ((messageItem.contains(pp) || article.contains(pp)) && host.nextSibling) {
+          pp.insertBefore(wrapper, host.nextSibling);
+          return;
+        }
+        if (messageItem.contains(pp) || article.contains(pp)) {
+          pp.appendChild(wrapper);
+          return;
+        }
+      }
+      const audio = article.querySelector('audio') || messageItem.querySelector('audio');
+      if (audio && audio.parentElement && (messageItem.contains(audio.parentElement) || article.contains(audio.parentElement))) {
+        const p = audio.parentElement;
+        if (audio.nextSibling) p.insertBefore(wrapper, audio.nextSibling);
+        else p.appendChild(wrapper);
+        return;
+      }
+    } catch (_) {}
+    try {
+      const article = getVoiceBubbleArticleRoot(messageItem);
+      if (article && (article.contains(messageItem) || messageItem.contains(article))) {
+        article.appendChild(wrapper);
+        return;
+      }
+    } catch (_) {}
+    mountTranslationWrapper(messageItem, resolveMessageTranslationHost(messageItem), wrapper);
+  };
+
+  /** 在语音消息后展示 retry 形按钮（暂不绑定获取 blob 等逻辑）。 */
+  const ensureVoiceBlobRetryUi = (messageItem) => {
+    if (!messageItem || !messageItem.isConnected) return;
+    if (messageItem.querySelector(`[${FB_VOICE_BLOB_BTN_ATTR}="1"]`)) return;
+
+    const direction = getMessageDirection(messageItem);
+    const dirClass = direction === 'outgoing' ? FB_MSG_TRANSLATION_OUTGOING_CLASS : FB_MSG_TRANSLATION_INCOMING_CLASS;
+
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(FB_VOICE_BLOB_WRAP_ATTR, '1');
+    wrapper.style.cssText = 'margin:0;padding:0;border:0;display:block;max-width:100%;';
+
+    const retryLine = document.createElement('div');
+    retryLine.className = `${FB_MSG_TRANSLATION_CLASS} ${FB_MSG_TRANSLATION_RETRY_CLASS} ${dirClass}`;
+    const retryBtn = document.createElement('button');
+    retryBtn.className = FB_MSG_TRANSLATION_RETRY_BTN_CLASS;
+    retryBtn.type = 'button';
+    retryBtn.setAttribute(FB_VOICE_BLOB_BTN_ATTR, '1');
+    retryBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 8l6 6"></path>
+      <path d="M4 14l6-6 2-3"></path>
+      <path d="M2 5h12"></path>
+      <path d="M7 2h1"></path>
+      <path d="M22 22l-5-10-5 10"></path>
+      <path d="M14 18h6"></path>
+    </svg>`;
+    retryBtn.title = '语音（暂未绑定操作）';
+    retryBtn.setAttribute('aria-label', '语音（暂未绑定操作）');
+    retryBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    retryLine.appendChild(retryBtn);
+    wrapper.appendChild(retryLine);
+    mountWrapperAfterVoiceUi(messageItem, wrapper);
+  };
+
   /**
    * 后端 history 约定（与业务文档一致）：
    * - type `user`：对方发的消息（incoming）
@@ -382,6 +509,10 @@
       return;
     }
     const sourceText = extractMessageSourceText(messageItem);
+    const voiceBubble = isVoiceMessageBubble(messageItem);
+    if (voiceBubble) {
+      //ensureVoiceBlobRetryUi(messageItem);//语音翻译，先隐藏。
+    }
     if (!sourceText) return;
     if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(sourceText)) return;
     const messageMeta = buildMessageKey(messageItem, currentTargetLang);
@@ -547,6 +678,9 @@
     // 只移除本脚本注入的译文块（不会影响原始消息气泡）
     document
       .querySelectorAll(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node?.remove?.());
+    document
+      .querySelectorAll(`[${FB_VOICE_BLOB_WRAP_ATTR}="1"]`)
       .forEach((node) => node?.remove?.());
 
     // 语言变更后，让 MutationObserver 触发重新渲染（或直接跑一次兜底）

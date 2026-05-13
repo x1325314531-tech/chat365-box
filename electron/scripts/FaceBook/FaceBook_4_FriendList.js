@@ -255,7 +255,6 @@
     let timer = 0;
     let listMo = null;
     let listWrapRef = null;
-    let tabMo = null;
     let friendListClickBound = null;
     let friendListClickHandler = null;
     /** 列表点击后标题重同步：防 Messenger 晚一步把标题改回系统昵称 */
@@ -267,6 +266,22 @@
     };
 
     let runFriendListPersonaPipeline;
+
+    /** 仅从本地库拉画像摘要并写回左侧列表（不请求 listFbProfilesAndSyncDb）。 */
+    const loadLocalPersonaSummariesByAppIds = async (appIds) => {
+      if (!Array.isArray(appIds) || !appIds.length) return;
+      const ipc = ctx.ipc;
+      if (!ipc || typeof ipc.invoke !== 'function') return;
+      try {
+        const local = await ipc.invoke('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
+        if (local && local.success && Array.isArray(local.data) && local.data.length) {
+          applySummariesToSidebar(local.data);
+        }
+      } catch (_) {}
+    };
+
+    /** 路由类事件与左侧 tab 点击共用：先保证列表 observer，再双 rAF 后仅从库刷新摘要。 */
+    let scheduleLoadLocalPersonaSummariesOnUrlChange = () => {};
 
     const schedule = () => {
       if (timer) window.clearTimeout(timer);
@@ -391,10 +406,30 @@
       });
     };
 
+    const FB_TABLIST_CLICK_ATTR = 'data-chat365-fb-tablist-click-bound';
+
+    const onTabListDelegatedClick = () => {
+      scheduleLoadLocalPersonaSummariesOnUrlChange();
+    };
+
+    /** 所有 `[role="tablist"]`（可能多个）各挂一个捕获阶段 click 委托，子树内任意点击都会触发仅从库刷新摘要。 */
+    const bindTabListClicksForLocalPersonaReload = () => {
+      const tablists = document.querySelectorAll('[role="tablist"]');
+      for (const tablist of tablists) {
+        if (!tablist || tablist.nodeType !== Node.ELEMENT_NODE) continue;
+        if (tablist.getAttribute(FB_TABLIST_CLICK_ATTR) === '1') continue;
+        tablist.setAttribute(FB_TABLIST_CLICK_ATTR, '1');
+        tablist.addEventListener('click', onTabListDelegatedClick, true);
+      }
+    };
+
     const ensureListObserverBound = () => {
       const wrap = typeof ctx.getElement_FriendListWrap === 'function' ? ctx.getElement_FriendListWrap() : null;
       if (!wrap) return false;
-      if (wrap === listWrapRef && listMo) return true;
+      if (wrap === listWrapRef && listMo) {
+        bindTabListClicksForLocalPersonaReload();
+        return true;
+      }
       if (listMo) {
         listMo.disconnect();
         listMo = null;
@@ -407,10 +442,6 @@
         friendListClickBound.removeEventListener('click', friendListClickHandler, true);
         friendListClickBound = null;
         friendListClickHandler = null;
-      }
-      if (tabMo) {
-        tabMo.disconnect();
-        tabMo = null;
       }
       listWrapRef = wrap;
 
@@ -437,37 +468,7 @@
         attributeFilter: ['src', 'href'],
       });
 
-      let tabWatchRoot = wrap.parentElement;
-      for (let d = 0; d < 12 && tabWatchRoot; d += 1) {
-        const tl = tabWatchRoot.querySelector(':scope [role="tablist"]');
-        if (tl && tl.querySelectorAll('[role="tab"]').length >= 2) break;
-        tabWatchRoot = tabWatchRoot.parentElement;
-      }
-      if (!tabWatchRoot) tabWatchRoot = wrap.parentElement || wrap;
-      tabMo = new MutationObserver((mutations) => {
-        const st = window._state_fb_ || {};
-        if (st.fbFriendListPersonaDomApplySilent) return;
-        let tabHit = false;
-        for (const m of mutations) {
-          if (m.type !== 'attributes' || m.attributeName !== 'aria-selected') continue;
-          const t = m.target;
-          if (!t || t.nodeType !== 1 || String(t.getAttribute('role') || '').toLowerCase() !== 'tab') continue;
-          tabHit = true;
-          break;
-        }
-        if (!tabHit) return;
-        if (st.fbFriendListPersonaPipelineRunning) {
-          st.fbFriendListPersonaStale = true;
-          return;
-        }
-        invalidateFriendListWrapUi();
-        schedule();
-      });
-      tabMo.observe(tabWatchRoot, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['aria-selected'],
-      });
+      bindTabListClicksForLocalPersonaReload();
 
       return true;
     };
@@ -487,10 +488,7 @@
       const userId = uidRaw != null && uidRaw !== '' ? String(uidRaw) : '';
 
       try {
-        const local = await ipc.invoke('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
-        if (local && local.success && Array.isArray(local.data) && local.data.length) {
-          applySummariesToSidebar(local.data);
-        }
+        await loadLocalPersonaSummariesByAppIds(appIds);
         const remote = await ipc.invoke('controller.facebookCtr.listFbProfilesAndSyncDb', {
           appIds,
           userId,
@@ -552,6 +550,23 @@
       },
       false,
     );
+    /** 地址栏 / 路由变化：仅从数据库拉画像摘要并刷新左侧列表。
+     * 注意：Messenger 切会话多用 pushState/replaceState，不会触发 popstate；无 # 片段时也无 hashchange。
+     * FaceBook_3 在劫持 History 后会派发 `chat365-fb-route-change`，此处一并监听。 */
+    scheduleLoadLocalPersonaSummariesOnUrlChange = () => {
+      console.log('🚀 [Chat365] FaceBook_4_FriendList scheduleLoadLocalPersonaSummariesOnUrlChange');
+      ensureListObserverBound();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const appIds = typeof ctx.getContent_AllChatId === 'function' ? ctx.getContent_AllChatId() : [];
+          loadLocalPersonaSummariesByAppIds(appIds).catch(() => {});
+        });
+      });
+    };
+
+    window.addEventListener('popstate', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
+    window.addEventListener('hashchange', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
+    window.addEventListener('chat365-fb-route-change', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
 
     tryBindObserver();
   };

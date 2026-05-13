@@ -111,6 +111,7 @@
   let isSendingAiRecommend = false; // AI 推荐发送流程进行中标记。
   let aiRecommendSendWatchdog = null; // AI 推荐发送看门狗定时器。
   let aiRecommendZhLineState = []; // AI 推荐「显示中文」各行状态（仅内存）。
+  let aiRecommendRowSelectTimer = null; // 单击译文区延迟选中行，避免打断双击进入编辑。
   let translateConfigNewCache = null; // translateConfigNew 本地缓存。
   /** 与缓存对应的会话键；切换聊天后与当前 sessionKey 不一致时会强制重新拉配置 */
   let translateConfigNewCacheSessionKey = '';
@@ -342,6 +343,7 @@
   // 打开翻译模式下拉菜单。
   const openFyMenu = () => {
     if (!fySettingMenu) return;
+    hidePreviewAndAiRecommendPanels();
     fySettingMenu.style.opacity = '1';
     fySettingMenu.style.pointerEvents = 'auto';
     fySettingMenu.style.transform = 'translateY(0) scale(1)';
@@ -401,7 +403,49 @@
     return document.body;
   };
 
-  // 更新普通翻译预览面板内容与编辑交互。
+  const escapeFbPreviewHtml = (raw) =>
+    String(raw ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const bindPreviewPanelDragHandle = () => {
+    if (!previewNode) return;
+    const dragHandle = previewNode.querySelector('[data-preview-drag-handle]');
+    if (!dragHandle) return;
+    dragHandle.onmousedown = (ev) => {
+      if (ev.button !== 0 || !previewNode) return;
+      ev.preventDefault();
+      const rect = previewNode.getBoundingClientRect();
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      const startLeft = rect.left;
+      const startBottom = window.innerHeight - rect.bottom;
+      const onMove = (e) => {
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        let nextLeft = startLeft + dx;
+        let nextBottom = startBottom - dy;
+        const w = previewNode.offsetWidth;
+        const h = previewNode.offsetHeight;
+        nextLeft = Math.max(4, Math.min(nextLeft, window.innerWidth - w - 4));
+        nextBottom = Math.max(10, Math.min(nextBottom, window.innerHeight - h - 10));
+        previewNode.style.left = `${nextLeft}px`;
+        previewNode.style.bottom = `${nextBottom}px`;
+        previewNode.style.right = 'auto';
+        previewNode.style.top = 'auto';
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    };
+  };
+
+  // 更新普通翻译预览面板内容与编辑交互（外壳与 AI 润色面板一致）。
   const showDialog_NormalTranslate = (text, composerEl) => {
     const resolvedComposer = composerEl || getFacebookComposerElement();
     const host = ensurePreviewHost();
@@ -409,7 +453,8 @@
     if (!previewNode) {
       previewNode = document.createElement('div');
       previewNode.id = '__chat365_fb_preview__';
-      previewNode.style.cssText = 'position:fixed;bottom:80px;left:12px;width:min(390px,calc(100vw - 55px));background:rgba(255,255,255,.98);backdrop-filter:blur(15px);color:#1c1e21;padding:10px 16px;font-size:14px;border:1px solid rgba(0,0,0,.08);border-bottom:none;border-radius:12px 12px 0 0;z-index:2147483000;box-shadow:0 -4px 15px rgba(0,0,0,.06);display:none;word-break:break-all;flex-direction:column;gap:2px;';
+      previewNode.style.cssText =
+        'position:fixed;bottom:80px;left:12px;width:min(390px,calc(100vw - 55px));max-height:min(70vh,680px);background:rgba(255,255,255,.98);backdrop-filter:blur(15px);color:#1c1e21;padding:10px 10px 12px;font-size:14px;border:1px solid rgba(0,0,0,.08);border-bottom:none;border-radius:12px 12px 0 0;z-index:2147483001;box-shadow:0 -4px 15px rgba(0,0,0,.06);display:none;word-break:break-word;';
       host.appendChild(previewNode);
       if (!_previewPosBound) {
         _previewPosBound = true;
@@ -431,10 +476,21 @@
       return;
     }
     placePreviewNearComposer(resolvedComposer || getFacebookComposerElement());
-    previewNode.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:12px;font-weight:600;color:#2ed36a;">翻译预览</span><span style="font-size:10px;color:#8696a0;margin-top:4px;"> 双击译文区域即可进行修改，在消息输入框按 Enter 发送最终译文</span></div><span id="fbPreviewEditBtn" style="cursor:pointer;color:#8696a0">编辑</span></div><div id="fbPreviewText" style="color:#3b3c3e;line-height:1.4;font-weight:450;cursor:pointer;min-height:20px;" title="双击进行修改">${text}</div>`;
-    previewNode.style.display = 'flex';
+    const safeText = escapeFbPreviewHtml(text);
+    previewNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:1;min-width:0;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:700;color:#1877f2;">翻译预览</span><span style="font-size:10px;color:#65676b;font-weight:400;line-height:1.2;margin-left:5px;">双击修改；双按Enter发送</span></span><div data-preview-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:12px;flex-shrink:0;"><button type="button" id="fbPreviewEditBtn" style="border:none;background:transparent;color:#1877f2;cursor:pointer;font-size:12px;font-weight:600;padding:0;">编辑</button><button type="button" data-preview-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="border:1px solid rgba(24,119,242,.45);background:rgba(24,119,242,.1);border-radius:10px;padding:9px 10px;"><div id="fbPreviewText" style="color:#1c1e21;line-height:1.45;font-size:13px;font-weight:500;cursor:pointer;min-height:20px;word-break:break-word;" title="双击进行修改">${safeText}</div></div>`;
+    previewNode.style.display = 'block';
     const textEl = previewNode.querySelector('#fbPreviewText');
     const editBtn = previewNode.querySelector('#fbPreviewEditBtn');
+    const closeBtn = previewNode.querySelector('[data-preview-close]');
+    if (closeBtn) {
+      closeBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        resetPreviewState();
+      };
+    }
+    bindPreviewPanelDragHandle();
+    if (!textEl) return;
     const startEdit = () => {
       if (!textEl) return;
       let blurFromEnter = false;
@@ -473,7 +529,11 @@
       };
     };
     textEl.ondblclick = startEdit;
-    editBtn.onclick = startEdit;
+    if (editBtn) editBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      startEdit();
+    };
   };
 
   // 重置普通翻译预览相关状态。
@@ -521,34 +581,38 @@
     aiRecommendOptions = [];
     aiRecommendSelectedIndex = 0;
     lastAiRecommendedSource = '';
+    if (aiRecommendRowSelectTimer) {
+      clearTimeout(aiRecommendRowSelectTimer);
+      aiRecommendRowSelectTimer = null;
+    }
   };
 
-  /** 无串文输入框时关闭普通翻译预览与 AI 翻译浮层（供 URL/路由变化使用）。 */
-  const hideTranslateDialogsIfNoChatInput = () => {
-    console.log('hideTranslateDialogsIfNoChatInput----------------------------------------------');
+  /** 关闭「普通翻译(预览)」与「AI翻译(润色)」浮层（与路由变化、翻译类型控件交互共用）。 */
+  const hidePreviewAndAiRecommendPanels = () => {
     try {
-      const input = typeof getElement_ChatInput === 'function' ? getElement_ChatInput() : null;
-      if (input) return;
-    } catch (_) {
-      return;
-    }
-    resetPreviewState();
-    hideAiRecommendUI();
-    isSendingAiRecommend = false;
-    if (aiRecommendSendWatchdog) {
-      clearTimeout(aiRecommendSendWatchdog);
-      aiRecommendSendWatchdog = null;
-    }
+      resetPreviewState();
+      hideAiRecommendUI();
+      isSendingAiRecommend = false;
+      if (aiRecommendSendWatchdog) {
+        clearTimeout(aiRecommendSendWatchdog);
+        aiRecommendSendWatchdog = null;
+      }
+    } catch (_) {}
   };
 
-  // 路由或地址变化时：若无聊天输入框则关闭翻译预览/AI 浮层；脚本末尾调用一次，内部防重复绑定。
+  /** URL / 路由变化时关闭上述两浮层。 */
+  const hideTranslateDialogsOnRouteChange = () => {
+    hidePreviewAndAiRecommendPanels();
+  };
+
+  // 路由或地址变化时关闭上述两浮层；脚本末尾调用一次，内部防重复绑定。
   // 除 popstate 外再包一层 pushState/replaceState（SPA 改址不触发 popstate）。
   const bindTranslateDialogsPopstate = () => {
     if (_translateDialogsUrlHookBound) return;
     _translateDialogsUrlHookBound = true;
-    window.addEventListener('popstate', hideTranslateDialogsIfNoChatInput, { passive: true });
+    window.addEventListener('popstate', hideTranslateDialogsOnRouteChange, { passive: true });
     const scheduleHide = () => {
-      setTimeout(hideTranslateDialogsIfNoChatInput, 0);
+      setTimeout(hideTranslateDialogsOnRouteChange, 0);
     };
     try {
       const origPush = History.prototype.pushState;
@@ -564,6 +628,17 @@
         return ret;
       };
     } catch (_) {}
+  };
+
+  // 从当前面板 DOM 回写各候选项「译文」到 aiRecommendOptions（发送/重绘前调用）。
+  const syncAiRecommendOptionsFromDom = () => {
+    if (!aiRecommendNode || aiRecommendNode.style.display === 'none') return;
+    aiRecommendNode.querySelectorAll('[data-ai-main-text]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-ai-main-text'));
+      if (!Number.isFinite(idx) || idx < 0 || idx >= aiRecommendOptions.length) return;
+      const next = (el.innerText || '').trim();
+      if (next) aiRecommendOptions[idx] = next;
+    });
   };
 
   // 将 AI 推荐面板定位到输入框附近。
@@ -595,6 +670,7 @@
       return;
     }
     if (Number.isFinite(Number(optionIndex))) aiRecommendSelectedIndex = Number(optionIndex);
+    syncAiRecommendOptionsFromDom();
     const selected = aiRecommendOptions[aiRecommendSelectedIndex] || '';
     if (!selected) {
       isSendingAiRecommend = false;
@@ -741,9 +817,77 @@
     await Promise.all(aiRecommendOptions.map((_, i) => fetchAiRecommendZhOne(i, fromLang, translate)));
   };
 
+  // 绑定候选项「译文」区：双击编辑；编辑区内 Enter 结束编辑并聚焦输入框（与预览面板一致，便于再按 Enter 发送）。
+  const bindAiRecommendMainTextHandlers = () => {
+    if (!aiRecommendNode) return;
+    aiRecommendNode.querySelectorAll('[data-ai-main-text]').forEach((textEl) => {
+      const idx = Number(textEl.getAttribute('data-ai-main-text'));
+      if (!Number.isFinite(idx)) return;
+      const startEdit = () => {
+        let blurFromEnter = false;
+        textEl.contentEditable = 'true';
+        textEl.style.outline = 'none';
+        textEl.style.background = '#f5f7fa';
+        textEl.style.padding = '4px 6px';
+        textEl.style.borderRadius = '4px';
+        textEl.focus();
+        const range = document.createRange();
+        range.selectNodeContents(textEl);
+        const sel = window.getSelection();
+        if (!sel) return;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        textEl.onblur = () => {
+          textEl.contentEditable = 'false';
+          textEl.style.background = 'transparent';
+          textEl.style.padding = '0';
+          textEl.style.borderRadius = '0';
+          const next = (textEl.innerText || '').trim();
+          if (next) aiRecommendOptions[idx] = next;
+          const refocusComposer = blurFromEnter;
+          blurFromEnter = false;
+          if (getAiRecommendShowZh() && next) {
+            aiRecommendZhLineState[idx] = { status: 'loading' };
+            updateAiRecommendZhRow(idx);
+            void fetchAiRecommendZhOne(idx);
+          }
+          if (refocusComposer) {
+            requestAnimationFrame(() => {
+              try {
+                focusChatInputCaretEnd();
+              } catch (_) {}
+            });
+          }
+        };
+        textEl.onkeydown = (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            blurFromEnter = true;
+            textEl.blur();
+          }
+        };
+      };
+      textEl.ondblclick = (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        if (aiRecommendRowSelectTimer) {
+          clearTimeout(aiRecommendRowSelectTimer);
+          aiRecommendRowSelectTimer = null;
+        }
+        startEdit();
+      };
+    });
+  };
+
   // 渲染 AI 推荐候选项列表与交互按钮。
   const renderAiRecommendItems = () => {
     if (!aiRecommendNode) return;
+    if (aiRecommendRowSelectTimer) {
+      clearTimeout(aiRecommendRowSelectTimer);
+      aiRecommendRowSelectTimer = null;
+    }
+    syncAiRecommendOptionsFromDom();
     const zhOn = getAiRecommendShowZh();
     const toggleTrackBg = zhOn ? '#1877f2' : '#ccc';
     const toggleKnobX = zhOn ? 'translateX(16px)' : 'translateX(0)';
@@ -751,13 +895,34 @@
       .map((text, index) => {
         const active = index === aiRecommendSelectedIndex;
         const title = index === aiRecommendOptions.length - 1 ? '默认' : `建议${index + 1}`;
-        return `<div data-ai-item="${index}" style="display:flex;flex-direction:row;align-items:center;gap:10px;border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><div style="font-size:13px;word-break:break-word;">${text}</div>${buildZhRowHtml(index)}</div><button type="button" data-ai-send="${index}" style="flex-shrink:0;align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-height:45px;padding:6px 14px;border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:8px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;box-sizing:border-box;">发送</button></div>`;
+        const safeMain = escapeFbPreviewHtml(text);
+        return `<div data-ai-item="${index}" style="display:flex;flex-direction:row;align-items:center;gap:10px;border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><div style="font-size:11px;color:${active ? '#1877f2' : '#65676b'};font-weight:600;">${title}</div><div data-ai-main-text="${index}" style="font-size:13px;word-break:break-word;cursor:pointer;min-height:20px;color:#1c1e21;line-height:1.45;font-weight:500;" title="双击修改译文">${safeMain}</div>${buildZhRowHtml(index)}</div><button type="button" data-ai-send="${index}" style="flex-shrink:0;align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-height:45px;padding:6px 14px;border:1px solid rgba(24,119,242,.4);background:${active ? '#1877f2' : '#fff'};color:${active ? '#fff' : '#1877f2'};border-radius:8px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;box-sizing:border-box;">发送</button></div>`;
       })
       .join('');
-    aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:0;font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><div data-ai-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:20px;flex-shrink:0;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
+    aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:1;min-width:0;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><span style="font-size:10px;color:#65676b;font-weight:400;line-height:1.2;">双击修改译文；双按Enter发送</span></span><div data-ai-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:20px;flex-shrink:0;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
     aiRecommendNode.querySelectorAll('[data-ai-item]').forEach((item) => {
-      item.onclick = () => {
-        aiRecommendSelectedIndex = Number(item.getAttribute('data-ai-item'));
+      item.onclick = (ev) => {
+        if (ev.target.closest('[data-ai-zh-row]')) return;
+        if (ev.target.closest('[data-ai-send]')) return;
+        const idx = Number(item.getAttribute('data-ai-item'));
+        if (!Number.isFinite(idx)) return;
+        const mainHit = ev.target.closest('[data-ai-main-text]');
+        if (mainHit && !mainHit.isContentEditable) {
+          if (aiRecommendRowSelectTimer) clearTimeout(aiRecommendRowSelectTimer);
+          aiRecommendRowSelectTimer = window.setTimeout(() => {
+            aiRecommendRowSelectTimer = null;
+            const row = aiRecommendNode?.querySelector(`[data-ai-item="${idx}"]`);
+            const main = row?.querySelector(`[data-ai-main-text="${idx}"]`);
+            if (main?.isContentEditable) return;
+            syncAiRecommendOptionsFromDom();
+            aiRecommendSelectedIndex = idx;
+            renderAiRecommendItems();
+          }, 320);
+          return;
+        }
+        if (mainHit?.isContentEditable) return;
+        syncAiRecommendOptionsFromDom();
+        aiRecommendSelectedIndex = idx;
         renderAiRecommendItems();
       };
     });
@@ -786,6 +951,7 @@
       };
     }
     bindAiRecommendZhRetryHandlers();
+    bindAiRecommendMainTextHandlers();
     const closeBtn = aiRecommendNode.querySelector('[data-ai-close]');
     if (closeBtn) {
       closeBtn.onclick = async (ev) => {
@@ -1084,6 +1250,7 @@
       fySettingRoot.addEventListener('click', (ev) => {
         if (ev.target.closest('[data-fy-gear]')) return;
         if (ev.target.closest('[data-fy-option]')) return;
+        hidePreviewAndAiRecommendPanels();
         ev.stopPropagation();
         if (fySettingMenu.style.pointerEvents === 'auto') closeFyMenu();
         else openFyMenu();
@@ -1095,6 +1262,7 @@
           const value = Number(node.getAttribute('data-value'));
           setFyType(value);
           if (value !== 2) resetPreviewState();
+          if (value !== 6) hideAiRecommendUI();
           updateFyTypeUi();
           closeFyMenu();
         };

@@ -9,6 +9,7 @@
     <div class="form-col">
       <div class="form-label compact-label">{{ sourceLabel }}</div>
       <el-select :model-value="sourceLang" @update:model-value="emit('update:sourceLang', $event)">
+        <el-option v-if="includeSourceAuto" label="自动识别" value="auto" />
         <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
       </el-select>
     </div>
@@ -54,6 +55,11 @@ defineProps({
   targetLabel: {
     type: String,
     default: '目标语言',
+  },
+  /** 来源语言是否展示「自动识别」（固定 value 为 auto） */
+  includeSourceAuto: {
+    type: Boolean,
+    default: true,
   },
 });
 

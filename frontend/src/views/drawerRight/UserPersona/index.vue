@@ -394,8 +394,9 @@ const confirmClick = () => {
     <!-- 局部保存成功提示 -->
     <MessageTip ref="messageTipRef" top="50%" />
     <template v-if="formData.phone_number && formData.phone_number !== 'default'">
-      <el-scrollbar class="persona-scroll">
-        <div class="persona-content" v-loading="isLoading" element-loading-text="加载数据中...">
+      <div class="persona-body">
+        <el-scrollbar class="persona-scroll">
+          <div class="persona-content" v-loading="isLoading" element-loading-text="加载数据中...">
         <!-- 用户信息 Section -->
         <div class="section-block">
           <div class="section-top-bar">
@@ -407,7 +408,6 @@ const confirmClick = () => {
             </div>
             <div class="section-actions">
               <el-button size="small" class="copy-btn" @click="handleCopy">一键复制</el-button>
-              <el-button size="small" type="success" class="save-btn" @click="confirmClick">保存</el-button>
             </div>
           </div>
 
@@ -518,7 +518,12 @@ const confirmClick = () => {
           </div>
         </div>
       </div>
-      </el-scrollbar>
+        </el-scrollbar>
+        <div class="form-actions">
+          <el-button @click="emit('close')">关闭</el-button>
+          <el-button type="primary" @click="confirmClick">保存</el-button>
+        </div>
+      </div>
     </template>
     
     <template v-else>
@@ -587,8 +592,16 @@ const confirmClick = () => {
   padding: 4px;
 }
 
+.persona-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .persona-scroll {
   flex: 1;
+  min-height: 0;
 }
 
 .persona-content {
@@ -641,10 +654,20 @@ const confirmClick = () => {
   color: #606266;
 }
 
-.save-btn, .record-btn {
+.record-btn {
   background-color: #2db85f !important;
   border-color: #2db85f !important;
   color: #fff !important;
+}
+
+.form-actions {
+  border-top: 1px solid #f0f0f0;
+  padding: 10px 16px 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  background: #fff;
 }
 
 /* Form Styles */
