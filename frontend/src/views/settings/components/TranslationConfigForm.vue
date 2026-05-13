@@ -5,7 +5,7 @@
       <!-- 系统默认提示 -->
       <div v-if="isUsingSystemDefault" class="system-default-alert" style="margin-bottom: 15px;">
 <el-alert
-  :title="'当前' + (!props.conversationId ? '正使用后台系统全局默认值' : '平台独立配置')"
+  :title="!props.conversationId ? $t('settings.usingSystemDefault') : $t('settings.platformIndependentConfig')"
   type="info"
   show-icon
   :closable="false"
@@ -14,21 +14,22 @@
 
       <TranslationConfigPanel 
         :config="config" 
+        :conversationId="conversationId"
         :options="computedOptions" 
         :disabled="false" 
       />
 
       <!-- 底部操作按钮 -->
       <div class="form-actions">
-        <el-button type="success" @click="saveConfig" class="save-btn">
-          应用
+        <el-button type="success"  @click="saveConfig" class="save-btn">
+          {{ $t('settings.apply') }}
         </el-button>
       </div>
     </div>
     
     <!-- 加载中占位 -->
     <div v-else class="loading-placeholder" style="flex: 1; display: flex; justify-content: center; align-items: center;">
-      <el-empty description="正在加载配置..." />
+      <el-empty :description="$t('settings.loadingConfig')" />
     </div>
   </div>
 </template>
@@ -36,9 +37,12 @@
 <script setup>
 import { ref, reactive, watch, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigPanel from './TranslationConfigPanel.vue'
 import { get } from "@/utils/request"
+
+const { t } = useI18n()
 // import { getSharedLanguageOptions } from '@/utils/languageCache'
 
 // 深度合并辅助函数，避免覆盖响应式结构
@@ -81,26 +85,26 @@ const aiModelOptions = [
   { label: 'OpenAI', value: 'OpenAI' },
 ]
 
-const historyCountOptions = [
-  { label: '关闭', value: 0 },
-  { label: '3条', value: 3 },
-  { label: '5条', value: 5 },
-  { label: '10条', value: 10 }
-]
+const historyCountOptions = computed(() => [
+  { label: t('settings.historyCountOff'), value: 0 },
+  { label: t('settings.historyCountValue', { n: 3 }), value: 3 },
+  { label: t('settings.historyCountValue', { n: 5 }), value: 5 },
+  { label: t('settings.historyCountValue', { n: 10 }), value: 10 }
+])
 
-const commonChannelOptions = [
-  { label: '谷歌', value: 'google' },
-]
+const commonChannelOptions = computed(() => [
+  { label: t('settings.google'), value: 'google' },
+])
 
-const sendAutoChannelOptions = [
-  { label: '谷歌', value: 'google' },
-  { label: 'AI翻译', value: 'ai' }
-]
+const sendAutoChannelOptions = computed(() => [
+  { label: t('settings.google'), value: 'google' },
+  { label: t('settings.aiChannel'), value: 'ai' }
+])
 
-const enLangOptions = [
-  { label: '美式英语', value: 'american' },
-  { label: '英式英语', value: 'british' },
-]
+const enLangOptions = computed(() => [
+  { label: t('settings.enUsTargetLang'), value: 'american' },
+  { label: t('settings.enGbTargetLang'), value: 'british' },
+])
 const toneOptions = ref([])
 const themeOptions = ref([])
 const roleOptions = ref([])
@@ -115,10 +119,10 @@ const sourceLanguageOptions = computed(() => {
 // 计算出统一的选项对象，传给子组件
 const computedOptions = computed(() => ({
   aiModelOptions,
-  historyCountOptions,
-  commonChannelOptions,
-  sendAutoChannelOptions,
-  enLangOptions,
+  historyCountOptions: historyCountOptions.value,
+  commonChannelOptions: commonChannelOptions.value,
+  sendAutoChannelOptions: sendAutoChannelOptions.value,
+  enLangOptions: enLangOptions.value,
   languageOptions: languageOptions.value,
   sourceLanguageOptions: sourceLanguageOptions.value,
   toneOptions: toneOptions.value,
@@ -138,7 +142,7 @@ const fetchLanguageList = () => {
       languageOptions.value = res.data
     }
   }).catch(error => {
-    console.error('获取语言列表失败:', error)
+    console.error(t('settings.fetchLanguageFailed'), error)
   })
 }
 //获取回复语调
@@ -155,7 +159,7 @@ const  getagentToneDict = async()=> {
       }) || []
     }
   } catch (err) {
-    console.error('获取回复语调失败:', err)
+    console.error(t('settings.fetchToneFailed'), err)
   }
 }
 //获取回复主题
@@ -172,7 +176,7 @@ try {
       }) || []
     }
   } catch (err) {
-    console.error('获取回复语调失败:', err)
+    console.error(t('settings.fetchThemeFailed'), err)
   }
 }
 //获取回复角色
@@ -189,7 +193,7 @@ try {
       }) || []
     }
   } catch (err) {
-    console.error('获取回复语调失败:', err)
+    console.error(t('settings.fetchRoleFailed'), err)
   }
 }
 // 加载当前平台的配置
@@ -223,7 +227,7 @@ const loadConfig = async () => {
       }
     }
   } catch (error) {
-    console.error('获取翻译配置失败:', error)
+    console.error(t('settings.fetchConfigFailed'), error)
   } finally {
     isLoading.value = false
   }
@@ -249,13 +253,13 @@ const saveConfig = async () => {
     })
     
     if (res && res.status) {
-      ElMessage.success(`设置已成功应用 (${props.platformId})`)
+      ElMessage.success(t('settings.configAppliedSuccess', { platform: props.platformId }))
     } else {
-      ElMessage.error(res?.message || '保存设置失败')
+      ElMessage.error(res?.message || t('settings.saveConfigFailed'))
     }
   } catch (error) {
-    console.error('保存翻译配置异常:', error)
-    ElMessage.error('保存设置发生异常')
+    console.error(t('settings.saveConfigException'), error)
+    ElMessage.error(t('settings.saveConfigExceptionDesc'))
   }
 }
 

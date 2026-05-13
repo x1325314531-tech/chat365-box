@@ -611,8 +611,9 @@ console.log('params', params)
   }
   sendImmediateStatus.value = ''
   if (index === selectedIndex.value)  {
-      selectedIndex.value = ''
+      selectedIndex.value = -1
       polishedText.value= ''
+      translatedText.value = ''
       return
   };
   selectedIndex.value = index;
@@ -700,26 +701,26 @@ async function handlePolishToggle(enabled) {
   config.value.enabled = enabled
   await syncSessionConfigToMain()
   
-  // 先完成配置持久化，再通知父组件刷新右侧文案，避免读取到旧值
-  const [aiConfigRes, aiTranslateRes] = await Promise.all([
-    ipc.invoke('get-ai-config'),
-    ipc.invoke('get-ai-translate-config')
-  ]);
+  // // 先完成配置持久化，再通知父组件刷新右侧文案，避免读取到旧值
+  // const [aiConfigRes, aiTranslateRes] = await Promise.all([
+  //   ipc.invoke('get-ai-config'),
+  //   ipc.invoke('get-ai-translate-config')
+  // ]);
 
-  if (aiConfigRes?.whatsapp) {
-    aiConfigRes.whatsapp.aiReplyToggle = aiPolishEnabled.value;
-    globalConfig.value.aiReplyToggle = aiPolishEnabled.value;
-    console.log('互斥逻辑：已同步 AI 润色开关 aiConfigRes', aiConfigRes);
-    await ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiConfigRes)));
-    localStorage.setItem('aiConfig', JSON.stringify(aiConfigRes));
-  }
+  // if (aiConfigRes?.whatsapp) {
+  //   aiConfigRes.whatsapp.aiReplyToggle = aiPolishEnabled.value;
+  //   globalConfig.value.aiReplyToggle = aiPolishEnabled.value;
+  //   console.log('互斥逻辑：已同步 AI 润色开关 aiConfigRes', aiConfigRes);
+  //   await ipc.invoke('save-ai-config', JSON.parse(JSON.stringify(aiConfigRes)));
+  //   localStorage.setItem('aiConfig', JSON.stringify(aiConfigRes));
+  // }
 
-  if (aiTranslateRes?.whatsapp) {
-    aiTranslateRes.whatsapp.aiPolishingSwitch = aiPolishEnabled.value;
-    console.log('互斥逻辑：已同步 AI 润色开关 aiTranslateRes', aiTranslateRes);
-    await ipc.invoke('save-ai-translate-config', JSON.parse(JSON.stringify(aiTranslateRes)));
-    localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranslateRes));
-  }
+  // if (aiTranslateRes?.whatsapp) {
+  //   aiTranslateRes.whatsapp.aiPolishingSwitch = aiPolishEnabled.value;
+  //   console.log('互斥逻辑：已同步 AI 润色开关 aiTranslateRes', aiTranslateRes);
+  //   await ipc.invoke('save-ai-translate-config', JSON.parse(JSON.stringify(aiTranslateRes)));
+  //   localStorage.setItem('aiTranslateConfig', JSON.stringify(aiTranslateRes));
+  // }
 
   emit('polishingChangeEnabled')
 
@@ -986,6 +987,12 @@ const languageChange = (val) => {
                     @keyup.enter.ctrl="finishSuggestionEdit"
                   />
                   <div v-else class="item-preview">{{ s }}</div>
+                  <div
+                    v-if="selectedIndex === index && isTranslationEnabled && translatedText"
+                    class="translation-text"
+                  >
+                    {{ translatedText }}
+                  </div>
                   <div
                     v-if="selectedIndex === index && sendImmediateStatus"
                     class="inline-send-status"
@@ -1749,6 +1756,8 @@ const languageChange = (val) => {
 
 .ai-polish-item.active .item-preview {
   color: #166534;
+  -webkit-line-clamp: initial;
+  line-clamp: initial;
 }
 
 .no-suggestions-text {

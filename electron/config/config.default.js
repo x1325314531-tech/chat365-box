@@ -37,7 +37,7 @@ module.exports = (appInfo) => {
       devTools: true,
       //preload: path.join(appInfo.baseDir, 'preload', 'bridge.js'),
     },
-    frame: true,
+    frame:false,
     show: false,
     icon: path.join(baseDir, 'public', 'images', 'chat365-logo-32.png'),
   };

@@ -1,17 +1,17 @@
 <template>
   <div class="config-scroll">
-    <el-collapse v-model="activeCollapseNames">
+    <el-collapse v-model="activeCollapseNames" :class="{ 'config-collapse': !conversationId }">
       
       <!-- 1. 发送翻译设置 -->
       <el-collapse-item name="send">
         <template #title>
-          <span class="collapse-title">发送翻译设置</span>
+          <span class="collapse-title">{{ $t('settings.sendSettings') }}</span>
         </template>
         
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label">发送自动翻译</div>
-            <div class="setting-desc">发送消息时自动翻译成目标语言</div>
+            <div class="setting-label">{{ $t('settings.sendAutoTranslate') }}</div>
+            <div class="setting-desc">{{ $t('settings.sendAutoTranslateDesc') }}</div>
           </div>
           <el-switch v-model="config.send.text.isAuto" active-color="#00c853" :disabled="disabled" />
         </div>
@@ -21,7 +21,7 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">翻译通道</div>
+                <div class="setting-label-small">{{ $t('settings.channel') }}</div>
               </div>
               <el-select v-model="config.send.text.autoOptions.channel" style="width: 140px" :disabled="disabled">
                 <el-option 
@@ -35,19 +35,19 @@
 
             <div class="setting-row-multi compact">
               <div class="setting-block flex-1 mr-4" v-if="config.send.text.autoOptions.channel !== 'ai'">
-                <div class="setting-label-small">源语言</div>
+                <div class="setting-label-small">{{ $t('settings.sourceLang') }}</div>
                 <el-select v-model="config.send.text.autoOptions.sourceLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.sourceLanguageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1" :class="{'mr-4': config.send.text.autoOptions.channel === 'ai' && config.send.text.autoOptions.targetLang === 'en'}">
-                <div class="setting-label-small">目标语言</div>
+                <div class="setting-label-small">{{ $t('settings.targetLang') }}</div>
                 <el-select v-model="config.send.text.autoOptions.targetLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.languageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1" v-if="config.send.text.autoOptions.targetLang === 'en' && config.send.text.autoOptions.channel === 'ai'">
-                <div class="setting-label-small">英语类型 </div>
+                <div class="setting-label-small">{{ $t('settings.englishType') }}</div>
                 <el-select v-model="config.send.text.aiConfig.englishDialect" class="w-full" :disabled="disabled">
                   <el-option v-for="item in options.enLangOptions" :key="item.value" :label="item.label" :value="item.value" />
                 </el-select>
@@ -56,16 +56,16 @@
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">翻译预览</div>
-                <div class="setting-desc">发送自动翻译开启时，发送前在输入框上方显示译文</div>
+                <div class="setting-label-small">{{ $t('settings.translatePreview') }}</div>
+                <div class="setting-desc">{{ $t('settings.translatePreviewDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.autoOptions.showPreview" active-color="#00c853" :disabled="disabled" />
             </div>
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">禁止发送含中文的翻译</div>
-                <div class="setting-desc">当翻译结果包含中文时，禁止发送</div>
+                <div class="setting-label-small">{{ $t('settings.blockChineseTrans') }}</div>
+                <div class="setting-desc">{{ $t('settings.blockChineseTransDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.autoOptions.blockContainsZh" active-color="#00c853" :disabled="disabled" />
             </div>
@@ -74,8 +74,8 @@
             <template v-if="config.send.text.autoOptions.channel === 'ai'">
               <div class="setting-row compact">
                 <div class="setting-info">
-                  <div class="setting-label-small">AI 模型</div>
-                  <div class="setting-desc">用于生成翻译的AI产品</div>
+                  <div class="setting-label-small">{{ $t('settings.selectModel') }}</div>
+                  <div class="setting-desc">{{ $t('settings.AImodelDesc') }}</div>
                 </div>
                 <el-select v-model="config.send.text.aiConfig.model" style="width: 140px" :disabled="disabled">
                   <el-option 
@@ -90,7 +90,7 @@
 
               <div class="setting-row compact">
                 <div class="setting-info">
-                  <div class="setting-label-small">基于前条对话记录</div>
+                  <div class="setting-label-small">{{ $t('settings.historyCountPrefix') + $t('settings.historyCountSuffix') }}</div>
                 </div>
                 <el-select v-model="config.send.text.aiConfig.historyContext.count" style="width: 100px" :disabled="disabled">
                   <el-option 
@@ -104,8 +104,8 @@
 
               <div class="setting-row compact">
                 <div class="setting-info">
-                  <div class="setting-label-small">Al 润色设置</div>
-                  <div class="setting-desc">让你的回复更有情感</div>
+                  <div class="setting-label-small">{{ $t('settings.aiPolishingSwitch') }}</div>
+                  <div class="setting-desc">{{ $t('settings.aiPolishingSwitchTerm') }}</div>
                 </div>
                 <el-switch v-model="config.send.text.aiConfig.polish.isEnabled" active-color="#00c853" :disabled="disabled" />
               </div>
@@ -115,8 +115,8 @@
                 <div class="sub-settings nested">
                   <div class="setting-row compact">
                     <div class="setting-info">
-                      <div class="setting-label-small">AI 模型</div>
-                      <div class="setting-desc">用于生成回复的AI产品</div>
+                      <div class="setting-label-small">{{ $t('settings.selectModel') }}</div>
+                      <div class="setting-desc">{{ $t('settings.modelDesc') }}</div>
                     </div>
                     <el-select v-model="config.send.text.aiConfig.polish.model" style="width: 140px" :disabled="disabled">
                       <el-option 
@@ -130,7 +130,7 @@
 
                   <div class="setting-row compact">
                     <div class="setting-info">
-                      <div class="setting-label-small">基于前条对话记录</div>
+                      <div class="setting-label-small">{{ $t('settings.historyCountPrefix') + $t('settings.historyCountSuffix') }}</div>
                     </div>
                     <el-select v-model="config.send.text.aiConfig.polish.historyContext.count" style="width: 100px" :disabled="disabled">
                       <el-option 
@@ -144,7 +144,7 @@
 
                   <div class="setting-row-multi compact">
                     <div class="setting-block flex-1 mr-4">
-                      <div class="setting-label-small">回复语调 tone</div>
+                      <div class="setting-label-small">{{ $t('settings.toneWithLabel') }}</div>
                       <el-select v-model="config.send.text.aiConfig.polish.style.tone" class="w-full" :disabled="disabled">
                         <el-option
                         v-for="item in options.toneOptions"
@@ -159,7 +159,7 @@
                       </el-select>
                     </div>
                     <div class="setting-block flex-1 mr-4">
-                      <div class="setting-label-small">回复主题 theme</div>
+                      <div class="setting-label-small">{{ $t('settings.themeWithLabel') }}</div>
                       <el-select v-model="config.send.text.aiConfig.polish.style.theme" class="w-full" :disabled="disabled">
                         <el-option
                         v-for="item in options.themeOptions"
@@ -173,7 +173,7 @@
                       </el-select>
                     </div>
                     <div class="setting-block flex-1">
-                      <div class="setting-label-small">回复角色 role</div>
+                      <div class="setting-label-small">{{ $t('settings.roleWithLabel') }}</div>
                       <el-select v-model="config.send.text.aiConfig.polish.style.role" class="w-full" :disabled="disabled">
                         <el-option
                         v-for="item in options.roleOptions"
@@ -198,15 +198,15 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">设置发送消息下面的译文</div>
-                <div class="setting-desc">发送后消息下方显示译文</div>
+                <div class="setting-label-small">{{ $t('settings.sendMsgSettings') }}</div>
+                <div class="setting-desc">{{ $t('settings.sendMsgSettingsDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.manualOptions.showTranslationBelow" active-color="#00c853" :disabled="disabled" />
             </div>
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">翻译通道</div>
+                <div class="setting-label-small">{{ $t('settings.channel') }}</div>
               </div>
               <el-select v-model="config.send.text.manualOptions.channel" style="width: 140px" :disabled="disabled">
                 <el-option 
@@ -220,13 +220,13 @@
 
             <div class="setting-row-multi compact">
               <div class="setting-block flex-1 mr-4">
-                <div class="setting-label-small">来源语言</div>
+                <div class="setting-label-small">{{ $t('settings.sourceLang') }}</div>
                 <el-select v-model="config.send.text.manualOptions.sourceLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.sourceLanguageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1">
-                <div class="setting-label-small">目标语言</div>
+                <div class="setting-label-small">{{ $t('settings.targetLang') }}</div>
                 <el-select v-model="config.send.text.manualOptions.targetLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.languageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
@@ -235,8 +235,8 @@
 
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">禁止发送含中文的消息</div>
-                <div class="setting-desc">开启后禁止发送中文消息，禁止发送（小字提醒）</div>
+                <div class="setting-label-small">{{ $t('settings.blockChinese') }}</div>
+                <div class="setting-desc">{{ $t('settings.blockChineseDesc') }}</div>
               </div>
               <el-switch v-model="config.send.text.manualOptions.blockZhMessage" active-color="#00c853" :disabled="disabled" />
             </div>
@@ -246,8 +246,8 @@
         <!-- 设置语音翻译发送消息 -->
         <div class="setting-row" style="margin-top: 5px; border-top: 1px dashed #ebeef5; padding-top: 15px;">
           <div class="setting-info">
-            <div class="setting-label">设置语音翻译发送消息</div>
-            <div class="setting-desc">语音消息下面显示译文</div>
+            <div class="setting-label">{{ $t('settings.voiceSendSettings') }}</div>
+            <div class="setting-desc">{{ $t('settings.voiceTransDesc') }}</div>
           </div>
           <el-switch v-model="config.send.voice.showTranslationBelow" active-color="#00c853" :disabled="disabled" />
         </div>
@@ -256,7 +256,7 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">翻译通道</div>
+                <div class="setting-label-small">{{ $t('settings.channel') }}</div>
               </div>
               <el-select v-model="config.send.voice.channel" style="width: 140px" :disabled="disabled">
                 <el-option 
@@ -270,13 +270,13 @@
 
             <div class="setting-row-multi compact">
               <div class="setting-block flex-1 mr-4">
-                <div class="setting-label-small">语音来源语言</div>
+                <div class="setting-label-small">{{ $t('settings.voiceSourceLang') }}</div>
                 <el-select v-model="config.send.voice.sourceLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.languageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1">
-                <div class="setting-label-small">语音目标语言</div>
+                <div class="setting-label-small">{{ $t('settings.voiceTargetLang') }}</div>
                 <el-select v-model="config.send.voice.targetLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.languageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
@@ -289,13 +289,13 @@
       <!-- 2. 消息接收设置 -->
       <el-collapse-item name="receive">
         <template #title>
-          <span class="collapse-title">消息接收设置</span>
+          <span class="collapse-title">{{ $t('settings.receiveSettings') }}</span>
         </template>
         
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label">接收自动翻译</div>
-            <div class="setting-desc">收到消息时自动翻译成目标语言</div>
+            <div class="setting-label">{{ $t('settings.receiveAutoTranslate') }}</div>
+            <div class="setting-desc">{{ $t('settings.receiveAutoTranslateDesc') }}</div>
           </div>
           <el-switch v-model="config.receive.text.isAuto" active-color="#00c853" :disabled="disabled" />
         </div>
@@ -304,7 +304,7 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">翻译通道</div>
+                <div class="setting-label-small">{{ $t('settings.channel') }}</div>
               </div>
               <el-select v-model="config.receive.text.autoOptions.channel" style="width: 140px" :disabled="disabled">
                 <el-option 
@@ -318,19 +318,19 @@
 
             <div class="setting-row-multi compact">
               <div class="setting-block flex-1 mr-4" v-if="config.receive.text.autoOptions.channel !== 'ai'">
-                <div class="setting-label-small">源语言</div>
+                <div class="setting-label-small">{{ $t('settings.sourceLang') }}</div>
                 <el-select v-model="config.receive.text.autoOptions.sourceLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.sourceLanguageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1" :class="{'mr-4': config.receive.text.autoOptions.channel === 'ai' && config.receive.text.autoOptions.targetLang === 'en'}">
-                <div class="setting-label-small">目标语言</div>
+                <div class="setting-label-small">{{ $t('settings.targetLang') }}</div>
                 <el-select v-model="config.receive.text.autoOptions.targetLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.languageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1" v-if="config.receive.text.autoOptions.targetLang === 'en' && config.receive.text.autoOptions.channel === 'ai'">
-                <div class="setting-label-small">英语类型</div>
+                <div class="setting-label-small">{{ $t('settings.englishType') }}</div>
                 <el-select v-model="config.receive.text.autoOptions.enLangOption" class="w-full" :disabled="disabled">
                   <el-option v-for="item in options.enLangOptions" :key="item.value" :label="item.label" :value="item.value" />
                 </el-select>
@@ -342,8 +342,8 @@
         <!-- 设置语音翻译接收消息 -->
         <div class="setting-row" style="margin-top: 5px; border-top: 1px dashed #ebeef5; padding-top: 15px;">
           <div class="setting-info">
-            <div class="setting-label">设置语音翻译接收消息</div>
-            <div class="setting-desc">接收到语音消息下面显示译文</div>
+            <div class="setting-label">{{ $t('settings.voiceReceiveSettings') }}</div>
+            <div class="setting-desc">{{ $t('settings.voiceTransDesc') }}</div>
           </div>
           <el-switch v-model="config.receive.voice.showTranslationBelow" active-color="#00c853" :disabled="disabled" />
         </div>
@@ -352,7 +352,7 @@
           <div class="sub-settings">
             <div class="setting-row compact">
               <div class="setting-info">
-                <div class="setting-label-small">翻译通道</div>
+                <div class="setting-label-small">{{ $t('settings.channel') }}</div>
               </div>
               <el-select v-model="config.receive.voice.channel" style="width: 140px" :disabled="disabled">
                 <el-option 
@@ -366,13 +366,13 @@
 
             <div class="setting-row-multi compact">
               <div class="setting-block flex-1 mr-4">
-                <div class="setting-label-small">语音来源语言</div>
+                <div class="setting-label-small">{{ $t('settings.voiceSourceLang') }}</div>
                 <el-select v-model="config.receive.voice.sourceLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.sourceLanguageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
               </div>
               <div class="setting-block flex-1">
-                <div class="setting-label-small">语音目标语言</div>
+                <div class="setting-label-small">{{ $t('settings.voiceTargetLang') }}</div>
                 <el-select v-model="config.receive.voice.targetLang" class="w-full" filterable :disabled="disabled">
                   <el-option v-for="item in options.languageOptions" :key="item.code" :label="item.displayName" :value="item.code" />
                 </el-select>
@@ -383,8 +383,8 @@
 
         <div class="setting-row" style="margin-top: 5px; border-top: 1px dashed #ebeef5; padding-top: 15px;">
           <div class="setting-info">
-            <div class="setting-label">手动翻译</div>
-            <div class="setting-desc">关闭后文字、语音、图片的手动翻译按钮不显示</div>
+            <div class="setting-label">{{ $t('settings.manualTranslation') }}</div>
+            <div class="setting-desc">{{ $t('settings.manualTranslationDesc') }}</div>
           </div>
           <el-switch v-model="config.chat.manualTranslation" active-color="#00c853" :disabled="disabled" />
         </div>
@@ -393,21 +393,21 @@
       <!-- 3. 聊天界面与信息 -->
       <el-collapse-item name="chat" v-if="showChatConfig">
         <template #title>
-          <span class="collapse-title">聊天界面与信息</span>
+          <span class="collapse-title">{{ $t('aside.tabs.chat') || $t('settings.chatListSettings') }}</span>
         </template>
         
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label">会话窗口显示翻译配置</div>
-            <div class="setting-desc">在聊天窗口上显示和切换翻译语言</div>
+            <div class="setting-label">{{ $t('settings.showTranslateConfig') }}</div>
+            <div class="setting-desc">{{ $t('settings.showTranslateConfigDesc') }}</div>
           </div>
           <el-switch v-model="config.chat.showConfigInChat" active-color="#00c853" :disabled="disabled" />
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label">WhatsApp消息显示来源平台</div>
-            <div class="setting-desc">消息旁标注原始发送平台 (Windows, Mac, iPhone, Android)</div>
+            <div class="setting-label">{{ $t('settings.showSourcePlatform') }}</div>
+            <div class="setting-desc">{{ $t('settings.showSourcePlatformDesc') }}</div>
           </div>
           <el-switch v-model="config.chat.showSourcePlatform" active-color="#00c853" :disabled="disabled" />
         </div>
@@ -436,6 +436,10 @@ const props = defineProps({
   showChatConfig: {
     type: Boolean,
     default: true
+  },
+  conversationId: {
+    type: String,
+    default: ''
   }
 })
 
@@ -451,7 +455,9 @@ const activeCollapseNames = ref(['send'])
   container-type: inline-size;
   container-name: configPanel;
 }
-
+.config-collapse { 
+  width: 600px;
+}
 /* 优化折叠面板标题 */
 .collapse-title {
   font-weight: 600;
@@ -480,7 +486,9 @@ const activeCollapseNames = ref(['send'])
   border-bottom: none;
   padding: 5px 12px;
 }
-
+:deep(.el-switch) { 
+     --el-switch-on-color: #2ed36a;
+}
 /* 统一间距的通用行样式 */
 .setting-row {
   display: flex;

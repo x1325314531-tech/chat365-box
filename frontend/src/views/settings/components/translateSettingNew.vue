@@ -2,8 +2,8 @@
   <div class="translation-layout">
     <!-- 顶部的通用 Header (跨越右边两栏) -->
     <div class="translation-header-full">
-      <h2>翻译配置</h2>
-      <p>以下设置将作为 {{!props.conversationId?'全局':'独立'}}翻译配置</p>
+      <h2>{{ $t('settings.translateConfig') }}</h2>
+      <p>{{ $t('settings.configDescription', { type: !props.conversationId ? $t('settings.global') : $t('settings.independent') }) }}</p>
     </div>
     
     <div class="translation-body">

@@ -59,8 +59,6 @@
     "aiTranslationAndAiPolishTitle":"AI翻译与润色",
     "aiPolishTitle":"AI润色",
     "aiTranslationTitle":"AI翻译"
-    
-    
   },
   "aside": {
     "sessionCount": "会话数量:{count}",
@@ -70,7 +68,12 @@
     "deleteSession": "提示",
     "deleteConfirm": "确定 是否 删除",
     "online": "在线",
-    "offline": "未登录"
+    "offline": "未登录",
+    "tabs": {
+      "chat": "聊天界面与信息",
+      "persona": "画像",
+      "translate": "翻译"
+    }
   },
   "settings": {
     "title": "设置",
@@ -145,7 +148,33 @@
     "aiTranslation":"AI翻译",
     "aiPolishingSwitch":"AI润色设置开关",
     "aiPolishingSwitchTerm":"让你的回复更有情感",
-    "aiPolishingSwitchDesc":"当 AI 润色功能开关处于开启状态时，相关配置项动态展示"
+    "aiPolishingSwitchDesc":"当 AI 润色功能开关处于开启状态时，相关配置项动态展示",
+    "configDescription": "以下设置将作为 {type} 翻译配置",
+    "global": "全局",
+    "independent": "独立",
+    "usingSystemDefault": "当前正使用后台系统全局默认值",
+    "platformIndependentConfig": "平台独立配置",
+    "loadingConfig": "正在加载配置...",
+    "fetchLanguageFailed": "获取语言列表失败",
+    "fetchToneFailed": "获取回复语调失败",
+    "fetchThemeFailed": "获取回复主题失败",
+    "fetchRoleFailed": "获取回复角色失败",
+    "fetchConfigFailed": "获取翻译配置失败",
+    "configAppliedSuccess": "设置已成功应用 ({platform})",
+    "saveConfigFailed": "保存设置失败",
+    "saveConfigException": "保存翻译配置异常",
+    "saveConfigExceptionDesc": "保存设置发生异常",
+    "historyCountValue": "{n}条",
+    "historyCountOff": "关闭",
+    "google": "谷歌",
+    "aiChannel": "AI翻译",
+    "toneWithLabel": "回复语调 tone",
+    "themeWithLabel": "回复主题 theme",
+    "roleWithLabel": "回复角色 role",
+    "showSourcePlatform": "WhatsApp消息显示来源平台",
+    "showSourcePlatformDesc": "消息旁标注原始发送平台 (Windows, Mac, iPhone, Android)",
+    "manualTranslation": "手动翻译",
+    "manualTranslationDesc": "关闭后文字、语音、图片的手动翻译按钮不显示"
   },
   "session": {
     "tabs": {
@@ -216,7 +245,7 @@
       "resolution": "分辨率",
       "resolutionReal": "将使用当前电脑的真实分辨率",
       "resolutionPlaceholder": "请选择或输入分辨率",
-      "font": "字体",
+      "font": "Font",
       "fontReal": "将使用当前电脑的真实字体",
       "fontEmptyTip": "未生成建议字体",
       "editFont": "编辑字体",
@@ -302,7 +331,7 @@
       "replace": "替换",
       "disabled": "禁用",
       "ask": "询问",
-      "block": "禁止",
+      "block": "block",
       "on": "开启",
       "off": "关闭",
       "cores": "{n}核",
@@ -344,14 +373,14 @@
     "title": "WhatsApp",
     "noSessions": "没有打开任何会话"
   },
-  "facebook": { 
-      "title": "FaceBook",
+  "facebook": {
+    "title": "FaceBook",
     "noSessions": "没有打开任何会话"
   },
   "tiktok": {
     "title": "TikTok",
     "noSessions": "没有打开任何会话"
-   },
+  },
   "login": {
     "usernamePlaceholder": "请输入用户名",
     "passwordPlaceholder": "请输入密码",
@@ -374,7 +403,7 @@
     "originalPlaceholder": "请输入原文内容",
     "suggestions": "AI Suggestions (润色建议)",
     "translateToZh": "翻译中文",
-    "aiPolishEnabledTexe":"AI润色开关",
+    "aiPolishEnabledTexe": "AI润色开关",
     "noSuggestions": "暂无建议",
     "noSuggestionsDesc": "输入原文后，系统会自动生成润色结果",
     "replyStyle": "回复风格",
@@ -399,17 +428,16 @@
     "sendSuccess": "已发送",
     "sendFailed": "发送失败",
     "suggestionNum": "建议 {n}",
-    "airetouchingRecommendation":"AI润色推荐",
-    "noAiRetouchingeavailable":"暂无AI润色推荐建议"
-    
+    "airetouchingRecommendation": "AI润色推荐",
+    "noAiRetouchingeavailable": "暂无AI润色推荐建议"
   },
   "aiTranslation": {
-     "suggestions":"AI翻译建议",
-     "translateToZh": "翻译中文",
-      "noSuggestions": "暂无AI翻译",
-      "noSuggestionsDesc": "输入原文后，系统会自动生成AI翻译结果",
-      "enableSessionAiTranslateConfig":"开启独立AI翻译配置",
-      "enableSessionAiTranslateConfigDesc":"仅对当前会话有效；关闭后将使用全局配置"
+    "suggestions": "AI翻译建议",
+    "translateToZh": "翻译中文",
+    "noSuggestions": "暂无AI翻译",
+    "noSuggestionsDesc": "输入原文后，系统会自动生成AI翻译结果",
+    "enableSessionAiTranslateConfig": "开启独立AI翻译配置",
+    "enableSessionAiTranslateConfigDesc": "仅对当前会话有效；关闭后将使用全局配置"
   },
   "update": {
     "currentVersion": "当前版本:",

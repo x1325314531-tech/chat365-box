@@ -59,7 +59,6 @@
     "aiTranslationAndAiPolishTitle":"AI translation and editing",
     "aiPolishTitle":"AI editing",
     "aiTranslationTitle":"AI translation"
-    
   },
   "aside": {
     "sessionCount": "Sessions: {count}",
@@ -69,14 +68,19 @@
     "deleteSession": "Tips",
     "deleteConfirm": "Are you sure you want to delete?",
     "online": "Online",
-    "offline": "Offline"
+    "offline": "Offline",
+    "tabs": {
+      "chat": "Chat Interface",
+      "persona": "Persona",
+      "translate": "Translate"
+    }
   },
   "settings": {
     "title": "Settings",
     "translateConfig": "Translation Config",
     "globalConfigDesc": "The following will be used as global translation config",
     "translateSettings": "Translation Settings",
-     "aiReplySettings":"AI Polishing Settings",
+    "aiReplySettings":"AI Polishing Settings",
     "sendSettings": "Send Translation Settings",
     "collapse": "Collapse",
     "expand": "Expand",
@@ -113,8 +117,6 @@
     "aiBasicSettings": "Basic Settings",
     "aiReplyToggle": "AI Polishing Settings",
     "aiPolishNotEnabled": "AI Polish not enabled",
-
-
     "selectModel": "Select Model",
     "modelPlaceholder": "Select model",
     "modelDesc": "AI product used to generate replies",
@@ -130,8 +132,8 @@
     "rolePlaceholder": "Select role",
     "aiTranslationConfigDesc":"Configure AI translation parameters, including model selection, target language, and more",
     "aiTranslationNotEnabled": "AI translation is not enabled",
-    "aiTranslationToggle": "AI  Translation Toggle",
-     "aiTranslationPreview":"AI Translation Preview",
+    "aiTranslationToggle": "AI Translation Toggle",
+    "aiTranslationPreview":"AI Translation Preview",
     "aiTranslationPreviewDesc":"When AI Translation Preview is enabled, the translated text appears above the input box",
     "AImodelDesc": "AI products for generating translations",
     "aiTranslationTargetLanguageSettings": "AI Translation Target Language Settings",
@@ -145,8 +147,28 @@
     "aiTranslation":"AI translation",
     "aiPolishingSwitch":"AI Polishing Toggle",
     "aiPolishingSwitchTerm":"Make your replies more expressive",
-    "aiPolishingSwitchDesc":"When the AI ​​Refinement toggle is enabled, the corresponding configuration options are displayed dynamically"
-    
+    "aiPolishingSwitchDesc":"When the AI Refinement toggle is enabled, the corresponding configuration options are displayed dynamically",
+    "configDescription": "The following settings will serve as {type} translation config",
+    "global": "Global",
+    "independent": "Independent",
+    "usingSystemDefault": "Currently using system default values",
+    "platformIndependentConfig": "Platform independent configuration",
+    "loadingConfig": "Loading configuration...",
+    "configAppliedSuccess": "Settings applied successfully ({platform})",
+    "saveConfigFailed": "Failed to save settings",
+    "saveConfigException": "Translation config save error",
+    "saveConfigExceptionDesc": "An error occurred while saving settings",
+    "historyCountValue": "{n} messages",
+    "historyCountOff": "Off",
+    "google": "Google",
+    "aiChannel": "AI Translation",
+    "toneWithLabel": "Tone",
+    "themeWithLabel": "Theme",
+    "roleWithLabel": "Role",
+    "showSourcePlatform": "Show Source Platform in WhatsApp",
+    "showSourcePlatformDesc": "Mark source platform next to messages (Windows, Mac, iPhone, Android)",
+    "manualTranslation": "Manual Translation",
+    "manualTranslationDesc": "When disabled, manual translation buttons for text, voice, and images will be hidden"
   },
   "session": {
     "tabs": {
@@ -186,7 +208,7 @@
       "webglImageDescNoise": "Generate different WebGL images for each instance on the same site.",
       "webglImageDescReal": "Uses real WebGL image info from current device",
       "webrtc": "WebRTC",
-      "webrtcDescReplace": "Enable WebRTC IP matching the proxy IP {ip",
+      "webrtcDescReplace": "Enable WebRTC IP matching the proxy IP {ip}",
       "webrtcDescReal": "Uses real WebRTC IP from current device.",
       "webrtcDescDisabled": "Sites will not be able to get your WebRTC info {ip}",
       "timezone": "Timezone",
@@ -345,8 +367,12 @@
     "title": "WhatsApp",
     "noSessions": "No sessions opened"
   },
-  "facebook": { 
-      "title": "FaceBook",
+  "facebook": {
+    "title": "FaceBook",
+    "noSessions": "No sessions opened"
+  },
+  "tiktok": {
+    "title": "TikTok",
     "noSessions": "No sessions opened"
   },
   "login": {
@@ -364,14 +390,14 @@
     "langFr": "French"
   },
   "aiPolish": {
-    "title": "Chat ",
+    "title": "Chat",
     "tabPolish": "AI Polish",
     "tabSettings": "Settings",
     "original": "ORIGINAL",
     "originalPlaceholder": "Please enter the original text",
     "suggestions": "AI Suggestions",
     "translateToZh": "Translate to Chinese",
-    "aiPolishEnabledTexe":"AI Polishing Toggle",
+    "aiPolishEnabledTexe": "AI Polishing Toggle",
     "noSuggestions": "No Suggestions",
     "noSuggestionsDesc": "After entering the original text, the system will automatically generate polishing results",
     "replyStyle": "Reply Style",
@@ -396,16 +422,16 @@
     "sendSuccess": "Sent",
     "sendFailed": "Send failed",
     "suggestionNum": "Suggestion {n}",
-    "airetouchingRecommendation":"AI retouching recommendation",
-    "noAiRetouchingeavailable":"No AI retouching recommendations available"
+    "airetouchingRecommendation": "AI retouching recommendation",
+    "noAiRetouchingeavailable": "No AI retouching recommendations available"
   },
-    "aiTranslation": {
-     "suggestions":"AI translation suggestions",
-     "translateToZh": "Translate Chinese",
-      "noSuggestions": "No AI translation available",
+  "aiTranslation": {
+    "suggestions": "AI translation suggestions",
+    "translateToZh": "Translate Chinese",
+    "noSuggestions": "No AI translation available",
     "noSuggestionsDesc": "After you input the original text, the system will automatically generate an AI translation",
-      "enableSessionAiTranslateConfig":"Enable Independent AI Translation Configuration",
-      "enableSessionAiTranslateConfigDesc":"Only effective for the current session; global configuration is used after closing"
+    "enableSessionAiTranslateConfig": "Enable Independent AI Translation Configuration",
+    "enableSessionAiTranslateConfigDesc": "Only effective for the current session; global configuration is used after closing"
   },
   "update": {
     "currentVersion": "Current Version:",

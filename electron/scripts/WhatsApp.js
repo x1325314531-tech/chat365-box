@@ -724,6 +724,7 @@ let aiTranslateConfig = null;
 let lastPreviewedTranslation = '';
 let lastPreviewedSource = '';
 let currentPreviewText = ''; // 当前预览显示的文本，用于幂等检查防止死循环
+let lastPreviewIsLoading = false; // 上一次预览是否处于加载状态
 let lastGeneratedTranslationText = ''; // 记录最近一次程序生成的译文，供发送前拦截识别
 let previewNode = null;
 let pdrPanelNode = null;
@@ -968,10 +969,18 @@ async function savePolishCache(originalText, type, suggestion) {
 
 // 更新预览UI
 function updatePreviewUI(text, isLoading = false) {
-    // 幂等性检查：如果内容没变且不是加载状态，则不重复渲染，防止 MutationObserver 死循环
-    // if (previewNode && previewNode.style.display === 'flex' && currentPreviewText === text && !isLoading) {
-    //     return;
-    // }
+    const footer = document.querySelector('footer');
+    // 幂等性检查：如果内容没变、加载状态没变，且已经挂载到当前的 footer 上，则不重复渲染
+    if (previewNode && 
+        previewNode.style.display === 'flex' && 
+        currentPreviewText === text && 
+        lastPreviewIsLoading === isLoading && 
+        previewNode.parentElement === footer) {
+        return;
+    }
+    
+    // 更新状态记录
+    lastPreviewIsLoading = isLoading;
     
     if (!previewNode) {
         previewNode = document.createElement('div');
@@ -1040,7 +1049,6 @@ function updatePreviewUI(text, isLoading = false) {
             flex-direction: column;
             gap: 2px;
         `;
-        const footer = document.querySelector('footer');
         if (footer) {
             footer.style.position = 'relative';
             footer.appendChild(previewNode);
@@ -1048,7 +1056,6 @@ function updatePreviewUI(text, isLoading = false) {
     }
 
     // 关键修正：确保 previewNode 始终在当前的 footer 中 (防止会话切换导致的 DOM 丢失)
-    const footer = document.querySelector('footer');
     if (footer && previewNode && previewNode.parentElement !== footer) {
         footer.style.position = 'relative';
         footer.appendChild(previewNode);
@@ -1161,8 +1168,8 @@ function updatePreviewUI(text, isLoading = false) {
 }
 
 // 同步全局配置
-async function syncGlobalConfig() {
-    console.log(`🔍 [Chat365] syncGlobalConfig() 开始执行 [${new Date().toLocaleTimeString()}]`);
+async function syncGlobalConfig(targetId = null) {
+    console.log(`🔍 [Chat365] syncGlobalConfig() 开始执行 [${new Date().toLocaleTimeString()}]${targetId ? ' (指定ID: ' + targetId + ')' : ''}`);
     try {
         // 2026-05-11: 获取当前登录用户的 accountId
         if (!window.electronAPI || !window.electronAPI.getUserInfo) {
@@ -1178,8 +1185,8 @@ async function syncGlobalConfig() {
         const accountId = userInfo.accountId || userInfo.id || 'default';
         console.log('🔍 [Chat365] 当前账户 ID:', accountId);
 
-        const sessionId = getCurrentChatId() || 'default';
-         console.log('🔍 [Chat365] 当前会话 ID:',  sessionId);
+        const sessionId = targetId || getCurrentChatId() || 'default';
+        console.log('🔍 [Chat365] 当前会话 ID:',  sessionId);
         const res = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', {
             platformId: 'whatsapp',
             accountId: accountId,
@@ -1562,6 +1569,10 @@ function startMonitor() {
         if (lastPreviewedTranslation && lastPreviewedSource) {
             const currentContent = getInputContent();
             if (currentContent && currentContent.trim() === lastPreviewedSource.trim()) {
+                // 如果预览已经存在且显示正确，则不再重复调用，防止闪烁
+                if (previewNode && previewNode.style.display === 'flex' && currentPreviewText === lastPreviewedTranslation) {
+                    return;
+                }
                 console.log('🔄 检测到内容匹配，尝试恢复翻译预览');
                 // 使用异步微任务调用，确保不会与当前执行流程冲突
                 setTimeout(() => updatePreviewUI(lastPreviewedTranslation), 100);
@@ -1644,8 +1655,8 @@ function startMonitor() {
             console.log('✅ 发送按钮点击拦截器已添加');
         }
     } else {
-        console.error('❌ 未找到输入框元素，2秒后重试');
-        setTimeout(startMonitor, 2000);
+        console.error('❌ 未找到输入框元素，500ms后重试');
+        setTimeout(startMonitor, 500);
     }
 }
 
@@ -1908,6 +1919,11 @@ function cleanParagraph(text) {
 // 分离事件处理函数，便于管理
 function handleKeyDown(event) {
     if (event.key === 'Enter' && !event.ctrlKey && !event.shiftKey) {
+        console.log('🎹 [handleKeyDown] 检测到回车发送...', {
+            hasGlobalConfig: !!globalConfig,
+            isAuto: globalConfig?.sendAutoTranslate,
+            isAi: globalAiConfig?.aiReplyToggle
+        });
         // --- 1. 获取并校验基础内容 ---
         const inputText = getInputContent();
         
@@ -1949,10 +1965,11 @@ function handleKeyDown(event) {
             }
 
             // 判断模式
+            console.log('获取全局翻译设置',globalConfig, globalAiConfig, globalAiTranslateConfig);
+            
             const isAutoTranslate = !!globalConfig?.sendAutoTranslate;
             const isAiMode = globalAiConfig?.aiReplyToggle || (isAutoTranslate && globalAiTranslateConfig?.aiTranslationToggle === 'ai');
             const isShowBelow = !!globalConfig?.sendAutoNotTranslate;
-
             if (isAiMode && inputText !== lastPolishedText) {
                 console.log('✨ AI 模式触发');
                 showPdrPanel(inputText);
@@ -1972,6 +1989,7 @@ function handleKeyDown(event) {
             } else {
                 console.log('➡️ 直接发送');
                 sendMsg();
+              
             }
         })();
     }
@@ -2673,10 +2691,46 @@ function replaceInputWithAiTranslation(translatedText) {
 // [REMOVED] showPdrPanel + renderPdrContent functions
 // PDR UI has been migrated to aiPolishing/index.vue drawer
 /**
+ * 从特定的联系人列表项节点中提取 ID
+ * @param {HTMLElement} node 
+ */
+function getChatIdFromNode(node) {
+    if (!node) return null;
+
+    // 1. 尝试从 title 属性获取名字或号码
+    const titleSpan = node.querySelector('span[title]');
+    if (titleSpan) {
+        const title = titleSpan.getAttribute('data-original-title') || titleSpan.getAttribute('title') || '';
+        console.log('🔍 [Session] 节点 Title 识别:', title);
+        
+        const phoneMatch = title.match(/\+\d[\d\s-]+/);
+        if (phoneMatch) {
+            const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
+            if (cleanPhone.length >= 8) return cleanPhone;
+        } else {
+            let phoneMatchFromStore = getNameToPhone(title) || title.replace(/[^\d]/g, '');
+            let phone = (phoneMatchFromStore && phoneMatchFromStore.length > 5) ? '+' + phoneMatchFromStore : null;
+            if (phone) return phone;
+        }
+    }
+
+    // 2. 尝试从 data-id 提取 (WhatsApp Web 核心唯一标识)
+    const dataId = node.getAttribute('data-id');
+    if (dataId) {
+        console.log('🔍 [Session] 节点 data-id 识别:', dataId);
+        const idPart = dataId.split('@')[0];
+        const finalId = idPart.startsWith('+') ? idPart : '+' + idPart;
+        return finalId;
+    }
+
+    return null;
+}
+
+/**
  * 获取当前活跃会话的 ID
  */
 function getCurrentChatId() {
-    // 1. 尝试从聊天头部提取（这里显示的通常是最准确的名称或号码）
+    // 1. 第一优先级：尝试从聊天头部提取（这里显示的通常是最准确的名称或号码）
     // 注意：#main header 可能存在多个，取最后一个或可见的
     const headerTitleNode = document.querySelector('#main header [title]') || 
                             document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]') ||
@@ -2697,33 +2751,23 @@ function getCurrentChatId() {
         if (pureNumber.length >= 8 && pureNumber.includes('+')) return pureNumber;
     }
 
-    // 2. 从被选中的聊天项 DOM 读取 (data-id)
+    // 2. 第二优先级：从左侧列表选中的项识别
     const activeChat = document.querySelector('div[aria-selected="true"]');
     if (activeChat) {
-        // 尝试从 title 属性获取名字或号码
-        const titleSpan = activeChat.querySelector('span[title]');
-        console.log('titleSpan',titleSpan);
-        
-        if (titleSpan) {
-            const title = titleSpan.getAttribute('data-original-title') || titleSpan.getAttribute('title') || '';
-              console.log('title', title);
-            const phoneMatch = title.match(/\+\d[\d\s-]+/);
-            if (phoneMatch) {
-                const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
-                if (cleanPhone.length >= 8) return cleanPhone;
-            }else{
-                let phoneMatch = getNameToPhone(title)|| title.replace(/[^\d]/g, '')  ;
-                let phone = phoneMatch.length > 5 ? '+'+phoneMatch : null;
-                return phone
-            }
-        }
+        const idFromNode = getChatIdFromNode(activeChat);
+        if (idFromNode) return idFromNode;
+    }
 
-        const dataId = activeChat.getAttribute('data-id');
-        if (dataId) {
-            // dataId 可能是 "8618950030401@c.us" 或 "+16462870429"
-            const idPart = dataId.split('@')[0];
-            // 规范化：确保有 + 号
-            return idPart.startsWith('+') ? idPart : '+' + idPart;
+    // 3. 第三优先级兜底：如果前两者都失败（纯名字且无缓存），尝试从主聊天区域的消息元素中提取 data-id
+    const msgNode = document.querySelector('#main div[data-id]');
+    if (msgNode) {
+        const dataId = msgNode.getAttribute('data-id');
+        // WhatsApp Web 的消息 data-id 格式通常为: true_8613459007805@c.us_... 或 false_8613459007805@c.us_...
+        const match = dataId.match(/_(.+?)@c\.us/);
+        if (match && match[1]) {
+            const finalId = match[1].startsWith('+') ? match[1] : '+' + match[1];
+            console.log('🔍 [Session] 从消息节点兜底提取 ID:', finalId);
+            return finalId;
         }
     }
 
@@ -3866,6 +3910,7 @@ function monitorMainNode() {
                         processImageMessageList();
                         processVoiceMessageList(); // 已包含语音，startVoiceMessageMonitor 不再重复
                         initSidebarResize();
+                        startMonitor(); // 【性能优化】循环兜底检查输入框绑定
                     }, 2000); // 【性能优化】500ms → 2000ms，大幅减少 CPU 占用
                     setSafeInterval('injectAiToolbar', () => injectAiToolbar(), 5000); // 【性能优化】3000ms → 5000ms
                     startMediaPreviewMonitor();
@@ -3893,19 +3938,19 @@ function monitorMainNode() {
                 if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
                     const targetNode = mutation.target;
                     if (targetNode.getAttribute('aria-selected') === 'true') {
-                        // 1. 立即获取一次 ID (通常优先从列表项 DOM 获取)
-                        const initialChatId = getCurrentChatId();
+                        // 1. 立即获取一次 ID (优先从当前点击的列表项识别)
+                        const initialChatId = getChatIdFromNode(targetNode) || getCurrentChatId();
                         window._chat365_state.currentChatId = initialChatId;
-                        console.log('📬 [Session] 切换到会话 (初步):', initialChatId);
+                        console.log('📬 [Session] 切换到会话 (精准同步):', initialChatId);
 
                         window.electronAPI.ipcRenderer.send('chat-id-change', {
                             chatId: initialChatId
                         });
 
-                        // 切换联系人时同步翻译配置
-                        syncGlobalConfig();
+                        // 切换联系人时立即同步翻译配置 (传入明确 ID 避免竞态)
+                        syncGlobalConfig(initialChatId);
 
-                        // 2. 延迟 300ms 再次获取 (此时 Header 头部通常已加载完成，可获取更准确的号码)
+                        // 2. 延迟 300ms 再次验证 (此时 Header 头部通常已加载完成，可获取更准确的号码)
                         setTimeout(() => {
                             const refinedId = getCurrentChatId();
                             if (refinedId !== 'default' && refinedId !== initialChatId) {
@@ -3917,6 +3962,7 @@ function monitorMainNode() {
                                     chatId: refinedId
                                 });
                                 syncGlobalConfig();
+                                startMonitor(); // ID 修正后再次尝试绑定
                             }
                         }, 300);
 

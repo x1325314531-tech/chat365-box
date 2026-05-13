@@ -60,7 +60,7 @@ const configLabel = computed(() => {
   // AI 翻译开启条件：自动翻译开启且通道为 AI
   const isTranslationEnabled = config.send?.text?.isAuto && config.send?.text?.autoOptions?.channel === 'ai';
   // AI 润色开启条件：润色设置已启用
-  const isReplyEnabled = isTranslationEnable && config.send?.text?.aiConfig?.polish?.isEnabled
+  const isReplyEnabled = isTranslationEnabled && config.send?.text?.aiConfig?.polish?.isEnabled
   
   if (isTranslationEnabled && isReplyEnabled) {
     return t('quickItems.aiTranslationAndAiPolish');
@@ -136,7 +136,7 @@ defineExpose({
         <div class="icon-wrapper persona-icon-bg">
           <el-icon :size="18"><User /></el-icon>
         </div>
-        <span class="label">当前画像</span>
+        <span class="label">{{ $t('aside.tabs.persona') }}</span>
       </div>
 
       <!-- 文本翻译按钮 -->
@@ -148,7 +148,7 @@ defineExpose({
         <div class="icon-wrapper translate-icon-bg">
           <el-icon :size="18"><ChatDotSquare /></el-icon>
         </div>
-        <span class="label">文本翻译</span>
+        <span class="label">{{ $t('aside.tabs.translate') }}</span>
       </div>
     </div>
   </div>

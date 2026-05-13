@@ -5,7 +5,7 @@
 const defaultTranslationConfig = {
   send: {
     text: {
-      isAuto: true, // 发送自动翻译默认关闭
+      isAuto: true, // 发送自动翻译默认开启
 
       // 自动翻译（开）时的默认选项
       autoOptions: {
