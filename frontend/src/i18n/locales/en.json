@@ -368,7 +368,8 @@
   },
   "whatsapp": {
     "title": "WhatsApp",
-    "noSessions": "No sessions opened"
+    "noSessions": "No sessions opened",
+    "selectConversation": "Please select a conversation"
   },
   "facebook": {
     "title": "FaceBook",

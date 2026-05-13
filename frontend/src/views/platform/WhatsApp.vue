@@ -72,18 +72,22 @@
       />
     </div>
 
-    <!-- Translation drawer -->
+    <!-- Translation drawer：仅当 WhatsApp 网页已登录（会话 online）时才展示翻译配置，否则提示先选会话/完成登录 -->
     <div
       v-if="translationDrawerVisible"
       class="translation-drawer-container ai-polish-drawer-auto"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
       <translateSettingNew
-        v-if="currentCardId"
+        v-if="currentCardId && activeCardOnline"
+        :key="`${currentCardId}-${currentConversationId}`"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
         :is-drawer="true"
       />
+      <div v-else class="translation-drawer-placeholder">
+        <el-empty :description="$t('whatsapp.selectConversation')" />
+      </div>
     </div>
   </div>
 </template>
@@ -112,12 +116,49 @@ const personaDrawerVisible = ref(false);
 const translationDrawerVisible = ref(false);
 const currentCardId = ref('');
 const currentConversationId = ref('');
+/** 当前 card 对应 WhatsApp 网页是否已登录（与 AsideCard 中 online_status 一致） */
+const activeCardOnline = ref(false);
 const polishText = ref('');
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 
 // 窗口最大化状态追踪
 const isMaximized = ref(false);
+
+const isSessionRowOnline = (item) => {
+  if (!item) return false;
+  const s = String(item.online_status ?? item.onlineStatus ?? 'false');
+  return s === 'true' || s === '1' || item.onlineStatus === true;
+};
+
+/** 根据当前 currentCardId 刷新网页登录态（用于翻译侧栏等） */
+const refreshActiveCardOnlineStatus = async () => {
+  const cid = currentCardId.value;
+  if (!cid) {
+    activeCardOnline.value = false;
+    return;
+  }
+  try {
+    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+    const accountId = userInfo.accountId;
+    const res = await ipc.invoke('controller.window.getSessions', { platform: t('whatsapp.title'), accountId });
+    const list = Array.isArray(res?.data) ? res.data : [];
+    const card = list.find((item) => String(item.card_id || item.cardId) === String(cid));
+    activeCardOnline.value = card ? isSessionRowOnline(card) : false;
+  } catch (error) {
+    console.error('refresh active card online status failed:', error);
+    activeCardOnline.value = false;
+  }
+};
+
+/** 具名监听：避免 removeAllListeners 误删首页等其他模块对 online-notify 的监听 */
+const onWhatsappOnlineNotify = (_event, args) => {
+  const platform = args?.platform || '';
+  const cardId = args?.cardId;
+  if (platform !== t('whatsapp.title') && platform !== 'WhatsApp') return;
+  if (String(cardId || '') !== String(currentCardId.value || '')) return;
+  refreshActiveCardOnlineStatus();
+};
 
 const syncActiveChatId = async () => {
   try {
@@ -133,8 +174,10 @@ const syncActiveChatId = async () => {
     );
     const activeId = active?.card_id || active?.cardId || '';
     currentCardId.value = activeId ? String(activeId) : '';
+    activeCardOnline.value = active ? isSessionRowOnline(active) : false;
   } catch (error) {
     console.error('sync active chat id failed:', error);
+    activeCardOnline.value = false;
   }
 };
 
@@ -210,7 +253,10 @@ onMounted(async () => {
     if (hasConversationChanged) {
       polishText.value = '';
     }
+    refreshActiveCardOnlineStatus();
   });
+
+  ipc.on('online-notify', onWhatsappOnlineNotify);
 
   syncActiveChatId();
 });
@@ -235,6 +281,7 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
+  ipc.removeListener('online-notify', onWhatsappOnlineNotify);
 });
 
 const handleLayoutChange = (val) => {
@@ -382,5 +429,15 @@ const receiveCardId = (card)=> {
 .ai-polish-drawer-container {
   background: #eef0ef;
   border-left: 1px solid #dfe3df;
+}
+
+.translation-drawer-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  width: 100%;
+  min-height: 200px;
+  background: #fff;
 }
 </style>

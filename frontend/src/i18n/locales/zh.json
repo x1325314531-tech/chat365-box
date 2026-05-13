@@ -374,7 +374,8 @@
   },
   "whatsapp": {
     "title": "WhatsApp",
-    "noSessions": "没有打开任何会话"
+    "noSessions": "没有打开任何会话",
+    "selectConversation": "请选择一个会话"
   },
   "facebook": {
     "title": "FaceBook",
