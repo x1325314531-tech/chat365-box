@@ -478,6 +478,11 @@ async function saveAiTranslateConfig() {
   }
  
 }
+const handleKeyDown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    handleAiTranslationAndPolishing();
+  }
+};
 // AI翻译和AI润色
 async function  handleAiTranslationAndPolishing() {
   sendImmediateStatus.value = ''
@@ -902,6 +907,7 @@ const languageChange = (val) => {
                 resize="none"
                 :placeholder="$t('aiPolish.originalPlaceholder')"
                 @blur="handleAiTranslationAndPolishing"
+                @keydown.enter.prevent="handleKeyDown"
               />
             </div>
                   <div class="right-col" v-if="globalAiTranslationConfig.aiTranslationToggle==='ai'">

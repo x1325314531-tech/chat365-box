@@ -776,6 +776,12 @@ onMounted(() => {
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
     polishText.value = data?.text || data?.originalText || '';
+    
+    // 互斥逻辑：打开 AI 润色面板时关闭画像抽屉
+    if (data?.text || data?.originalText) {
+      personaDrawerVisible.value = false;
+    }
+
     const target = data?.settingsTarget || {};
     aiDrawerSettingsTarget.value = {
       topTab: typeof target.topTab === 'string' ? target.topTab : '',
