@@ -174,6 +174,10 @@ import { computed, getCurrentInstance, onMounted, reactive, ref, watch } from 'v
 import { get } from '@/utils/request';
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
+import {
+  getCachedTranslationLanguageList,
+  loadTranslationLanguageList,
+} from '@/utils/translationLanguageListCache';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
 
 const props = defineProps({
@@ -268,12 +272,16 @@ const expandedSections = reactive({
   receive: true,
   chatList: true,
 });
-const languageList = ref([
+const FALLBACK_LANGUAGE_LIST = [
   { code: 'zh', displayName: '中文' },
   { code: 'en', displayName: '英语' },
   { code: 'es', displayName: '西班牙语' },
   { code: 'fr', displayName: '法语' },
-]);
+];
+const _cachedLangs = getCachedTranslationLanguageList();
+const languageList = ref(
+  Array.isArray(_cachedLangs) && _cachedLangs.length ? [..._cachedLangs] : [...FALLBACK_LANGUAGE_LIST],
+);
 const modelOptions = ref([]);
 const historyOptions = computed(() => [
   { label: '3 条对话记录', value: 3 },
@@ -471,10 +479,9 @@ const handleSave = async () => {
 
 const fetchLanguageList = async () => {
   try {
-    const res = await get('/app/languageList/languageList');
-    // alert(JSON.stringify(res, null, 2)); 
-    if (res?.code === 200 && Array.isArray(res.data) && res.data.length) {
-      languageList.value = res.data;
+    const list = await loadTranslationLanguageList();
+    if (list?.length) {
+      languageList.value = list;
     }
   } catch (_) {}
 };

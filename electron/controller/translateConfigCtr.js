@@ -160,6 +160,11 @@ class TranslateConfigCtrController extends Controller {
       return null;
     }
   }
+
+
+  
+
+
 }
 
 TranslateConfigCtrController.toString = () => '[class TranslateConfigCtrController]';
