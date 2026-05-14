@@ -1,14 +1,15 @@
 /**
- * 翻译设置等处共用的语言列表：内存缓存（进程内、刷新页面前有效），避免每次打开抽屉都请求。
- * 不落 localStorage：列表随服务端变更时，用户重启应用或刷新即可拿到新数据；需要强刷可传 force。
+ * 翻译设置等处共用数据：内存缓存（进程内、刷新页面前有效），避免每次打开抽屉都请求。
+ * 含：语言列表、AI 模型字典（box_agent_models）。不落 localStorage；需强刷可传 force。
  */
 import { get } from '@/utils/request';
 
-let cachedList = null;
-let inflightPromise = null;
+/* ---------- 语言列表 ---------- */
+let cachedLanguageList = null;
+let inflightLanguageList = null;
 
 export function getCachedTranslationLanguageList() {
-  return cachedList;
+  return cachedLanguageList;
 }
 
 /**
@@ -16,26 +17,67 @@ export function getCachedTranslationLanguageList() {
  * @returns {Promise<Array|null>}
  */
 export async function loadTranslationLanguageList(force = false) {
-  if (!force && Array.isArray(cachedList) && cachedList.length) {
-    return cachedList;
+  if (!force && Array.isArray(cachedLanguageList) && cachedLanguageList.length) {
+    return cachedLanguageList;
   }
-  if (inflightPromise) {
-    return inflightPromise;
+  if (inflightLanguageList) {
+    return inflightLanguageList;
   }
-  inflightPromise = (async () => {
+  inflightLanguageList = (async () => {
     try {
       const res = await get('/app/languageList/languageList');
       if (res?.code === 200 && Array.isArray(res.data) && res.data.length) {
-        cachedList = res.data;
+        cachedLanguageList = res.data;
       }
     } catch (_) {
-      /* keep previous cachedList if any */
+      /* keep previous */
     }
-    return cachedList;
+    return cachedLanguageList;
   })();
   try {
-    return await inflightPromise;
+    return await inflightLanguageList;
   } finally {
-    inflightPromise = null;
+    inflightLanguageList = null;
+  }
+}
+
+/* ---------- AI 模型（dictType=box_agent_models）---------- */
+let cachedModelOptions = null;
+let inflightModelOptions = null;
+
+/** @returns {Array<{label:string,value:string}>|null} */
+export function getCachedBoxAgentModelOptions() {
+  return cachedModelOptions;
+}
+
+/**
+ * @param {boolean} [force]
+ * @returns {Promise<Array<{label:string,value:string}>|null>}
+ */
+export async function loadBoxAgentModelOptions(force = false) {
+  if (!force && Array.isArray(cachedModelOptions) && cachedModelOptions.length) {
+    return cachedModelOptions;
+  }
+  if (inflightModelOptions) {
+    return inflightModelOptions;
+  }
+  inflightModelOptions = (async () => {
+    try {
+      const res = await get('/app/dict/listData?dictType=box_agent_models');
+      if (res?.code === 200 && Array.isArray(res.data)) {
+        cachedModelOptions = res.data.map((item) => ({
+          label: item.dictLabel,
+          value: item.dictValue,
+        }));
+      }
+    } catch (_) {
+      /* keep previous */
+    }
+    return cachedModelOptions;
+  })();
+  try {
+    return await inflightModelOptions;
+  } finally {
+    inflightModelOptions = null;
   }
 }

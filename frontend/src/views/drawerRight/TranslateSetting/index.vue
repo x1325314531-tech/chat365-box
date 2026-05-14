@@ -171,11 +171,12 @@
 <script setup>
 const LOG_PREFIX = '[TranslateSetting/index.vue]';
 import { computed, getCurrentInstance, onMounted, reactive, ref, watch } from 'vue';
-import { get } from '@/utils/request';
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
 import {
+  getCachedBoxAgentModelOptions,
   getCachedTranslationLanguageList,
+  loadBoxAgentModelOptions,
   loadTranslationLanguageList,
 } from '@/utils/translationLanguageListCache';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
@@ -282,7 +283,10 @@ const _cachedLangs = getCachedTranslationLanguageList();
 const languageList = ref(
   Array.isArray(_cachedLangs) && _cachedLangs.length ? [..._cachedLangs] : [...FALLBACK_LANGUAGE_LIST],
 );
-const modelOptions = ref([]);
+const _cachedModels = getCachedBoxAgentModelOptions();
+const modelOptions = ref(
+  Array.isArray(_cachedModels) && _cachedModels.length ? [..._cachedModels] : [],
+);
 const historyOptions = computed(() => [
   { label: '3 条对话记录', value: 3 },
   { label: '5 条对话记录', value: 5 },
@@ -488,12 +492,9 @@ const fetchLanguageList = async () => {
 
 const getModelOptions = async () => {
   try {
-    const res = await get('/app/dict/listData?dictType=box_agent_models');
-    if (res?.code === 200 && Array.isArray(res.data)) {
-      modelOptions.value = res.data.map((item) => ({
-        label: item.dictLabel,
-        value: item.dictValue,
-      }));
+    const list = await loadBoxAgentModelOptions();
+    if (list?.length) {
+      modelOptions.value = list;
       if (!sendForm.send_ai_LanguageChannel && modelOptions.value[0]) {
         sendForm.send_ai_LanguageChannel = modelOptions.value[0].value;
       }
