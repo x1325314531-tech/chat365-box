@@ -27,7 +27,18 @@
       <div class="config-form-area">
         <!-- 使用 v-show 保证每个平台都有独立的 DOM 和状态，互相完全不干扰，切走也不会丢失未保存的内容 -->
         <template v-for="p in platforms" :key="p.id">
-          <TranslationConfigForm v-show="currentPlatform === p.id" :platform-id="p.id" :chat-id="chatId" :conversationId="conversationId" />
+          <TranslationConfigFacebookPanel
+            v-if="p.id === 'facebook'"
+            v-show="currentPlatform === p.id"
+            class="translation-facebook-embed"
+          />
+          <TranslationConfigForm
+            v-else
+            v-show="currentPlatform === p.id"
+            :platform-id="p.id"
+            :chat-id="chatId"
+            :conversationId="conversationId"
+          />
         </template>
       </div>
     </div>
@@ -38,6 +49,7 @@
 import { ref, onMounted } from 'vue'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigForm from './TranslationConfigForm.vue'
+import TranslationConfigFacebookPanel from './TranslationConfigFacebookPanel.vue'
 
 const props = defineProps({
   chatId: {
@@ -70,8 +82,13 @@ const currentPlatform = ref('whatsapp')
 const platforms = ref([
 {
   id:'whatsapp',name:'WhatsaApp'
+}, 
+{
+  id:'facebook',name:'Facebook'
 }
-])
+]
+
+)
 
 onMounted(async () => {
   // try {
@@ -174,5 +191,14 @@ onMounted(async () => {
   flex-direction: column;
   background-color: #fff;
   overflow: hidden;
+}
+
+.translation-facebook-embed {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 15px 30px;
+  box-sizing: border-box;
 }
 </style>

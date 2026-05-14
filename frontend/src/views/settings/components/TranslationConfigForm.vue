@@ -9,8 +9,7 @@
           show-icon
           :closable="false"
         />
-      </div>
-
+      </div> 
       <!-- 中间滚动区域 -->
       <div class="scroll-area">
         <TranslationConfigPanel 
@@ -21,8 +20,14 @@
           :isIndependent="isIndependent"
           @update:isIndependent="handleIndependentChange"
         />
-      </div>
-
+        <TranslationConfigFacebookPanel
+        v-if="platformId === 'facebook'"
+        :config="config"
+        :conversationId="conversationId"
+        :options="computedOptions"
+        :disabled="false"
+      />
+      </div> 
       <!-- 底部固定操作按钮 -->
       <div class="form-actions">
         <div class="footer-body">
@@ -46,6 +51,7 @@ import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigPanel from './TranslationConfigPanel.vue'
+import TranslationConfigFacebookPanel from './TranslationConfigFacebookPanel.vue'
 import { get } from "@/utils/request"
 
 const { t } = useI18n()
