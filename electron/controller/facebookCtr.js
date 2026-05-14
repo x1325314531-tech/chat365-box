@@ -71,24 +71,20 @@ class FacebookCtrController {
   }
 
   /**
-   * 读取 config.json 中的 translateConfigNew，并在开启独立配置时用 session.db 中的会话快照覆盖。
+   * 读取 config.json 中的 translateConfigNew（base）；若传入 sessionKey，则按 session_key 查 session.db。
+   * 仅当该行 config_json 内 IsIndependentConfig === true 时，返回 base 与会话 JSON 的合并结果；否则返回 base。
    * opts.sessionKey：fb_${userId}_${getContent_ChatId_CurrentChat()}
-   * 配置文件 translateConfigNewV2 顶层 IsIndependentConfig 恒为 false；是否合并 DB 由 uiState.independentTranslateEnabled（旧数据无该字段时回退顶层 IsIndependentConfig）。
    */
   async getTranslateConfigNewResolved(opts = {}) {
     const base = this._resolveTranslateConfigNew(null);
     const sessionKey = String(opts.sessionKey || '').trim();
-    const ui = base.uiState || {};
-    const useIndependent =
-      !!ui.independentTranslateEnabled ||
-      (!Object.prototype.hasOwnProperty.call(ui, 'independentTranslateEnabled') &&
-        !!base.IsIndependentConfig);
-    if (!sessionKey || !useIndependent) return base;
+    if (!sessionKey) return base;
     try {
       const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
       const raw = row?.config_json;
       if (!raw) return base;
       const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (rowObj.IsIndependentConfig !== true) return base;
       return this._resolveTranslateConfigNew({
         ...base,
         ...rowObj,
@@ -302,7 +298,7 @@ class FacebookCtrController {
   /**
    * Messenger 发送前翻译：读取本地 AI 翻译配置并调用 {@link ../remote/ai.js} `agentChatTranslate`
    * ipc.invoke('controller.facebookCtr.translateMessage', { content, sessionKey?, scene?, ... })
-   * - 有 sessionKey：始终以 getTranslateConfigNewResolved 为准（独立会话合并 DB，否则全局 translateConfigNewV2），忽略前端传入的 translateConfigNew，避免与持久化不一致。
+   * - 有 sessionKey：始终以 getTranslateConfigNewResolved 为准（仅当 DB 中该会话 config_json.IsIndependentConfig === true 时合并会话配置，否则等同全局 translateConfigNewV2），忽略前端传入的 translateConfigNew，避免与持久化不一致。
    * - 无 sessionKey：可用 translateConfigNew 临时覆盖；否则读全局配置文件。
    * scene === 'receive' 时用 receiveSettings；否则用 sendSettings。
    * @returns {Promise<{success:boolean,data?:{translatedContent:string},msg?:string}>}
