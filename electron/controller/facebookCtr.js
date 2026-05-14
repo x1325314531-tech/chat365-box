@@ -224,6 +224,47 @@ class FacebookCtrController {
   }
 
   /**
+   * 按会话线程 app_id 写入/更新本地 `fb_user_persona.nick_name`（存在则 update，不存在则 insert 最小行）。
+   * ipc.invoke('controller.facebookCtr.upsertFbUserPersonaNickName', { appId, nickName })
+   */
+  async upsertFbUserPersonaNickName(args = {}) {
+    const appId = String(args.appId || args.app_id || '').trim();
+    const nickName = String(args.nickName || args.nickname || args.nick_name || '').trim();
+    if (!appId) {
+      return { success: false, msg: 'appId missing' };
+    }
+    if (!nickName) {
+      return { success: false, msg: 'nickName missing' };
+    }
+    const now = Date.now();
+    const userId = args.userId != null && String(args.userId).trim() !== '' ? String(args.userId).trim() : '';
+    try {
+      const row = await app.sdb.selectOne(FB_USER_PERSONA_TABLE, { app_id: appId });
+      if (row) {
+        await app.sdb.update(
+          FB_USER_PERSONA_TABLE,
+          { nick_name: nickName, opt_time: now, sync_time: now },
+          { app_id: appId },
+        );
+        return { success: true, mode: 'update' };
+      }
+      await app.sdb.insert(FB_USER_PERSONA_TABLE, {
+        app_id: appId,
+        nick_name: nickName,
+        profile_data: '{}',
+        user_id: userId,
+        chat_id: appId,
+        opt_time: now,
+        sync_time: now,
+      });
+      return { success: true, mode: 'insert' };
+    } catch (err) {
+      Log.error('[facebookCtr.upsertFbUserPersonaNickName]', err);
+      return { success: false, msg: err?.message || String(err) };
+    }
+  }
+
+  /**
    * 拉取远端画像列表并写入 fb_user_persona；走主进程 request（box-token 与前端一致）。
    * ipc.invoke('controller.facebookCtr.listFbProfilesAndSyncDb', { appIds, userId? })
    */

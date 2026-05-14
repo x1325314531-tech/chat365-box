@@ -159,7 +159,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { get } from '@/utils/request';
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
-import LanguageTripleSelectRow from '@/views/drawerRight/aiPolishing2/LanguageTripleSelectRow.vue';  
+import LanguageTripleSelectRow from '@/views/drawerRight/TranslateSetting/LanguageTripleSelectRow.vue';  
 
 const activeTopTab = ref('send');
 const expandedSections = reactive({

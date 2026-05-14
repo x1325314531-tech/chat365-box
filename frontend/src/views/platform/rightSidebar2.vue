@@ -44,19 +44,19 @@ const readLocalJson = (key) => {
 };
 
 const initConfig = async () => {
-  try {
-    const [latestAiConfig, latestAiTranslateConfig] = await Promise.all([
-      ipc.invoke('get-ai-config'),
-      ipc.invoke('get-ai-translate-config')
-    ]);
+  // try {
+  //   const [latestAiConfig, latestAiTranslateConfig] = await Promise.all([
+  //     ipc.invoke('get-ai-config'),
+  //     ipc.invoke('get-ai-translate-config')
+  //   ]);
 
-    aiConfig.value = latestAiConfig || readLocalJson('aiConfig');
-    aiTranslateConfig.value = latestAiTranslateConfig || readLocalJson('aiTranslateConfig');
-  } catch (error) {
-    console.error('initConfig failed:', error);
-    aiConfig.value = readLocalJson('aiConfig');
-    aiTranslateConfig.value = readLocalJson('aiTranslateConfig');
-  }
+  //   aiConfig.value = latestAiConfig || readLocalJson('aiConfig');
+  //   aiTranslateConfig.value = latestAiTranslateConfig || readLocalJson('aiTranslateConfig');
+  // } catch (error) {
+  //   console.error('initConfig failed:', error);
+  //   aiConfig.value = readLocalJson('aiConfig');
+  //   aiTranslateConfig.value = readLocalJson('aiTranslateConfig');
+  // }
 };
 
 

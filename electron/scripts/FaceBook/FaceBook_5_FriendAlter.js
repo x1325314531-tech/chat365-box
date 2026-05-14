@@ -73,9 +73,20 @@
   try {
     if (window.electronAPI?.ipcRenderer?.on) {
       window.electronAPI.ipcRenderer.on('update-contact-nickname', (_event, data) => {
+        const platform = String(data?.platform || '').trim();
+        if (platform !== 'FaceBook') return;
         const phone = String(data?.phone || '').trim();
+        const appId = String(data?.appId || phone || '').trim();
         const nickname = String(data?.nickname || '').trim();
         if (!phone || !nickname) return;
+        try {
+          ipc
+            .invoke('controller.facebookCtr.upsertFbUserPersonaNickName', {
+              appId,
+              nickName: nickname,
+            })
+            .catch(() => {});
+        } catch (_) {}
         const { threadId } = readContext();
         const tid =
           (typeof ctx.fbFriendListExtractThreadIdFromLocation === 'function' &&

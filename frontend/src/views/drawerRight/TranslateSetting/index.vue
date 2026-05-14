@@ -163,13 +163,14 @@
 
     <div class="form-actions">
       <el-button @click="handleCancel">关闭</el-button>
-      <el-button type="primary" :disabled="controlsDisabled" @click="handleSave">保存</el-button>
+      <el-button type="primary" @click="handleSave">保存</el-button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+const LOG_PREFIX = '[TranslateSetting/index.vue]';
+import { computed, getCurrentInstance, onMounted, reactive, ref, watch } from 'vue';
 import { get } from '@/utils/request';
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
@@ -208,7 +209,10 @@ const FB_SESSION_KEY_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||
 
 const resolveIndependentSessionKey = async () => {
   const fromShell = String(props.messengerSessionKey || '').trim();
-  if (fromShell) return fromShell;
+  if (fromShell) {
+    console.log(LOG_PREFIX, 'SessionKey从props中获取:',fromShell);
+    return fromShell;
+  }
   if (!props.chatId) return '';
   const urlChat = String(props.messengerChatId || '').trim();
   if (urlChat) {
@@ -218,7 +222,10 @@ const resolveIndependentSessionKey = async () => {
         code: FB_USER_ID_JS,
       });
       const uid = res?.status ? String(res.data ?? '').trim() : '';
-      if (uid && urlChat) return `fb_${uid}_${urlChat}`;
+      if (uid && urlChat) {
+        console.log(LOG_PREFIX, 'SessionKey从网页中获取1（待测）:',`fb_${uid}_${urlChat}`);
+        return `fb_${uid}_${urlChat}`;
+      }
     } catch (_) {}
   }
   try {
@@ -239,6 +246,7 @@ const resolveIndependentSessionKey = async () => {
     const uid = String(data.userId || '').trim();
     const cid = String(data.chatId || '').trim();
     if (!uid || !cid) return '';
+    console.log(LOG_PREFIX, 'SessionKey从网页中获取2（待测）:',`fb_${uid}_${cid}`);
     return `fb_${uid}_${cid}`;
   } catch (_) {
     return '';
@@ -422,7 +430,6 @@ const buildSavePreviewText = ({ payload, saveResult }) => {
 };
 
 const handleSave = async () => {
-  if (!IsIndependentConfig.value) return;
   try {
     const payload = buildTranslateConfigPayload();
     let saveResult;
@@ -489,10 +496,14 @@ const getModelOptions = async () => {
 
 /** 能解析当前会话键时优先读合并结果（含 DB，开关与 DB 快照 IsIndependentConfig 一致）；否则仅读 translateConfigNewV2（开关与其 IsIndependentConfig 一致） */
 const reloadTranslateSettingsUi = async () => {
+
   try {
     const sessionKey = await resolveIndependentSessionKey();
+    console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'messengerSessionKey(prop):', props.messengerSessionKey);
+
     if (sessionKey) {
       const merged = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', { sessionKey });
+      console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'merged:', merged);
       applyTranslateConfigNew(merged);
       return;
     }
@@ -503,6 +514,7 @@ const reloadTranslateSettingsUi = async () => {
 
 /** 独立翻译：启用 → 禁用 时，表单立即按 translateConfigNewV2 全局配置回填（不合并会话库） */
 watch(IsIndependentConfig, async (enabled, wasEnabled) => {
+  console.log(LOG_PREFIX,'44444444');
   if (wasEnabled !== true || enabled !== false) return;
   try {
     const globalCfg = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew');
@@ -511,6 +523,9 @@ watch(IsIndependentConfig, async (enabled, wasEnabled) => {
 });
 
 onMounted(async () => {
+  /** 父模板上的 :key 挂在组件 VNode 上，不会进 props */
+  const parentKey = getCurrentInstance()?.vnode?.key;
+  console.log(LOG_PREFIX, 'onMounted','0000000', 'key =', parentKey);
   await Promise.all([fetchLanguageList(), getModelOptions()]);
   await reloadTranslateSettingsUi();
   applySettingsTarget(props.settingsTarget);
@@ -519,6 +534,7 @@ onMounted(async () => {
 watch(
   () => [props.messengerChatId, props.messengerSessionKey],
   async ([nextC, nextSk], [prevC, prevSk]) => {
+    console.log(LOG_PREFIX,'11111','nextC===》', nextC, nextSk, prevC, prevSk,props.messengerSessionKey);
     if (nextC === prevC && nextSk === prevSk) return;
     if (!props.chatId && !String(props.messengerSessionKey || '').trim()) return;
     await reloadTranslateSettingsUi();
@@ -527,7 +543,10 @@ watch(
 
 watch(
   () => props.settingsTarget,
-  (next) => applySettingsTarget(next),
+  (next) =>{
+    applySettingsTarget(next);
+    console.log(LOG_PREFIX,'222222222');
+  },
   { deep: true },
 );
 </script>

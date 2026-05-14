@@ -365,6 +365,8 @@ const confirmClick = () => {
           chatId: props.chatId,
           channel: 'update-contact-nickname',
           args: [{
+            platform: props.profilePlatform,//新增加20260514
+            appId: formData.value.phone_number,//新增加20260514
             phone: formData.value.phone_number,
             nickname: formData.value.nickname,
             sex: sexLabel,

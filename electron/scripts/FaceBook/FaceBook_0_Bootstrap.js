@@ -609,7 +609,7 @@
   };
   ctx.runProfileSyncOnPageReady = runProfileSyncOnPageReady;
 
-  /** 通知外壳：Messenger URL / 会话线程变化（翻译独立配置主键 `fb_${userId}_${chatId}` 与 aiPolishing2 一致）。 */
+  /** 通知外壳：Messenger URL / 会话线程变化（翻译独立配置主键 `fb_${userId}_${chatId}` 与 drawerRightTranslateSetting 一致）。 */
   const emitFbMessengerUrlToShell = () => {
     console.log('url变化触发：222222222222222222');
     try {
