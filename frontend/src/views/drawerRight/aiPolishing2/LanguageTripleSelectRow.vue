@@ -2,20 +2,20 @@
   <div class="form-row compact-row">
     <div class="form-col">
       <div class="form-label compact-label">{{ channelLabel }}</div>
-      <el-select :model-value="channel" :disabled="channelDisabled" @update:model-value="emit('update:channel', $event)">
+      <el-select :model-value="channel" :disabled="disabled || channelDisabled" @update:model-value="emit('update:channel', $event)">
         <el-option label="Google" value="Baidu" /> 
       </el-select>
     </div>
     <div class="form-col">
       <div class="form-label compact-label">{{ sourceLabel }}</div>
-      <el-select :model-value="sourceLang" @update:model-value="emit('update:sourceLang', $event)">
+      <el-select :model-value="sourceLang" :disabled="disabled" @update:model-value="emit('update:sourceLang', $event)">
         <el-option v-if="includeSourceAuto" label="自动识别" value="auto" />
         <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
       </el-select>
     </div>
     <div class="form-col">
       <div class="form-label compact-label">{{ targetLabel }}</div>
-      <el-select :model-value="targetLang" @update:model-value="emit('update:targetLang', $event)">
+      <el-select :model-value="targetLang" :disabled="disabled" @update:model-value="emit('update:targetLang', $event)">
         <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
       </el-select>
     </div>
@@ -60,6 +60,11 @@ defineProps({
   includeSourceAuto: {
     type: Boolean,
     default: true,
+  },
+  /** 全局模式下整行禁用（除独立开关外由父级控制） */
+  disabled: {
+    type: Boolean,
+    default: false,
   },
 });
 

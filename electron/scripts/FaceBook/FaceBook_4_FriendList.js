@@ -406,28 +406,11 @@
       });
     };
 
-    const FB_TABLIST_CLICK_ATTR = 'data-chat365-fb-tablist-click-bound';
-
-    const onTabListDelegatedClick = () => {
-      scheduleLoadLocalPersonaSummariesOnUrlChange();
-    };
-
-    /** 所有 `[role="tablist"]`（可能多个）各挂一个捕获阶段 click 委托，子树内任意点击都会触发仅从库刷新摘要。 */
-    const bindTabListClicksForLocalPersonaReload = () => {
-      const tablists = document.querySelectorAll('[role="tablist"]');
-      for (const tablist of tablists) {
-        if (!tablist || tablist.nodeType !== Node.ELEMENT_NODE) continue;
-        if (tablist.getAttribute(FB_TABLIST_CLICK_ATTR) === '1') continue;
-        tablist.setAttribute(FB_TABLIST_CLICK_ATTR, '1');
-        tablist.addEventListener('click', onTabListDelegatedClick, true);
-      }
-    };
-
+    //作用：保证「左侧好友列表容器」上已经挂好监听；若容器换了，就先拆掉旧监听再绑到新的容器上。
     const ensureListObserverBound = () => {
       const wrap = typeof ctx.getElement_FriendListWrap === 'function' ? ctx.getElement_FriendListWrap() : null;
       if (!wrap) return false;
       if (wrap === listWrapRef && listMo) {
-        bindTabListClicksForLocalPersonaReload();
         return true;
       }
       if (listMo) {
@@ -467,8 +450,6 @@
         attributes: true,
         attributeFilter: ['src', 'href'],
       });
-
-      bindTabListClicksForLocalPersonaReload();
 
       return true;
     };
@@ -554,7 +535,6 @@
      * 注意：Messenger 切会话多用 pushState/replaceState，不会触发 popstate；无 # 片段时也无 hashchange。
      * FaceBook_3 在劫持 History 后会派发 `chat365-fb-route-change`，此处一并监听。 */
     scheduleLoadLocalPersonaSummariesOnUrlChange = () => {
-      console.log('🚀 [Chat365] FaceBook_4_FriendList scheduleLoadLocalPersonaSummariesOnUrlChange');
       ensureListObserverBound();
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
@@ -563,6 +543,27 @@
         });
       });
     };
+
+    /** 任意 `[role="tablist"]` 内点击：不绑具体 DOM 节点（Messenger 会整段替换），用 document 捕获 + closest 判断。 */
+    const ensureDocumentTablistClickDelegate = () => {
+      const st = (window._state_fb_ = window._state_fb_ || {});
+      if (st.fbFriendListTablistDocClickBound) return;
+      st.fbFriendListTablistDocClickBound = true;
+      document.addEventListener(
+        'click',
+        (ev) => {
+          try {
+            const t = ev.target;
+            if (!t || typeof t.closest !== 'function') return;
+            if (!t.closest('[role="tablist"]')) return;
+            scheduleLoadLocalPersonaSummariesOnUrlChange();
+          } catch (_) {}
+        },
+        true
+      );
+    };
+
+    ensureDocumentTablistClickDelegate();
 
     window.addEventListener('popstate', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
     window.addEventListener('hashchange', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });

@@ -19,6 +19,7 @@
           type="button"
           class="top-tab"
           :class="{ active: activeTopTab === 'send' }"
+          :disabled="controlsDisabled"
           @click="activeTopTab = 'send'"
         >
           发送设置
@@ -27,6 +28,7 @@
           type="button"
           class="top-tab"
           :class="{ active: activeTopTab === 'receive' }"
+          :disabled="controlsDisabled"
           @click="activeTopTab = 'receive'"
         >
           接收设置
@@ -40,35 +42,35 @@
                     <div class="form-label">禁止发送中文</div>
                     <div class="form-desc">翻译结果或消息包含中文时，禁止发送</div>
                   </div>
-                  <el-switch v-model="sendForm.send_blockChinese" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+                  <el-switch v-model="sendForm.send_blockChinese" :disabled="controlsDisabled" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
                 </div>
               </div>
               <div class="section-content" v-show="expandedSections.sendLang" style="margin-top: -15px;" >
                 <div class="form-row-lang">
                   <div class="form-col">
                     <div class="form-label">来源语言</div>
-                    <el-select v-model="sendForm.send_languageSource" placeholder="来源语言">
+                    <el-select v-model="sendForm.send_languageSource" placeholder="来源语言" :disabled="controlsDisabled">
                       <el-option label="自动识别" value="auto" />
                       <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
                     </el-select>
                   </div>
                   <div class="form-col">
                     <div class="form-label">目标语言</div>
-                    <el-select v-model="sendForm.send_languageTarget" placeholder="目标语言">
+                    <el-select v-model="sendForm.send_languageTarget" placeholder="目标语言" :disabled="controlsDisabled">
                       <el-option v-for="lang in languageList" :key="lang.code" :label="lang.displayName" :value="lang.code" />
                     </el-select>
                   </div>
                 </div>
                 <div class="form-col" v-if="sendForm.send_languageTarget === 'en'" style="margin-top: 10px;margin-bottom: 15px;">
                   <div class="form-label">英文类型</div>
-                  <el-select v-model="sendForm.send_englishDialect" placeholder="请选择英文类型">
+                  <el-select v-model="sendForm.send_englishDialect" placeholder="请选择英文类型" :disabled="controlsDisabled">
                     <el-option v-for="lang in enLangOptions" :key="lang.value" :label="lang.label" :value="lang.value" />
                   </el-select>
                 </div>
               </div>
 
         <div class="config-section">
-          <div class="section-header" @click="toggleSection('sendNormalCh')">
+          <div class="section-header" :class="{ 'section-header--disabled': controlsDisabled }" @click="toggleSection('sendNormalCh')">
             <span class="section-title">普通翻译通道</span>
             <span class="section-tag">{{ expandedSections.sendNormalCh ? '收起' : '展开' }}</span>
           </div>
@@ -83,13 +85,13 @@
         </div>
 
         <div class="config-section">
-          <div class="section-header" @click="toggleSection('sendAiCh')">
+          <div class="section-header" :class="{ 'section-header--disabled': controlsDisabled }" @click="toggleSection('sendAiCh')">
             <span class="section-title">AI翻译通道</span>
             <span class="section-tag">{{ expandedSections.sendAiCh ? '收起' : '展开' }}</span>
           </div>
           <div class="section-content" v-show="expandedSections.sendAiCh">
             <div class="form-col"> 
-              <el-select v-model="sendForm.send_ai_LanguageChannel" placeholder="请选择模型">
+              <el-select v-model="sendForm.send_ai_LanguageChannel" placeholder="请选择模型" :disabled="controlsDisabled">
                 <el-option v-for="item in modelOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </div>
@@ -98,10 +100,10 @@
               <div class="form-item-left">
                 <div class="form-label">基于前条对话记录</div>
               </div>
-              <el-switch v-model="sendForm.send_ai_historyCountToggle" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+              <el-switch v-model="sendForm.send_ai_historyCountToggle" :disabled="controlsDisabled" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
             </div>
             <div class="form-col" v-if="sendForm.send_ai_historyCountToggle" style="margin-top: 8px;">
-              <el-select v-model="sendForm.send_ai_historyCount">
+              <el-select v-model="sendForm.send_ai_historyCount" :disabled="controlsDisabled">
                 <el-option v-for="item in historyOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </div>
@@ -116,7 +118,7 @@
         </div>
 
         <div class="config-section">
-          <div class="section-header" @click="toggleSection('receive')" style="display: none;">
+          <div class="section-header" :class="{ 'section-header--disabled': controlsDisabled }" @click="toggleSection('receive')" style="display: none;">
             <span class="section-title">消息接收设置</span>
             <span class="section-tag">{{ expandedSections.receive ? '收起' : '展开' }}</span>
           </div>
@@ -127,7 +129,7 @@
                 <div class="form-label">接收自动翻译</div>
                 <div class="form-desc">收到消息后自动翻译为目标语言</div>
               </div>
-              <el-switch v-model="receiveForm.receiveAutoTranslate" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+              <el-switch v-model="receiveForm.receiveAutoTranslate" :disabled="controlsDisabled" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
             </div>
 
             <LanguageTripleSelectRow
@@ -135,12 +137,13 @@
               v-model:source-lang="receiveForm.receiveSourceLang"
               v-model:target-lang="receiveForm.receiveTargetLang"
               :language-list="languageList"
+              :disabled="controlsDisabled"
             />
           </div>
         </div>
 
         <div class="config-section" style="display: none;" >
-          <div class="section-header" @click="toggleSection('chatList')">
+          <div class="section-header" :class="{ 'section-header--disabled': controlsDisabled }" @click="toggleSection('chatList')">
             <span class="section-title">聊天列表翻译</span>
             <span class="section-tag">{{ expandedSections.chatList ? '收起' : '展开' }}</span>
           </div>
@@ -151,7 +154,7 @@
                 <div class="form-label">显示翻译配置入口</div>
                 <div class="form-desc">在聊天列表中显示快速翻译设置入口</div>
               </div>
-              <el-switch v-model="receiveForm.showTranslateConfig" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+              <el-switch v-model="receiveForm.showTranslateConfig" :disabled="controlsDisabled" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
             </div>
           </div>
         </div>
@@ -160,7 +163,7 @@
 
     <div class="form-actions">
       <el-button @click="handleCancel">关闭</el-button>
-      <el-button type="primary" @click="handleSave">保存</el-button>
+      <el-button type="primary" :disabled="controlsDisabled" @click="handleSave">保存</el-button>
     </div>
   </div>
 </template>
@@ -247,6 +250,8 @@ const emit = defineEmits(['close', 'polishingChangeEnabled']);
 const activeTopTab = ref('send');
 /** 独立翻译配置开关：与发送/接收表单并列，持久化在 translateConfig 根级 */
 const IsIndependentConfig = ref(false);
+/** 全局模式：除「关闭」「独立翻译配置」外全部禁用 */
+const controlsDisabled = computed(() => !IsIndependentConfig.value);
 const expandedSections = reactive({
   sendBlock: true,
   sendLang: true,
@@ -303,6 +308,7 @@ const handleCancel = () => {
 };
 
 const toggleSection = (key) => {
+  if (!IsIndependentConfig.value) return;
   expandedSections[key] = !expandedSections[key];
 };
 
@@ -416,6 +422,7 @@ const buildSavePreviewText = ({ payload, saveResult }) => {
 };
 
 const handleSave = async () => {
+  if (!IsIndependentConfig.value) return;
   try {
     const payload = buildTranslateConfigPayload();
     let saveResult;
@@ -611,6 +618,11 @@ watch(
   color: #1d4ed8;
 }
 
+.top-tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .group-header {
   border: 1px solid #e5e7eb;
   border-radius: 8px;
@@ -678,6 +690,12 @@ watch(
   width: 4px;
   height: 100%;
   background-color: #2ed36a;
+}
+
+.section-header--disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+  pointer-events: none;
 }
 
 .section-title {
