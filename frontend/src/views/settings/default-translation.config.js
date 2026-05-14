@@ -2,7 +2,7 @@
  * 默认翻译配置 (TranslationConfig Default)
  * 适用于全局兜底或新会话初始化
  */
-const defaultTranslationConfig = {
+export const defaultTranslationConfig = {
   send: {
     text: {
       isAuto: true, // 发送自动翻译默认开启
@@ -93,6 +93,4 @@ const defaultTranslationConfig = {
   }
 };
 
-module.exports = {
-  defaultTranslationConfig
-};
+

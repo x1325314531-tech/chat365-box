@@ -85,15 +85,19 @@ class SettingService extends Service {
         session_id: sessionId
       });
 
-      // 核心修复：删除独立配置后，也要实时通知所有窗口配置已更新，以便 UI 同步回退到全局配置
-      const { BrowserWindow } = require('electron');
-      const allWindows = BrowserWindow.getAllWindows();
-      allWindows.forEach(win => {
-        win.webContents.send('config-updated', {
-          platformId,
-          accountId,
-          sessionId
-        });
+      // 核心修复：删除独立配置后，也要实时通知所有窗口和 WebView 配置已更新，以便 UI 同步回退到全局配置
+      const { webContents } = require('electron');
+      const allWebContents = webContents.getAllWebContents();
+      allWebContents.forEach(wc => {
+        try {
+          wc.send('config-updated', {
+            platformId,
+            accountId,
+            sessionId
+          });
+        } catch (e) {
+          // ignore
+        }
       });
 
       return {
@@ -145,15 +149,19 @@ class SettingService extends Service {
         });
       }
 
-      // 实时通知所有窗口配置已更新
-      const { BrowserWindow } = require('electron');
-      const allWindows = BrowserWindow.getAllWindows();
-      allWindows.forEach(win => {
-        win.webContents.send('config-updated', {
-          platformId,
-          accountId,
-          sessionId
-        });
+      // 实时通知所有窗口和 WebView 配置已更新
+      const { webContents } = require('electron');
+      const allWebContents = webContents.getAllWebContents();
+      allWebContents.forEach(wc => {
+        try {
+          wc.send('config-updated', {
+            platformId,
+            accountId,
+            sessionId
+          });
+        } catch (e) {
+          // ignore
+        }
       });
 
       return {

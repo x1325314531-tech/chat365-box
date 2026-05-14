@@ -79,12 +79,15 @@
       :style="{ order: isMaximized ? 1 : 3 }"
     >
       <translateSettingNew
-        v-if="currentCardId && activeCardOnline"
+        v-if="currentCardId && currentConversationId"
         :key="`${currentCardId}-${currentConversationId}`"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
         :is-drawer="true"
       />
+      <div v-else-if="currentCardId && !activeCardOnline" class="translation-drawer-placeholder">
+        <el-empty :description="$t('whatsapp.selectConversation')" />
+      </div>
       <div v-else class="translation-drawer-placeholder">
         <el-empty :description="$t('whatsapp.selectConversation')" />
       </div>

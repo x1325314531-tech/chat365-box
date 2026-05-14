@@ -31,6 +31,7 @@ const polishedText = ref('');
 const translatedText = ref('');
 const aiTranslationText = ref('')
 const isLoading = ref(false);
+const isConfigLoaded = ref(false); // 标记配置是否加载完成
 const isTranslationEnabled = ref(false);
 const aiTranslationenToZhText = ref('')
 const aiTranslationenToZhEnabled = ref(false)
@@ -41,6 +42,7 @@ const editingSuggestionText = ref('')
 const isEditingTranslation = ref(false) // 控制是否处于编辑模式
 // AI 润色推荐列表状态
 const suggestions = ref([]);
+const translatedSuggestions = ref([]);
 const selectedIndex = ref(-1);
 const dictTone = ref([]);
 const dictTheme = ref([]);
@@ -149,8 +151,8 @@ const hasActiveConversation = computed(() => {
 });
 
 const tabLabel = computed(() => {
-  const isTranslationEnabled = globalAiTranslationConfig.value?.aiTranslationToggle === 'ai';
-  const isReplyEnabled = globalConfig.value?.aiReplyToggle === true;
+  const isTranslationEnabled = globalAiTranslationConfig.value?.aiTranslationToggle === 'ai' || aiTranslateConfig.value.enabled;
+  const isReplyEnabled = globalConfig.value?.aiReplyToggle === true || config.value.enabled;
   if (isTranslationEnabled && isReplyEnabled) {
     return t('quickItems.aiTranslationAndAiPolish');
   }
@@ -163,8 +165,8 @@ const tabLabel = computed(() => {
   return t('quickItems.aiTranslation'); // 默认显示
 });
 const titleName = computed(()=> {
-    const isTranslationEnabled = globalAiTranslationConfig.value?.aiTranslationToggle === 'ai';
-  const isReplyEnabled = globalConfig.value?.aiReplyToggle === true;
+  const isTranslationEnabled = globalAiTranslationConfig.value?.aiTranslationToggle === 'ai' || aiTranslateConfig.value.enabled;
+  const isReplyEnabled = globalConfig.value?.aiReplyToggle === true || config.value.enabled;
   if (isTranslationEnabled && isReplyEnabled) {
     return t('quickItems.aiTranslationAndAiPolishTitle');
   }
@@ -184,12 +186,15 @@ onMounted(async () => {
 
   // 监听配置更新通知，实时同步面板数据
   ipc.on('config-updated', async () => {
+    isConfigLoaded.value = false;
     await Promise.all([
       loadTranslationConfigs(),
       loadSessionConfig()
     ]);
+    isConfigLoaded.value = true;
   });
 
+  isConfigLoaded.value = true;
   if (hasActiveConversation.value && originalText.value) {
     handleAiTranslationAndPolishing();
   }
@@ -204,7 +209,7 @@ watch(
   (newVal) => {
     // 允许空值赋值以支持重置，但在有值时强制更新
     originalText.value = newVal || '';
-    if (newVal && hasActiveConversation.value) {
+    if (newVal && hasActiveConversation.value && isConfigLoaded.value) {
       handleAiTranslationAndPolishing();
     }
   },
@@ -239,7 +244,7 @@ watch(
   watch(
   ()=> globalAiTranslationConfig.value.aiTranslationToggle,
   (newVal)=>{
-    if(newVal === false) {
+    if(newVal === false || newVal === 'google') {
       aiTranslateConfig.value.enabled = false
       if (globalConfig.value.aiReplyToggle === false) {
         setTimeout(() => emit('close'), 0);
@@ -371,9 +376,13 @@ async function loadSessionConfig() {
         };
       }
 
+      // 同步本地开关状态
+      aiPolishEnabled.value = config.value.enabled;
+
       // 强制检查全局开关状态
       if (!globalConfig.value.aiReplyToggle) {
         config.value.enabled = false;
+        aiPolishEnabled.value = false;
       }
     } else {
       config.value = { ...defaultLocalConfig };
@@ -588,7 +597,7 @@ async function handlePolish() {
       role: resolvedRole,
       targetLanguage: 'en',
       modelName: globalConfig.value.model || 'Gemini',
-      suggestionCount:5
+      suggestionCount:3
     };
 console.log('params', params)
     const res = await post('/app/agentChat', params, { showError: false });
@@ -597,10 +606,12 @@ console.log('params', params)
       editingSuggestionText.value = ''
       if (Array.isArray(res.data.suggestions) && res.data.suggestions.length > 0) {
         suggestions.value = res.data.suggestions;
+        translatedSuggestions.value = new Array(res.data.suggestions.length).fill('');
         // selectedIndex.value = 0;
         // polishedText.value = suggestions.value[0] || '';
       } else {
         suggestions.value = [];
+        translatedSuggestions.value = [];
         selectedIndex.value = -1;
         polishedText.value = res.data.content || '';
       }
@@ -638,8 +649,13 @@ console.log('params', params)
   checkChineseContent(text);
   
   if (isTranslationEnabled.value && polishedText.value) {
-     const res=  await handleTranslate(polishedText.value);
-     translatedText.value = res
+    if (translatedSuggestions.value[index]) {
+      translatedText.value = translatedSuggestions.value[index];
+    } else {
+      const res = await handleTranslate(polishedText.value);
+      translatedText.value = res;
+      translatedSuggestions.value[index] = res;
+    }
   }
 }
 
@@ -659,13 +675,19 @@ async function finishSuggestionEdit() {
 
   const nextText = (editingSuggestionText.value || '').trim()
   if (nextText) {
-    suggestions.value[index] = nextText
+    if (suggestions.value[index] !== nextText) {
+      suggestions.value[index] = nextText
+      translatedSuggestions.value[index] = '' // 清除该建议的翻译缓存
+    }
+    
     if (selectedIndex.value === index) {
       polishedText.value = nextText
       checkChineseContent(nextText)
       if (isTranslationEnabled.value) {
+        // 如果当前选中，立即重新翻译
         const res = await handleTranslate(nextText)
         translatedText.value = res
+        translatedSuggestions.value[index] = res
       }
     }
   }
@@ -761,8 +783,16 @@ async function handleTranslationToggle(enabled) {
     return;
   }
   if (!polishedText.value) return;
-  const res= await handleTranslate(polishedText.value);
-  translatedText.value = res;
+  
+  if (selectedIndex.value >= 0 && translatedSuggestions.value[selectedIndex.value]) {
+    translatedText.value = translatedSuggestions.value[selectedIndex.value];
+  } else {
+    const res = await handleTranslate(polishedText.value);
+    translatedText.value = res;
+    if (selectedIndex.value >= 0) {
+      translatedSuggestions.value[selectedIndex.value] = res;
+    }
+  }
 
 }
 
@@ -826,6 +856,7 @@ async function sendImmediate() {
   polishedText.value = '';
   aiTranslationText.value = '';
   suggestions.value = [];
+  translatedSuggestions.value = [];
   selectedIndex.value = -1;
   editingSuggestionIndex.value = -1
   editingSuggestionText.value = ''
@@ -1027,7 +1058,7 @@ const languageChange = (val) => {
         </div>
 
         <div class="bottom-dock">
-          <div class="style-panel" v-if="globalConfig.aiReplyToggle&&aiPolishEnabled || aiTranslateConfig.enabled &&aiPolishEnabled">
+          <div class="style-panel" v-if="globalConfig.aiReplyToggle || aiPolishEnabled || aiTranslateConfig.enabled">
             <div class="style-title">{{ $t('aiPolish.replyStyle') }}</div>
 
             <div class="style-inline-row">

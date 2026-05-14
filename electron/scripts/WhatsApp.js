@@ -2823,13 +2823,14 @@ function showPdrPanel(text) {
     
     console.log('✨ [AI Polish] 准备唤起面板，原文:', text.substring(0, 30));
     
-    // 确保有有效的 chatId
-    const chatId = getCurrentChatId();
+    // 确保使用统一格式的 sessionId
+    const rawChatId = getCurrentChatId();
+    const sessionId = formatSessionId(rawChatId);
     
     window.electronAPI.ipcRenderer.send('open-ai-drawer', {
         text: text,
         originalText: text,
-        chatId: chatId || 'default'
+        chatId: sessionId || 'default'
     }); 
 }
 /**
@@ -3471,13 +3472,14 @@ function injectAiToolbar() {
     
     toolbar.querySelector('#ai-btn-auto-polish').onclick = () => {
         const text = getInputContent();
-        const chatId = window._chat365_state.currentChatId || getCurrentChatId();
-        console.log('自动润色', chatId, text);
+        const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+        const sessionId = formatSessionId(rawChatId);
+        console.log('自动润色', sessionId, text);
         
         window.electronAPI.ipcRenderer.send('open-ai-drawer', {
             text: text || '',
             originalText: text || '',
-            chatId: chatId
+            chatId: sessionId
         });
     };
     const btnCn = toolbar.querySelector('#ai-btn-translate-cn');
@@ -3493,11 +3495,12 @@ function injectAiToolbar() {
     if (btnTone) {
         btnTone.onclick = () => {
             const text = getInputContent();
-            const chatId = window._chat365_state.currentChatId || getCurrentChatId();
+            const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+            const sessionId = formatSessionId(rawChatId);
             window.electronAPI.ipcRenderer.send('open-ai-drawer', {
                 text: text || '',
                 originalText: text || '',
-                chatId: chatId
+                chatId: sessionId
             });
         };
     }
@@ -3587,11 +3590,12 @@ function injectHeaderAiButtonToContainer(container) {
     
     aiBtn.onclick = () => {
         const text = getInputContent();
-        const chatId = window._chat365_state.currentChatId || getCurrentChatId();
+        const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+        const sessionId = formatSessionId(rawChatId);
         window.electronAPI.ipcRenderer.send('open-ai-drawer', {
             text: text || '',
             originalText: text || '',
-            chatId: chatId
+            chatId: sessionId
         });
     };
     

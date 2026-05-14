@@ -31,7 +31,7 @@
       <!-- 底部固定操作按钮 -->
       <div class="form-actions">
         <div class="footer-body">
-        <el-button type="success" @click="saveConfig" class="save-btn">
+        <el-button type="success" @click="saveConfig" class="save-btn" :disabled="!!conversationId && !isIndependent">
           {{ $t('settings.apply') }}
         </el-button>
         </div>
@@ -45,15 +45,25 @@
   </div>
 </template>
 
+<script>
+// 模块级内存缓存：跨组件实例共享，App 生命周期内只请求一次
+const _dictCache = {
+  languageList: null,
+  toneOptions: null,
+  themeOptions: null,
+  roleOptions: null
+}
+</script>
+
 <script setup>
 import { ref, reactive, watch, onMounted, computed } from 'vue'
-import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigPanel from './TranslationConfigPanel.vue'
 import TranslationConfigFacebookPanel from './TranslationConfigFacebookPanel.vue'
 import { get } from "@/utils/request"
-
+import Notification from "@/utils/notification";
+import { defaultTranslationConfig } from '../default-translation.config'
 const { t } = useI18n()
 // import { getSharedLanguageOptions } from '@/utils/languageCache'
 
@@ -89,8 +99,8 @@ const isLoading = ref(false)
 const isUsingSystemDefault = ref(false)
 const isIndependent = ref(false)
 
-// 表单配置对象 (初始为空，由 loadConfig 异步填充，配合 v-if 保护渲染)
-const config = reactive({})
+// 表单配置对象 (初始使用默认配置填充，确保结构完整)
+const config = reactive(JSON.parse(JSON.stringify(defaultTranslationConfig)))
 
 // 选项配置
 const aiModelOptions = [
@@ -150,8 +160,13 @@ const loadLanguages = async () => {
 
  
 const fetchLanguageList = () => {
+  if (_dictCache.languageList) {
+    languageOptions.value = _dictCache.languageList
+    return
+  }
   get('/app/languageList/languageList').then(res => {
     if (res.code === 200) {
+      _dictCache.languageList = res.data
       languageOptions.value = res.data
     }
   }).catch(error => {
@@ -159,51 +174,51 @@ const fetchLanguageList = () => {
   })
 }
 //获取回复语调
-const  getagentToneDict = async()=> { 
+const getagentToneDict = async () => {
+  if (_dictCache.toneOptions) {
+    toneOptions.value = _dictCache.toneOptions
+    return
+  }
   try {
-    const dictType='box_agent_tone'
-    const res = await get(`/app/dict/listData?dictType=${dictType}`)  
+    const res = await get('/app/dict/listData?dictType=box_agent_tone')
     if (res && res.code === 200) {
-      toneOptions.value = res.data.map(item=> {
-        return{
-          label:item.dictLabel,
-          value:item.dictValue
-        }
-      }) || []
+      const data = res.data.map(item => ({ label: item.dictLabel, value: item.dictValue }))
+      _dictCache.toneOptions = data
+      toneOptions.value = data
     }
   } catch (err) {
     console.error(t('settings.fetchToneFailed'), err)
   }
 }
 //获取回复主题
-const  getAgentThemeDict =async() => { 
-try {
-    const dictType='box_agent_theme'
-    const res = await get(`/app/dict/listData?dictType=${dictType}`)  
+const getAgentThemeDict = async () => {
+  if (_dictCache.themeOptions) {
+    themeOptions.value = _dictCache.themeOptions
+    return
+  }
+  try {
+    const res = await get('/app/dict/listData?dictType=box_agent_theme')
     if (res && res.code === 200) {
-       themeOptions.value = res.data.map(item=> {
-        return{
-          label:item.dictLabel,
-          value:item.dictValue
-        }
-      }) || []
+      const data = res.data.map(item => ({ label: item.dictLabel, value: item.dictValue }))
+      _dictCache.themeOptions = data
+      themeOptions.value = data
     }
   } catch (err) {
     console.error(t('settings.fetchThemeFailed'), err)
   }
 }
 //获取回复角色
-const getAgentRoleDict = async() =>{ 
-try {
-    const dictType='box_agent_role'
-    const res = await get(`/app/dict/listData?dictType=${dictType}`)  
+const getAgentRoleDict = async () => {
+  if (_dictCache.roleOptions) {
+    roleOptions.value = _dictCache.roleOptions
+    return
+  }
+  try {
+    const res = await get('/app/dict/listData?dictType=box_agent_role')
     if (res && res.code === 200) {
-      roleOptions.value = res.data.map(item=> {
-        return{
-          label:item.dictLabel,
-          value:item.dictValue
-        }
-      }) || []
+      const data = res.data.map(item => ({ label: item.dictLabel, value: item.dictValue }))
+      _dictCache.roleOptions = data
+      roleOptions.value = data
     }
   } catch (err) {
     console.error(t('settings.fetchRoleFailed'), err)
@@ -263,7 +278,7 @@ const handleIndependentChange = async (val) => {
           sessionId: sessionId
         });
         if (res.status) {
-          ElMessage.success(t('settings.independentConfigDisabled'))
+          Notification.message({ message: t('settings.independentConfigDisabled'), type: 'success' })
           // 重新加载配置（会自动回退到全局配置）
           await loadConfig();
         }
@@ -298,13 +313,13 @@ const saveConfig = async () => {
     })
     
     if (res && res.status) {
-      ElMessage.success(t('settings.configAppliedSuccess', { platform: props.platformId }))
+      Notification.message({ message: t('settings.configAppliedSuccess', { platform: props.platformId }), type: 'success' })
     } else {
-      ElMessage.error(res?.message || t('settings.saveConfigFailed'))
+      Notification.message({ message: res?.message || t('settings.saveConfigFailed'), type: 'error' })
     }
   } catch (error) {
     console.error(t('settings.saveConfigException'), error)
-    ElMessage.error(t('settings.saveConfigExceptionDesc'))
+    Notification.message({ message: t('settings.saveConfigExceptionDesc'), type: 'error' })
   }
 }
 
@@ -316,13 +331,15 @@ watch([() => props.platformId, () => props.conversationId], ([newPlatform, newCo
 })
 
 // 初始加载
-onMounted(async() => {
-   loadConfig()
- fetchLanguageList()
- await getagentToneDict()
- await getAgentThemeDict()
- await getAgentRoleDict()
-
+onMounted(() => {
+  // loadConfig 与字典接口相互独立，全部并行发起
+  Promise.all([
+    loadConfig(),
+    fetchLanguageList(),
+    getagentToneDict(),
+    getAgentThemeDict(),
+    getAgentRoleDict()
+  ])
 })
 </script>
 
@@ -379,8 +396,16 @@ onMounted(async() => {
   border-color: #2ed36a;
 }
 
-.save-btn:hover {
+.save-btn:not(.is-disabled):hover {
   background-color:#2ed36a;
   border-color:#2ed36a;
+  opacity: 0.85;
+}
+
+.save-btn.is-disabled,
+.save-btn.is-disabled:hover {
+  background-color: #a8abb2 !important;
+  border-color: #a8abb2 !important;
+  color: #ffffff !important;
 }
 </style>

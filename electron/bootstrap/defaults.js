@@ -139,8 +139,8 @@ const DEFAULT_PLATFORM_TRANSLATION_CONFIG = {
       manualOptions: {
         showTranslationBelow: true,
         channel: 'google',
-        sourceLang: 'zh',
-        targetLang: 'en',
+        sourceLang: 'en',
+        targetLang: 'zh',
         blockZhMessage: true
       },
       aiConfig: {
