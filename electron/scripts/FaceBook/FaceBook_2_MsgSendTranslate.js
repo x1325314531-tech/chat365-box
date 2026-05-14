@@ -243,7 +243,7 @@
   const BLOCKED_MESSAGES = {
     sourceChineseBlocked: '禁止发送中文！如要解除，请到右侧“翻译”设置中取消。',
     translatedChineseBlocked:
-      '翻译结果有中文，禁止发送！您可以重新翻译或编辑再发送。如要解除，请到右侧“翻译”设置中取消。',
+      '翻译结果有中文，禁止发送！重新翻译或编辑再发送。如要解除，请到设置中取消。',
   };
   // 展示被中文拦截时的统一提示。
   const showBlockedSendNotification = (messageKey) => {
@@ -817,57 +817,58 @@
     await Promise.all(aiRecommendOptions.map((_, i) => fetchAiRecommendZhOne(i, fromLang, translate)));
   };
 
-  // 绑定候选项「译文」区：双击编辑；编辑区内 Enter 结束编辑并聚焦输入框（与预览面板一致，便于再按 Enter 发送）。
+  // 绑定候选项「译文」区：单击延迟选中行；双击进入编辑且同步选中该行（高亮与发送按钮一致）。
   const bindAiRecommendMainTextHandlers = () => {
     if (!aiRecommendNode) return;
+    const attachEditToMainText = (el, optionIndex) => {
+      if (!el || !Number.isFinite(optionIndex)) return;
+      let blurFromEnter = false;
+      el.contentEditable = 'true';
+      el.style.outline = 'none';
+      el.style.background = '#f5f7fa';
+      el.style.padding = '4px 6px';
+      el.style.borderRadius = '4px';
+      el.focus();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      if (!sel) return;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      el.onblur = () => {
+        el.contentEditable = 'false';
+        el.style.background = 'transparent';
+        el.style.padding = '0';
+        el.style.borderRadius = '0';
+        const next = (el.innerText || '').trim();
+        if (next) aiRecommendOptions[optionIndex] = next;
+        const refocusComposer = blurFromEnter;
+        blurFromEnter = false;
+        if (getAiRecommendShowZh() && next) {
+          aiRecommendZhLineState[optionIndex] = { status: 'loading' };
+          updateAiRecommendZhRow(optionIndex);
+          void fetchAiRecommendZhOne(optionIndex);
+        }
+        if (refocusComposer) {
+          requestAnimationFrame(() => {
+            try {
+              focusChatInputCaretEnd();
+            } catch (_) {}
+          });
+        }
+      };
+      el.onkeydown = (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          blurFromEnter = true;
+          el.blur();
+        }
+      };
+    };
     aiRecommendNode.querySelectorAll('[data-ai-main-text]').forEach((textEl) => {
       const idx = Number(textEl.getAttribute('data-ai-main-text'));
       if (!Number.isFinite(idx)) return;
-      const startEdit = () => {
-        let blurFromEnter = false;
-        textEl.contentEditable = 'true';
-        textEl.style.outline = 'none';
-        textEl.style.background = '#f5f7fa';
-        textEl.style.padding = '4px 6px';
-        textEl.style.borderRadius = '4px';
-        textEl.focus();
-        const range = document.createRange();
-        range.selectNodeContents(textEl);
-        const sel = window.getSelection();
-        if (!sel) return;
-        sel.removeAllRanges();
-        sel.addRange(range);
-        textEl.onblur = () => {
-          textEl.contentEditable = 'false';
-          textEl.style.background = 'transparent';
-          textEl.style.padding = '0';
-          textEl.style.borderRadius = '0';
-          const next = (textEl.innerText || '').trim();
-          if (next) aiRecommendOptions[idx] = next;
-          const refocusComposer = blurFromEnter;
-          blurFromEnter = false;
-          if (getAiRecommendShowZh() && next) {
-            aiRecommendZhLineState[idx] = { status: 'loading' };
-            updateAiRecommendZhRow(idx);
-            void fetchAiRecommendZhOne(idx);
-          }
-          if (refocusComposer) {
-            requestAnimationFrame(() => {
-              try {
-                focusChatInputCaretEnd();
-              } catch (_) {}
-            });
-          }
-        };
-        textEl.onkeydown = (ev) => {
-          if (ev.key === 'Enter') {
-            ev.preventDefault();
-            ev.stopPropagation();
-            blurFromEnter = true;
-            textEl.blur();
-          }
-        };
-      };
       textEl.ondblclick = (ev) => {
         ev.stopPropagation();
         ev.preventDefault();
@@ -875,7 +876,17 @@
           clearTimeout(aiRecommendRowSelectTimer);
           aiRecommendRowSelectTimer = null;
         }
-        startEdit();
+        syncAiRecommendOptionsFromDom();
+        const needRerender = aiRecommendSelectedIndex !== idx;
+        aiRecommendSelectedIndex = idx;
+        if (needRerender) {
+          renderAiRecommendItems();
+          const row = aiRecommendNode?.querySelector(`[data-ai-item="${idx}"]`);
+          const fresh = row?.querySelector(`[data-ai-main-text="${idx}"]`);
+          if (fresh) attachEditToMainText(fresh, idx);
+          return;
+        }
+        attachEditToMainText(textEl, idx);
       };
     });
   };
@@ -902,7 +913,7 @@
     aiRecommendNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:1;min-width:0;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:700;color:#1877f2;">AI翻译润色</span><span style="font-size:10px;color:#65676b;font-weight:400;line-height:1.2;">双击修改译文；双按Enter发送</span></span><div data-ai-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:20px;flex-shrink:0;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;
     aiRecommendNode.querySelectorAll('[data-ai-item]').forEach((item) => {
       item.onclick = (ev) => {
-        if (ev.target.closest('[data-ai-zh-row]')) return;
+        if (ev.target.closest('[data-ai-zh-retry]')) return;
         if (ev.target.closest('[data-ai-send]')) return;
         const idx = Number(item.getAttribute('data-ai-item'));
         if (!Number.isFinite(idx)) return;
