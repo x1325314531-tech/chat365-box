@@ -404,12 +404,9 @@
     return pickedNewestFirst.reverse();
   };
 
-  const invokeFacebookTranslateMessage = async (content) => {
+  const invokeNormalTranslate = async (content) => {
     await fetchTranslateConfigNew();
-    const translate =
-      typeof window.electronAPI?.facebookTranslateMessage === 'function'
-        ? (p) => window.electronAPI.facebookTranslateMessage(p)
-        : (p) => ipc.invoke('controller.facebookCtr.translateMessage', p);
+    const translate = (p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
     return translate({ content, scene: 'receive', ...optionalSessionKeyPayload() });
   };
 
@@ -543,7 +540,7 @@
     // 保存当前 epoch：如果中途发生“切语言”，则丢弃旧请求写回
     const myEpoch = translateEpoch;
     try {
-      const res = await invokeFacebookTranslateMessage(sourceText);
+      const res = await invokeNormalTranslate(sourceText);
       if (myEpoch !== translateEpoch) return;
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) {

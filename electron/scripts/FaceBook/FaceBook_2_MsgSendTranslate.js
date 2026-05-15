@@ -773,10 +773,7 @@
     row.innerHTML = buildZhRowInnerHtml(index);
     bindAiRecommendZhRetryHandlers();
   };
-  const resolveFacebookTranslateInvoker = () =>
-    typeof window.electronAPI?.facebookTranslateMessage === 'function'
-      ? (p) => window.electronAPI.facebookTranslateMessage(p)
-      : (p) => ipc.invoke('controller.facebookCtr.translateMessage', p);
+  const resolveFacebookTranslateInvoker  = (p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
   const fetchAiRecommendZhOne = async (index, sharedFromLang, sharedTranslate) => {
     const translate = sharedTranslate || resolveFacebookTranslateInvoker();
     let fromLang = sharedFromLang;
@@ -1135,18 +1132,60 @@
       debugFbTranslate('translate-timing-ms', { sensitiveMs, translateMs, total: sensitiveMs + translateMs });
     };
 
-    const translate =
-      typeof window.electronAPI?.facebookTranslateMessage === 'function'
-        ? (p) => window.electronAPI.facebookTranslateMessage(p)
-        : (p) => ipc.invoke('controller.facebookCtr.translateMessage', p);
+    const translate  =(p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
     const composer = getFacebookComposerElement(sendBtnEl);
-    if (fyType === 5 || fyType === 6) {
+    if (fyType === 5 ) {
       resetPreviewState();
-      const aiTranslate =
-        typeof window.electronAPI?.facebookAiTranslateMessage === 'function'
-          ? (p) => window.electronAPI.facebookAiTranslateMessage(p)
-          : (p) => ipc.invoke('controller.facebookCtr.aiTranslateMessage', p);
-      const suggestionCount = fyType === 5 ? 0 : 3;
+      const aiTranslateSimple = (p) => ipc.invoke('controller.facebookCtr.aiTranslateSimple', p);
+      let history = [];
+      if (
+        !!sendSettings.send_ai_historyCountToggle &&
+        typeof ctx.getLatestConversationMessageTexts === 'function'
+      ) {
+        let historyCount = Math.floor(Number(sendSettings.send_ai_historyCount) || 0);
+        if (!historyCount) historyCount = 3;
+        history = ctx.getLatestConversationMessageTexts(historyCount, {
+          filterPureEmoji: true,
+          filterPureNumber: false,
+        });
+      }
+      debugFbTranslate('ai translate request', {
+        model: sendSettings.send_ai_LanguageChannel,
+        aiTarget: sendSettings.send_languageTarget,
+        historyLen: history.length,
+        historyToggle: !!sendSettings.send_ai_historyCountToggle,
+      });
+      const tTranslate0 = performance.now();
+      const aiRes = await aiTranslateSimple({
+        content: source, 
+        fyType,
+        history: Array.isArray(history) ? history : [],
+        ...optionalSessionKeyPayload(),
+      });
+      const translateMs = Math.round(performance.now() - tTranslate0);
+      const aiContent = String(aiRes?.data?.content || '').trim();
+      if (!aiRes?.success || !aiContent) {
+        logTranslateTiming(translateMs);
+        window.electronAPI?.showNotification?.({ message: aiRes?.msg || 'AI 翻译失败，未发送', type: 'is-danger' });
+        return;
+      }
+      const aiBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
+      if (aiBlockChinese && containsChineseText(aiContent)) {
+        logTranslateTiming(translateMs);
+        showBlockedSendNotification('translatedChineseBlocked');
+        return;
+      }
+      logTranslateTiming(translateMs);
+      hideAiRecommendUI();
+      await replaceFacebookComposerText(composer, aiContent);
+      allowNativeComposerSendOnce = true;
+      sendBtnEl.click();
+      return;
+    }
+    else if (fyType === 6) {
+      resetPreviewState();
+      const aiTranslatePolishAndSuggest = (p) => ipc.invoke('controller.facebookCtr.aiTranslatePolishAndSuggest', p);
+      const suggestionCount =3;
 
       let history = [];
       if (
@@ -1168,7 +1207,7 @@
         historyToggle: !!sendSettings.send_ai_historyCountToggle,
       });
       const tTranslate0 = performance.now();
-      const aiRes = await aiTranslate({
+      const aiRes = await aiTranslatePolishAndSuggest({
         content: source,
         suggestionCount,
         fyType,
@@ -1183,19 +1222,6 @@
         return;
       }
       const aiBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
-      if (fyType === 5 && aiBlockChinese && containsChineseText(aiContent)) {
-        logTranslateTiming(translateMs);
-        showBlockedSendNotification('translatedChineseBlocked');
-        return;
-      }
-      if (fyType === 5) {
-        logTranslateTiming(translateMs);
-        hideAiRecommendUI();
-        await replaceFacebookComposerText(composer, aiContent);
-        allowNativeComposerSendOnce = true;
-        sendBtnEl.click();
-        return;
-      }
       const suggestions = Array.isArray(aiRes?.data?.suggestions) ? aiRes.data.suggestions : [];
       const candidateList = [...suggestions, aiContent].filter((text) => typeof text === 'string' && text.trim());
       if (!candidateList.length) {
