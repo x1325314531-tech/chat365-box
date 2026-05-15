@@ -1,10 +1,12 @@
 'use strict';
 const LOG_PREFIX = '[facebookCtr.js]';
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { app, BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
-const { translateText } = require('../remote/media');
+const { translateText, translateVoice: translateVoiceMedia } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const request = require('../utils/request');
 
@@ -500,6 +502,120 @@ class FacebookCtrController {
       data: this.normalTranslateResultSuccess(sendCacheKey, toLang, sourcePreview, translated),
     };
   }//end of normalTranslate
+
+
+  /**
+   * Messenger 语音翻译：页面侧传 PCM base64，主进程落临时文件后调用 remote/media.translateVoice。
+   * ipc.invoke('controller.facebookCtr.translateVoice', { audioData|pcmBase64, format?, rate?, scene?, sessionKey? })
+   */
+  async translateVoice(args = {}) {
+    const messageId = String(args.messageId || '').trim();
+    const format = String(args.format || 'pcm').trim() || 'pcm';
+    const rate = Number(args.rate || args.sampleRate || 16000);
+    const rawAudioData = String(args.pcmBase64 || args.audioData || '').trim();
+    if (!rawAudioData) {
+      return { success: false, msg: 'audioData 为空' };
+    }
+
+    const scene = args.scene === 'send' ? 'send' : 'receive';
+    const sk = String(args.sessionKey || '').trim();
+    const config = sk
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
+      : this._resolveTranslateConfigNew(args.translateConfigNew);
+    const voiceConfig = scene === 'receive'
+      ? (config?.receiveSettings || {})
+      : (config?.sendSettings || {});
+    const fromLang = this._normalizeLangCode(
+      args.fromLang || (scene === 'receive' ? voiceConfig.rec_LanguageSource : voiceConfig.send_languageSource),
+      'auto'
+    );
+    const toLang = this._normalizeLangCode(
+      args.toLang || (scene === 'receive' ? voiceConfig.rec_LanguageTarget : voiceConfig.send_languageTarget),
+      scene === 'receive' ? 'zh' : 'en'
+    );
+
+    let tempPath = '';
+    try {
+      let base64Data = rawAudioData;
+      if (base64Data.includes('base64,')) {
+        base64Data = base64Data.split('base64,')[1] || '';
+      } else if (base64Data.includes(';base64,')) {
+        base64Data = base64Data.split(';base64,')[1] || '';
+      }
+      if (!base64Data || base64Data.length <= 32) {
+        return { success: false, msg: 'audioData 太短或格式错误' };
+      }
+
+      const buffer = Buffer.from(base64Data, 'base64');
+      const tempDir = path.join(app.getPath('temp'), 'chat365_temp');
+      if (!fs.existsSync(tempDir)) {
+        fs.mkdirSync(tempDir, { recursive: true });
+      }
+      const safeMessageId = messageId.replace(/[^\w.-]+/g, '_') || 'unknown';
+      tempPath = path.join(tempDir, `fb_voice_${safeMessageId}_${Date.now()}.${format}`);
+      fs.writeFileSync(tempPath, buffer);
+
+      Log.info(LOG_PREFIX, '[translateVoice] start:', {
+        messageId,
+        tempPath,
+        bytes: buffer.length,
+        fromLang,
+        toLang,
+        format,
+        rate,
+      });
+
+      const result = await translateVoiceMedia(tempPath, fromLang, toLang, format, rate);
+      if (!result?.success) {
+        return result || { success: false, msg: '语音翻译失败' };
+      }
+
+      let rawData = result.data;
+      if (typeof rawData === 'string') {
+        const text = rawData.trim();
+        if (text.startsWith('{') || text.startsWith('[')) {
+          try {
+            rawData = JSON.parse(text);
+          } catch (_) {}
+        }
+      }
+      const translatedContent = String(
+        typeof rawData === 'string'
+          ? rawData
+          : (
+              rawData?.translatedContent ||
+              rawData?.data?.source ||
+              rawData?.source ||
+              rawData?.translation ||
+              rawData?.text ||
+              rawData?.result ||
+              rawData?.targetText ||
+              ''
+            )
+      ).trim();
+
+      return {
+        success: true,
+        data: {
+          messageId,
+          fromLang,
+          toLang,
+          format,
+          rate,
+          translatedContent,
+          raw: rawData,
+        },
+      };
+    } catch (error) {
+      Log.error(LOG_PREFIX, '[translateVoice] failed:', error);
+      return { success: false, msg: error?.message || '语音翻译异常' };
+    }
+  }
+
+
+
+
+
 
   /**
    * Messenger AI 翻译/推荐：调用 remote/ai.agentChat

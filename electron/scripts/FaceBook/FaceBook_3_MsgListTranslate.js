@@ -47,6 +47,13 @@
   /** 语音消息：在气泡内挂载与翻译 retry 同形的按钮（暂不绑定业务点击）。 */
   const FB_VOICE_BLOB_WRAP_ATTR = 'data-chat365-voice-blob-wrap';
   const FB_VOICE_BLOB_BTN_ATTR = 'data-chat365-voice-blob-btn';
+  const FB_VOICE_BLOB_DOWNLOAD_BTN_ATTR = 'data-chat365-voice-blob-download-btn';
+  const FB_VOICE_BLOB_RESULT_ATTR = 'data-chat365-voice-blob-result';
+  const FB_VOICE_BLOB_WRAP_CLASS = '__chat365_fb_voice_blob_wrap__';
+  const FB_VOICE_BLOB_ROW_CLASS = '__chat365_fb_voice_blob_row__';
+  const FB_VOICE_BLOB_BTN_CLASS = '__chat365_fb_voice_blob_btn__';
+  const FB_VOICE_BLOB_DOWNLOAD_BTN_CLASS = '__chat365_fb_voice_blob_download_btn__';
+  const FB_VOICE_BLOB_RESULT_CLASS = '__chat365_fb_voice_blob_result__';
 
   /** 当前可见消息气泡（实现见 FaceBook_0_Bootstrap `ctx.getFbMessengerConversationMessageItems`） */
   const getConversationMessageItems = () =>
@@ -139,6 +146,21 @@
       .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} svg { width: 18px; height: 18px; display: block; }
       .${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
       .${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} { background: #25D366; color: #ffffff; }
+      .${FB_VOICE_BLOB_WRAP_CLASS} { margin-top: 0px; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px; max-width: 218px; pointer-events: auto;background: white;padding-top: 5px; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} { margin-left: auto; align-items: flex-end; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { margin-right: auto; align-items: flex-start; }
+      .${FB_VOICE_BLOB_ROW_CLASS} { display: flex; width: 100%; gap: 15px; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_VOICE_BLOB_ROW_CLASS} { justify-content: flex-end; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_VOICE_BLOB_ROW_CLASS} { justify-content: flex-end; }
+      .${FB_VOICE_BLOB_DOWNLOAD_BTN_CLASS} { display: none !important; background: #7a8aa0 !important; color: #ffffff !important; }
+      .${FB_VOICE_BLOB_BTN_CLASS} { border: 0; outline: none; cursor: pointer; min-height: 30px; padding: 6px 10px; border-radius: 16px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 600; box-shadow: none; }
+      .${FB_VOICE_BLOB_BTN_CLASS} svg { width: 15px; height: 15px; display: block; flex: 0 0 auto; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_VOICE_BLOB_BTN_CLASS} { background: var(--comment-background, #f0f2f5); color: var(--primary-text, #050505); }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_VOICE_BLOB_BTN_CLASS} { background: var(--chat-outgoing-message-bubble-background-color, #0084ff); color: #ffffff; }
+      .${FB_VOICE_BLOB_BTN_CLASS}:disabled { cursor: default; opacity: 0.72; }
+      .${FB_VOICE_BLOB_RESULT_CLASS} { box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 16px; font-size: 13px; line-height: 18px; word-break: break-word; white-space: pre-wrap; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_VOICE_BLOB_RESULT_CLASS} { background: var(--comment-background, #f0f2f5); color: var(--primary-text, #050505); border-top-left-radius: 6px; }
+      .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_VOICE_BLOB_RESULT_CLASS} { background: var(--surface-background, #ffffff); color: var(--primary-text, #050505); border-top-right-radius: 6px; }
     `;
     (document.head || document.documentElement).appendChild(style);
   };
@@ -290,15 +312,18 @@
     return null;
   };
 
-  /** 在整条语音控件行下方插入节点（DOM 上位于该行 nextSibling 之前）。 */
+  /** 在整条语音控件行下方插入节点（DOM 上位于语音气泡容器 nextSibling 之前）。 */
   const mountWrapperAfterVoiceUi = (messageItem, wrapper) => {
     if (!messageItem || !wrapper) return;
     try {
       const article = getVoiceBubbleArticleRoot(messageItem);
       const row = findMessengerVoiceControlRow(messageItem, article);
-      if (row && row.parentElement && (messageItem.contains(row.parentElement) || article.contains(row.parentElement))) {
-        const pp = row.parentElement;
-        if (row.nextSibling) pp.insertBefore(wrapper, row.nextSibling);
+      if (row && row.parentElement?.parentElement && (messageItem.contains(row.parentElement) || article.contains(row.parentElement))) {
+        const bubble = row.parentElement;
+        const pp = bubble.parentElement;
+        const width = Math.round(row.getBoundingClientRect?.().width || 0);
+        if (width > 0) wrapper.style.width = `${width}px`;
+        if (bubble.nextSibling) pp.insertBefore(wrapper, bubble.nextSibling);
         else pp.appendChild(wrapper);
         return;
       }
@@ -308,6 +333,8 @@
       if (scrub?.parentElement?.parentElement) {
         const host = scrub.parentElement;
         const pp = host.parentElement;
+        const width = Math.round(host.getBoundingClientRect?.().width || 0);
+        if (width > 0) wrapper.style.width = `${width}px`;
         if ((messageItem.contains(pp) || article.contains(pp)) && host.nextSibling) {
           pp.insertBefore(wrapper, host.nextSibling);
           return;
@@ -320,6 +347,8 @@
       const audio = article.querySelector('audio') || messageItem.querySelector('audio');
       if (audio && audio.parentElement && (messageItem.contains(audio.parentElement) || article.contains(audio.parentElement))) {
         const p = audio.parentElement;
+        const width = Math.round(audio.getBoundingClientRect?.().width || 0);
+        if (width > 0) wrapper.style.width = `${width}px`;
         if (audio.nextSibling) p.insertBefore(wrapper, audio.nextSibling);
         else p.appendChild(wrapper);
         return;
@@ -335,20 +364,113 @@
     mountTranslationWrapper(messageItem, resolveMessageTranslationHost(messageItem), wrapper);
   };
 
-  /** 在语音消息后展示 retry 形按钮（暂不绑定获取 blob 等逻辑）。 */
+  /** 在语音消息正下方展示语音翻译按钮；点击后先模拟回填中文译文。 */
+  const extractVoiceTranslatedText = (value) => {
+    if (value == null) return '';
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text.startsWith('{') || text.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(text);
+          return extractVoiceTranslatedText(parsed);
+        } catch (_) {}
+      }
+      return text;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const text = extractVoiceTranslatedText(item);
+        if (text) return text;
+      }
+      return '';
+    }
+    if (typeof value === 'object') {
+      const keys = [
+        'translatedContent',
+        'translatedText',
+        'source',
+        'data',
+        'raw',
+        'translation',
+        'targetText',
+        'text',
+        'result',
+        'content',
+        'dst',
+      ];
+      for (const key of keys) {
+        const text = extractVoiceTranslatedText(value[key]);
+        if (text) return text;
+      }
+      for (const [key, item] of Object.entries(value)) {
+        if (['messageId', 'fromLang', 'toLang', 'format', 'rate'].includes(key)) continue;
+        const text = extractVoiceTranslatedText(item);
+        if (text) return text;
+      }
+    }
+    return '';
+  };
+
   const ensureVoiceBlobRetryUi = (messageItem) => {
     if (!messageItem || !messageItem.isConnected) return;
-    if (messageItem.querySelector(`[${FB_VOICE_BLOB_BTN_ATTR}="1"]`)) return;
+    const article = getVoiceBubbleArticleRoot(messageItem);
+    if (
+      messageItem.querySelector(`[${FB_VOICE_BLOB_BTN_ATTR}="1"]`) ||
+      article?.querySelector?.(`[${FB_VOICE_BLOB_BTN_ATTR}="1"]`)
+    ) {
+      return;
+    }
 
     const direction = getMessageDirection(messageItem);
     const dirClass = direction === 'outgoing' ? FB_MSG_TRANSLATION_OUTGOING_CLASS : FB_MSG_TRANSLATION_INCOMING_CLASS;
+    const messageId = String(messageItem.getAttribute('data-message-id') || '').trim();
 
     const wrapper = document.createElement('div');
+    wrapper.className = `${FB_VOICE_BLOB_WRAP_CLASS} ${dirClass}`;
     wrapper.setAttribute(FB_VOICE_BLOB_WRAP_ATTR, '1');
-    wrapper.style.cssText = 'margin:0;padding:0;border:0;display:block;max-width:100%;';
+    wrapper.style.cssText = 'width:218px;';
 
     const retryLine = document.createElement('div');
-    retryLine.className = `${FB_MSG_TRANSLATION_CLASS} ${FB_MSG_TRANSLATION_RETRY_CLASS} ${dirClass}`;
+    retryLine.className = FB_VOICE_BLOB_ROW_CLASS;
+
+    const downloadBtn = document.createElement('button');
+    downloadBtn.className = `${FB_MSG_TRANSLATION_RETRY_BTN_CLASS} ${FB_VOICE_BLOB_DOWNLOAD_BTN_CLASS}`;
+    downloadBtn.type = 'button';
+    downloadBtn.setAttribute(FB_VOICE_BLOB_DOWNLOAD_BTN_ATTR, '1');
+    downloadBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 3v12"></path>
+      <path d="M7 10l5 5 5-5"></path>
+      <path d="M5 21h14"></path>
+    </svg>`;
+    downloadBtn.title = '下载语音';
+    downloadBtn.setAttribute('aria-label', '下载语音');
+    downloadBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (downloadBtn.disabled) return;
+      downloadBtn.disabled = true;
+      downloadBtn.title = '正在下载语音...';
+      downloadBtn.setAttribute('aria-label', '正在下载语音...');
+      Promise.resolve()
+        .then(() => {
+          const fn = window.FacebookVoiceActions?.downloadAudio || window.downloadFacebookVoiceAudio;
+          if (typeof fn !== 'function') throw new Error('语音下载能力未就绪');
+          return fn(messageId);
+        })
+        .then(() => {
+          downloadBtn.title = '重新下载语音';
+          downloadBtn.setAttribute('aria-label', '重新下载语音');
+        })
+        .catch((error) => {
+          console.error('[FaceBook_3_MessageTranslate] voice download failed:', error);
+          downloadBtn.title = error?.message || '语音下载失败';
+          downloadBtn.setAttribute('aria-label', error?.message || '语音下载失败');
+        })
+        .finally(() => {
+          downloadBtn.disabled = false;
+        });
+    });
+
     const retryBtn = document.createElement('button');
     retryBtn.className = FB_MSG_TRANSLATION_RETRY_BTN_CLASS;
     retryBtn.type = 'button';
@@ -361,13 +483,55 @@
       <path d="M22 22l-5-10-5 10"></path>
       <path d="M14 18h6"></path>
     </svg>`;
-    retryBtn.title = '语音（暂未绑定操作）';
-    retryBtn.setAttribute('aria-label', '语音（暂未绑定操作）');
+    retryBtn.title = '点击翻译语音';
+    retryBtn.setAttribute('aria-label', '点击翻译语音');
     retryBtn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      if (retryBtn.disabled) return;
+
+      if (!messageId) {
+        console.error('[FaceBook_3_MessageTranslate] voice translate missing messageId');
+        return;
+      }
+      console.log('[FaceBook_3_MessageTranslate] voice translate click:', messageId);
+      retryBtn.disabled = true;
+      retryBtn.title = '正在翻译语音...';
+      retryBtn.setAttribute('aria-label', '正在翻译语音...');
+
+      let resultLine = wrapper.querySelector(`[${FB_VOICE_BLOB_RESULT_ATTR}="1"]`);
+      if (!resultLine) {
+        resultLine = document.createElement('div');
+        resultLine.className = FB_VOICE_BLOB_RESULT_CLASS;
+        resultLine.setAttribute(FB_VOICE_BLOB_RESULT_ATTR, '1');
+        wrapper.appendChild(resultLine);
+      }
+      resultLine.textContent = '正在识别语音并翻译...';
+
+      Promise.resolve()
+        .then(() => {
+          const fn = window.FacebookVoiceActions?.translateAudio || window.translateFacebookVoiceAudio;
+          if (typeof fn !== 'function') throw new Error('语音翻译能力未就绪');
+          return fn(messageId);
+        })
+        .then((res) => {
+          const translated = extractVoiceTranslatedText(res?.data);
+          resultLine.textContent = translated || (res?.success ? '语音翻译完成，但未返回译文。' : (res?.msg || '语音翻译失败'));
+          retryBtn.title = '重新翻译语音';
+          retryBtn.setAttribute('aria-label', '重新翻译语音');
+        })
+        .catch((error) => {
+          console.error('[FaceBook_3_MessageTranslate] voice translate failed:', error);
+          resultLine.textContent = error?.message || '语音翻译失败';
+          retryBtn.title = '重新翻译语音';
+          retryBtn.setAttribute('aria-label', '重新翻译语音');
+        })
+        .finally(() => {
+          retryBtn.disabled = false;
+        });
     });
 
+    retryLine.appendChild(downloadBtn);
     retryLine.appendChild(retryBtn);
     wrapper.appendChild(retryLine);
     mountWrapperAfterVoiceUi(messageItem, wrapper);
@@ -508,7 +672,7 @@
     const sourceText = extractMessageSourceText(messageItem);
     const voiceBubble = isVoiceMessageBubble(messageItem);
     if (voiceBubble) {
-      //ensureVoiceBlobRetryUi(messageItem);//语音翻译，先隐藏。
+      ensureVoiceBlobRetryUi(messageItem);//语音翻译，先隐藏。
     }
     if (!sourceText) return;
     if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(sourceText)) return;
