@@ -221,14 +221,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentChatTranslate: (args) => {
     return ipcRenderer.invoke('agent-chat-translate', args);
   },
-  /** FaceBook 注入脚本：走 facebookCtr → remote/ai.agentChatTranslate（与设置页 AI 翻译配置一致） */
-  facebookTranslateMessage: (args) => {
-    return ipcRenderer.invoke('controller.facebookCtr.translateMessage', args || {});
-  },
-  /** FaceBook 注入脚本：AI 翻译/推荐，走 facebookCtr → remote/ai.agentChat */
-  facebookAiTranslateMessage: (args) => {
-    return ipcRenderer.invoke('controller.facebookCtr.aiTranslateMessage', args || {});
-  },
   getDictData: (dictType) => {
     return ipcRenderer.invoke('get-dict-data', dictType);
   },
