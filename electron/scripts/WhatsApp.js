@@ -600,6 +600,14 @@ function printElementEvery5Seconds() {
             window.electronAPI.sendMsg({platform:'WhatsApp', online: true, avatarUrl: url, myPhone: myPhone, unreadCount: unreadCount}).then(res => {
                 console.log('🚀 [Chat365] 状态上报（已登录）：', {online: true, myPhone, unreadCount, res});
             });
+
+            // --- 核心修复：定期同步当前会话 ID 给前端，防止页面切换导致的状态丢失 ---
+            if (window._chat365_state && window._chat365_state.currentChatId && window.electronAPI && window.electronAPI.ipcRenderer) {
+                window.electronAPI.ipcRenderer.send('chat-id-change', {
+                    chatId: window._chat365_state.currentChatId
+                });
+            }
+
             hasEmittedReset = false;
         } else {
             console.log('🔍 [Chat365] 未检测到登录标志:', {hasPaneSide, hasSidePanel, hasMain, hasIntro});
@@ -4032,6 +4040,21 @@ function monitorMainNode() {
         });
 
         observer.observe(paneSideNode, { attributes: true, subtree: true, attributeFilter: ['aria-selected'] });
+
+        // --- 核心修复：增加点击监听，解决“点击已选中会话”不触发 MutationObserver 的问题 ---
+        paneSideNode.addEventListener('click', (e) => {
+            const targetNode = e.target.closest('div[aria-selected]');
+            if (targetNode && targetNode.getAttribute('aria-selected') === 'true') {
+                const rawChatId = getChatIdFromNode(targetNode) || getCurrentChatId();
+                const initialChatId = formatSessionId(rawChatId);
+                console.log('📬 [Session] 手动点击会话同步:', initialChatId);
+                
+                window._chat365_state.currentChatId = initialChatId;
+                window.electronAPI.ipcRenderer.send('chat-id-change', {
+                    chatId: initialChatId
+                });
+            }
+        }, true);
     }
 
     // 处理消息列表翻译 - 只翻译对方发送的接收消息（英文 -> 中文）

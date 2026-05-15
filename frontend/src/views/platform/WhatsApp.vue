@@ -238,6 +238,14 @@ onMounted(async () => {
     currentConversationId.value = String(nextConversationId || '');
     
     polishText.value = data?.text || data?.originalText || '';
+    
+    // 互斥逻辑：仅当确定是来自用户操作（有实际内容触发）时，才强制关闭其他抽屉
+    // 避免在配置同步等可能产生的空事件中误关当前正在使用的翻译抽屉
+    if (data?.text || data?.originalText) {
+      personaDrawerVisible.value = false;
+      translationDrawerVisible.value = false;
+    }
+    
     aiDrawerVisible.value = true;
   });
 
@@ -262,6 +270,20 @@ onMounted(async () => {
   ipc.on('online-notify', onWhatsappOnlineNotify);
 
   syncActiveChatId();
+
+  // 页面加载或切回时，主动触发一次内容脚本上报当前会话 ID，实现状态秒恢复
+  setTimeout(() => {
+    ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+      platform: t('whatsapp.title'),
+      jsCode: `
+        if (window._chat365_state && window._chat365_state.currentChatId && window.electronAPI && window.electronAPI.ipcRenderer) {
+          window.electronAPI.ipcRenderer.send('chat-id-change', {
+            chatId: window._chat365_state.currentChatId
+          });
+        }
+      `
+    }).catch(() => {});
+  }, 1000);
 });
 
 watch([aiDrawerVisible, personaDrawerVisible, translationDrawerVisible], ([aiVis, personaVis, transVis]) => {
