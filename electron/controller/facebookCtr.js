@@ -6,7 +6,7 @@ const path = require('path');
 const { app, BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
-const { translateText, translateVoice: translateVoiceMedia } = require('../remote/media');
+const { translateText, translateImage: translateImageMedia, translateVoice: translateVoiceMedia } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const request = require('../utils/request');
 
@@ -609,6 +609,107 @@ class FacebookCtrController {
     } catch (error) {
       Log.error(LOG_PREFIX, '[translateVoice] failed:', error);
       return { success: false, msg: error?.message || '语音翻译异常' };
+    }
+  }
+
+  /**
+   * Messenger 图片翻译：页面侧传 imageData(dataURL/base64) 或 imagePath，主进程落临时文件后调用 remote/media.translateImage。
+   * ipc.invoke('controller.facebookCtr.translateImage', { imageData|imagePath, messageId?, sessionKey? })
+   */
+  async translateImage(args = {}) {
+    const messageId = String(args.messageId || '').trim();
+    const imagePath = String(args.imagePath || '').trim();
+    const rawImageData = String(args.imageData || args.base64 || '').trim();
+    if (!imagePath && !rawImageData) {
+      return { success: false, msg: 'imageData 为空' };
+    }
+
+    const sk = String(args.sessionKey || '').trim();
+    const config = sk
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
+      : this._resolveTranslateConfigNew(args.translateConfigNew);
+    const receive = config?.receiveSettings || {};
+    const fromLang = this._normalizeLangCode(args.fromLang || receive.rec_LanguageSource, 'auto');
+    const toLang = this._normalizeLangCode(args.toLang || args.targetLang || receive.rec_LanguageTarget, 'zh');
+
+    let tempPath = '';
+    try {
+      let finalPath = imagePath;
+      if (!finalPath) {
+        let base64Data = rawImageData;
+        let ext = 'png';
+        const dataUrlMatch = base64Data.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.*)$/);
+        if (dataUrlMatch) {
+          ext = String(dataUrlMatch[1] || 'png').replace(/[^\w.-]+/g, '') || 'png';
+          base64Data = dataUrlMatch[2] || '';
+        } else if (base64Data.includes('base64,')) {
+          base64Data = base64Data.split('base64,')[1] || '';
+        }
+        if (!base64Data || base64Data.length <= 64) {
+          return { success: false, msg: 'imageData 太短或格式错误' };
+        }
+
+        const buffer = Buffer.from(base64Data, 'base64');
+        const tempDir = path.join(app.getPath('temp'), 'chat365_temp');
+        if (!fs.existsSync(tempDir)) {
+          fs.mkdirSync(tempDir, { recursive: true });
+        }
+        const safeMessageId = messageId.replace(/[^\w.-]+/g, '_') || 'unknown';
+        tempPath = path.join(tempDir, `fb_image_${safeMessageId}_${Date.now()}.${ext}`);
+        fs.writeFileSync(tempPath, buffer);
+        finalPath = tempPath;
+      }
+
+      Log.info(LOG_PREFIX, '[translateImage] start:', {
+        messageId,
+        imagePath: finalPath,
+        fromLang,
+        toLang,
+      });
+
+      const result = await translateImageMedia(finalPath, fromLang, toLang);
+      if (!result?.success) {
+        return result || { success: false, msg: '图片翻译失败' };
+      }
+
+      let rawData = result.data;
+      if (typeof rawData === 'string') {
+        const text = rawData.trim();
+        if (text.startsWith('{') || text.startsWith('[')) {
+          try {
+            rawData = JSON.parse(text);
+          } catch (_) {}
+        }
+      }
+      const translatedContent = String(
+        typeof rawData === 'string'
+          ? rawData
+          : (
+              rawData?.sumDst ||
+              rawData?.translatedContent ||
+              rawData?.translation ||
+              rawData?.text ||
+              rawData?.result ||
+              rawData?.targetText ||
+              rawData?.data?.sumDst ||
+              rawData?.data?.translatedContent ||
+              ''
+            )
+      ).trim();
+
+      return {
+        success: true,
+        data: {
+          messageId,
+          fromLang,
+          toLang,
+          translatedContent,
+          raw: rawData,
+        },
+      };
+    } catch (error) {
+      Log.error(LOG_PREFIX, '[translateImage] failed:', error);
+      return { success: false, msg: error?.message || '图片翻译异常' };
     }
   }
 

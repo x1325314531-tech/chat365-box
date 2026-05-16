@@ -836,11 +836,13 @@
           ...options,
           suppressAutoDownload: true,
           suppressAutoConvertPcm: true,
+          pauseAfterCapture: true,
         });
         const pcm = entry.pcm || entry.pcmConvertPromise && await entry.pcmConvertPromise || await entry.toPcm(options.pcmOptions || {});
         const res = await translatePcmEntry(entry, pcm, options.reason || 'voice-ui-button');
         return res || { success: false, msg: '语音翻译无返回' };
       })().finally(() => {
+        void pauseVoicePlaybackByMessageId(id).catch((error) => warn('语音翻译结束后暂停失败:', error));
         // 某些媒体事件会在捕获后延迟触发，稍后再释放，避免翻译按钮弹下载框。
         setTimeout(() => voiceAutoDownloadSuppressedIds.delete(id), 1500);
         voiceTranslatePromises.delete(id);

@@ -88,11 +88,10 @@
       class="persona-drawer-container"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
-      <UserPersona
+      <UserPersonaFaceBook
         v-if="currentCardId"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
-        profile-platform="FaceBook"
         @close="personaDrawerVisible = false"
       />
     </div>
@@ -126,7 +125,7 @@ import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
 import rightSidebar2 from "@/views/platform/rightSidebar2.vue";
 import drawerRightTranslateSetting from "@/views/drawerRight/TranslateSetting/index.vue";
-import UserPersona from "@/views/drawerRight/UserPersona/index.vue";
+import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFaceBook.vue";
 import { ipc } from '@/utils/ipcRenderer';
 
 const asideCardRef = ref(null);
@@ -792,6 +791,7 @@ onMounted(() => {
   });
 
   ipc.on('chat-id-change', (event, data) => {
+    if (String(data?.platform || '').trim() !== 'FaceBook') return;
     const nextCardId = data?.cardId || currentCardId.value;
     const nextConversationId = data?.conversationId || '';
     const hasConversationChanged =

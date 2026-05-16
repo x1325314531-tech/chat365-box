@@ -54,6 +54,12 @@
   const FB_VOICE_BLOB_BTN_CLASS = '__chat365_fb_voice_blob_btn__';
   const FB_VOICE_BLOB_DOWNLOAD_BTN_CLASS = '__chat365_fb_voice_blob_download_btn__';
   const FB_VOICE_BLOB_RESULT_CLASS = '__chat365_fb_voice_blob_result__';
+  const FB_IMAGE_TRANSLATE_WRAP_ATTR = 'data-chat365-image-translate-wrap';
+  const FB_IMAGE_TRANSLATE_BTN_ATTR = 'data-chat365-image-translate-btn';
+  const FB_IMAGE_TRANSLATE_RESULT_ATTR = 'data-chat365-image-translate-result';
+  const FB_IMAGE_TRANSLATE_WRAP_CLASS = '__chat365_fb_image_translate_wrap__';
+  const FB_IMAGE_TRANSLATE_ROW_CLASS = '__chat365_fb_image_translate_row__';
+  const FB_IMAGE_TRANSLATE_RESULT_CLASS = '__chat365_fb_image_translate_result__';
 
   /** 当前可见消息气泡（实现见 FaceBook_0_Bootstrap `ctx.getFbMessengerConversationMessageItems`） */
   const getConversationMessageItems = () =>
@@ -161,6 +167,13 @@
       .${FB_VOICE_BLOB_RESULT_CLASS} { box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 16px; font-size: 13px; line-height: 18px; word-break: break-word; white-space: pre-wrap; }
       .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_VOICE_BLOB_RESULT_CLASS} { background: var(--comment-background, #f0f2f5); color: var(--primary-text, #050505); border-top-left-radius: 6px; }
       .${FB_VOICE_BLOB_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_VOICE_BLOB_RESULT_CLASS} { background: var(--surface-background, #ffffff); color: var(--primary-text, #050505); border-top-right-radius: 6px; }
+      .${FB_IMAGE_TRANSLATE_WRAP_CLASS} { margin-top: 6px; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px; max-width: 300px; pointer-events: auto; }
+      .${FB_IMAGE_TRANSLATE_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} { margin-left: auto; align-self: flex-end; align-items: flex-end; text-align: right; }
+      .${FB_IMAGE_TRANSLATE_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} { margin-right: auto; align-self: flex-start; align-items: flex-start; text-align: left; }
+      .${FB_IMAGE_TRANSLATE_ROW_CLASS} { display: flex; width: 100%; justify-content: flex-end; }
+      .${FB_IMAGE_TRANSLATE_RESULT_CLASS} { box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 16px; font-size: 13px; line-height: 18px; word-break: break-word; white-space: pre-wrap; }
+      .${FB_IMAGE_TRANSLATE_WRAP_CLASS}.${FB_MSG_TRANSLATION_INCOMING_CLASS} .${FB_IMAGE_TRANSLATE_RESULT_CLASS} { background: var(--comment-background, #f0f2f5); color: var(--primary-text, #050505); border-top-left-radius: 6px; }
+      .${FB_IMAGE_TRANSLATE_WRAP_CLASS}.${FB_MSG_TRANSLATION_OUTGOING_CLASS} .${FB_IMAGE_TRANSLATE_RESULT_CLASS} { background: var(--surface-background, #ffffff); color: var(--primary-text, #050505); border-top-right-radius: 6px; }
     `;
     (document.head || document.documentElement).appendChild(style);
   };
@@ -172,6 +185,9 @@
   const getMessageDirection = (messageItem) => {//判断可能不全！！！
     const label = String(messageItem?.getAttribute?.('aria-label') || '');
     const fullName = String(cachedFriendDisplayName || '').trim();
+    if (/\bby\s+you\b/i.test(label) || /,\s*you\s*$/i.test(label)) {
+      return 'outgoing';
+    }
 
     let extracted = '';
     const s = label;
@@ -249,7 +265,7 @@
     return false;
   };
 
-  /** 消息气泡内主正文：Messenger 通常挂在 div[dir="auto"] 上（与 extractMessageSourceText / pickMessageTextLeaf 共用）。 */
+  /** 消息气泡内主正文：Messenger 通常挂在 div[dir="auto"] 上（与 getMsgItemText / pickMessageTextLeaf 共用）。 */
   const getPrimaryMessageBodyDivDirAuto = (messageItem) => {
     if (!messageItem) return null;
     const candidates = Array.from(messageItem.querySelectorAll('div[dir="auto"]')).filter((node) => {
@@ -264,7 +280,7 @@
   };
 
   /** 正文：取消息体内主正文 div[dir="auto"] 的纯文本（innerText，回退 textContent）。 */
-  const extractMessageSourceText = (messageItem) => {
+  const getMsgItemText = (messageItem) => {
     const leaf = getPrimaryMessageBodyDivDirAuto(messageItem);
     if (!leaf) return '';
     const text = leaf.innerText != null ? leaf.innerText : leaf.textContent;
@@ -272,7 +288,7 @@
   };
 
   /** 是否为语音/音频类气泡（与 .1planning 中 Audio scrubber / audio 结构一致）。 */
-  const isVoiceMessageBubble = (messageItem) => {
+  const isMsgItemVoice = (messageItem) => {
     if (!messageItem || typeof messageItem.querySelector !== 'function') return false;
     try {
       const article = messageItem.closest?.('[role="article"]');
@@ -282,6 +298,48 @@
     } catch (_) {}
     return false;
   };
+
+  const getMsgItemImage = (messageItem) => {
+    if (!messageItem || typeof messageItem.querySelectorAll !== 'function') return null;
+    try {
+      const article = messageItem.closest?.('[role="article"]') || messageItem;
+      const imgs = Array.from(messageItem.querySelectorAll('img')).filter((img) => {
+        if (img.closest(`.${FB_MSG_TRANSLATION_CLASS}`)) return false;
+        if (img.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
+        if (img.closest(`[${FB_VOICE_BLOB_WRAP_ATTR}="1"]`)) return false;
+        if (img.closest(`[${FB_IMAGE_TRANSLATE_WRAP_ATTR}="1"]`)) return false;
+        const alt = String(img.getAttribute('alt') || '').trim();
+        if (/^seen by\b/i.test(alt)) return false;
+        const rect = img.getBoundingClientRect?.();
+        const width = Number(img.getAttribute('width') || Math.round(rect?.width || 0) || img.naturalWidth || 0);
+        const height = Number(img.getAttribute('height') || Math.round(rect?.height || 0) || img.naturalHeight || 0);
+        const src = String(img.getAttribute('src') || img.src || '');
+        const isPhotoAlt = /open photo|photo|image|图片|照片/i.test(alt);
+        const isLikelyLarge = width >= 80 && height >= 80;
+        const isImageSrc = /^(data:image|blob:|https?:\/\/)/i.test(src);
+        const isAvatarLike =
+          /border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || '')) ||
+          (!!alt && !isPhotoAlt && width <= 80 && height <= 80);
+        return isImageSrc && !isAvatarLike && (isPhotoAlt || isLikelyLarge);
+      });
+      if (imgs.length) return imgs[0];
+
+      return Array.from(article.querySelectorAll('img')).find((img) => {
+        if (!messageItem.contains(img)) return false;
+        const alt = String(img.getAttribute('alt') || '').trim();
+        if (/^seen by\b/i.test(alt)) return false;
+        if (/border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || ''))) return false;
+        const rect = img.getBoundingClientRect?.();
+        const width = Number(img.getAttribute('width') || Math.round(rect?.width || 0) || img.naturalWidth || 0);
+        const height = Number(img.getAttribute('height') || Math.round(rect?.height || 0) || img.naturalHeight || 0);
+        return width >= 80 && height >= 80;
+      }) || null;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const isMsgItemImage = (messageItem) => !!getMsgItemImage(messageItem);
 
   /** Messenger 里 `<audio>` 常在 `role="article"` 整卡内，而不一定在带 aria-roledescription 的子节点下。 */
   const getVoiceBubbleArticleRoot = (messageItem) => {
@@ -388,6 +446,7 @@
       const keys = [
         'translatedContent',
         'translatedText',
+        'sumDst',
         'source',
         'data',
         'raw',
@@ -537,6 +596,157 @@
     mountWrapperAfterVoiceUi(messageItem, wrapper);
   };
 
+  const mountWrapperAfterImageUi = (messageItem, imageEl, wrapper) => {
+    if (!messageItem || !imageEl || !wrapper) return;
+    try {
+      const mediaButton = imageEl.closest('[role="button"]');
+      const anchor = mediaButton || imageEl.closest('div') || imageEl;
+      const width = Math.round((mediaButton || imageEl).getBoundingClientRect?.().width || Number(imageEl.getAttribute('width') || 0));
+      if (width > 0) wrapper.style.width = `${Math.min(width, 300)}px`;
+      const parent = anchor?.parentElement;
+      if (parent && (messageItem.contains(parent) || parent.contains(messageItem))) {
+        if (anchor.nextSibling) parent.insertBefore(wrapper, anchor.nextSibling);
+        else parent.appendChild(wrapper);
+        return;
+      }
+    } catch (_) {}
+    mountTranslationWrapper(messageItem, resolveMessageTranslationHost(messageItem), wrapper);
+  };
+
+  const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('读取图片数据失败'));
+    reader.readAsDataURL(blob);
+  });
+
+  const getImageDataUrlForTranslate = async (imageEl) => {
+    const src = String(imageEl?.currentSrc || imageEl?.src || imageEl?.getAttribute?.('src') || '').trim();
+    if (src.startsWith('data:image/')) return src;
+
+    if (src) {
+      try {
+        const res = await fetch(src, { credentials: 'include' });
+        if (res?.ok) {
+          const blob = await res.blob();
+          if (blob?.size > 0) return await blobToDataUrl(blob);
+        }
+      } catch (error) {
+        console.warn('[FB图片翻译] fetch 图片数据失败，尝试截图:', error);
+      }
+    }
+
+    const captureTarget = imageEl.closest?.('[role="button"]') || imageEl.parentElement || imageEl;
+    if (typeof window.html2canvas === 'function' && captureTarget) {
+      const canvas = await window.html2canvas(captureTarget, {
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: null,
+        scale: 2,
+        logging: false,
+        onclone: (clonedDoc) => {
+          clonedDoc
+            .querySelectorAll?.(`[${FB_IMAGE_TRANSLATE_WRAP_ATTR}="1"], [${FB_VOICE_BLOB_WRAP_ATTR}="1"], .${FB_MSG_TRANSLATION_CLASS}`)
+            .forEach((node) => {
+              node.style.display = 'none';
+            });
+        },
+      });
+      const dataUrl = canvas.toDataURL('image/png', 0.92);
+      if (dataUrl && dataUrl.length > 200) return dataUrl;
+    }
+
+    const width = Number(imageEl.naturalWidth || imageEl.getAttribute?.('width') || imageEl.clientWidth || 0);
+    const height = Number(imageEl.naturalHeight || imageEl.getAttribute?.('height') || imageEl.clientHeight || 0);
+    if (!width || !height) throw new Error('图片尺寸为空，无法翻译');
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const canvasCtx = canvas.getContext('2d');
+    canvasCtx.drawImage(imageEl, 0, 0, width, height);
+    return canvas.toDataURL('image/png', 0.92);
+  };
+
+  const ensureMsgItemTranslateImage = (messageItem) => {
+    if (!messageItem || !messageItem.isConnected) return;
+    if (messageItem.querySelector(`[${FB_IMAGE_TRANSLATE_BTN_ATTR}="1"]`)) return;
+
+    const imageEl = getMsgItemImage(messageItem);
+    if (!imageEl) return;
+
+    const direction = getMessageDirection(messageItem);
+    const dirClass = direction === 'outgoing' ? FB_MSG_TRANSLATION_OUTGOING_CLASS : FB_MSG_TRANSLATION_INCOMING_CLASS;
+    const wrapper = document.createElement('div');
+    wrapper.className = `${FB_IMAGE_TRANSLATE_WRAP_CLASS} ${dirClass}`;
+    wrapper.setAttribute(FB_IMAGE_TRANSLATE_WRAP_ATTR, '1');
+    wrapper.style.cssText = 'width:300px;';
+    if (direction === 'outgoing') {
+      wrapper.style.marginLeft = 'auto';
+      wrapper.style.alignSelf = 'flex-end';
+    }
+
+    const retryLine = document.createElement('div');
+    retryLine.className = FB_IMAGE_TRANSLATE_ROW_CLASS;
+
+    const retryBtn = document.createElement('button');
+    retryBtn.className = FB_MSG_TRANSLATION_RETRY_BTN_CLASS;
+    retryBtn.type = 'button';
+    retryBtn.setAttribute(FB_IMAGE_TRANSLATE_BTN_ATTR, '1');
+    retryBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 8l6 6"></path>
+      <path d="M4 14l6-6 2-3"></path>
+      <path d="M2 5h12"></path>
+      <path d="M7 2h1"></path>
+      <path d="M22 22l-5-10-5 10"></path>
+      <path d="M14 18h6"></path>
+    </svg>`;
+    retryBtn.title = '点击翻译图片';
+    retryBtn.setAttribute('aria-label', '点击翻译图片');
+    retryBtn.addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (retryBtn.disabled) return;
+
+      retryBtn.disabled = true;
+      retryBtn.title = '正在翻译图片...';
+      retryBtn.setAttribute('aria-label', '正在翻译图片...');
+
+      let resultLine = wrapper.querySelector(`[${FB_IMAGE_TRANSLATE_RESULT_ATTR}="1"]`);
+      if (!resultLine) {
+        resultLine = document.createElement('div');
+        resultLine.className = FB_IMAGE_TRANSLATE_RESULT_CLASS;
+        resultLine.setAttribute(FB_IMAGE_TRANSLATE_RESULT_ATTR, '1');
+        wrapper.appendChild(resultLine);
+      }
+      resultLine.textContent = '正在识别图片并翻译...';
+
+      try {
+        const imageData = await getImageDataUrlForTranslate(imageEl);
+        const res = await ipc.invoke('controller.facebookCtr.translateImage', {
+          imageData,
+          messageId: String(messageItem.getAttribute?.('data-message-id') || '').trim(),
+          ...optionalSessionKeyPayload(),
+        });
+        if (!res?.success) {
+          throw new Error(res?.msg || '图片翻译失败');
+        }
+        const translated = extractVoiceTranslatedText(res?.data);
+        resultLine.textContent = translated || '图片翻译无返回';
+      } catch (error) {
+        console.error('[FB图片翻译] 翻译失败:', error);
+        resultLine.textContent = `图片翻译失败：${error?.message || '服务异常'}`;
+      } finally {
+        retryBtn.title = '重新翻译图片';
+        retryBtn.setAttribute('aria-label', '重新翻译图片');
+        retryBtn.disabled = false;
+      }
+    });
+
+    retryLine.appendChild(retryBtn);
+    wrapper.appendChild(retryLine);
+    mountWrapperAfterImageUi(messageItem, imageEl, wrapper);
+  };
+
   /**
    * 后端 history 约定（与业务文档一致）：
    * - type `user`：对方发的消息（incoming）
@@ -559,7 +769,7 @@
     const pickedNewestFirst = [];
     for (let i = items.length - 1; i >= 0 && pickedNewestFirst.length < count; i--) {
       const el = items[i];
-      const t = extractMessageSourceText(el);
+      const t = getMsgItemText(el);
       if (!t) continue;
       if (filterPureNumber && isPureNumberText(t)) continue;
       if (filterPureEmoji && isPureEmojiText(t)) continue;
@@ -669,11 +879,15 @@
     } else if (messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) {
       return;
     }
-    const sourceText = extractMessageSourceText(messageItem);
-    const voiceBubble = isVoiceMessageBubble(messageItem);
+    const sourceText = getMsgItemText(messageItem);
+    const voiceBubble = isMsgItemVoice(messageItem);
     if (voiceBubble) {
       ensureVoiceBlobRetryUi(messageItem);//语音翻译，先隐藏。
     }
+    if (isMsgItemImage(messageItem)) {
+      ensureMsgItemTranslateImage(messageItem);
+    }
+    
     if (!sourceText) return;
     if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(sourceText)) return;
     const messageMeta = buildMessageKey(messageItem, currentTargetLang);

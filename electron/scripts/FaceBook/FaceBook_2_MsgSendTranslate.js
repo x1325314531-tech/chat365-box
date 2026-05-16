@@ -775,7 +775,7 @@
   };
   const resolveFacebookTranslateInvoker  = (p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
   const fetchAiRecommendZhOne = async (index, sharedFromLang, sharedTranslate) => {
-    const translate = sharedTranslate || resolveFacebookTranslateInvoker();
+    const translate = typeof sharedTranslate === 'function' ? sharedTranslate : resolveFacebookTranslateInvoker;
     let fromLang = sharedFromLang;
     if (fromLang == null || fromLang === '') {
       const cfg = await fetchTranslateConfigNew();
@@ -810,7 +810,7 @@
     if (!getAiRecommendShowZh() || !aiRecommendOptions.length) return;
     const cfg = await fetchTranslateConfigNew();
     const fromLang = cfg?.sendSettings?.send_languageTarget || 'en';
-    const translate = resolveFacebookTranslateInvoker();
+    const translate = resolveFacebookTranslateInvoker;
     await Promise.all(aiRecommendOptions.map((_, i) => fetchAiRecommendZhOne(i, fromLang, translate)));
   };
 
