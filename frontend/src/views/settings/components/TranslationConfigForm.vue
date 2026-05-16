@@ -49,6 +49,7 @@
 // 模块级内存缓存：跨组件实例共享，App 生命周期内只请求一次
 const _dictCache = {
   languageList: null,
+  autoLanguageOptions:null,
   toneOptions: null,
   themeOptions: null,
   roleOptions: null
@@ -132,7 +133,7 @@ const toneOptions = ref([])
 const themeOptions = ref([])
 const roleOptions = ref([])
 const languageOptions = ref([])
-
+const autoLanguageOptions =ref([])
 const sourceLanguageOptions = computed(() => {
   return [
     ...languageOptions.value
@@ -150,7 +151,8 @@ const computedOptions = computed(() => ({
   sourceLanguageOptions: sourceLanguageOptions.value,
   toneOptions: toneOptions.value,
   themeOptions:  themeOptions.value,
-   roleOptions: roleOptions.value
+   roleOptions: roleOptions.value,
+   autoLanguageOptions:autoLanguageOptions.value
 }))
 
 const loadLanguages = async () => {
@@ -162,12 +164,22 @@ const loadLanguages = async () => {
 const fetchLanguageList = () => {
   if (_dictCache.languageList) {
     languageOptions.value = _dictCache.languageList
+    autoLanguageOptions.value =_dictCache.autoLanguageOptions
     return
   }
   get('/app/languageList/languageList').then(res => {
     if (res.code === 200) {
-      _dictCache.languageList = res.data
-      languageOptions.value = res.data
+      const data = res.data || []
+      
+      // 1. 缓存原始语言列表
+      _dictCache.languageList = data
+      languageOptions.value = data
+
+      // 2. 创建带“自动检测”的新数组，并缓存
+      const autoList = [{ code: 'auto', displayName: '自动检测' }, ...data]
+      _dictCache.autoLanguageOptions = autoList
+      autoLanguageOptions.value = autoList
+    
     }
   }).catch(error => {
     console.error(t('settings.fetchLanguageFailed'), error)

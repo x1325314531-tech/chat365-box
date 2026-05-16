@@ -28,10 +28,10 @@
     </div>
 
     <div class="sidebar-div" :style="{ order: 2 }">
-      <rightSidebar2
+      <rightSidebar
         class="sidebar-main"
         ref="rightSidebarRef"
-        :ai-visible="isVisibleForTranslateSetting"
+        :ai-visible="aiDrawerVisible"
         :persona-visible="personaDrawerVisible"
         :messenger-chat-id="messengerChatIdFromUrl"
         :messenger-session-key="messengerSessionKeyFromWebview"
@@ -98,12 +98,12 @@
     </div>
 
     <div
-      v-if="isVisibleForTranslateSetting"
+      v-if="aiDrawerVisible"
       :class="!isMaximized ? 'ai-polish-drawer-auto' : ''"
       class="ai-polish-drawer-container ai-polish-drawer-auto"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
-      <drawerRightTranslateSetting
+      <aiPolishing
         v-if="currentCardId"
         :key="`${currentCardId}-${currentConversationId}-${String(messengerChatIdFromUrl || '')}-${String(messengerSessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
         :chat-id="currentCardId"
@@ -112,20 +112,19 @@
         :conversation-id="currentConversationId"
         :initial-text="polishText"
         :settings-target="aiDrawerSettingsTarget"
-        @close="isVisibleForTranslateSetting = false"
+        @close="aiDrawerVisible = false"
         @polishingChangeEnabled="handlePolishingChangeEnabled"
       />
     </div>
   </div>
 </template>
 <script setup>
-const LOG_PREFIX = '[FaceBook.vue]';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
-import rightSidebar2 from "@/views/platform/rightSidebar2.vue";
-import drawerRightTranslateSetting from "@/views/drawerRight/TranslateSetting/index.vue";
+import rightSidebar from "@/views/platform/rightSidebar2.vue";
+import aiPolishing from "@/views/drawerRight/aiPolishing/index.vue";
 import UserPersona from "@/views/drawerRight/UserPersona/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 
@@ -135,7 +134,7 @@ const isEditSettings = ref(false);
 const currentSettingCard = ref(null);
 const isPlacedTop = ref(false);
 const rightSidebarRef = ref(null);
-const isVisibleForTranslateSetting = ref(false);
+const aiDrawerVisible = ref(false);
 const personaDrawerVisible = ref(false);
 const currentCardId = ref('');
 const currentConversationId = ref('');
@@ -194,8 +193,10 @@ const getActiveCard = async () => {
  * 无 webContentsId（旧载荷）或库中尚无 window_id 时不做强校验，避免误拦。
  */
 const handleFbMessengerUrlChanged = async (_event, payload) => {
-  console.log(LOG_PREFIX,'监听sessionKey变化:',payload?.sessionKey  );
-  //ipc.invoke('controller.window.showDialogTip', { text: 'webview-url-changed:'+payload?.sessionKey , time: 2000 }).catch(() => {});
+
+  // const cid2 = String(payload?.chatId || '').trim();
+  // ipc.invoke('controller.window.showDialogTip', { text: 'webview-url-changed:'+cid2, time: 2000 }).catch(() => {});
+
   if (payload?.platform != null && payload.platform !== 'FaceBook') return;
   const cid = String(payload?.chatId || '').trim();
   messengerChatIdFromUrl.value = cid;
@@ -650,7 +651,7 @@ const syncActiveChatId = async () => {
  */
 const initFaceBookSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
-  isVisibleForTranslateSetting.value = false;
+  aiDrawerVisible.value = false;
   polishText.value = '';
   aiDrawerNavNonce.value += 1;
   aiDrawerSettingsTarget.value = { topTab: '', mode: '' };
@@ -678,19 +679,19 @@ const handleActiveFaceBookCardChange = async (card, _phase) => {
 
 const handleOpenDrawer = async (id) => {
   if (id === 'ai') {
-    const nextVisible = !isVisibleForTranslateSetting.value;
+    const nextVisible = !aiDrawerVisible.value;
     if (nextVisible) {
       await syncActiveChatId();
       polishText.value = '';
       personaDrawerVisible.value = false;
     }
-    isVisibleForTranslateSetting.value = nextVisible;
+    aiDrawerVisible.value = nextVisible;
   } else if (id === 'persona') {
     const nextVisible = !personaDrawerVisible.value;
     if (nextVisible) {
       await syncActiveChatId();
       await syncMessengerThreadFromActiveWebviewForPersona();
-      isVisibleForTranslateSetting.value = false;
+      aiDrawerVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
   }
@@ -776,19 +777,13 @@ onMounted(() => {
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
     polishText.value = data?.text || data?.originalText || '';
-    
-    // 互斥逻辑：打开 AI 润色面板时关闭画像抽屉
-    if (data?.text || data?.originalText) {
-      personaDrawerVisible.value = false;
-    }
-
     const target = data?.settingsTarget || {};
     aiDrawerSettingsTarget.value = {
       topTab: typeof target.topTab === 'string' ? target.topTab : '',
       mode: typeof target.mode === 'string' ? target.mode : '',
     };
     aiDrawerNavNonce.value += 1;
-    isVisibleForTranslateSetting.value = true;
+    aiDrawerVisible.value = true;
   });
 
   ipc.on('chat-id-change', (event, data) => {
@@ -815,7 +810,7 @@ onMounted(() => {
   runFacebookControllerExample();
 });
 
-watch([isVisibleForTranslateSetting, personaDrawerVisible], ([aiVis, personaVis]) => {
+watch([aiDrawerVisible, personaDrawerVisible], ([aiVis, personaVis]) => {
     const isAnyDrawerOpen = aiVis || personaVis;
     const reservedWidth = isAnyDrawerOpen
       ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH

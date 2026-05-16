@@ -1,0 +1,1201 @@
+
+let lastPreviewedTranslation = '';
+let lastPreviewedSource = '';
+let currentPreviewText = ''; // 当前预览显示的文本，用于幂等检查防止死循环
+let lastPreviewIsLoading = false; // 上一次预览是否处于加载状态
+let lastGeneratedTranslationText = ''; // 记录最近一次程序生成的译文，供发送前拦截识别
+let previewNode = null;
+let pdrPanelNode = null;
+let currentPdrOriginalText = '';
+let currentPdrAiSuggestion = '';
+let currentPdrTab = 'polish'; // polish | draft | rewrite
+let isPdrTranslationEnabled = false;
+let lastPolishedText = ''; // 记录最后一次润色后的文本，避免重复弹出面板
+const AI_TOOLBAR_COLLAPSE_STORAGE_KEY = 'chat365_whatsapp_ai_toolbar_collapsed';
+
+const FY_OPTIONS = [
+    { value: 9, label: '不翻译' },
+    { value: 1, label: '普通翻译(直发)' }, 
+    { value: 2, label: '普通翻译(预览)' },
+    { value: 5, label: 'AI翻译(直发)' },
+    { value: 6, label: 'AI翻译(润色)' },
+];
+
+const FY_GEAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.483.483 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87a.488.488 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>';
+
+let currentFyType = 1; 
+
+const normalizeFyType = (value) => {
+    const raw = Number(value);
+    const normalized = raw === 3 ? 6 : raw === 4 ? 9 : raw;
+    return [0, 1, 2, 5, 6, 9].includes(normalized) ? normalized : 1;
+};
+
+const getFyType = () => normalizeFyType(currentFyType);
+
+const setFyType = (val) => {
+    const next = normalizeFyType(val);
+    currentFyType = next;
+    persistFyTypeToConfig(next).catch(console.error);
+    updateFyTypeUi();
+};
+
+async function persistFyTypeToConfig(type) {
+    try {
+        const userRes = await window.electronAPI.getUserInfo();
+        const accountId = userRes?.data?.accountId || userRes?.data?.id || 'default';
+        const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+        const sessionId = formatSessionId(rawChatId);
+
+        // 1. 获取当前配置
+        const res = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', {
+            platformId: 'whatsapp',
+            accountId: accountId,
+            sessionId: sessionId
+        });
+
+        if (!res || !res.status || !res.data) {
+            console.error('❌ [Config] 获取当前配置失败:', res);
+            return;
+        }
+
+        let config = res.data;
+        // 移除服务端返回的辅助标记字段
+        delete config._isSystemDefault;
+        delete config._isIndependent;
+
+        // 2. 根据 type 更新嵌套配置路径
+        if (type === 9) {
+            config.send.text.isAuto = false;
+        } else {
+            config.send.text.isAuto = true;
+            if (type === 1) {
+                config.send.text.autoOptions.showPreview = false;
+                if (config.send.text.autoOptions.channel === 'ai') {
+                    config.send.text.autoOptions.channel = 'google';
+                }
+                config.send.text.aiConfig.polish.isEnabled = false;
+            } else if (type === 2) {
+                config.send.text.autoOptions.showPreview = true;
+                if (config.send.text.autoOptions.channel === 'ai') {
+                    config.send.text.autoOptions.channel = 'google';
+                }
+                config.send.text.aiConfig.polish.isEnabled = false;
+            } else if (type === 5) {
+                config.send.text.autoOptions.channel = 'ai';
+                config.send.text.autoOptions.showPreview = false;
+                config.send.text.aiConfig.polish.isEnabled = false;
+            } else if (type === 6) {
+                config.send.text.autoOptions.channel = 'ai';
+                config.send.text.aiConfig.polish.isEnabled = true;
+            }
+        }
+
+        console.log('📡 [Config] 正在保存翻译模式:', type, config);
+        
+        // 3. 持久化到 session.db
+        const saveRes = await window.electronAPI.ipcRenderer.invoke('controller.setting.saveTranslationConfig', {
+            platformId: 'whatsapp',
+            accountId: accountId,
+            sessionId: sessionId,
+            configData: config
+        });
+
+        if (saveRes && saveRes.status) {
+            console.log('✅ [Config] 翻译模式持久化成功');
+            await syncGlobalConfig();
+        }
+    } catch (e) {
+        console.error('❌ [Config] persistFyTypeToConfig 异常:', e);
+    }
+}
+
+    const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+    const sessionId = formatSessionId(rawChatId);
+    
+    // 根据 type 更新全局配置副本或发起 IPC
+    // 这里参考 FaceBook 逻辑，更新对应的开关
+    let updates = {};
+    if (type === 9) {
+        updates = { sendAutoTranslate: false, aiReplyToggle: false };
+    } else if (type === 1) {
+        updates = { sendAutoTranslate: true, translatePreview: false, aiTranslationToggle: 'common', aiReplyToggle: false };
+    } else if (type === 2) {
+        updates = { sendAutoTranslate: true, translatePreview: true, aiTranslationToggle: 'common', aiReplyToggle: false };
+    } else if (type === 5) {
+        updates = { sendAutoTranslate: true, aiTranslationToggle: 'ai', aiTranslationPreview: false, aiReplyToggle: false };
+    } else if (type === 6) {
+        updates = { aiReplyToggle: true };
+    }
+
+    console.log('📡 [Config] 正在持久化翻译模式:', type, updates);
+    await window.electronAPI.updateSessionConfig({
+        sessionId: sessionId,
+        config: updates
+    });
+    
+    // 同步本地状态
+    await syncGlobalConfig();
+}
+
+function updateFyTypeUi() {
+    const label = document.getElementById('fySettingLabel');
+    if (!label) return;
+    const opt = FY_OPTIONS.find(o => o.value === getFyType());
+    label.textContent = opt ? opt.label : '翻译设置';
+}
+
+function hydrateFyTypeFromConfig() {
+    if (globalAiConfig?.aiReplyToggle) {
+        currentFyType = 6;
+    } else if (globalConfig?.sendAutoTranslate) {
+        if (globalAiTranslateConfig?.aiTranslationToggle === 'ai') {
+            currentFyType = 5;
+        } else {
+            currentFyType = globalConfig.translatePreview ? 2 : 1;
+        }
+    } else {
+        currentFyType = 9;
+    }
+    updateFyTypeUi();
+}
+
+
+// 钱包地址正则 (ETH/BNB/TRON等)
+const walletAddressRegex = /\b0x[a-fA-F0-9]{40}\b/g;
+const tronAddressRegex = /\bT[a-zA-Z0-9]{33}\b/g;
+
+function isKnownGeneratedTranslationText(text) {
+    const normalizedText = normalizeText(text || '');
+    if (!normalizedText) return false;
+
+    const candidates = [
+        currentPreviewText,
+        lastPreviewedTranslation,
+        lastGeneratedTranslationText
+    ]
+        .map(item => normalizeText(item || ''))
+        .filter(Boolean);
+
+    return candidates.includes(normalizedText);
+}
+
+/**
+ * 调用 AI 润色接口
+ */
+async function callAgentChatAPI(content, type = 'polish') {
+    if (!globalAiConfig) {
+        console.warn('⚠️ AI配置未加载，尝试重新同步...');
+        await syncGlobalConfig();
+    }
+    
+    // 如果是草稿，获取更多历史（10条），润色/重写则默认条数
+    const historyCount = type === 'draft' ? 10 : (globalAiConfig?.historyCount || 3);
+    const history = getChatHistory(historyCount);
+    
+    const tone = (window._local_ai_config && window._local_ai_config.enabled && window._local_ai_config.tone) ? window._local_ai_config.tone : (globalAiConfig?.tone || '友好的');
+    const theme = (window._local_ai_config && window._local_ai_config.enabled && window._local_ai_config.theme) ? window._local_ai_config.theme : (globalAiConfig?.theme || '默认');
+    const role = (window._local_ai_config && window._local_ai_config.enabled && window._local_ai_config.role) ? window._local_ai_config.role : (globalAiConfig?.role || '朋友');
+
+    const params = {
+        type: type, // 区分模式：polish | draft | rewrite
+        content: content,
+        history: history,
+        tone: tone,
+        theme: theme,
+        role: role,
+        targetLanguage: getTargetLanguage() || 'zh',
+        modelName: globalAiConfig?.model || 'Gemini'
+    };
+    
+    console.log(`🚀 发起 AI [${type}] 请求，参数:`, params);
+    return await window.electronAPI.agentChat(params);
+}
+
+/**
+ * 执行 AI 翻译流程
+ */
+async function performAiTranslate(content) {
+    if (!globalAiTranslateConfig) {
+        console.error('❌ AI 翻译配置未就绪');
+        // 如果配置没加载，降级直接发送？或者提示用户？
+        // 这里选择提示并返回，防止误操作
+        window.electronAPI.showNotification({ message: 'AI 翻译配置未就绪，请稍后刷新重试', type: 'is-warning' });
+        return;
+    }
+
+    const config = globalAiTranslateConfig;
+    
+    // 显示加载状态
+    const loadingNode = generateLoadingNode();
+    loadingNode.id = 'aiTranslateLoading';
+    const inputArea = document.querySelector('footer div[contenteditable="true"]')?.parentNode?.parentNode;
+    operationNode('add', loadingNode, inputArea);
+  console.log('🚀 调用 AI 翻译配置:', config);
+    try {
+        const history =config.historyCount>0?  getChatHistory(config.historyCount):[];
+        const params = {
+            content: content,
+            targetLanguage: config.aiTranslationTargetLang || 'en',
+            validationLevel: config.validationLevel || 'full',
+            englishDialect: config.enTargetLang || 'british',
+            modelName: config.model || 'Gemini',
+            history: history
+        };
+
+        console.log('🚀 调用 AI 翻译端点 API:', params);
+        const res = await window.electronAPI.agentChatTranslate(params);
+
+        if (res && res.success) {
+            const translatedText = res.data.translatedContent;
+            lastGeneratedTranslationText = translatedText;
+            console.log('✅ AI 翻译成功:', translatedText);
+            if(config?.aiTranslationPreview&&res && res.success) { 
+                lastPreviewedTranslation = res.data.translatedContent;
+            currentPreviewText = res.data.translatedContent;
+            lastPreviewedSource = content;
+            updatePreviewUI(res.data.translatedContent);
+            return;
+            }else{
+                // 更新输入框内容
+            replaceInputWithAiTranslation(translatedText);
+            }
+            
+        } else {
+            console.error('❌ AI 翻译失败:', res?.msg);
+            window.electronAPI.showNotification({ message: `AI 翻译失败: ${res?.msg || '未知错误'}`, type: 'is-danger' });
+        }
+    } catch (error) {
+        console.error('❌ AI 翻译发生异常:', error);
+        window.electronAPI.showNotification({ message: 'AI 翻译处理异常', type: 'is-danger' });
+    } finally {
+        // 移除加载状态
+        operationNode('remove', document.getElementById('aiTranslateLoading'));
+    }
+}
+
+/**
+ * 将翻译结果应用到输入框
+ */
+function replaceInputWithAiTranslation(translatedText) {
+    const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+    if (editableDiv) {
+        lastPolishedText = translatedText; // 标记，使下一次回车正常发送
+        editableDiv.focus();
+        
+        // 使用与 PDR 相同的替换逻辑
+        setTimeout(() => {
+            document.execCommand('selectAll', false, null);
+            setTimeout(() => {
+                document.execCommand('delete', false, null);
+                setTimeout(() => {
+                    document.execCommand('insertText', false, translatedText);
+                }, 50);
+            }, 100);
+        }, 150);
+
+        // window.electronAPI.showNotification({ message: '✨ AI 翻译已应用', type: 'is-success' });
+        
+        // 视觉反馈动画
+        editableDiv.style.transition = 'background 0.3s';
+        editableDiv.style.background = 'rgba(37, 211, 102, 0.15)';
+        setTimeout(() => editableDiv.style.background = '', 500);
+    }
+}
+
+/**
+ * 唤起 AI 润色面板并传递文本
+ */
+function showPdrPanel(text) {
+    if (!text || !text.trim()) return;
+    
+    console.log('✨ [AI Polish] 准备唤起面板，原文:', text.substring(0, 30));
+    
+    // 确保使用统一格式的 sessionId
+    const rawChatId = getCurrentChatId();
+    const sessionId = formatSessionId(rawChatId);
+    
+    window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+        text: text,
+        originalText: text,
+        chatId: sessionId || 'default'
+    }); 
+}
+
+async function performAiPolish(text, force = false) {
+    await performAiGeneric('polish', text, force);
+}
+
+async function performAiDraft(force = false) {
+    await performAiGeneric('draft', '', force);
+}
+
+async function performAiRewrite(text, force = false) {
+    await performAiGeneric('rewrite', text, force);
+}
+
+/**
+ * 通用的 AI 请求执行器
+ */
+async function performAiGeneric(type, text, force = false) {
+    if (!pdrPanelNode) return;
+    const loadingUi = pdrPanelNode.querySelector('#pdr-loading-ui');
+    const suggestionText = pdrPanelNode.querySelector('#pdr-suggestion-text');
+    const replaceBtn = pdrPanelNode.querySelector('#pdr-replace-btn');
+    const addBtn = pdrPanelNode.querySelector('#pdr-add-btn');
+
+    if (loadingUi) loadingUi.style.display = 'flex';
+    if (suggestionText) suggestionText.textContent = '';
+    if (replaceBtn) replaceBtn.disabled = true;
+    if (addBtn) addBtn.disabled = true;
+
+    try {
+        // 1. 尝试从缓存获取
+        if (!force) {
+            const cached = await getPolishCache(text, type);
+            if (cached && cached.suggestion) {
+                console.log('✨ [Cache] 命中 AI 润色缓存:', type);
+                currentPdrAiSuggestion = cached.suggestion;
+                
+                if (suggestionText) {
+                    await renderContentWithOptionalTranslation(suggestionText, cached.suggestion);
+                }
+                if (replaceBtn) replaceBtn.disabled = false;
+                if (addBtn) addBtn.disabled = false;
+                if (loadingUi) loadingUi.style.display = 'none';
+                return;
+            }
+        }
+
+        // 2. 调用 API
+        const res = await callAgentChatAPI(text, type);
+        if (res && res.success) {
+            currentPdrAiSuggestion = res.data;
+            
+            // 存入缓存
+            await savePolishCache(text, type, res.data);
+
+            if (suggestionText) {
+                await renderContentWithOptionalTranslation(suggestionText, res.data);
+            }
+            if (replaceBtn) replaceBtn.disabled = false;
+            if (addBtn) addBtn.disabled = false;
+        } else {
+            if (suggestionText) suggestionText.innerHTML = `<span style="color: #ff4d4f; font-size: 13px;">❌ ${res?.msg || 'AI 服务当前不可用'}</span>`;
+        }
+    } catch (e) {
+        if (suggestionText) suggestionText.innerHTML = `<span style="color: #ff4d4f; font-size: 13px;">❌ 接口异常，请稍后刷新重试</span>`;
+    } finally {
+        if (loadingUi) loadingUi.style.display = 'none';
+    }
+}
+
+/**
+ * 辅助函数：根据开关状态渲染内容（含可能的翻译）
+ */
+async function renderContentWithOptionalTranslation(container, suggestion) {
+    if (!isPdrTranslationEnabled) {
+        renderAiSuggestionWithTranslation(container, suggestion, null);
+        return;
+    }
+
+    try {
+        const transRes = await translateTextAPI(suggestion, 'auto', 'zh');
+        if (transRes.success) {
+            renderAiSuggestionWithTranslation(container, suggestion, transRes.data);
+        } else {
+            renderAiSuggestionWithTranslation(container, suggestion, null);
+        }
+    } catch (err) {
+        renderAiSuggestionWithTranslation(container, suggestion, null);
+    }
+}
+
+/**
+ * 辅助函数：渲染带有翻译的建议内容
+ */
+function renderAiSuggestionWithTranslation(container, original, translation) {
+    if (!container) return;
+    
+    let html = `
+        <div class="pdr-original-box" style="position: relative;">
+            ${original}
+            <div class="pdr-copy-icon" title="复制建议" style="position: absolute; top: 0; right: 0; cursor: pointer; opacity: 0.6; transition: opacity 0.2s;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            </div>
+        </div>
+    `;
+
+    if (translation) {
+        html += `
+        <div class="pdr-translation-box" style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,0.15); color: #2ed36a; font-size: 13px; font-weight: 500;">
+            <div style="font-size: 11px; opacity: 0.6; margin-bottom: 4px; color: #fff;">翻译结果:</div>
+            ${translation}
+        </div>
+        `;
+    }
+
+    container.innerHTML = html;
+
+    // 绑定复制事件
+    const copyIcon = container.querySelector('.pdr-copy-icon');
+    if (copyIcon) {
+        copyIcon.onclick = (e) => {
+            e.stopPropagation();
+            navigator.clipboard.writeText(original).then(() => {
+                window.electronAPI.showNotification({ message: '已复制建议到剪贴板', type: 'is-success' });
+            });
+        };
+        copyIcon.onmouseover = () => copyIcon.style.opacity = '1';
+        copyIcon.onmouseout = () => copyIcon.style.opacity = '0.6';
+    }
+}
+
+function replaceInputWithPdrSuggestion(suggestion) {
+    const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+    if (editableDiv) {
+        lastPolishedText = suggestion; // 核心：记录最后一次润色文本
+        editableDiv.focus();
+        setTimeout(()=> { 
+                    document.execCommand('selectAll', false, null);
+                    setTimeout(()=> {
+                        document.execCommand('delete', false, null);
+                          setTimeout(()=> {
+                          document.execCommand('insertText', false, suggestion);
+                      }, 50)
+                    }, 100)
+                 }, 150)
+        window.electronAPI.showNotification({ message: '✨ AI 优化内容已应用至草稿', type: 'is-success' });
+        
+        // 微动画反馈
+        editableDiv.style.transition = 'background 0.3s';
+        editableDiv.style.background = 'rgba(46, 211, 106, 0.1)';
+        setTimeout(() => editableDiv.style.background = '', 500);
+    }
+}
+
+/**
+ * 直接将润色后的文本作为消息发送
+ */
+function sendPolishedMessage(text) {
+    // --- 增加中文消息拦截校验 ---
+    if (shouldBlockChinese(text, true)) {
+        console.warn('🚫 [AI] 润色后的消息包含中文，拦截发送');
+        window.electronAPI.showNotification({
+            message: '翻译/润色后的内容包含中文，根据配置已拦截发送',
+            type: 'is-danger'
+        });
+        return;
+    }
+
+    const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+    if (editableDiv) {
+        lastPolishedText = text; // 记录，避免被 handleSendButtonClick 再次拦截
+        editableDiv.focus();
+            setTimeout(()=> { 
+                    document.execCommand('selectAll', false, null);
+                    setTimeout(()=> {
+                        document.execCommand('delete', false, null);
+                          setTimeout(()=> {
+                          document.execCommand('insertText', false, text);
+                      }, 50)
+                    }, 100)
+                 }, 150)
+        // 稍微延迟后点击发送
+        setTimeout(() => {
+            const sendBtn = document.querySelector('footer span[data-icon="wds-ic-send-filled"]')?.closest('button') || 
+                            document.querySelector('footer span[data-icon="send"]')?.closest('button');
+            if (sendBtn) {
+                console.log('🚀 [AI] 正在自动点击发送按钮');
+                _isSendingProgrammatically = true;
+                sendBtn.click();
+                setTimeout(() => { _isSendingProgrammatically = false; }, 1000);
+            }
+        }, 500);
+    }
+}
+
+/**
+ * 注入输入框上方的 AI 工具栏
+ */
+function injectAiToolbar() {
+    if (!globalAiConfig?.aiReplyToggle) {
+        const existing = document.getElementById('chat365-ai-toolbar');
+        if (existing) existing.remove();
+        return;
+    }
+
+    const footer = document.querySelector('footer');
+    if (!footer) return;
+
+    // 获取当前会话 ID
+    const chatId = window._chat365_state.currentChatId || getCurrentChatId();
+    if (!chatId) return;
+    
+    if (typeof window._chat365_state.aiToolbarCollapsed !== 'boolean') {
+        try {
+            window._chat365_state.aiToolbarCollapsed = localStorage.getItem(AI_TOOLBAR_COLLAPSE_STORAGE_KEY) === '1';
+        } catch (error) {
+            window._chat365_state.aiToolbarCollapsed = false;
+        }
+    }
+
+    // 初始化该会话的独立配置 (如果不存在)
+    // 核心变更：不再异步从 SQLite 加载旧缓存，而是依赖 syncGlobalConfig 同步的最准确状态
+    if (!window._chat365_state._local_ai_configs[chatId]) {
+        window._chat365_state._local_ai_configs[chatId] = { 
+            ...DEFAULT_LOCAL_AI_CONFIG,
+            enabled: false // 默认为全局，等待 syncGlobalConfig 更新
+        };
+    }
+
+    // 更新全局引用
+    window._local_ai_config = window._chat365_state._local_ai_configs[chatId];
+
+    window._dictTone = window._dictTone || [];
+    window._dictTheme = window._dictTheme || [];
+    window._dictRole = window._dictRole || [];
+
+    const fetchDicts = async () => {
+        if (!window._dictTone.length) {
+            const res = await window.electronAPI.getDictData('box_agent_tone');
+            if (res && res.code === 200) window._dictTone = res.data;
+        }
+        if (!window._dictTheme.length) {
+            const res = await window.electronAPI.getDictData('box_agent_theme');
+            if (res && res.code === 200) window._dictTheme = res.data;
+        }
+        if (!window._dictRole.length) {
+            const res = await window.electronAPI.getDictData('box_agent_role');
+            if (res && res.code === 200) window._dictRole = res.data;
+        }
+    };
+
+    fetchDicts().then(() => {
+        const toolbar = document.querySelector('#chat365-ai-toolbar');
+        if (toolbar) {
+            renderToolbarConfig(toolbar);
+        }
+    });
+
+    let toolbar = document.getElementById('chat365-ai-toolbar');
+    const isChatChanged = window._chat365_state.lastToolbarChatId !== chatId;
+    const setToolbarCollapsedState = (collapsed) => {
+        window._chat365_state.aiToolbarCollapsed = !!collapsed;
+        try {
+            localStorage.setItem(AI_TOOLBAR_COLLAPSE_STORAGE_KEY, collapsed ? '1' : '0');
+        } catch (error) {
+            console.warn('保存 AI 工具栏折叠状态失败:', error);
+        }
+    };
+
+    const applyToolbarCollapsedState = (container) => {
+        if (!container) return;
+        const collapsed = !!window._chat365_state.aiToolbarCollapsed;
+        const expandPanel = container.querySelector('#ai-toolbar-expand-panel');
+        const autoPolishPanel = container.querySelector('#ai-btn-auto-polish')
+        const configArea = container.querySelector('#ai-toolbar-config-area');
+        const moreBtn = container.querySelector('#ai-btn-expand-more');
+        const toggleBtn = container.querySelector('#ai-btn-config-collapse');
+
+        if (expandPanel) {
+            expandPanel.style.display = collapsed ? 'none' : 'flex';
+        }
+        if(autoPolishPanel) { 
+            autoPolishPanel.style.display = collapsed ? 'none' : 'flex';
+        }
+
+        if (configArea) {
+            configArea.style.display = collapsed ? 'none' : 'flex';
+            configArea.style.marginLeft = '0';
+            configArea.style.paddingLeft = '8px';
+            configArea.style.borderLeft = '1px solid #eee';
+        }
+
+        if (moreBtn) {
+            moreBtn.classList.toggle('is-active', !collapsed);
+            moreBtn.title = collapsed ? '展开更多AI配置' : '更多AI配置已展开';
+        }
+
+        if (toggleBtn) {
+            toolbar.style.background  = collapsed ? 'transparent' : 'rgba(255, 255, 255, 0.92)';
+            toolbar.style.border  = collapsed ? 'none' : '1px solid rgba(0, 0, 0, 0.1';
+            toolbar.style.padding  = collapsed ? '0' : '8px 12px';
+            toolbar.style.boxShadow  = collapsed ? 'none' : '0 8px 20px rgba(0, 0, 0, 0.12)';
+            toggleBtn.classList.toggle('is-collapsed', collapsed);
+            toggleBtn.title = collapsed ? '展开配置' : '收起配置';
+            const iconNode = toggleBtn.querySelector('.toggle-icon');
+            const textNode = toggleBtn.querySelector('.toggle-text');
+            if (iconNode) iconNode.textContent = collapsed ? '>' : '<';
+            if (textNode) textNode.textContent = collapsed ? '展开' : '收起';
+        }
+    };
+
+    const syncToolbarExpandUi = (container) => {
+        if (!container) return;
+        const toggleBtn = container.querySelector('#ai-btn-config-collapse');
+        if (!toggleBtn) return;
+
+        toggleBtn.title = '收起配置';
+        const iconNode = toggleBtn.querySelector('.toggle-icon');
+        const textNode = toggleBtn.querySelector('.toggle-text');
+        if (iconNode) iconNode.textContent = '<';
+        if (textNode) textNode.textContent = '收起';
+    };
+
+    if (!toolbar) {
+        toolbar = document.createElement('div');
+        toolbar.id = 'chat365-ai-toolbar';
+        footer.parentNode.insertBefore(toolbar, footer);
+    }
+    
+    hydrateFyTypeFromConfig();
+    const fyLabel = FY_OPTIONS.find(o => o.value === getFyType())?.label || '翻译设置';
+
+    if (isChatChanged || !toolbar.innerHTML.trim()) {
+        toolbar.innerHTML = `
+            <div class="ai-toolbar-btn ai-toolbar-more-btn" id="ai-btn-expand-more" title="展开更多AI配置">
+                <span class="more-icon">AI</span>
+            </div>
+            <div class="ai-toolbar-btn" id="fySettingBtn" style="position: relative;">
+                <span id="fySettingLabel">${fyLabel}</span>
+                <div id="fySettingMenu" class="fy-setting-menu">
+                    ${FY_OPTIONS.map((opt) => {
+                        return `<div class="fy-option" data-value="${opt.value}">${opt.label}</div>`;
+                    }).join('')}
+                </div>
+            </div>
+            <div class="ai-toolbar-btn" id="ai-btn-auto-polish">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5z"/></svg>
+                AI润色
+            </div>
+            <div id="ai-toolbar-expand-panel" style="display: flex; align-items: center; gap: 8px;">
+                <div class="ai-toolbar-btn ai-toolbar-toggle-btn" id="ai-btn-config-collapse" title="收起配置">
+                    <span class="toggle-icon">&lt;</span>
+                    <span class="toggle-text">收起</span>
+                </div>
+                <div id="ai-toolbar-config-area" style="display: flex; align-items: center; gap: 8px; margin-left: 0; border-left: 1px solid #eee; padding-left: 8px;">
+                    <!-- 配置区域容器 -->
+                </div>
+            </div>
+        `;
+        
+        const menu = toolbar.querySelector('#fySettingMenu');
+        const btn = toolbar.querySelector('#fySettingBtn');
+        
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            menu.classList.toggle('show');
+        };
+
+        menu.querySelectorAll('.fy-option').forEach(opt => {
+            opt.onclick = (e) => {
+                e.stopPropagation();
+                const val = Number(opt.getAttribute('data-value'));
+                setFyType(val);
+                menu.classList.remove('show');
+                toolbar.querySelector('#fySettingLabel').textContent = opt.textContent;
+            };
+        });
+
+        document.addEventListener('click', () => {
+            menu.classList.remove('show');
+        });
+    }
+    
+    const renderToolbarConfig = (container) => {
+        const area = container.querySelector('#ai-toolbar-config-area');
+        if (!area) return;
+
+        // 核心修正：如果当前有任何下拉框处于打开状态，跳过重绘，避免干扰用户操作
+        if (area.querySelector('.ai-custom-select.open')) {
+            return;
+        }
+        
+        const getDictLabel = (dict, value) => {
+            if (!dict || !dict.length) return '默认';
+            const item = dict.find(i => i.dictValue === value);
+            return item ? item.dictLabel : '默认';
+        };
+
+        const gTone = getDictLabel(window._dictTone, globalAiConfig?.tone);
+        const gTheme = getDictLabel(window._dictTheme, globalAiConfig?.theme);
+        const gRole = getDictLabel(window._dictRole, globalAiConfig?.role);
+
+        if (!window._local_ai_config.enabled) {
+            area.innerHTML = `
+                <div class="pdr-switch-container" style="flex-direction: row; border-radius:8px; padding:6px 12px;  border: 1px solid #eee;">
+                    <span style="font-size: 11px; opacity: 0.7; font-weight: normal; color: #555;">独立AI配置</span>
+                    <label class="pdr-switch" style="pointer-events: none; opacity: 0.7;">
+                        <input
+                            type="checkbox"
+                            id="local-ai-toggle"
+                            data-display-only="1"
+                            tabindex="-1"
+                            aria-disabled="true"
+                            ${window._local_ai_config.enabled ? 'checked' : ''}
+                            style="accent-color: #22C55E; pointer-events: none;"
+                        >
+                        <span class="pdr-slider" style="background: ${window._local_ai_config.enabled ? '#22C55E' : '#dcdfe6'};"></span>
+                    </label>
+                </div>
+                <div style="display: flex; gap: 4px; border: 1px solid #2ed36a; border-radius: 12px; padding: 6px 12px; font-size: 11px; color: #2ed36a; background: rgba(46, 211, 106, 0.05);">
+                    <span>回复语调: ${gTone}</span> | 
+                    <span>回复主题: ${gTheme}</span> | 
+                    <span>回复角色: ${gRole}</span>
+                </div>
+            `;
+        } else {
+            const makeCustomDropdown = (id, label, dict, selectedValue) => {
+                const selectedItem = dict.find(item => item.dictValue === selectedValue) || dict[0] || {};
+
+                return `
+                    <div class="ai-custom-select" id="${id}" style="cursor: default;">
+                        <div class="ai-select-label">${label}</div>
+                        <div class="ai-select-trigger" style="cursor: default;  border: none; background: transparent; pointer-events: none;">
+                            <span class="select-value">${selectedItem.dictLabel || ''}</span>
+                        </div>
+                    </div>
+                `;
+            };
+
+            area.innerHTML = `
+                <div class="pdr-switch-container" style="flex-direction: row; margin-right: 8px; border-radius:8px; padding:4px 12px;  border: 1px solid #eee;">
+                    <span style="font-size: 11px; opacity: 0.7;  font-weight: normal; color: #555;">独立AI配置</span>
+                    <label class="pdr-switch" style="pointer-events: none; opacity: 0.7;">
+                        <input
+                            type="checkbox"
+                            id="local-ai-toggle"
+                            data-display-only="1"
+                            tabindex="-1"
+                            aria-disabled="true"
+                            ${window._local_ai_config.enabled ? 'checked' : ''}
+                            style="accent-color: #22C55E; pointer-events: none;"
+                        >
+                        <span class="pdr-slider" style="background: ${window._local_ai_config.enabled ? '#22C55E' : '#dcdfe6'};"></span>
+                    </label>
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    ${makeCustomDropdown('local-tone-select', '语调:', window._dictTone, window._local_ai_config.tone || globalAiConfig?.tone)}
+                    ${makeCustomDropdown('local-theme-select', '主题:', window._dictTheme, window._local_ai_config.theme || globalAiConfig?.theme)}
+                    ${makeCustomDropdown('local-role-select', '角色:', window._dictRole, window._local_ai_config.role || globalAiConfig?.role)}
+                </div>
+            `;
+        }
+
+        const localAiToggle = area.querySelector('#local-ai-toggle');
+        if (localAiToggle && localAiToggle.dataset.displayOnly !== '1') {
+            localAiToggle.onchange = (e) => {
+                window._local_ai_config.enabled = e.target.checked;
+                if (window._local_ai_config.enabled) {
+                    // Initialize default local values from global if empty
+                    if (!window._local_ai_config.tone) window._local_ai_config.tone = globalAiConfig?.tone;
+                    if (!window._local_ai_config.theme) window._local_ai_config.theme = globalAiConfig?.theme;
+                    if (!window._local_ai_config.role) window._local_ai_config.role = globalAiConfig?.role;
+                }
+                saveSessionIndependentAiConfig(chatId, window._local_ai_config);
+                renderToolbarConfig(container);
+            };
+        }
+
+        applyToolbarCollapsedState(container);
+        syncToolbarExpandUi(container);
+    };
+
+    if (!document.getElementById('ai-toolbar-style')) {
+        const style = document.createElement('style');
+        style.id = 'ai-toolbar-style';
+        style.textContent = `
+            #chat365-ai-toolbar {
+                display: flex;
+                gap: 8px;
+                padding: 8px 12px;
+                background: rgba(255, 255, 255, 0.92);
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+                border: 1px solid rgba(0, 0, 0, 0.1);
+                border-radius: 12px;
+                align-items: center;
+                z-index: 100;
+                position: absolute;
+                bottom: 65px; /* 悬浮高度，适配 WhatsApp footer 常规高度 */
+                left: 20px;
+                box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            }
+            .ai-toolbar-btn {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 6px 12px;
+                background: #fff;
+                border: 1px solid #eee;
+                border-radius: 8px;
+                font-size: 11px;
+                font-weight: 600;
+                color: #555;
+                cursor: pointer;
+                transition: all 0.2s;
+            }
+            .ai-toolbar-btn:hover {
+                background: #f0fff4;
+                border-color: #2ed36a;
+                color: #2ed36a;
+                transform: translateY(-2px);
+                box-shadow: 0 4px 10px rgba(46, 211, 106, 0.2);
+            }
+            .ai-toolbar-btn svg { color: #2ed36a; }
+            .ai-toolbar-more-btn {
+                width: 32px;
+                min-width: 32px;
+                justify-content: center;
+                padding: 6px 0;
+                border-radius:50%;
+            }
+            .ai-toolbar-more-btn .more-icon {
+                font-size: 18px;
+                line-height: 1;
+                font-weight: 700;
+                margin-top: -1px;
+            }
+            .ai-toolbar-more-btn.is-active {
+                background: #f0fff4;
+                border-color: #2ed36a;
+                color: #2ed36a;
+                box-shadow: 0 4px 10px rgba(46, 211, 106, 0.18);
+                border-radius:8px;
+            }
+            #ai-toolbar-expand-panel {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .ai-toolbar-toggle-btn {
+                min-width: 62px;
+                justify-content: center;
+                gap: 4px;
+            }
+            .ai-toolbar-toggle-btn .toggle-icon {
+                font-size: 10px;
+                line-height: 1;
+                font-weight: 700;
+            }
+            .ai-toolbar-toggle-btn.is-collapsed {
+                background: #f0fff4;
+                border-color: #2ed36a;
+                color: #2ed36a;
+            }
+
+            .ai-custom-select {
+                position: relative; display: flex; align-items: center; border: 1px solid #dcdfe6;
+                border-radius:8px; background: #fff;  padding:6px 12px; font-size: 11px; user-select: none;
+            }
+            .ai-select-label {
+                background: #fff; padding: 0 4px; height: 100%; display: flex; align-items: center;
+                 color: #606266; white-space: nowrap;
+            }
+            .ai-select-trigger {
+                padding: 0px; display: flex; align-items: center; justify-content: space-between;
+                cursor: pointer; color: #303133; white-space: nowrap; height: 100%;
+            }
+            .ai-select-arrow { color: #c0c4cc; margin-left: 4px; transition: transform .3s; }
+            .ai-custom-select.open .ai-select-arrow { transform: rotate(180deg); }
+            .ai-select-dropdown {
+                position: absolute; bottom: calc(100% + 4px); top: auto; left: 0; min-width: 100%; background: #fff;
+                border: 1px solid #e4e7ed; border-radius: 4px; box-shadow: 0 -2px 12px 0 rgba(0,0,0,.1);
+                display: none; padding: 4px 0; z-index: 2000; max-height: 300px; overflow-y: auto;
+            }
+            .ai-custom-select.open .ai-select-dropdown { display: block; }
+            .ai-select-option {
+                padding: 6px 12px; display: flex; align-items: center; justify-content: space-between;
+                cursor: pointer; white-space: nowrap; color: #606266; transition: background .2s, color .2s; gap: 8px;
+            }
+            .ai-select-option:hover { background: #f5f7fa; }
+            .ai-select-option.selected { color: #fff; font-weight: 600; background: #25d366; }
+
+            .fy-setting-menu {
+                position: absolute;
+                bottom: 100%;
+                left: 0;
+                margin-bottom: 8px;
+                background: #fff;
+                border: 1px solid rgba(0,0,0,0.08);
+                border-radius: 12px;
+                box-shadow: 0 10px 28px rgba(0,0,0,0.16);
+                padding: 6px;
+                display: none;
+                min-width: 140px;
+                z-index: 1000;
+            }
+            .fy-setting-menu.show {
+                display: block;
+            }
+            .fy-option {
+                padding: 8px 12px;
+                border-radius: 8px;
+                cursor: pointer;
+                font-size: 11px;
+                color: #1c1e21;
+                white-space: nowrap;
+                transition: background 0.2s;
+            }
+            .fy-option:hover {
+                background: #f0f2f5;
+                color: #2ed36a;
+            }
+        `;
+        document.head.appendChild(style);
+
+    }
+    
+    // 注入到 footer 的直接父级，并确保父级是 relative
+    if (footer.parentElement && getComputedStyle(footer.parentElement).position === 'static') {
+        footer.parentElement.style.position = 'relative';
+    }
+    footer.parentNode.insertBefore(toolbar, footer);
+    
+    // 渲染初始配置区 (使用已有的或全局的)
+    renderToolbarConfig(toolbar);
+
+    const moreBtn = toolbar.querySelector('#ai-btn-expand-more');
+    if (moreBtn) {
+        moreBtn.onclick = () => {
+            const collapsed = window._chat365_state.aiToolbarCollapsed;
+            setToolbarCollapsedState(!collapsed);
+            applyToolbarCollapsedState(toolbar);
+            syncToolbarExpandUi(toolbar);
+        };
+    }
+
+    const collapseBtn = toolbar.querySelector('#ai-btn-config-collapse');
+    if (collapseBtn) {
+        collapseBtn.onclick = () => {
+            setToolbarCollapsedState(true);
+            applyToolbarCollapsedState(toolbar);
+            syncToolbarExpandUi(toolbar);
+        };
+    }
+    applyToolbarCollapsedState(toolbar);
+    syncToolbarExpandUi(toolbar);
+    
+    toolbar.querySelector('#ai-btn-auto-polish').onclick = () => {
+        const text = getInputContent();
+        const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+        const sessionId = formatSessionId(rawChatId);
+        console.log('自动润色', sessionId, text);
+        
+        window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+            text: text || '',
+            originalText: text || '',
+            chatId: sessionId
+        });
+    };
+    const btnCn = toolbar.querySelector('#ai-btn-translate-cn');
+    if (btnCn) {
+        btnCn.onclick = async () => {
+            const text = getInputContent();
+            if (!text) return;
+            const res = await translateTextAPI(text, getLocalLanguage(), 'zh');
+            if (res.success) replaceInputWithPdrSuggestion(res.data);
+        };
+    }
+    const btnTone = toolbar.querySelector('#ai-btn-change-tone');
+    if (btnTone) {
+        btnTone.onclick = () => {
+            const text = getInputContent();
+            const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+            const sessionId = formatSessionId(rawChatId);
+            window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+                text: text || '',
+                originalText: text || '',
+                chatId: sessionId
+            });
+        };
+    }
+}
+
+/**
+ * 注入会话顶部的 AI 按钮
+ */
+function injectHeaderAiButton() {
+    if (!globalAiConfig?.aiReplyToggle) {
+        const existing = document.getElementById('chat365-header-ai-btn');
+        if (existing) existing.remove();
+        return;
+    }
+
+    const videoBtn = document.querySelector('header button[aria-label="视频通话"]') || 
+                     document.querySelector('header button[aria-label="Video call"]');
+    
+    if (!videoBtn) {
+        // Fallback to original header selector if video button not found
+        const header = document.querySelector('header[data-testid="conversation-header"]') || 
+                       document.querySelector('header[data-testid="conversation-info-header"]');
+        if (!header || header.querySelector('#chat365-header-ai-btn')) return;
+        
+        let altActions = header.querySelector('div[role="button"]:last-child')?.parentElement;
+        if (!altActions) {
+            const standardIcon = header.querySelector('[data-icon="search"]') || 
+                                 header.querySelector('[data-icon="menu"]');
+            if (standardIcon) altActions = standardIcon.closest('div[role="button"]')?.parentElement;
+        }
+        if (!altActions) return;
+        
+        injectHeaderAiButtonToContainer(altActions);
+    } else {
+        const actionsContainer = videoBtn.parentElement;
+        if (actionsContainer.querySelector('#chat365-header-ai-btn')) return;
+        injectHeaderAiButtonToContainer(actionsContainer);
+    }
+}
+
+/**
+ * 将 AI 按钮注入到指定的容器中
+ */
+function injectHeaderAiButtonToContainer(container) {
+    if (container.querySelector('#chat365-header-ai-btn')) return;
+    
+    const aiBtn = document.createElement('div');
+    aiBtn.id = 'chat365-header-ai-btn';
+    aiBtn.title = 'AI润色';
+    aiBtn.style.cssText = `
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 0 14px;
+        height: 32px;
+        border-radius: 16px;
+        cursor: pointer;
+        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        margin: 0 10px;
+        background: linear-gradient(135deg, #1d976c, #93f9b9);
+        background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+        box-shadow: 0 4px 15px rgba(0, 210, 255, 0.3);
+        border: 1.5px solid rgba(255, 255, 255, 0.4);
+        color: #fff;
+        font-weight: 800;
+        font-size: 13px;
+        letter-spacing: 0.5px;
+        overflow: hidden;
+        position: relative;
+    `;
+    aiBtn.innerHTML = `
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l2.4 7.2L22 12l-7.6 2.4L12 22l-2.4-7.2L2 12l7.6-2.4L12 2z"/>
+        </svg>
+        <span style="margin-top: -1px;">AI</span>
+    `;
+    
+    aiBtn.onmouseover = () => {
+        aiBtn.style.transform = 'scale(1.1) rotate(5deg)';
+        aiBtn.style.boxShadow = '0 6px 16px rgba(46, 211, 106, 0.45)';
+    };
+    aiBtn.onmouseout = () => {
+        aiBtn.style.transform = 'scale(1) rotate(0)';
+        aiBtn.style.boxShadow = '0 4px 12px rgba(46, 211, 106, 0.35)';
+    };
+    
+    aiBtn.onclick = () => {
+        const text = getInputContent();
+        const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
+        const sessionId = formatSessionId(rawChatId);
+        window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+            text: text || '',
+            originalText: text || '',
+            chatId: sessionId
+        });
+    };
+    
+    container.prepend(aiBtn);
+}
+
+// 翻译API函数 - 直接调用主进程的翻译服务
+async function translateTextAPI(text, fromLang, toLang) {
+
+    // alert("-------------翻译内容："+text);
+
+    console.log(`调用翻译API: "${text.substring(0, 50)}..." ${fromLang} -> ${toLang}`);
+
+    // 保护逻辑：如果是一个纯钱包地址或特定的系统关键词（如 WhatsApp 引用中的 "You"），直接返回原文
+    const trimmedText = text.trim();
+    if (/^0x[a-fA-F0-9]{40}$/i.test(trimmedText) || /^T[a-zA-Z0-9]{33}$/.test(trimmedText)) {
+        console.log('🛡️ 检测到纯钱包地址，跳过翻译API调用，直接返回原文');
+        return { success: true, data: trimmedText };
+    }
+
+    if (trimmedText.toLowerCase() === 'you') {
+        console.log('🛡️ 检测到系统关键词 "You"，跳过翻译API调用，直接返回原文');
+        return { success: true, data: trimmedText };
+    }
+
+    try {
+        const result = await window.electronAPI.translateText({
+            text: text,
+            local: fromLang,
+            target: toLang
+        });
+
+        // 二次校验：如果原文包含钱包地址，而译文中的地址发生了变化，则恢复译文中的地址
+        if (result && result.success && typeof result.data === 'string') {
+            let processedResult = result.data;
+            let originalAddresses = text.match(walletAddressRegex) || [];
+            let translatedAddresses = result.data.match(walletAddressRegex) || [];
+            
+            // 如果地址数量一致但内容不一致，尝试按顺序替换回原地址
+            if (originalAddresses.length > 0 && originalAddresses.length === translatedAddresses.length) {
+                for (let i = 0; i < originalAddresses.length; i++) {
+                    if (originalAddresses[i].toLowerCase() !== translatedAddresses[i].toLowerCase()) {
+                        console.log(`🛡️ 监测到地址被篡改: ${translatedAddresses[i]} -> ${originalAddresses[i]}, 已自动修正`);
+                        processedResult = processedResult.replace(translatedAddresses[i], originalAddresses[i]);
+                    }
+                }
+                result.data = processedResult;
+            }
+        }
+
+        return result;
+    } catch (error) {
+        console.error('翻译API调用失败:', error);
+        throw error;
+    }
+}
+
+// --- Global Exports ---
+if (typeof getFyType !== 'undefined') window.getFyType = getFyType;
+if (typeof setFyType !== 'undefined') window.setFyType = setFyType;
+if (typeof hydrateFyTypeFromConfig !== 'undefined') window.hydrateFyTypeFromConfig = hydrateFyTypeFromConfig;
+if (typeof isKnownGeneratedTranslationText !== 'undefined') window.isKnownGeneratedTranslationText = isKnownGeneratedTranslationText;
+if (typeof callAgentChatAPI !== 'undefined') window.callAgentChatAPI = callAgentChatAPI;
+if (typeof performAiTranslate !== 'undefined') window.performAiTranslate = performAiTranslate;
+if (typeof replaceInputWithAiTranslation !== 'undefined') window.replaceInputWithAiTranslation = replaceInputWithAiTranslation;
+if (typeof showPdrPanel !== 'undefined') window.showPdrPanel = showPdrPanel;
+if (typeof performAiPolish !== 'undefined') window.performAiPolish = performAiPolish;
+if (typeof performAiDraft !== 'undefined') window.performAiDraft = performAiDraft;
+if (typeof performAiRewrite !== 'undefined') window.performAiRewrite = performAiRewrite;
+if (typeof performAiGeneric !== 'undefined') window.performAiGeneric = performAiGeneric;
+if (typeof renderContentWithOptionalTranslation !== 'undefined') window.renderContentWithOptionalTranslation = renderContentWithOptionalTranslation;
+if (typeof renderAiSuggestionWithTranslation !== 'undefined') window.renderAiSuggestionWithTranslation = renderAiSuggestionWithTranslation;
+if (typeof replaceInputWithPdrSuggestion !== 'undefined') window.replaceInputWithPdrSuggestion = replaceInputWithPdrSuggestion;
+if (typeof sendPolishedMessage !== 'undefined') window.sendPolishedMessage = sendPolishedMessage;
+if (typeof injectAiToolbar !== 'undefined') window.injectAiToolbar = injectAiToolbar;
+if (typeof injectHeaderAiButton !== 'undefined') window.injectHeaderAiButton = injectHeaderAiButton;
+if (typeof injectHeaderAiButtonToContainer !== 'undefined') window.injectHeaderAiButtonToContainer = injectHeaderAiButtonToContainer;
+if (typeof translateTextAPI !== 'undefined') window.translateTextAPI = translateTextAPI;
+if (typeof lastPreviewedTranslation !== 'undefined') window.lastPreviewedTranslation = lastPreviewedTranslation;
+if (typeof lastPreviewedSource !== 'undefined') window.lastPreviewedSource = lastPreviewedSource;
+if (typeof currentPreviewText !== 'undefined') window.currentPreviewText = currentPreviewText;
+if (typeof lastPreviewIsLoading !== 'undefined') window.lastPreviewIsLoading = lastPreviewIsLoading;
+if (typeof lastGeneratedTranslationText !== 'undefined') window.lastGeneratedTranslationText = lastGeneratedTranslationText;
+if (typeof previewNode !== 'undefined') window.previewNode = previewNode;
+if (typeof pdrPanelNode !== 'undefined') window.pdrPanelNode = pdrPanelNode;
+if (typeof currentPdrOriginalText !== 'undefined') window.currentPdrOriginalText = currentPdrOriginalText;
+if (typeof currentPdrAiSuggestion !== 'undefined') window.currentPdrAiSuggestion = currentPdrAiSuggestion;
+if (typeof currentPdrTab !== 'undefined') window.currentPdrTab = currentPdrTab;
+if (typeof isPdrTranslationEnabled !== 'undefined') window.isPdrTranslationEnabled = isPdrTranslationEnabled;
+if (typeof lastPolishedText !== 'undefined') window.lastPolishedText = lastPolishedText;
+if (typeof AI_TOOLBAR_COLLAPSE_STORAGE_KEY !== 'undefined') window.AI_TOOLBAR_COLLAPSE_STORAGE_KEY = AI_TOOLBAR_COLLAPSE_STORAGE_KEY;
+if (typeof walletAddressRegex !== 'undefined') window.walletAddressRegex = walletAddressRegex;
+if (typeof tronAddressRegex !== 'undefined') window.tronAddressRegex = tronAddressRegex;
+
+void 0;

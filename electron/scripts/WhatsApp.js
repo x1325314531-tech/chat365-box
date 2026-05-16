@@ -1243,7 +1243,7 @@ async function syncGlobalConfig(targetId = null) {
                 blockChineseMessage: configData.send?.text?.manualOptions?.blockZhMessage || false,
                 blockChineseTranslation: configData.send?.text?.autoOptions?.blockContainsZh || false,
                 
-                sendAutoSourceLang: configData.send?.text?.autoOptions?.sourceLang || 'zh',
+                sendAutoSourceLang: configData.send?.text?.autoOptions?.sourceLang,
                 sendAutoTargetLang: configData.send?.text?.autoOptions?.targetLang || 'en',
                 sendTargetLang: configData.send?.text?.autoOptions?.targetLang || 'en',
                 

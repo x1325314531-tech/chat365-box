@@ -420,9 +420,14 @@ function registerWindowReadyIpc({
         }
       }
 
-      const bundlePath = path.join(scriptsDir, `${fileName}`);
+      let targetDirOrFileName = fileName;
+      if (fileName === 'WhatsApp') {
+        targetDirOrFileName = 'whatsAppV1';
+      }
+      const bundlePath = path.join(scriptsDir, `${targetDirOrFileName}`);
       let pathsToInject;
       try { 
+         Log.info(' bundlePath+fileName' , bundlePath, fileName);
         if (fs.existsSync(bundlePath) && fs.statSync(bundlePath).isDirectory()) {
           const names = fs
             .readdirSync(bundlePath)
@@ -432,7 +437,9 @@ function registerWindowReadyIpc({
             names.length > 0
               ? names.map((n) => path.join(bundlePath, n))
               : [path.join(scriptsDir, `${fileName}.js`)];
+               Log.info('文件夹目录 bundlePath+fileName' , bundlePath, fileName);
         } else {
+           Log.info('文件bundlePath+fileName' , bundlePath, fileName);
           pathsToInject = [path.join(scriptsDir, `${fileName}.js`)];
         }
       } catch (_) {
