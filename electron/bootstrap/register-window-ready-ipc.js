@@ -257,6 +257,8 @@ function registerWindowReadyIpc({
   });
 
   ipcMain.on('open-ai-drawer', async (event, payload) => {
+    console.error('进来open-ai-drawer', event, payload );
+    
     try {
       const senderWebContents = event.sender;
       const processId = senderWebContents?.id;
@@ -283,7 +285,8 @@ function registerWindowReadyIpc({
       Log.info(`[open-ai-drawer] Resolved cardId: ${resolvedCardId} for processId: ${processId}, conversationId: ${conversationId}`);
       const rawText = data.originalText ?? data.text ?? '';
       const text = typeof rawText === 'string' ? rawText : String(rawText || '');
-
+       if(card.active_status==='false') return   
+       Log.info(`广播:`, resolvedCardId, card.active_status)
       mainWin.webContents.send('open-ai-polish-drawer', {
         conversationId,
         cardId: resolvedCardId,
@@ -296,6 +299,8 @@ function registerWindowReadyIpc({
         mainWin.webContents.send('chat-id-change', {
           conversationId,
           cardId: resolvedCardId,
+          cardStatus: card.active_status,
+
         });
       }
     } catch (error) {
@@ -324,11 +329,12 @@ function registerWindowReadyIpc({
 
       const resolvedCardId = String(card?.card_id || '');
       const conversationId = String(data.chatId || data.conversationId || '');
-
+      
       mainWin.webContents.send('chat-id-change', {
         chatId: conversationId,
         conversationId,
         cardId: resolvedCardId,
+        cardStatus: card.active_status,
       });
     } catch (error) {
       Log.error('[chat-id-change] forward failed:', error);

@@ -4,6 +4,7 @@ import Notification from "@/utils/notification";
 import { useI18n } from 'vue-i18n';
 import { User, ChatDotSquare } from '@element-plus/icons-vue';
 import { onMounted, computed, ref, watch, onBeforeUnmount } from 'vue'
+import { debounce } from 'lodash';
 
 const { t } = useI18n();
 
@@ -24,32 +25,46 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  chatId: { 
+    type: String,
+    default: ''
+  }
 });
 
 const emits = defineEmits(['open-drawer']);
 
 const translationConfig = ref(null);
+const isLoading = ref(false);
 
 
 const initConfig = async () => {
+  if (isLoading.value) return;
+  isLoading.value = true;
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
-      const sessionId = props.conversationId || '';
+    const sessionId = props.conversationId || '';
     const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
       platformId: 'whatsapp',
       accountId: accountId,
       sessionId:sessionId
     });
-  console.log('wwwwwwww', res);
-  
+    
     if (res && res.status && res.data) {
-      translationConfig.value = res.data;
+      const newDataStr = JSON.stringify(res.data);
+      const oldDataStr = JSON.stringify(translationConfig.value);
+      if (newDataStr !== oldDataStr) {
+        translationConfig.value = res.data;
+      }
     }
   } catch (error) {
     console.error('initConfig failed:', error);
+  } finally {
+    isLoading.value = false;
   }
 };
+
+const debouncedInitConfig = debounce(initConfig, 300);
 
 
 
@@ -103,14 +118,19 @@ const handleTranslationClick = () => {
 onMounted(async () => {
   await initConfig();
   
-  // 监听全局配置更新通知，实时同步按钮状态
-  ipc.on('config-updated', async () => {
-    await initConfig();
-  });
+  // 监听全局配置更新通知，使用防抖避免保存时的频繁触发
+  ipc.on('config-updated', debouncedInitConfig);
 });
 
-watch(() => props.conversationId, async () => {
-  await initConfig();
+watch(() => props.conversationId, async (newVal, oldVal) => {
+   
+  console.log('wwwwww新值', newVal);
+  console.log('wwwwww老值',oldVal);
+  console.log(' chatId',  props.chatId);
+  
+  if (newVal !== oldVal) {
+    await initConfig();
+  }
 });
 
 onBeforeUnmount(() => {
