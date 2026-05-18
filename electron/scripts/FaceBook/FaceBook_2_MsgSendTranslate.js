@@ -1290,6 +1290,25 @@
     sendBtnEl.click();
   };
 
+  const FB_INPUT_TIP_ALTERED_ATTR = 'data-chat365-fb-input-tip-altered';
+  const FB_INPUT_TIP_TEXT = '翻译已开启';
+
+  /** 将输入框同级下一节点内的子 div（原文案 Aa）改为「翻译已开启」。 */
+  const injectUi_alterInputTip = () => {
+    if (document.querySelector(`[${FB_INPUT_TIP_ALTERED_ATTR}="1"]`)) return true;
+    const input = getElement_ChatInput();
+    if (!input) return false;
+    const sibling = input.nextElementSibling;
+    if (!sibling || sibling.nodeType !== Node.ELEMENT_NODE) return false;
+    const tipDiv = Array.from(sibling.children).find((el) => el.tagName === 'DIV');
+    if (!tipDiv) return false;
+    const html = String(tipDiv.innerHTML || '').trim();
+    if (html !== 'Aa') return false;
+    tipDiv.textContent = FB_INPUT_TIP_TEXT;
+    tipDiv.setAttribute(FB_INPUT_TIP_ALTERED_ATTR, '1');
+    return true;
+  };
+
   // 注入并初始化翻译模式选择 UI。
   const injectUiMutilSelecter = () => {
     if (!fySettingRoot) {
@@ -1343,6 +1362,7 @@
     }
     updateFyTypeUi();
     positionFyTypeUi();
+    injectUi_alterInputTip();
     if (_fyUiBound) return;
     _fyUiBound = true;
     document.addEventListener(
@@ -1369,7 +1389,10 @@
         window.electronAPI?.showNotification?.({ message: '翻译或发送异常', type: 'is-danger' });
       })
       .finally(() => {
-        if (useLoadingOverlay) endSendTranslateLoadingSession();
+        if (useLoadingOverlay) {
+          endSendTranslateLoadingSession();
+          injectUi_alterInputTip();
+        }
       });
   };
 
