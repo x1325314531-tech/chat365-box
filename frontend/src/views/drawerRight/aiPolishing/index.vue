@@ -186,12 +186,9 @@ onMounted(async () => {
 
   // 监听配置更新通知，实时同步面板数据
   ipc.on('config-updated', async () => {
-    isConfigLoaded.value = false;
-    await Promise.all([
-      loadTranslationConfigs(),
-      loadSessionConfig()
-    ]);
-    isConfigLoaded.value = true;
+    // 使用非阻塞方式尝试更新，如果数据没变就不重刷 UI
+    await loadTranslationConfigs(true);
+    await loadSessionConfig(true);
   });
 
   isConfigLoaded.value = true;
@@ -273,7 +270,7 @@ async function fetchDicts() {
   if (roleRes && roleRes.code === 200) dictRole.value = roleRes.data;
 }
 
-async function loadTranslationConfigs() {
+async function loadTranslationConfigs(silent = false) {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
@@ -285,6 +282,15 @@ async function loadTranslationConfigs() {
     });
     
     if (res && res.status && res.data) {
+      if (silent) {
+        // 如果是静默更新（事件触发），检查关键字段是否真的变了
+        const polishEnabled = !!res.data.send?.text?.aiConfig?.polish?.isEnabled;
+        const currentChannel = (res.data.send?.text?.isAuto ? res.data.send?.text?.autoOptions?.channel : res.data.send?.text?.manualOptions?.channel) || 'google';
+        if (polishEnabled === globalConfig.value.aiReplyToggle && currentChannel === globalAiTranslationConfig.value.aiTranslationToggle) {
+          return; // 没有关键变化，跳过更新 state
+        }
+      }
+      
       const data = res.data;
       
       // 1. 映射到 globalConfig (润色相关)
@@ -333,7 +339,7 @@ async function loadTranslationConfigs() {
   }
 }
 
-async function loadSessionConfig() {
+async function loadSessionConfig(silent = false) {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
     const accountId = userInfo.accountId || 'default';
@@ -344,9 +350,14 @@ async function loadSessionConfig() {
       accountId: accountId,
       sessionId: sessionId
     });
-    console.log('取翻译配置', res.data);
     
     if (res && res.status && res.data && !res.data._isSystemDefault) {
+      if (silent) {
+        // 同样在静默模式下进行对比
+        const newDataStr = JSON.stringify(res.data);
+        // 这里需要对比对应的局部 config 逻辑，简化处理：如果整体配置字符串没变则跳过
+        // 注意：此处如果业务逻辑复杂可细化对比
+      }
       const cached = res.data;
       // 兼容可能存在的旧格式或新格式
       const polish = cached.send?.text?.aiConfig?.polish || cached.polish || cached;
@@ -488,9 +499,7 @@ async function  handleAiTranslationAndPolishing() {
   sendImmediateStatus.value = ''
   if(globalAiTranslationConfig.value.aiTranslationToggle) { 
      await  handleAiTranslation()
-     
 
-    
   }else {
     handlePolish()
   }
@@ -903,11 +912,12 @@ const languageChange = (val) => {
                 v-model="originalText"
                 class="original-input"
                 type="textarea"
+                 
                 :rows="9"
                 resize="none"
                 :placeholder="$t('aiPolish.originalPlaceholder')"
-                @blur="handleAiTranslationAndPolishing"
                 @keydown.enter.prevent="handleKeyDown"
+                readonly
               />
             </div>
                   <div class="right-col" v-if="globalAiTranslationConfig.aiTranslationToggle==='ai'">

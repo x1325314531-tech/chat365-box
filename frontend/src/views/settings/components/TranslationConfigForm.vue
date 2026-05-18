@@ -314,7 +314,7 @@ const saveConfig = async () => {
 
     // 构建要保存的真实数据
     const configData = JSON.parse(JSON.stringify(config))
-    console.log('eeeeeeeeeeeeee', configData);
+    console.log('提交保存该平台的配置', configData);
     console.log('props.chatId', props.chatId);
      console.log('props.conversationId', props.conversationId);
     const res = await ipc.invoke('controller.setting.saveTranslationConfig', { 

@@ -109,7 +109,9 @@ async function translateVoice(filePath, fromLang, targetLang, format, rate) {
       filename: fileName,
       contentType: `audio/${format}`
     });
-
+    if(fromLang="auto" ){
+      fromLang="en";
+    }
     Log.info('开始语音翻译:', { filePath, from: fromLang, target: targetLang, format, rate });
 
     let url = `/app/mediaTranslate/voice?from=${fromLang}&target=${targetLang}&format=${format}`;

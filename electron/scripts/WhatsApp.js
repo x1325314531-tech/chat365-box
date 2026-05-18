@@ -1991,54 +1991,78 @@ function handleKeyDown(event) {
         event.stopPropagation();
         event.stopImmediatePropagation();
 
-        // --- 2. 发送防抖 (Anti-Shake) ---
+        // --- 2. 发送防抖与防重复提交锁 (Anti-Shake & Submit Lock) ---
         const now = Date.now();
         if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
             console.log('⚡ [Anti-Shake] 回车太快,已拦截重复处理');
             return;
         }
+        if (window._chat365_state.isSending) {
+            console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复回车');
+            return;
+        }
+        
         window._chat365_state.lastSendTime = now;
+        window._chat365_state.isSending = true;
+
+        const unlockTimeout = setTimeout(() => {
+            window._chat365_state.isSending = false;
+        }, 15000); // 15秒兜底解锁
+
+        const releaseLock = () => {
+            window._chat365_state.isSending = false;
+            clearTimeout(unlockTimeout);
+        };
 
         // --- 3. 异步处理流程 ---
         (async () => {
-            // 中文消息拦截 (应在任何模式处理前检查)
-            if (shouldBlockChinese(inputText)) return;
+            try {
+                // 中文消息拦截 (应在任何模式处理前检查)
+                if (shouldBlockChinese(inputText)) return releaseLock();
 
-            // 敏感词检测
-            const sensitiveCheck = await checkSensitiveContent(inputText);
-            if (sensitiveCheck.isSensitive) {
-                console.warn('🚫 检测到敏感内容，阻止发送');
-                window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
-                showSensitiveWarning(sensitiveCheck.reason);
-                return;
-            }
-
-            // 判断模式
-            console.log('获取全局翻译设置',globalConfig, globalAiConfig, globalAiTranslateConfig);
-            
-            const isAutoTranslate = !!globalConfig?.sendAutoTranslate;
-            const isAiMode = globalAiConfig?.aiReplyToggle || (isAutoTranslate && globalAiTranslateConfig?.aiTranslationToggle === 'ai');
-            const isShowBelow = !!globalConfig?.sendAutoNotTranslate;
-            if (isAiMode && inputText !== lastPolishedText) {
-                console.log('✨ AI 模式触发');
-                showPdrPanel(inputText);
-            } else if (isAutoTranslate) {
-                console.log('🔄 自动翻译模式');
-                if (globalConfig?.translatePreview && lastPreviewedTranslation && inputText.trim() === lastPreviewedSource.trim()) {
-                    confirmPreviewAndSend();
-                } else {
-                    executeTranslationFlow(inputText);
+                // 敏感词检测
+                const sensitiveCheck = await checkSensitiveContent(inputText);
+                if (sensitiveCheck.isSensitive) {
+                    console.warn('🚫 检测到敏感内容，阻止发送');
+                    window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
+                    showSensitiveWarning(sensitiveCheck.reason);
+                    return releaseLock();
                 }
-            } else if (isShowBelow) {
-                console.log('📝 原文发送 + 异步译文');
-                sendMsg(); // 先发出原文
-                setTimeout(() => {
-                    translateAndDisplayBelowSentMessage(inputText);
-                }, 500);
-            } else {
-                console.log('➡️ 直接发送');
-                sendMsg();
-              
+
+                // 判断模式
+                console.log('获取全局翻译设置',globalConfig, globalAiConfig, globalAiTranslateConfig);
+                
+                const isAutoTranslate = !!globalConfig?.sendAutoTranslate;
+                const isAiMode = globalAiConfig?.aiReplyToggle || (isAutoTranslate && globalAiTranslateConfig?.aiTranslationToggle === 'ai');
+                const isShowBelow = !!globalConfig?.sendAutoNotTranslate;
+                if (isAiMode && inputText !== lastPolishedText) {
+                    console.log('✨ AI 模式触发');
+                    showPdrPanel(inputText);
+                    releaseLock();
+                } else if (isAutoTranslate) {
+                    console.log('🔄 自动翻译模式');
+                    if (globalConfig?.translatePreview && lastPreviewedTranslation && inputText.trim() === lastPreviewedSource.trim()) {
+                        confirmPreviewAndSend();
+                        releaseLock();
+                    } else {
+                        await executeTranslationFlow(inputText);
+                        releaseLock();
+                    }
+                } else if (isShowBelow) {
+                    console.log('📝 原文发送 + 异步译文');
+                    sendMsg(); // 先发出原文
+                    setTimeout(() => {
+                        translateAndDisplayBelowSentMessage(inputText);
+                    }, 500);
+                    releaseLock(); // 原文已发出，可以解锁
+                } else {
+                    console.log('➡️ 直接发送');
+                    sendMsg();
+                    releaseLock();
+                }
+            } catch (error) {
+                console.error('❌ 发送处理异常:', error);
+                releaseLock();
             }
         })();
     }
@@ -2118,7 +2142,13 @@ async function executeTranslationFlow(inputText) {
         // 显示显示加载状态 (输入框级别的 loading)
         const loadingNode = generateLoadingNode();
         loadingNode.id = 'editDivLoadingNode';
-        operationNode('add', loadingNode, document.querySelector('footer div[contenteditable="true"]')?.parentNode?.parentNode);
+        const targetParent = document.querySelector('footer div[contenteditable="true"]')?.parentNode?.parentNode;
+        if (targetParent) {
+            if (window.getComputedStyle(targetParent).position === 'static') {
+                targetParent.style.position = 'relative';
+            }
+            operationNode('add', loadingNode, targetParent);
+        }
 
         // 调用翻译API
         console.log('📝 调用翻译API...');
@@ -2190,20 +2220,23 @@ async function executeTranslationFlow(inputText) {
                 }, 100)
             }, 150)
 
-            setTimeout(() => {
-                sendMsg();
-                // 恢复可见性
+            await new Promise(resolve => {
                 setTimeout(() => {
-                    editableDiv.style.opacity = originalOpacity;
-                    editableDiv.style.caretColor = '';
-                }, 50);
-
-                if (result && result.success) {
+                    sendMsg();
+                    // 恢复可见性
                     setTimeout(() => {
-                        addOriginalTextToSentMessage(inputText, finalInput);
-                    }, 300);
-                }
-            }, 500);
+                        editableDiv.style.opacity = originalOpacity;
+                        editableDiv.style.caretColor = '';
+                    }, 50);
+
+                    if (result && result.success) {
+                        setTimeout(() => {
+                            addOriginalTextToSentMessage(inputText, finalInput);
+                        }, 300);
+                    }
+                    resolve();
+                }, 500);
+            });
             return;
         }
 
@@ -2214,14 +2247,17 @@ async function executeTranslationFlow(inputText) {
         });
 
         if (typResult && typResult.success) {
-            setTimeout(() => {
-                sendMsg();
-                if (result && result.success) {
-                    setTimeout(() => {
-                        addOriginalTextToSentMessage(inputText, finalInput);
-                    }, 500);
-                }
-            }, 200);
+            await new Promise(resolve => {
+                setTimeout(() => {
+                    sendMsg();
+                    if (result && result.success) {
+                        setTimeout(() => {
+                            addOriginalTextToSentMessage(inputText, finalInput);
+                        }, 500);
+                    }
+                    resolve();
+                }, 200);
+            });
         }
     } catch (error) {
         console.error('❌ 翻译过程出错:', error);
@@ -3745,9 +3781,17 @@ function removeLoadingNode() {
 function generateLoadingNode() {
     let loadingNode = document.createElement('div');
     loadingNode.style.display = 'flex';
-    loadingNode.style.gap = '4px';
-    loadingNode.style.padding = '5px';
+    loadingNode.style.gap = '8px';
     loadingNode.style.alignItems = 'center';
+    loadingNode.style.justifyContent = 'center';
+    loadingNode.style.position = 'absolute';
+    loadingNode.style.top = '0';
+    loadingNode.style.left = '0';
+    loadingNode.style.width = '100%';
+    loadingNode.style.height = '100%';
+    loadingNode.style.zIndex = '1000';
+    loadingNode.style.backgroundColor = 'var(--compose-panel-background, var(--background-default, #f0f2f5))';
+    loadingNode.style.borderRadius = '26px';
     let loadingText =globalAiTranslateConfig?.aiTranslationToggle==='ai' ?'AI翻译中':'翻译中';
     loadingNode.innerHTML = `
         <span style="color: #666; font-size: 12px; white-space: nowrap">  ${loadingText} </span>
@@ -3767,7 +3811,6 @@ function generateLoadingNode() {
         }
     `;
     document.head.appendChild(style);
-
     return loadingNode;
 }
 
@@ -3984,7 +4027,7 @@ function monitorMainNode() {
     observer.observe(document.body, { childList: true, subtree: true });
 
 
-    function observePaneSide(paneSideNode) {
+    function observePaneSide(paneSideNode) { 
         const observer = new MutationObserver((mutationsList) => {
             mutationsList.forEach(mutation => {
                 if (mutation.type === 'attributes' && mutation.attributeName === 'aria-selected') {
@@ -4544,7 +4587,6 @@ function monitorMainNode() {
             
             const fromLang = getTargetLanguage();
             const toLang = getLocalLanguage();
-            
             try {
                 const res = await translateTextAPI(originalText, fromLang, toLang);
                 

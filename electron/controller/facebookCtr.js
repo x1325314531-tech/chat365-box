@@ -1,10 +1,12 @@
 'use strict';
-
+const LOG_PREFIX = '[facebookCtr.js]';
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { app, BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
-const { translateText } = require('../remote/media');
+const { translateText, translateImage: translateImageMedia, translateVoice: translateVoiceMedia } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const request = require('../utils/request');
 
@@ -337,16 +339,33 @@ class FacebookCtrController {
   }
 
   /**
+   * normalTranslate 成功时统一封装 `data` 中与缓存维度一致的字段（便于日志/埋点/扩展）。
+   * @param {string} translateMsgCacheKey sha256(normalize(source)+'\\n'+toLang)
+   * @param {string} toLang 目标语言编码
+   * @param {string} sourceText 与落库/展示一致的原文预览（规范化或截断）
+   * @param {string} translatedContent 译文
+   * @returns {{ translateMsgCacheKey: string, toLang: string, sourceText: string, translatedContent: string }}
+   */
+  normalTranslateResultSuccess(translateMsgCacheKey, toLang, sourceText, translatedContent) {
+    return {
+      translateMsgCacheKey: translateMsgCacheKey != null ? String(translateMsgCacheKey) : '',
+      toLang: String(toLang || '').trim(),
+      sourceText: String(sourceText ?? ''),
+      translatedContent: String(translatedContent || '').trim(),
+    };
+  }
+
+  /**
    * Messenger 发送前翻译：读取本地 AI 翻译配置并调用 {@link ../remote/ai.js} `agentChatTranslate`
-   * ipc.invoke('controller.facebookCtr.translateMessage', { content, sessionKey?, scene?, ... })
+   * ipc.invoke('controller.facebookCtr.normalTranslate', { content, sessionKey?, scene?, ... })
    * - 有 sessionKey：始终以 getTranslateConfigNewResolved 为准（仅当 DB 中该会话 config_json.IsIndependentConfig === true 时合并会话配置，否则等同全局 translateConfigNewV2），忽略前端传入的 translateConfigNew，避免与持久化不一致。
    * - 无 sessionKey：可用 translateConfigNew 临时覆盖；否则读全局配置文件。
    * scene === 'receive' 时用 receiveSettings；否则用 sendSettings。
-   * @returns {Promise<{success:boolean,data?:{translatedContent:string},msg?:string}>}
+   * @returns {Promise<{success:boolean,data?:{translatedContent:string,translateMsgCacheKey?:string,toLang?:string,sourceText?:string},msg?:string}>}
    */
-  async translateMessage(args = {}) {
+  async normalTranslate(args = {}) {
     const { content, fyType, scene } = args;
-    //Log.info('[facebookCtr.translateMessage] args:', content);//打印翻译！！
+    //Log.info('[facebookCtr.normalTranslate] args:', content);//打印翻译！！
     if (typeof content !== 'string' || !content.trim()) {
       return { success: false, msg: 'content 为空' };
     }
@@ -359,19 +378,21 @@ class FacebookCtrController {
     } else {
       config = this._resolveTranslateConfigNew();
     }
+    /** 原文规范化与预览：收发共用；`translateMsgCacheKey` 仍须在各自分支用对应 `toLang` 生成。 */
+    const sourceNorm = normalizeSourceTextForCache(content);
+    const sourcePreview = buildSourceTextPreview(sourceNorm);
     if (scene === 'receive') {//接收消息翻译
       const receive = config?.receiveSettings || {};
       const fromLang = this._normalizeLangCode(receive.rec_LanguageSource, 'auto');
       const toLang = this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
       // 中文注释：缓存主键使用 sha256(normalize(source_text) + '\n' + normalized_to_lang)
       // 中文注释：当前先按“逐条检索”实现，后续如有需要可扩展为批量查询。
-      const sourceNorm = normalizeSourceTextForCache(content);
       if (!sourceNorm) return { success: false, msg: 'content 为空' };
-      const cacheKey = buildReceiveCacheKey(sourceNorm, toLang);
+      const translateMsgCacheKey = buildReceiveCacheKey(sourceNorm, toLang);
       const now = Date.now();
 
       try {
-        const cached = await app.sdb.selectOne(FB_RECEIVE_TRANSLATE_CACHE_TABLE, { cache_key: cacheKey });
+        const cached = await app.sdb.selectOne(FB_RECEIVE_TRANSLATE_CACHE_TABLE, { cache_key: translateMsgCacheKey });
         const cachedTranslated = String(cached?.translated_text || '').trim();
         if (cachedTranslated) {
           // 命中缓存时刷新 updated_at 并累计命中次数，方便后续做统计/LRU。
@@ -379,27 +400,28 @@ class FacebookCtrController {
           await app.sdb.update(
             FB_RECEIVE_TRANSLATE_CACHE_TABLE,
             { updated_at: now, hit_count: hitCount + 1 },
-            { cache_key: cacheKey }
+            { cache_key: translateMsgCacheKey }
           );
           return {
             success: true,
-            data: {
-              translatedContent: cachedTranslated,
-            },
+            data: this.normalTranslateResultSuccess(translateMsgCacheKey, toLang, sourcePreview, cachedTranslated),
           };
         }
       } catch (error) {
         Log.warn('[facebookCtr.receive] cache read failed:', error?.message || error);
       }
 
-      if (receiveTranslateInFlightMap.has(cacheKey)) {
+      if (receiveTranslateInFlightMap.has(translateMsgCacheKey)) {
         try {
-          const inflightTranslated = await receiveTranslateInFlightMap.get(cacheKey);
+          const inflightTranslated = await receiveTranslateInFlightMap.get(translateMsgCacheKey);
           return {
             success: true,
-            data: {
-              translatedContent: String(inflightTranslated || '').trim(),
-            },
+            data: this.normalTranslateResultSuccess(
+              translateMsgCacheKey,
+              toLang,
+              sourcePreview,
+              String(inflightTranslated || '').trim(),
+            ),
           };
         } catch (error) {
           Log.warn('[facebookCtr.receive] inflight wait failed:', error?.message || error);
@@ -421,9 +443,9 @@ class FacebookCtrController {
 
         try {
           await app.sdb.replace(FB_RECEIVE_TRANSLATE_CACHE_TABLE, {
-            cache_key: cacheKey,
+            cache_key: translateMsgCacheKey,
             to_lang: toLang,
-            source_text: buildSourceTextPreview(sourceNorm),
+            source_text: sourcePreview,
             translated_text: translatedText,
             hit_count: 1,
             created_at: now,
@@ -436,21 +458,19 @@ class FacebookCtrController {
         return translatedText;
       })();
 
-      receiveTranslateInFlightMap.set(cacheKey, translatePromise);
+      receiveTranslateInFlightMap.set(translateMsgCacheKey, translatePromise);
       try {
         const translatedText = await translatePromise;
         return {
           success: true,
-          data: {
-            translatedContent: translatedText,
-          },
+          data: this.normalTranslateResultSuccess(translateMsgCacheKey, toLang, sourcePreview, translatedText),
         };
       } catch (error) {
         return { success: false, msg: error?.message || '翻译失败' };
       } finally {
-        receiveTranslateInFlightMap.delete(cacheKey);
+        receiveTranslateInFlightMap.delete(translateMsgCacheKey);
       }
-    }
+    }//end of receive
 
     const send = config?.sendSettings || {};
     if (Number(fyType) === 9 && send.send_blockChinese && containsChineseText(content)) {
@@ -476,20 +496,235 @@ class FacebookCtrController {
     if (shouldBlockChinese && containsChineseText(translated)) {
       return { success: false, msg: msg_tip_block_chinese };
     }
+    const sendCacheKey = buildReceiveCacheKey(sourceNorm, toLang);
     return {
       success: true,
-      data: {
-        translatedContent: translated,
-      },
+      data: this.normalTranslateResultSuccess(sendCacheKey, toLang, sourcePreview, translated),
     };
-  }//end of translateMessage
+  }//end of normalTranslate
+
+
+  /**
+   * Messenger 语音翻译：页面侧传 PCM base64，主进程落临时文件后调用 remote/media.translateVoice。
+   * ipc.invoke('controller.facebookCtr.translateVoice', { audioData|pcmBase64, format?, rate?, scene?, sessionKey? })
+   */
+  async translateVoice(args = {}) {
+    const messageId = String(args.messageId || '').trim();
+    const format = String(args.format || 'pcm').trim() || 'pcm';
+    const rate = Number(args.rate || args.sampleRate || 16000);
+    const rawAudioData = String(args.pcmBase64 || args.audioData || '').trim();
+    if (!rawAudioData) {
+      return { success: false, msg: 'audioData 为空' };
+    }
+
+    const scene = args.scene === 'send' ? 'send' : 'receive';
+    const sk = String(args.sessionKey || '').trim();
+    const config = sk
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
+      : this._resolveTranslateConfigNew(args.translateConfigNew);
+    const voiceConfig = scene === 'receive'
+      ? (config?.receiveSettings || {})
+      : (config?.sendSettings || {});
+    const fromLang = this._normalizeLangCode(
+      args.fromLang || (scene === 'receive' ? voiceConfig.rec_LanguageSource : voiceConfig.send_languageSource),
+      'auto'
+    );
+    const toLang = this._normalizeLangCode(
+      args.toLang || (scene === 'receive' ? voiceConfig.rec_LanguageTarget : voiceConfig.send_languageTarget),
+      scene === 'receive' ? 'zh' : 'en'
+    );
+
+    let tempPath = '';
+    try {
+      let base64Data = rawAudioData;
+      if (base64Data.includes('base64,')) {
+        base64Data = base64Data.split('base64,')[1] || '';
+      } else if (base64Data.includes(';base64,')) {
+        base64Data = base64Data.split(';base64,')[1] || '';
+      }
+      if (!base64Data || base64Data.length <= 32) {
+        return { success: false, msg: 'audioData 太短或格式错误' };
+      }
+
+      const buffer = Buffer.from(base64Data, 'base64');
+      const tempDir = path.join(app.getPath('temp'), 'chat365_temp');
+      if (!fs.existsSync(tempDir)) {
+        fs.mkdirSync(tempDir, { recursive: true });
+      }
+      const safeMessageId = messageId.replace(/[^\w.-]+/g, '_') || 'unknown';
+      tempPath = path.join(tempDir, `fb_voice_${safeMessageId}_${Date.now()}.${format}`);
+      fs.writeFileSync(tempPath, buffer);
+
+      Log.info(LOG_PREFIX, '[translateVoice] start:', {
+        messageId,
+        tempPath,
+        bytes: buffer.length,
+        fromLang,
+        toLang,
+        format,
+        rate,
+      });
+
+      const result = await translateVoiceMedia(tempPath, fromLang, toLang, format, rate);
+      if (!result?.success) {
+        return result || { success: false, msg: '语音翻译失败' };
+      }
+
+      let rawData = result.data;
+      if (typeof rawData === 'string') {
+        const text = rawData.trim();
+        if (text.startsWith('{') || text.startsWith('[')) {
+          try {
+            rawData = JSON.parse(text);
+          } catch (_) {}
+        }
+      }
+      const translatedContent = String(
+        typeof rawData === 'string'
+          ? rawData
+          : (
+              rawData?.translatedContent ||
+              rawData?.data?.source ||
+              rawData?.source ||
+              rawData?.translation ||
+              rawData?.text ||
+              rawData?.result ||
+              rawData?.targetText ||
+              ''
+            )
+      ).trim();
+
+      return {
+        success: true,
+        data: {
+          messageId,
+          fromLang,
+          toLang,
+          format,
+          rate,
+          translatedContent,
+          raw: rawData,
+        },
+      };
+    } catch (error) {
+      Log.error(LOG_PREFIX, '[translateVoice] failed:', error);
+      return { success: false, msg: error?.message || '语音翻译异常' };
+    }
+  }
+
+  /**
+   * Messenger 图片翻译：页面侧传 imageData(dataURL/base64) 或 imagePath，主进程落临时文件后调用 remote/media.translateImage。
+   * ipc.invoke('controller.facebookCtr.translateImage', { imageData|imagePath, messageId?, sessionKey? })
+   */
+  async translateImage(args = {}) {
+    const messageId = String(args.messageId || '').trim();
+    const imagePath = String(args.imagePath || '').trim();
+    const rawImageData = String(args.imageData || args.base64 || '').trim();
+    if (!imagePath && !rawImageData) {
+      return { success: false, msg: 'imageData 为空' };
+    }
+
+    const sk = String(args.sessionKey || '').trim();
+    const config = sk
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
+      : this._resolveTranslateConfigNew(args.translateConfigNew);
+    const receive = config?.receiveSettings || {};
+    const fromLang = this._normalizeLangCode(args.fromLang || receive.rec_LanguageSource, 'auto');
+    const toLang = this._normalizeLangCode(args.toLang || args.targetLang || receive.rec_LanguageTarget, 'zh');
+
+    let tempPath = '';
+    try {
+      let finalPath = imagePath;
+      if (!finalPath) {
+        let base64Data = rawImageData;
+        let ext = 'png';
+        const dataUrlMatch = base64Data.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.*)$/);
+        if (dataUrlMatch) {
+          ext = String(dataUrlMatch[1] || 'png').replace(/[^\w.-]+/g, '') || 'png';
+          base64Data = dataUrlMatch[2] || '';
+        } else if (base64Data.includes('base64,')) {
+          base64Data = base64Data.split('base64,')[1] || '';
+        }
+        if (!base64Data || base64Data.length <= 64) {
+          return { success: false, msg: 'imageData 太短或格式错误' };
+        }
+
+        const buffer = Buffer.from(base64Data, 'base64');
+        const tempDir = path.join(app.getPath('temp'), 'chat365_temp');
+        if (!fs.existsSync(tempDir)) {
+          fs.mkdirSync(tempDir, { recursive: true });
+        }
+        const safeMessageId = messageId.replace(/[^\w.-]+/g, '_') || 'unknown';
+        tempPath = path.join(tempDir, `fb_image_${safeMessageId}_${Date.now()}.${ext}`);
+        fs.writeFileSync(tempPath, buffer);
+        finalPath = tempPath;
+      }
+
+      Log.info(LOG_PREFIX, '[translateImage] start:', {
+        messageId,
+        imagePath: finalPath,
+        fromLang,
+        toLang,
+      });
+
+      const result = await translateImageMedia(finalPath, fromLang, toLang);
+      if (!result?.success) {
+        return result || { success: false, msg: '图片翻译失败' };
+      }
+
+      let rawData = result.data;
+      if (typeof rawData === 'string') {
+        const text = rawData.trim();
+        if (text.startsWith('{') || text.startsWith('[')) {
+          try {
+            rawData = JSON.parse(text);
+          } catch (_) {}
+        }
+      }
+      const translatedContent = String(
+        typeof rawData === 'string'
+          ? rawData
+          : (
+              rawData?.sumDst ||
+              rawData?.translatedContent ||
+              rawData?.translation ||
+              rawData?.text ||
+              rawData?.result ||
+              rawData?.targetText ||
+              rawData?.data?.sumDst ||
+              rawData?.data?.translatedContent ||
+              ''
+            )
+      ).trim();
+
+      return {
+        success: true,
+        data: {
+          messageId,
+          fromLang,
+          toLang,
+          translatedContent,
+          raw: rawData,
+        },
+      };
+    } catch (error) {
+      Log.error(LOG_PREFIX, '[translateImage] failed:', error);
+      return { success: false, msg: error?.message || '图片翻译异常' };
+    }
+  }
+
+
+
+
+
 
   /**
    * Messenger AI 翻译/推荐：调用 remote/ai.agentChat
-   * ipc.invoke('controller.facebookCtr.aiTranslateMessage', { content, history?, suggestionCount? })
+   * ipc.invoke('controller.facebookCtr.aiTranslatePolishAndSuggest', { content, history?, suggestionCount? })
    * @returns {Promise<{success:boolean,data?:{content:string,suggestions:string[]},msg?:string}>}
    */
-  async aiTranslateMessage(args = {}) {
+  async aiTranslatePolishAndSuggest(args = {}) {
+    Log.info(LOG_PREFIX,'ai翻译润色版[facebookCtr.aiTranslatePolishAndSuggest] args:', args);
     const { content, history, suggestionCount, translateConfigNew } = args;
     if (typeof content !== 'string' || !content.trim()) {
       return { success: false, msg: 'content 为空' };
@@ -538,6 +773,72 @@ class FacebookCtrController {
       data: {
         content: finalContent,
         suggestions: finalSuggestions,
+      },
+    };
+  }
+
+  /**
+   * AI 单条翻译（走 `/app/agentChat/translate`）：remote/ai.agentChatTranslate。
+   * ipc.invoke('controller.facebookCtr.aiTranslateSimple', { content, history?, sessionKey?, translateConfigNew?, validationLevel?, targetLanguage?, modelName?, englishDialect? })
+   * 返回值形状与 {@link #aiTranslatePolishAndSuggest} 一致：`{ success, data: { content, suggestions } }`（无推荐句时 suggestions 为空数组）。
+   */
+  async aiTranslateSimple(args = {}) {
+    Log.info(LOG_PREFIX,'ai翻译简单版[facebookCtr.aiTranslateSimple] args:', args);
+    const { content, history, translateConfigNew } = args;
+    if (typeof content !== 'string' || !content.trim()) {
+      return { success: false, msg: 'content 为空' };
+    }
+    const sk = String(args.sessionKey || '').trim();
+    const config = sk
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
+      : this._resolveTranslateConfigNew(translateConfigNew);
+    const send = config?.sendSettings || {};
+    const modelName =
+      args.modelName != null && String(args.modelName).trim() !== ''
+        ? String(args.modelName).trim()
+        : send.send_ai_LanguageChannel || 'Gemini';
+    const targetLanguage =
+      args.targetLanguage != null && String(args.targetLanguage).trim() !== ''
+        ? this._normalizeLangCode(args.targetLanguage, 'en')
+        : this._normalizeLangCode(send.send_languageTarget, 'en');
+    const validationLevel =
+      args.validationLevel != null && String(args.validationLevel).trim() !== ''
+        ? String(args.validationLevel).trim()
+        : 'rules';
+
+    const params = {
+      content: content.trim(),
+      targetLanguage,
+      validationLevel,
+      modelName,
+      history: Array.isArray(history) ? history : [],
+    };
+    if (targetLanguage === 'en') {
+      params.englishDialect =
+        args.englishDialect != null && String(args.englishDialect).trim() !== ''
+          ? normalizeEnglishDialect(args.englishDialect)
+          : normalizeEnglishDialect(send.send_englishDialect);
+    }
+
+    const result = await agentChatTranslate(params);
+    if (!result?.success) {
+      return result;
+    }
+    const data = result.data || {};
+    const finalContent =
+      typeof data.translatedContent === 'string' ? data.translatedContent.trim() : '';
+    if (!finalContent) {
+      return { success: false, msg: 'translatedContent 为空' };
+    }
+    const blockChinese = !!send.send_blockChinese;
+    if (blockChinese && containsChineseText(finalContent)) {
+      return { success: false, msg: msg_tip_block_chinese };
+    }
+    return {
+      success: true,
+      data: {
+        content: finalContent,
+        suggestions: [],
       },
     };
   }

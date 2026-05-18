@@ -27,7 +27,8 @@
     <div class="sidebar-div" :style="{ order: 2 }">
       <rightSidebar
          ref="rightSidebarRef"
-        :ai-visible="aiDrawerVisible"
+          :ai-visible="aiDrawerVisible"
+          :chat-id="currentCardId"
          :conversation-id="currentConversationId"
         :persona-visible="personaDrawerVisible"
         :translation-visible="translationDrawerVisible"
@@ -63,7 +64,6 @@
     >
       <aiPolishing
         v-if="currentCardId"
-        :key="`${currentCardId}-${currentConversationId}`"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
         :initial-text="polishText"
@@ -80,7 +80,6 @@
     >
       <translateSettingNew
         v-if="currentCardId && currentConversationId"
-        :key="`${currentCardId}-${currentConversationId}`"
         :chat-id="currentCardId"
         :conversation-id="currentConversationId"
         :is-drawer="true"
@@ -178,6 +177,7 @@ const syncActiveChatId = async () => {
     const activeId = active?.card_id || active?.cardId || '';
     currentCardId.value = activeId ? String(activeId) : '';
     activeCardOnline.value = active ? isSessionRowOnline(active) : false;
+    
   } catch (error) {
     console.error('sync active chat id failed:', error);
     activeCardOnline.value = false;
@@ -256,10 +256,15 @@ onMounted(async () => {
     const hasConversationChanged =
       String(nextCardId || '') !== String(currentCardId.value || '') ||
       String(nextConversationId || '') !== String(currentConversationId.value || '');
+      if(data.cardStatus==='false')  { 
+         console.log('eeeeee状态',  data);
+        return
+      }
 
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
-
+    console.log('eeeeee取值',  data);
+    
     // Reset polish content when conversation changes to avoid stale text.
     if (hasConversationChanged) {
       polishText.value = '';

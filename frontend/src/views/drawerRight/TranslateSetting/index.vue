@@ -19,7 +19,6 @@
           type="button"
           class="top-tab"
           :class="{ active: activeTopTab === 'send' }"
-          :disabled="controlsDisabled"
           @click="activeTopTab = 'send'"
         >
           发送设置
@@ -28,7 +27,6 @@
           type="button"
           class="top-tab"
           :class="{ active: activeTopTab === 'receive' }"
-          :disabled="controlsDisabled"
           @click="activeTopTab = 'receive'"
         >
           接收设置
