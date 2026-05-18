@@ -54,6 +54,10 @@ class FacebookCtrController {
         send_ai_LanguageChannel: 'Gemini',
         send_ai_historyCountToggle: false,
         send_ai_historyCount: 3,
+        send_ai_emotionToggle: false,
+        send_ai_tone: 'friendly',
+        send_ai_theme: 'general',
+        send_ai_role: 'assistant',
         send_englishDialect: 'american',
       },
       receiveSettings: {
@@ -739,12 +743,13 @@ class FacebookCtrController {
     const safeSuggestionCount = Number.isFinite(Number(suggestionCount))
       ? Math.max(0, Number(suggestionCount))
       : 0;
+    const useEmotion = !!send.send_ai_emotionToggle;
     const params = {
       content: content.trim(),
       history: Array.isArray(history) ? history : [],
-      tone: 'friendly',
-      theme: 'general',
-      role: 'assistant',
+      tone: useEmotion ? (send.send_ai_tone || 'friendly') : 'friendly',
+      theme: useEmotion ? (send.send_ai_theme || 'general') : 'general',
+      role: useEmotion ? (send.send_ai_role || 'assistant') : 'assistant',
       targetLanguage,
       modelName,
       suggestionCount: safeSuggestionCount,

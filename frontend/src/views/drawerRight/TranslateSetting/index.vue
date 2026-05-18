@@ -94,16 +94,43 @@
               </el-select>
             </div>
 
-            <div class="form-item" style="margin-top: 12px;">
+            <div class="form-item" style="padding: 0px 0;padding-left: 2px;margin-top: 20px;">
               <div class="form-item-left">
-                <div class="form-label">基于前条对话记录</div>
+                <div class="form-label">AI语义设置</div>
               </div>
               <el-switch v-model="sendForm.send_ai_historyCountToggle" :disabled="controlsDisabled" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
             </div>
-            <div class="form-col" v-if="sendForm.send_ai_historyCountToggle" style="margin-top: 8px;">
-              <el-select v-model="sendForm.send_ai_historyCount" :disabled="controlsDisabled">
+            <div class="form-col" v-if="sendForm.send_ai_historyCountToggle" style="margin-top: 8px;padding-left: 2px;">
+              <el-select v-model="sendForm.send_ai_historyCount" :disabled="controlsDisabled" >
                 <el-option v-for="item in historyOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
+            </div>
+
+            <div class="form-item" style="padding: 0px 0;padding-left: 2px;margin-top: 20px;">
+              <div class="form-item-left">
+                <div class="form-label">AI情感设置</div>
+              </div>
+              <el-switch v-model="sendForm.send_ai_emotionToggle" :disabled="controlsDisabled" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
+            </div>
+            <div v-if="sendForm.send_ai_emotionToggle" class="emotion-settings-sub">
+              <div class="form-item form-item--emotion-row">
+                <div class="form-label">回复语调</div>
+                <el-select v-model="sendForm.send_ai_tone" placeholder="请选择" :disabled="controlsDisabled">
+                  <el-option v-for="item in toneOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+              </div>
+              <div class="form-item form-item--emotion-row">
+                <div class="form-label">回复主题</div>
+                <el-select v-model="sendForm.send_ai_theme" placeholder="请选择" :disabled="controlsDisabled">
+                  <el-option v-for="item in themeOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+              </div>
+              <div class="form-item form-item--emotion-row">
+                <div class="form-label">回复角色</div>
+                <el-select v-model="sendForm.send_ai_role" placeholder="请选择" :disabled="controlsDisabled">
+                  <el-option v-for="item in roleOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+              </div>
             </div>
           </div>
         </div>
@@ -173,8 +200,14 @@ import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
 import {
   getCachedBoxAgentModelOptions,
+  getCachedBoxAgentRoleOptions,
+  getCachedBoxAgentThemeOptions,
+  getCachedBoxAgentToneOptions,
   getCachedTranslationLanguageList,
   loadBoxAgentModelOptions,
+  loadBoxAgentRoleOptions,
+  loadBoxAgentThemeOptions,
+  loadBoxAgentToneOptions,
   loadTranslationLanguageList,
 } from '@/utils/translationLanguageListCache';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
@@ -285,10 +318,16 @@ const _cachedModels = getCachedBoxAgentModelOptions();
 const modelOptions = ref(
   Array.isArray(_cachedModels) && _cachedModels.length ? [..._cachedModels] : [],
 );
+const _cachedTone = getCachedBoxAgentToneOptions();
+const toneOptions = ref(Array.isArray(_cachedTone) && _cachedTone.length ? [..._cachedTone] : []);
+const _cachedTheme = getCachedBoxAgentThemeOptions();
+const themeOptions = ref(Array.isArray(_cachedTheme) && _cachedTheme.length ? [..._cachedTheme] : []);
+const _cachedRole = getCachedBoxAgentRoleOptions();
+const roleOptions = ref(Array.isArray(_cachedRole) && _cachedRole.length ? [..._cachedRole] : []);
 const historyOptions = computed(() => [
-  { label: '3 条对话记录', value: 3 },
-  { label: '5 条对话记录', value: 5 },
-  { label: '10 条对话记录', value: 10 },
+  { label: '根据前3条对话AI理解', value: 3 },
+  { label: '根据前5条对话AI理解', value: 5 },
+  { label: '根据前10条对话AI理解', value: 10 },
 ]);
 const enLangOptions = computed(() => [
   { label: '美式英语', value: 'american' },
@@ -303,6 +342,10 @@ const sendForm = reactive({
   send_ai_LanguageChannel: 'Gemini',
   send_ai_historyCountToggle: false,
   send_ai_historyCount: 3,
+  send_ai_emotionToggle: false,
+  send_ai_tone: 'friendly',
+  send_ai_theme: 'general',
+  send_ai_role: 'assistant',
   send_englishDialect: 'american',
 });
 
@@ -359,6 +402,10 @@ const buildTranslateConfigPayload = () => {
     send_ai_LanguageChannel: sendForm.send_ai_LanguageChannel || 'Gemini',
     send_ai_historyCountToggle: !!sendForm.send_ai_historyCountToggle,
     send_ai_historyCount: Number(sendForm.send_ai_historyCount) || 3,
+    send_ai_emotionToggle: !!sendForm.send_ai_emotionToggle,
+    send_ai_tone: sendForm.send_ai_tone || 'friendly',
+    send_ai_theme: sendForm.send_ai_theme || 'general',
+    send_ai_role: sendForm.send_ai_role || 'assistant',
     send_englishDialect: sendForm.send_englishDialect === 'british' ? 'british' : 'american',
   };
 
@@ -412,6 +459,12 @@ const applyTranslateConfigNew = (savedConfig) => {
   sendForm.send_ai_historyCount = [3, 5, 10].includes(Number(s.send_ai_historyCount))
     ? Number(s.send_ai_historyCount)
     : 3;
+  sendForm.send_ai_emotionToggle =
+    s.send_ai_emotionToggle === undefined ? false : !!s.send_ai_emotionToggle;
+  sendForm.send_ai_tone = s.send_ai_tone || 'friendly';
+  sendForm.send_ai_theme = s.send_ai_theme || 'general';
+  sendForm.send_ai_role = s.send_ai_role || 'assistant';
+  ensureEmotionSelectValues();
   sendForm.send_englishDialect = s.send_englishDialect === 'british' ? 'british' : 'american';
 
   receiveForm.receiveChannel = receiveSettings.rec_LanguageChannel;
@@ -500,6 +553,34 @@ const getModelOptions = async () => {
   } catch (_) {}
 };
 
+const EMOTION_FALLBACK = { tone: 'friendly', theme: 'general', role: 'assistant' };
+
+const ensureEmotionSelectValues = () => {
+  const pick = (current, options, fallback) => {
+    const opts = options.value || [];
+    if (!opts.length) return current || fallback;
+    if (opts.some((o) => o.value === current)) return current;
+    return opts[0].value;
+  };
+  sendForm.send_ai_tone = pick(sendForm.send_ai_tone, toneOptions, EMOTION_FALLBACK.tone);
+  sendForm.send_ai_theme = pick(sendForm.send_ai_theme, themeOptions, EMOTION_FALLBACK.theme);
+  sendForm.send_ai_role = pick(sendForm.send_ai_role, roleOptions, EMOTION_FALLBACK.role);
+};
+
+const loadEmotionDictOptions = async () => {
+  try {
+    const [tone, theme, role] = await Promise.all([
+      loadBoxAgentToneOptions(),
+      loadBoxAgentThemeOptions(),
+      loadBoxAgentRoleOptions(),
+    ]);
+    if (tone?.length) toneOptions.value = tone;
+    if (theme?.length) themeOptions.value = theme;
+    if (role?.length) roleOptions.value = role;
+    ensureEmotionSelectValues();
+  } catch (_) {}
+};
+
 /** 能解析当前会话键时优先读合并结果（含 DB，开关与 DB 快照 IsIndependentConfig 一致）；否则仅读 translateConfigNewV2（开关与其 IsIndependentConfig 一致） */
 const reloadTranslateSettingsUi = async () => {
 
@@ -532,7 +613,7 @@ onMounted(async () => {
   /** 父模板上的 :key 挂在组件 VNode 上，不会进 props */
   const parentKey = getCurrentInstance()?.vnode?.key;
   console.log(LOG_PREFIX, 'onMounted','0000000', 'key =', parentKey);
-  await Promise.all([fetchLanguageList(), getModelOptions()]);
+  await Promise.all([fetchLanguageList(), getModelOptions(), loadEmotionDictOptions()]);
   await reloadTranslateSettingsUi();
   applySettingsTarget(props.settingsTarget);
 });
@@ -742,9 +823,9 @@ watch(
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 10px 0;
+  padding: 8px 0;
   border-bottom: 1px solid #f5f5f5;
-  gap: 12px;
+  gap: 0px;
 }
 
 .form-item--independent {
@@ -754,6 +835,36 @@ watch(
 
 .form-item--independent .form-label {
   font-weight: 600;
+}
+
+.emotion-settings-sub {
+  margin: 4px 0 2px 8px;
+  padding-left: 0px;
+  border-left: 0px solid #e8e8e8;
+}
+
+.emotion-settings-sub .form-item--emotion-row:first-child {
+  margin-top: 2px;
+}
+
+.form-item--emotion-row {
+  align-items: center;
+  padding: 6px 0;
+  margin-top: 4px;
+  border-bottom: none;
+  gap: 10px;
+}
+
+.form-item--emotion-row .form-label {
+  flex-shrink: 0;
+  width: 64px;
+  margin-bottom: 0;
+  font-size: 13px;
+}
+
+.form-item--emotion-row .el-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .form-item-left {
