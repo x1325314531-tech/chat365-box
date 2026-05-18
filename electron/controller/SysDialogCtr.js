@@ -1,49 +1,25 @@
 'use strict';
 
-const { BrowserWindow } = require('electron');
+const { Controller } = require('../lib/framework');
+const { logger: Log } = require('ee-core/log');
+const { BrowserWindow, screen } = require('electron');
+const { showDialogDebug: runShowDialogDebug } = require('./window-support/dialog-debug-ui');
 
 /**
- * FaceBook 平台主进程侧能力（Ctr = controller 缩写，与 electron/scripts/FaceBook.js 注入脚本区分）。
- * IPC：controller.facebookCtr.*
+ * 系统级对话框（脚本调试等）
+ * ee-core 按文件名注册 IPC：sysDialogCtr.js → controller.sysDialogCtr.*
+ * （caseStyle: lower；勿用 SysDialogCtr.js + controller.SysDialogCtr）
  */
-class FacebookCtrController {
-
-  /**
-   * 请求-响应示例：
-   * ipc.invoke('controller.facebookCtr.echo', args)
-   */
-  async echo(args = {}) {
-    return {
-      status: true,
-      message: 'controller.facebookCtr.echo ok',
-      data: {
-        serverTime: new Date().toISOString(),
-        payload: args,
-      },
-    };
+class SysDialogCtrController extends Controller {
+  constructor(ctx) {
+    super(ctx);
   }
 
-  /**
-   * 主进程主动推送示例：
-   * invoke 本方法后，由主进程向当前主窗口发送事件，前端 ipc.on 监听。
-   */
-  async pushToFrontend(args = {}) {
-    const payload = {
-      from: 'controller.facebookCtr.pushToFrontend',
-      time: new Date().toISOString(),
-      data: args,
-    };
-
-    const focused = BrowserWindow.getFocusedWindow();
-    const targetWin = focused || BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-    if (!targetWin || !targetWin.webContents) {
-      return { status: false, message: 'no active window to push' };
-    }
-
-    targetWin.webContents.send('facebook-main-push', payload);
-    return { status: true, message: 'push sent', data: payload };
+  /** ipc.invoke('controller.sysDialogCtr.showDialogDebug', { ... }) */
+  async showDialogDebug(args = {}) {
+    return runShowDialogDebug(args, { BrowserWindow, Log, screen });
   }
 }
 
-FacebookCtrController.toString = () => '[class FacebookCtrController]';
-module.exports = FacebookCtrController;
+SysDialogCtrController.toString = () => '[class SysDialogCtrController]';
+module.exports = SysDialogCtrController;
