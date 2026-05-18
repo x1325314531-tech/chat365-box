@@ -55,11 +55,11 @@
 
   const FY_OPTIONS = [
     { value: 9, label: '不翻译' },//    { value: 0, label: '不翻译' },
-    { value: 1, label: '普通翻译(直发)' }, 
+    { value: 1, label: '普通翻译(直发)' },
     { value: 2, label: '普通翻译(预览)' },
     { value: 5, label: 'AI翻译(直发)' },
     { value: 6, label: 'AI翻译(润色)' },
-  
+
   ];
   let currentFyType = 2;
   // 规范化翻译模式值并兼容旧值映射。
@@ -70,6 +70,25 @@
   };
   // 获取当前翻译模式（返回规范化后的值）。
   const getFyType = () => normalizeFyType(currentFyType);
+
+  const SEND_TRANSLATE_LOADING_NOOP = {
+    beginSession: () => {},
+    endSession: () => {},
+    hideImmediate: () => {},
+  };
+  const sendTranslateLoadingOverlay =
+    typeof ctx.createFbSendTranslateLoadingOverlay === 'function'
+      ? ctx.createFbSendTranslateLoadingOverlay({
+          getElement_ChatInput,
+          timeoutMs: 10000,
+          hideDelayMs: 500,
+        })
+      : SEND_TRANSLATE_LOADING_NOOP;
+  const beginSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.beginSession();
+  const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
+  const hideSendTranslateLoadingOverlayImmediate = () => sendTranslateLoadingOverlay.hideImmediate();
+  const shouldShowSendTranslateLoadingOnSend = () => [1, 2, 5, 6].includes(getFyType());
+
 
   // 切换翻译模式并触发配置缓存刷新与持久化。
   const setFyType = (val) => {
@@ -590,6 +609,7 @@
   /** 关闭「普通翻译(预览)」与「AI翻译(润色)」浮层（与路由变化、翻译类型控件交互共用）。 */
   const hidePreviewAndAiRecommendPanels = () => {
     try {
+      hideSendTranslateLoadingOverlayImmediate();
       resetPreviewState();
       hideAiRecommendUI();
       isSendingAiRecommend = false;
@@ -1157,7 +1177,7 @@
       });
       const tTranslate0 = performance.now();
       const aiRes = await aiTranslateSimple({
-        content: source, 
+        content: source,
         fyType,
         history: Array.isArray(history) ? history : [],
         ...optionalSessionKeyPayload(),
@@ -1340,6 +1360,19 @@
     _fyRepositionTimer = window.setInterval(positionFyTypeUi, 1200);
   };//end injectUiMutilSelecter
 
+  const runTranslateThenSendFromUserAction = (sendBtnEl) => {
+    const useLoadingOverlay = shouldShowSendTranslateLoadingOnSend();
+    if (useLoadingOverlay) beginSendTranslateLoadingSession();
+    return runTranslateThenSend(sendBtnEl)
+      .catch((err) => {
+        console.error('[FaceBook_2_TranslatePanel] translate-send:', err);
+        window.electronAPI?.showNotification?.({ message: '翻译或发送异常', type: 'is-danger' });
+      })
+      .finally(() => {
+        if (useLoadingOverlay) endSendTranslateLoadingSession();
+      });
+  };
+
   document.addEventListener(
     'click',
     function (e) {
@@ -1379,12 +1412,7 @@
       e.stopImmediatePropagation();
       e.preventDefault();
       isBlock = true;
-      runTranslateThenSend(el)
-        .catch((err) => {
-          console.error('[FaceBook_2_TranslatePanel] translate-send (click):', err);
-          window.electronAPI?.showNotification?.({ message: '翻译或发送异常', type: 'is-danger' });
-        })
-        .finally(() => (isBlock = false));
+      runTranslateThenSendFromUserAction(el).finally(() => (isBlock = false));
     },
     true
   );
@@ -1428,12 +1456,7 @@
       e.stopImmediatePropagation();
       e.preventDefault();
       isBlock = true;
-      runTranslateThenSend(sendBtn)
-        .catch((err) => {
-          console.error('[FaceBook_2_TranslatePanel] translate-send (enter):', err);
-          window.electronAPI?.showNotification?.({ message: '翻译或发送异常', type: 'is-danger' });
-        })
-        .finally(() => (isBlock = false));
+      runTranslateThenSendFromUserAction(sendBtn).finally(() => (isBlock = false));
     },
     true
   );
