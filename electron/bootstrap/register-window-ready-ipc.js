@@ -391,6 +391,9 @@ function registerWindowReadyIpc({
       ) {
         return 'FaceBook';
       }
+      if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
+        return 'X';
+      }
     } catch (_) {}
     return '';
   }
