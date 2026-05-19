@@ -61,10 +61,10 @@
 
         <el-button size="small" type="primary" @click="test_handleLocationMonitor">获取定位</el-button>
         <el-button size="small" @click="test_handleBehaviorMonitor">基本信息</el-button>
-        
+        <el-button size="small" type="primary" @click="test_openScriptDebug">执行脚本</el-button>
         <el-button size="small" @click="test_setUserNickname">设置用户昵称</el-button>
         
-        <el-button size="small" type="primary" @click="test_handleAutoHandle">发送消息</el-button>
+     
         <el-button size="small"   @click="test_handleAutoHandle">重新翻译</el-button>
 
         <el-button size="small" @click="test_deleteScripts">删除脚本</el-button> 
@@ -155,7 +155,7 @@ const sidebarDebugUnlockCount = ref(0);
 const onSidebarDebugUnlockClick = () => {
   if (sidebarDebugVisible.value) return;
   sidebarDebugUnlockCount.value += 1;
-  if (sidebarDebugUnlockCount.value >= 21) {
+  if (sidebarDebugUnlockCount.value >= 6) {
     sidebarDebugVisible.value = true;
   }
 };
@@ -632,6 +632,37 @@ const test_setUserNickname = async () => {
   if (!injectResult) return;
   if (!injectResult?.status) {
     await showSystemDialog('设置用户昵称', `事件发送失败：${injectResult?.message || '未知错误'}`);
+  }
+};
+
+/** 打开主进程脚本调试窗（ee-core：sysDialogCtr.js → controller.sysDialogCtr.showDialogDebug） */
+const test_openScriptDebug = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning('请先在左侧选择一个 FaceBook 会话');
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  try {
+    const res = await ipc.invoke('controller.sysDialogCtr.showDialogDebug', {
+      title: '脚本调试 · FaceBook',
+      cardId,
+      platform: 'FaceBook',
+      widthPercent: 60,
+      heightPercent: 70,
+      initialScript: `(() => {
+  return {
+    ok: true,
+    href: String(window.location && window.location.href || ''),
+    title: String(document.title || ''),
+  };
+})()`,
+    });
+    if (!res?.status) {
+      ElMessage.error(res?.message || '打开调试窗口失败');
+    }
+  } catch (e) {
+    ElMessage.error(e?.message || '打开调试窗口失败');
   }
 };
 

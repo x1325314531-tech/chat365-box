@@ -118,12 +118,15 @@ const DEFAULT_AI_TRANSLATE_CONFIG = {
 const DEFAULT_PLATFORMS = [
   { platform: 'Telegram', url: 'https://web.telegram.org/a/' },
   { platform: 'TelegramK', url: 'https://web.telegram.org/k/' },
+  { platform: 'FaceBook', url: 'https://www.facebook.com/messages/' },
   { platform: 'WhatsApp', url: 'https://web.whatsapp.com/' },
   { platform: 'Zalo', url: 'https://chat.zalo.me/' },
   { platform: 'TikTok', url: 'https://www.tiktok.com/' },
   { platform: 'FaceBook', url: 'https://www.facebook.com/' },
   { platform: 'Browser', url: 'about:blank' },
+  { platform: 'X', url: 'https://x.com/' },
 ];
+
 
 const DEFAULT_PLATFORM_TRANSLATION_CONFIG = {
   send: {

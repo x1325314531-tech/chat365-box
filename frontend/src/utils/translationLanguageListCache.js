@@ -103,3 +103,71 @@ export async function loadBoxAgentModelOptions(force = false) {
     inflightModelOptions = null;
   }
 }
+
+/* ---------- AI 情感字典（box_agent_tone / theme / role）---------- */
+const AGENT_DICT_TYPES = ['box_agent_tone', 'box_agent_theme', 'box_agent_role'];
+
+/** @type {Record<string, { data: Array|null, at: number, inflight: Promise|null }>} */
+const dictCaches = Object.fromEntries(
+  AGENT_DICT_TYPES.map((t) => [t, { data: null, at: 0, inflight: null }]),
+);
+
+const isDictCacheFresh = (dictType) => {
+  const c = dictCaches[dictType];
+  if (!c) return false;
+  return (
+    Array.isArray(c.data) &&
+    c.data.length > 0 &&
+    c.at > 0 &&
+    Date.now() - c.at < CACHE_TTL_MS
+  );
+};
+
+/** @returns {Array<{label:string,value:string}>|null} */
+export function getCachedBoxAgentDictOptions(dictType) {
+  if (!isDictCacheFresh(dictType)) return null;
+  return dictCaches[dictType].data;
+}
+
+/**
+ * @param {string} dictType box_agent_tone | box_agent_theme | box_agent_role
+ * @param {boolean} [force]
+ * @returns {Promise<Array<{label:string,value:string}>|null>}
+ */
+export async function loadBoxAgentDictOptions(dictType, force = false) {
+  const cache = dictCaches[dictType];
+  if (!cache) return null;
+  if (!force && isDictCacheFresh(dictType)) {
+    return cache.data;
+  }
+  if (cache.inflight) {
+    return cache.inflight;
+  }
+  cache.inflight = (async () => {
+    try {
+      const res = await get(`/app/dict/listData?dictType=${dictType}`);
+      if (res?.code === 200 && Array.isArray(res.data)) {
+        cache.data = res.data.map((item) => ({
+          label: item.dictLabel,
+          value: item.dictValue,
+        }));
+        cache.at = Date.now();
+      }
+    } catch (_) {
+      /* keep previous */
+    }
+    return cache.data;
+  })();
+  try {
+    return await cache.inflight;
+  } finally {
+    cache.inflight = null;
+  }
+}
+
+export const getCachedBoxAgentToneOptions = () => getCachedBoxAgentDictOptions('box_agent_tone');
+export const loadBoxAgentToneOptions = (force) => loadBoxAgentDictOptions('box_agent_tone', force);
+export const getCachedBoxAgentThemeOptions = () => getCachedBoxAgentDictOptions('box_agent_theme');
+export const loadBoxAgentThemeOptions = (force) => loadBoxAgentDictOptions('box_agent_theme', force);
+export const getCachedBoxAgentRoleOptions = () => getCachedBoxAgentDictOptions('box_agent_role');
+export const loadBoxAgentRoleOptions = (force) => loadBoxAgentDictOptions('box_agent_role', force);

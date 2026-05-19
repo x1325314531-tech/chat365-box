@@ -48,6 +48,11 @@ const constantRouterMap = [
         component: () => import('@/views/platform/Telegram.vue')
       },
       {
+        path: 'x',
+        name: 'X',
+        component: () => import('@/views/platform/X.vue')
+      },
+      {
         path: 'browser',
         name: 'Browser',
         component: () => import('@/views/platform/Browser.vue')
