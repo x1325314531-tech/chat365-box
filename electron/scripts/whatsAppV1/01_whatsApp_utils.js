@@ -31,6 +31,11 @@ function clearSafeInterval(key) {
 function formatSessionId(chatId) {
     if (!chatId || chatId === 'default' || chatId === '') return '';
     
+    // 如果已经是完美格式化好的 sessionId，直接返回以避免二次格式化拼接错误
+    if (typeof chatId === 'string' && chatId.startsWith('whatsapp:')) {
+        return chatId;
+    }
+    
     const myPhone = (getMyPhone() || '').replace(/\D/g, '');
     const contactPhone = chatId.replace(/\D/g, '');
     
@@ -207,9 +212,17 @@ function removeLoadingNode() {
 function generateLoadingNode() {
     let loadingNode = document.createElement('div');
     loadingNode.style.display = 'flex';
-    loadingNode.style.gap = '4px';
-    loadingNode.style.padding = '5px';
+    loadingNode.style.gap = '8px';
     loadingNode.style.alignItems = 'center';
+    loadingNode.style.justifyContent = 'center';
+    loadingNode.style.position = 'absolute';
+    loadingNode.style.top = '0';
+    loadingNode.style.left = '0';
+    loadingNode.style.width = '100%';
+    loadingNode.style.height = '100%';
+    loadingNode.style.zIndex = '1000';
+    loadingNode.style.backgroundColor = 'var(--compose-panel-background, var(--background-default, #f0f2f5))';
+    loadingNode.style.borderRadius = '26px';
     let loadingText =globalAiTranslateConfig?.aiTranslationToggle==='ai' ?'AI翻译中':'翻译中';
     loadingNode.innerHTML = `
         <span style="color: #666; font-size: 12px; white-space: nowrap">  ${loadingText} </span>

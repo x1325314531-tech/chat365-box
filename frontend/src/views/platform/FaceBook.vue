@@ -85,6 +85,7 @@
     <!-- 非全屏/非最大化时 order:3 → 在 sidebar 右边 -->
     <div
       v-if="personaDrawerVisible"
+      
       class="persona-drawer-container"
       :style="{ order: isMaximized ? 1 : 3 }"
     >

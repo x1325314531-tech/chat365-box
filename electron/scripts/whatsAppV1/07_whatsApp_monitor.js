@@ -133,7 +133,7 @@ function updatePreviewUI(text, isLoading = false) {
 
         let contentHtml = isLoading ? 
             `<div style="color: #8696a0; font-style: italic;">...</div>` :
-            `<div id="previewTextContainer" style="color: #3b3c3e; line-height: 1.4; font-weight: 450; cursor: pointer; min-height: 20px;" title="双击进行修改">${text}</div>`;
+            `<div id="previewTextContainer" style="color: #3b3c3e; line-height: 1.4; font-weight: 450; cursor: pointer; min-height: 20px; margin-left:120px" title="双击进行修改">${text}</div>`;
 
         previewNode.innerHTML = headerHtml + contentHtml;
         previewNode.style.display = 'flex';
@@ -200,10 +200,15 @@ function updatePreviewUI(text, isLoading = false) {
         previewNode.style.display = 'none';
         previewNode.classList.remove('preview-show');
     }
+
+    // 智能双向高度微调：面板显示或隐藏时立即微调并排工具栏位置
+    if (typeof window.adjustToolbarsWrapperPosition === 'function') {
+        window.adjustToolbarsWrapperPosition();
+    }
 }
 
 // 标志位：当程序内部调用 sendMsg() 时，跳过发送按钮的翻译拦截
-let _isSendingProgrammatically = false;
+window._isSendingProgrammatically = window._isSendingProgrammatically || false;
 
 function sendMsg(retryCount = 0) {
     let sendButton = document.querySelector('footer span[data-icon="wds-ic-send-filled"]')?.parentNode;
@@ -223,25 +228,29 @@ function sendMsg(retryCount = 0) {
 }
 
 // 标志位：防止重复触发预览确认
-let _isConfirmingPreview = false;
+window._isConfirmingPreview = window._isConfirmingPreview || false;
+
+function hasActiveTranslationPreview() {
+    return !!(previewNode && previewNode.style.display === 'flex' && currentPreviewText && currentPreviewText.trim());
+}
 
 // 确认并发送预览的最终内容
 async function confirmPreviewAndSend() {
-    if (_isConfirmingPreview || !lastPreviewedSource || !currentPreviewText) {
+    if (_isConfirmingPreview || !currentPreviewText || !currentPreviewText.trim()) {
         console.log('🚫 [Confirm] 确认跳过:', { 
             isConfirming: _isConfirmingPreview, 
-            hasSource: !!lastPreviewedSource, 
+            hasSource: !!lastPreviewedSource,
             hasCurrent: !!currentPreviewText 
         });
         return;
     }
 
     _isConfirmingPreview = true;
-    const finalTranslated = currentPreviewText;
-    const original = lastPreviewedSource;
+    const finalTranslated = (currentPreviewText || '').trim();
+    const original = (lastPreviewedSource || '').trim();
 
     // --- 新增：中文消息拦截逻辑 ---
-    if (shouldBlockChinese(original)) {
+    if (original && shouldBlockChinese(original)) {
         console.warn('🚫 [Confirm] 原消息包含中文，拦截发送');
         window.electronAPI.showNotification({
             message: '开启了禁用中文消息，无法发送',
@@ -249,6 +258,7 @@ async function confirmPreviewAndSend() {
         });
         _isConfirmingPreview = false;
         return;
+
     }
 
     // --- 新增：翻译结果中文拦截逻辑 ---
@@ -299,9 +309,11 @@ async function confirmPreviewAndSend() {
                     }, 50);
 
                     // 3. 延迟添加原文对照显示（等待 DOM 渲染出新消息）
-                    setTimeout(() => {
-                        addOriginalTextToSentMessage(original, finalTranslated);
-                    }, 150);
+                    if (original) {
+                        setTimeout(() => {
+                            addOriginalTextToSentMessage(original, finalTranslated);
+                        }, 150);
+                    }
 
                     // 4. 彻底重置状态，并再次强制隐藏UI
                     lastPreviewedTranslation = '';
@@ -333,9 +345,11 @@ async function confirmPreviewAndSend() {
                 console.log('📤 [Confirm] 最终内容已发送');
 
                 // 3. 延迟添加原文对照显示（等待 DOM 渲染出新消息）
-                setTimeout(() => {
-                    addOriginalTextToSentMessage(original, finalTranslated);
-                }, 200);
+                if (original) {
+                    setTimeout(() => {
+                        addOriginalTextToSentMessage(original, finalTranslated);
+                    }, 200);
+                }
 
                 // 4. 重置状态
                 lastPreviewedTranslation = '';
@@ -415,77 +429,79 @@ function startMonitor() {
                 e.stopPropagation();
                 e.stopImmediatePropagation();
 
-                // --- 1. 发送防抖 (Anti-Shake) ---
+                // --- 1. 发送防抖与防重复提交锁 (Anti-Shake & Submit Lock) ---
                 const now = Date.now();
                 if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
                     console.log('⚡ [Anti-Shake] 点击太快,已拦截重复发送');
                     return;
                 }
+                if (window._chat365_state.isSending) {
+                    console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复点击');
+                    return;
+                }
+                
                 window._chat365_state.lastSendTime = now;
+                window._chat365_state.isSending = true;
+
+                const unlockTimeout = setTimeout(() => {
+                    window._chat365_state.isSending = false;
+                }, 15000); // 15秒兜底解锁
+
+                const releaseLock = () => {
+                    window._chat365_state.isSending = false;
+                    clearTimeout(unlockTimeout);
+                };
 
                 // --- 2. 异步处理流程 ---
                 (async () => {
-                    // 场景分发
-                    const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+                    try {
+                        // 中文消息拦截 (shouldBlockChinese 内部已处理 isAuto 逻辑)
+                        if (shouldBlockChinese(inputText)) return releaseLock();
 
-                    if (fyType === 9) { // 不翻译
-                        console.log('🖱️ 点击发送按钮 - 直接发送');
-                        sendMsg();
-                    } else if (fyType === 6) { // AI 润色
-                        if (inputText !== lastPolishedText) {
-                            console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
-                            showPdrPanel(inputText);
+                        // 敏感词检测
+                        const sensitiveCheck = await checkSensitiveContent(inputText);
+                        if (sensitiveCheck.isSensitive) {
+                            console.warn('🚫 检测到敏感内容，阻止发送');
+                            window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
+                            showSensitiveWarning(sensitiveCheck.reason);
+                            return releaseLock();
+                        }
+
+                        // 场景分发
+                        const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+
+                        if (fyType === 9) { // 不翻译
+                            console.log('🖱️ 点击发送按钮 - 直接发送');
+                            sendMsg();
+                        } else if (fyType === 6) { // AI 润色
+                            if (inputText !== lastPolishedText) {
+                                console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
+                                showPdrPanel(inputText);
+                            } else {
+                                sendMsg();
+                            }
+                        } else if (fyType === 1 || fyType === 5) { // 直发
+                            console.log('🖱️ 点击发送按钮 - 自动翻译(直发)');
+                            // 核心修复：直接检查预览框 DOM 状态，避免依赖配置变量（配置可能被覆写为 false）
+                            if (hasActiveTranslationPreview()) {
+                                await confirmPreviewAndSend();
+                            } else {
+                                await executeTranslationFlow(inputText);
+                            }
+                        } else if (fyType === 2) { // 预览
+                            console.log('🖱️ 点击发送按钮 - 自动翻译(预览)');
+                            if (hasActiveTranslationPreview()) {
+                                await confirmPreviewAndSend();
+                            } else {
+                                await executeTranslationFlow(inputText);
+                            }
                         } else {
                             sendMsg();
                         }
-                    } else if (fyType === 1 || fyType === 5) { // 直发
-                        console.log('🖱️ 点击发送按钮 - 自动翻译(直发)');
-                        executeTranslationFlow(inputText);
-                    } else if (fyType === 2) { // 预览
-                        console.log('🖱️ 点击发送按钮 - 自动翻译(预览)');
-                        if (lastPreviewedTranslation && inputText.trim() === lastPreviewedSource.trim()) {
-                            confirmPreviewAndSend();
-                        } else {
-                            executeTranslationFlow(inputText);
-                        }
-                    } else {
-                        sendMsg();
-                    }
-
-                    // 中文消息拦截 (shouldBlockChinese 内部已处理 isAuto 逻辑)
-                    if (shouldBlockChinese(inputText)) return;
-
-                    // 敏感词检测
-                    const sensitiveCheck = await checkSensitiveContent(inputText);
-                    if (sensitiveCheck.isSensitive) {
-                        console.warn('🚫 检测到敏感内容，阻止发送');
-                        window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
-                        showSensitiveWarning(sensitiveCheck.reason);
-                        return;
-                    }
-
-                    // 场景分发
-                    if (isAiMode && inputText !== lastPolishedText) {
-                         console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
-                         showPdrPanel(inputText);
-                    } else if (isAutoTranslate) {
-                        console.log('🖱️ 点击发送按钮 - 自动翻译模式');
-                        if (document.getElementById('editDivLoadingNode')) return;
-
-                        if (globalConfig?.translatePreview && lastPreviewedTranslation && inputText.trim() === lastPreviewedSource.trim()) {
-                            confirmPreviewAndSend();
-                        } else {
-                            executeTranslationFlow(inputText);
-                        }
-                    } else if (isShowBelow) {
-                        console.log('🖱️ 点击发送按钮 - 发送原文,下方显示译文');
-                        sendMsg(); 
-                        setTimeout(() => {
-                            translateAndDisplayBelowSentMessage(inputText);
-                        }, 500);
-                    } else {
-                        console.log('🖱️ 点击发送按钮 - 直接发送');
-                        sendMsg();
+                    } catch (error) {
+                        console.error('发送流程异常:', error);
+                    } finally {
+                        releaseLock();
                     }
                 })();
             }, true); // 捕获阶段
@@ -706,56 +722,83 @@ function handleKeyDown(event) {
         event.stopPropagation();
         event.stopImmediatePropagation();
 
-        // --- 2. 发送防抖 (Anti-Shake) ---
+        // --- 2. 发送防抖与防重复提交锁 (Anti-Shake & Submit Lock) ---
         const now = Date.now();
         if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
             console.log('⚡ [Anti-Shake] 回车太快,已拦截重复处理');
             return;
         }
+        if (window._chat365_state.isSending) {
+            console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复回车');
+            return;
+        }
+        
         window._chat365_state.lastSendTime = now;
+        window._chat365_state.isSending = true;
+
+        const unlockTimeout = setTimeout(() => {
+            window._chat365_state.isSending = false;
+        }, 15000); // 15秒兜底解锁
+
+        const releaseLock = () => {
+            window._chat365_state.isSending = false;
+            clearTimeout(unlockTimeout);
+        };
 
         // --- 3. 异步处理流程 ---
         (async () => {
-            // 中文消息拦截 (应在任何模式处理前检查)
-            if (shouldBlockChinese(inputText)) return;
+            try {
+                // 中文消息拦截 (应在任何模式处理前检查)
+                if (shouldBlockChinese(inputText)) return releaseLock();
 
-            // 敏感词检测
-            const sensitiveCheck = await checkSensitiveContent(inputText);
-            if (sensitiveCheck.isSensitive) {
-                console.warn('🚫 检测到敏感内容，阻止发送');
-                window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
-                showSensitiveWarning(sensitiveCheck.reason);
-                return;
-            }
+                // 敏感词检测
+                const sensitiveCheck = await checkSensitiveContent(inputText);
+                if (sensitiveCheck.isSensitive) {
+                    console.warn('🚫 检测到敏感内容，阻止发送');
+                    window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
+                    showSensitiveWarning(sensitiveCheck.reason);
+                    return releaseLock();
+                }
 
-            // 判断模式
-            console.log('获取全局翻译设置',globalConfig, globalAiConfig, globalAiTranslateConfig);
-            
-            // 判断模式
-            const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+                // 判断模式
+                console.log('获取全局翻译设置',globalConfig, globalAiConfig, globalAiTranslateConfig);
+                
+                // 判断模式
+                const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
 
-            if (fyType === 9) { // 不翻译
-                console.log('➡️ 直接发送');
-                sendMsg();
-            } else if (fyType === 6) { // AI 润色
-                if (inputText !== lastPolishedText) {
-                    console.log('✨ AI 模式触发');
-                    showPdrPanel(inputText);
+                if (fyType === 9) { // 不翻译
+                    console.log('➡️ 直接发送');
+                    sendMsg();
+                } else if (fyType === 6) { // AI 润色
+                    if (inputText !== lastPolishedText) {
+                        console.log('✨ AI 模式触发');
+                        showPdrPanel(inputText);
+                    } else {
+                        sendMsg();
+                    }
+                } else if (fyType === 1 || fyType === 5) { // 直发
+                    console.log('🔄 自动翻译(直发)模式');
+                    console.log('🔄 Al翻译 2222', previewNode, hasActiveTranslationPreview());
+                    // 核心修复：直接检查预览框2 DOM 状态，避免依赖配置变量（配置可能被覆写为 false）
+                    if (hasActiveTranslationPreview()) {
+                        await confirmPreviewAndSend();
+                    } else {
+                        await executeTranslationFlow(inputText);
+                    }
+                } else if (fyType === 2) { // 预览
+                    console.log('🔄 自动翻译(预览)模式');
+                    if (hasActiveTranslationPreview()) {
+                        await confirmPreviewAndSend();
+                    } else {
+                        await executeTranslationFlow(inputText);
+                    }
                 } else {
                     sendMsg();
                 }
-            } else if (fyType === 1 || fyType === 5) { // 直发
-                console.log('🔄 自动翻译(直发)模式');
-                executeTranslationFlow(inputText);
-            } else if (fyType === 2) { // 预览
-                console.log('🔄 自动翻译(预览)模式');
-                if (lastPreviewedTranslation && inputText.trim() === lastPreviewedSource.trim()) {
-                    confirmPreviewAndSend();
-                } else {
-                    executeTranslationFlow(inputText);
-                }
-            } else {
-                sendMsg();
+            } catch (error) {
+                console.error('发送流程异常:', error);
+            } finally {
+                releaseLock();
             }
         })();
     }
@@ -828,7 +871,8 @@ async function executeTranslationFlow(inputText) {
         }
 
         // --- 翻译预览加载状态 ---
-        if (globalConfig?.translatePreview) {
+        const _isPreviewEnabled = !!(globalConfig?.translatePreview || globalAiTranslateConfig?.aiTranslationPreview);
+        if (_isPreviewEnabled) {
             updatePreviewUI('', true); 
         }
 
@@ -837,14 +881,56 @@ async function executeTranslationFlow(inputText) {
         loadingNode.id = 'editDivLoadingNode';
         operationNode('add', loadingNode, document.querySelector('footer div[contenteditable="true"]')?.parentNode?.parentNode);
 
-        // 调用翻译API
-        console.log('📝 调用翻译API...');
-         console.log('📝语言来源',  globalConfig);
-          console.log('📝语言来源', globalConfig);
-        
+        const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
 
-        // const result = await translateTextAPI(inputText, getLocalLanguage(), getTargetLanguage());
-        const result = await translateTextAPI(inputText,globalConfig?.sendAutoSourceLang,globalConfig?.sendAutoTargetLang);
+        let result;
+        if (fyType === 5) {
+            console.log('📝 调用 AI 翻译API (agentChatTranslate)...');
+            // 1. 获取 AI 翻译配置
+            const configRes = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', { platformId: 'whatsapp' });
+            const translationConfig = configRes?.data || {};
+            const sendTextConfig = translationConfig.send?.text || {};
+            const aiConfig = sendTextConfig.aiConfig || {};
+            const autoOptions = sendTextConfig.autoOptions || {};
+            
+            // 2. 获取历史记录
+            const resolvedHistoryCount = aiConfig.historyContext?.isEnabled && aiConfig.historyContext?.count > 0 ? Number(aiConfig.historyContext.count) : 0;
+            const chatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
+            let history = [];
+            if (resolvedHistoryCount > 0) {
+                const historyRes = await window.electronAPI.ipcRenderer.invoke('controller.window.getChatHistory', {
+                    chatId: chatId,
+                    count: resolvedHistoryCount
+                });
+                history = Array.isArray(historyRes?.data) ? historyRes.data : (Array.isArray(historyRes) ? historyRes : []);
+            }
+            
+            // 3. 构造与前端 handleAiTranslation 一致的参数
+            const params = {
+                content: inputText,
+                targetLanguage: autoOptions.targetLang || 'en',
+                validationLevel: 'full', // 统一配置中不再有此字段，保留默认全量校验
+                englishDialect: aiConfig.englishDialect || 'british',
+                modelName: aiConfig.model || 'Gemini',
+                history: history
+            };
+            
+            console.log('📝 AI 翻译请求参数:', params);
+            
+            // 4. 调用主进程接口
+            const translateRes = await window.electronAPI.ipcRenderer.invoke('agent-chat-translate', params);
+            if (translateRes && translateRes.success) {
+                // 提取返回的 translatedContent，使其与普通翻译返回的结构 (result.data = string) 保持一致
+                result = { success: true, data: translateRes.data?.translatedContent || translateRes.data };
+            } else {
+                result = { success: false, msg: translateRes?.msg || 'AI 翻译失败' };
+            }
+        } else {
+            // 调用普通翻译 API
+            console.log('📝 调用普通翻译API...');
+            console.log('📝语言来源', globalConfig);
+            result = await translateTextAPI(inputText, globalConfig?.sendAutoSourceLang, globalConfig?.sendAutoTargetLang);
+        }
        
         console.log('✅ 翻译结果:', result);
 
@@ -860,7 +946,7 @@ async function executeTranslationFlow(inputText) {
                 // 移除加载状态
                 operationNode('remove', document.getElementById('editDivLoadingNode'));
                 // 如果开启了预览且拦截，更新预览显示
-                if (globalConfig?.translatePreview) {
+                if (_isPreviewEnabled) {
                     updatePreviewUI(null);
                 }
                 return;
@@ -874,7 +960,7 @@ async function executeTranslationFlow(inputText) {
                 type: 'is-danger'
             });
             // 如果开启了预览且失败，关闭预览显示
-            if (globalConfig?.translatePreview) {
+            if (_isPreviewEnabled) {
                 updatePreviewUI(null);
             }
              operationNode('remove', document.getElementById('editDivLoadingNode'));
@@ -884,8 +970,8 @@ async function executeTranslationFlow(inputText) {
         // 移除加载状态
         operationNode('remove', loadingNode);
 
-        // --- 核心翻译预览逻辑 ---
-        if (globalConfig?.translatePreview && result && result.success) {
+        // --- 核心翻译预览逻辑（同时兼容普通翻译和 AI 翻译的预览开关）---
+        if (_isPreviewEnabled && result && result.success) {
             console.log('👀 开启了翻译预览，显示译文并保留原文');
             lastPreviewedTranslation = result.data;
             currentPreviewText = result.data;
@@ -1517,9 +1603,8 @@ function monitorMainNode() {
                         // 切换联系人立即触发一次消息列表处理，确保历史记录同步加载
                         processMessageList();
 
-                        // 刷新 AI 边栏配置 (如果已存在则重新渲染，否则由后续逻辑注入)
-                        const toolbar = document.getElementById('chat365-ai-toolbar');
-                        if (toolbar && typeof injectAiToolbar === 'function') {
+                        // 刷新 AI 边栏及翻译按钮组配置
+                        if (typeof injectAiToolbar === 'function') {
                             injectAiToolbar(); 
                         }
 

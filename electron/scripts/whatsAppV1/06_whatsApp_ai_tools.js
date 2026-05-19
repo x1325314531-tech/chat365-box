@@ -1,16 +1,15 @@
-
-let lastPreviewedTranslation = '';
-let lastPreviewedSource = '';
-let currentPreviewText = ''; // 当前预览显示的文本，用于幂等检查防止死循环
-let lastPreviewIsLoading = false; // 上一次预览是否处于加载状态
-let lastGeneratedTranslationText = ''; // 记录最近一次程序生成的译文，供发送前拦截识别
-let previewNode = null;
-let pdrPanelNode = null;
-let currentPdrOriginalText = '';
-let currentPdrAiSuggestion = '';
-let currentPdrTab = 'polish'; // polish | draft | rewrite
-let isPdrTranslationEnabled = false;
-let lastPolishedText = ''; // 记录最后一次润色后的文本，避免重复弹出面板
+window.lastPreviewedTranslation = window.lastPreviewedTranslation || '';
+window.lastPreviewedSource = window.lastPreviewedSource || '';
+window.currentPreviewText = window.currentPreviewText || ''; // 当前预览显示的文本，用于幂等检查防止死循环
+window.lastPreviewIsLoading = window.lastPreviewIsLoading || false; // 上一次预览是否处于加载状态
+window.lastGeneratedTranslationText = window.lastGeneratedTranslationText || ''; // 记录最近一次程序生成的译文，供发送前拦截识别
+window.previewNode = window.previewNode || null;
+window.pdrPanelNode = window.pdrPanelNode || null;
+window.currentPdrOriginalText = window.currentPdrOriginalText || '';
+window.currentPdrAiSuggestion = window.currentPdrAiSuggestion || '';
+window.currentPdrTab = window.currentPdrTab || 'polish'; // polish | draft | rewrite
+window.isPdrTranslationEnabled = window.isPdrTranslationEnabled || false;
+window.lastPolishedText = window.lastPolishedText || ''; // 记录最后一次润色后的文本，避免重复弹出面板
 const AI_TOOLBAR_COLLAPSE_STORAGE_KEY = 'chat365_whatsapp_ai_toolbar_collapsed';
 
 const FY_OPTIONS = [
@@ -36,6 +35,8 @@ const getFyType = () => normalizeFyType(currentFyType);
 const setFyType = (val) => {
     const next = normalizeFyType(val);
     currentFyType = next;
+    console.log('222222222next', next);
+    
     persistFyTypeToConfig(next).catch(console.error);
     updateFyTypeUi();
 };
@@ -110,39 +111,16 @@ async function persistFyTypeToConfig(type) {
     }
 }
 
-    const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
-    const sessionId = formatSessionId(rawChatId);
-    
-    // 根据 type 更新全局配置副本或发起 IPC
-    // 这里参考 FaceBook 逻辑，更新对应的开关
-    let updates = {};
-    if (type === 9) {
-        updates = { sendAutoTranslate: false, aiReplyToggle: false };
-    } else if (type === 1) {
-        updates = { sendAutoTranslate: true, translatePreview: false, aiTranslationToggle: 'common', aiReplyToggle: false };
-    } else if (type === 2) {
-        updates = { sendAutoTranslate: true, translatePreview: true, aiTranslationToggle: 'common', aiReplyToggle: false };
-    } else if (type === 5) {
-        updates = { sendAutoTranslate: true, aiTranslationToggle: 'ai', aiTranslationPreview: false, aiReplyToggle: false };
-    } else if (type === 6) {
-        updates = { aiReplyToggle: true };
-    }
-
-    console.log('📡 [Config] 正在持久化翻译模式:', type, updates);
-    await window.electronAPI.updateSessionConfig({
-        sessionId: sessionId,
-        config: updates
-    });
-    
-    // 同步本地状态
-    await syncGlobalConfig();
-}
-
 function updateFyTypeUi() {
-    const label = document.getElementById('fySettingLabel');
-    if (!label) return;
-    const opt = FY_OPTIONS.find(o => o.value === getFyType());
-    label.textContent = opt ? opt.label : '翻译设置';
+    const currentVal = getFyType();
+    document.querySelectorAll('.fy-option-btn').forEach(btn => {
+        const val = Number(btn.getAttribute('data-value'));
+        if (val === currentVal) {
+            btn.classList.add('is-active');
+        } else {
+            btn.classList.remove('is-active');
+        }
+    });
 }
 
 function hydrateFyTypeFromConfig() {
@@ -519,18 +497,349 @@ function sendPolishedMessage(text) {
  * 注入输入框上方的 AI 工具栏
  */
 function injectAiToolbar() {
-    if (!globalAiConfig?.aiReplyToggle) {
-        const existing = document.getElementById('chat365-ai-toolbar');
-        if (existing) existing.remove();
-        return;
-    }
-
     const footer = document.querySelector('footer');
     if (!footer) return;
 
     // 获取当前会话 ID
     const chatId = window._chat365_state.currentChatId || getCurrentChatId();
     if (!chatId) return;
+
+    // 确保注入样式，即使 AI 工具栏未启用，翻译按钮组也需要样式
+    if (!document.getElementById('ai-toolbar-style')) {
+        const style = document.createElement('style');
+        style.id = 'ai-toolbar-style';
+        style.textContent = `
+            #chat365-toolbars-wrapper {
+                position: absolute;
+                bottom: 65px; /* 统一定位在输入框上方 65px 处 */
+                left: 20px;
+                z-index: 100;
+                display: flex;
+                flex-direction: row;
+                gap: 8px;
+                align-items: flex-end; /* 与底部对齐，防止高度折叠导致对齐错乱 */
+                pointer-events: none; /* 让包装容器点击穿透，只拦截子元素点击 */
+                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            }
+            #chat365-toolbars-wrapper > * {
+                pointer-events: auto; /* 让子元素可以被鼠标点击 */
+            }
+            #chat365-ai-toolbar {
+                display: flex;
+                gap: 8px;
+                padding: 8px 12px;
+                background: rgba(255, 255, 255, 0.92);
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+                border: 1px solid rgba(0, 0, 0, 0.1);
+                border-radius: 12px;
+                align-items: center;
+                box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            }
+            #chat365-fy-btn-group {
+                position: relative; /* 设为 relative，以便在上方定位绝对定位的下拉菜单 */
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 8px 12px;
+                background: rgba(255, 255, 255, 0.92);
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+                border: 1px solid rgba(0, 0, 0, 0.1);
+                border-radius: 12px;
+                box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+                cursor: pointer;
+                user-select: none;
+                transition: all 0.2s;
+                height: 32px;
+                box-sizing: border-box;
+            }
+            #chat365-fy-btn-group:hover {
+                background: rgba(255, 255, 255, 1);
+                border-color: rgba(46, 211, 106, 0.5);
+            }
+            .ai-toolbar-btn {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 6px 12px;
+                background: #fff;
+                border: 1px solid #eee;
+                border-radius: 8px;
+                font-size: 11px;
+                font-weight: 600;
+                color: #555;
+                cursor: pointer;
+                transition: all 0.2s;
+            }
+            .ai-toolbar-btn:hover {
+                background: #f0fff4;
+                border-color: #2ed36a;
+                color: #2ed36a;
+                transform: translateY(-2px);
+                box-shadow: 0 4px 10px rgba(46, 211, 106, 0.2);
+            }
+            .ai-toolbar-btn svg { color: #2ed36a; }
+            .ai-toolbar-more-btn {
+                width: 32px;
+                min-width: 32px;
+                justify-content: center;
+                padding: 6px 0;
+                border-radius:50%;
+            }
+            .ai-toolbar-more-btn .more-icon {
+                font-size: 18px;
+                line-height: 1;
+                font-weight: 700;
+                margin-top: -1px;
+            }
+            .ai-toolbar-more-btn.is-active, .ai-toolbar-btn.is-active {
+                background: #f0fff4;
+                border-color: #2ed36a;
+                color: #2ed36a;
+                box-shadow: 0 4px 10px rgba(46, 211, 106, 0.18);
+                border-radius:8px;
+            }
+            #ai-toolbar-expand-panel {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .ai-toolbar-toggle-btn {
+                min-width: 62px;
+                justify-content: center;
+                gap: 4px;
+            }
+            .ai-toolbar-toggle-btn .toggle-icon {
+                font-size: 10px;
+                line-height: 1;
+                font-weight: 700;
+            }
+            .ai-toolbar-toggle-btn.is-collapsed {
+                background: #f0fff4;
+                border-color: #2ed36a;
+                color: #2ed36a;
+            }
+
+            .ai-custom-select {
+                position: relative; display: flex; align-items: center; border: 1px solid #dcdfe6;
+                border-radius:8px; background: #fff;  padding:6px 12px; font-size: 11px; user-select: none;
+            }
+            .ai-select-label {
+                background: #fff; padding: 0 4px; height: 100%; display: flex; align-items: center;
+                 color: #606266; white-space: nowrap;
+            }
+            .ai-select-trigger {
+                padding: 0px; display: flex; align-items: center; justify-content: space-between;
+                cursor: pointer; color: #303133; white-space: nowrap; height: 100%;
+            }
+            .ai-select-arrow { color: #c0c4cc; margin-left: 4px; transition: transform .3s; }
+            .ai-custom-select.open .ai-select-arrow { transform: rotate(180deg); }
+            .ai-select-dropdown {
+                position: absolute; bottom: calc(100% + 4px); top: auto; left: 0; min-width: 100%; background: #fff;
+                border: 1px solid #e4e7ed; border-radius: 4px; box-shadow: 0 -2px 12px 0 rgba(0,0,0,.1);
+                display: none; padding: 4px 0; z-index: 2000; max-height: 300px; overflow-y: auto;
+            }
+            .ai-custom-select.open .ai-select-dropdown { display: block; }
+            .ai-select-option {
+                padding: 6px 12px; display: flex; align-items: center; justify-content: space-between;
+                cursor: pointer; white-space: nowrap; color: #606266; transition: background .2s, color .2s; gap: 8px;
+            }
+            .ai-select-option:hover { background: #f5f7fa; }
+            .ai-select-option.selected { color: #fff; font-weight: 600; background: #25d366; }
+
+            #chat365-fy-menu {
+                position: absolute;
+                bottom: 100%;
+                left: 0;
+                margin-bottom: 8px;
+                background: rgba(255, 255, 255, 0.96);
+                backdrop-filter: blur(14px);
+                -webkit-backdrop-filter: blur(14px);
+                border: 1px solid rgba(0, 0, 0, 0.08);
+                border-radius: 12px;
+                box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+                padding: 6px;
+                opacity: 0;
+                pointer-events: none;
+                transform: translateY(6px) scale(0.98);
+                transform-origin: bottom left;
+                transition: all 0.16s ease;
+                min-width: 140px;
+                z-index: 1000;
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+            }
+            #chat365-fy-menu.show {
+                opacity: 1;
+                pointer-events: auto;
+                transform: translateY(0) scale(1);
+            }
+            .chat365-fy-option {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 8px 12px;
+                border-radius: 8px;
+                cursor: pointer;
+                font-size: 11px;
+                color: #1c1e21;
+                white-space: nowrap;
+                font-weight: 500;
+                transition: all 0.2s;
+            }
+            .chat365-fy-option:hover {
+                background: #f0f2f5;
+                color: #2ed36a;
+            }
+            .chat365-fy-option.is-active {
+                background: rgba(46, 211, 106, 0.1);
+                color: #2ed36a;
+                font-weight: 600;
+            }
+            .chat365-fy-gear-btn:hover {
+                background: rgba(0, 0, 0, 0.05) !important;
+                color: #2ed36a !important;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    // 注入到 footer 的直接父级，并确保父级是 relative
+    if (footer.parentElement && getComputedStyle(footer.parentElement).position === 'static') {
+        footer.parentElement.style.position = 'relative';
+    }
+
+    const FY_GEAR_SVG =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="pointer-events: none;"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.483.483 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87a.488.488 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>';
+
+    // === 父级容器包装器：包含独立翻译按钮组和 AI 工具栏 ===
+    let wrapper = document.getElementById('chat365-toolbars-wrapper');
+    if (!wrapper) {
+        wrapper = document.createElement('div');
+        wrapper.id = 'chat365-toolbars-wrapper';
+        footer.parentNode.insertBefore(wrapper, footer);
+    }
+
+    // === 独立翻译按钮组：始终显示，不受 aiReplyToggle 开关影响 ===
+    hydrateFyTypeFromConfig();
+    let fyGroup = document.getElementById('chat365-fy-btn-group');
+    if (!fyGroup) {
+        fyGroup = document.createElement('div');
+        fyGroup.id = 'chat365-fy-btn-group';
+        wrapper.appendChild(fyGroup);
+    }
+    
+    const fyChanged = window._chat365_state.lastToolbarChatId !== chatId;
+    if (fyChanged || !fyGroup.innerHTML.trim()) {
+        fyGroup.innerHTML = `
+            <div id="chat365-fy-trigger" style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#555;width:100%;height:100%;">
+                <span id="chat365-fy-label">${FY_OPTIONS.find(o => o.value === getFyType())?.label || '不翻译'}</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.7; transition: transform 0.2s;"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+            <div id="chat365-fy-menu">
+                ${FY_OPTIONS.map((opt) => {
+                    const isActive = opt.value === getFyType();
+                    const hasGear = opt.value !== 9;
+                    const gearBtn = hasGear ? `<button type="button" class="chat365-fy-gear-btn" data-fy-gear="${opt.value}" title="设置" style="border:none;background:transparent;padding:4px;cursor:pointer;color:#888;display:inline-flex;align-items:center;border-radius:6px;margin-left:8px;line-height:0;">${FY_GEAR_SVG}</button>` : '';
+                    return `
+                        <div class="chat365-fy-option ${isActive ? 'is-active' : ''}" data-value="${opt.value}">
+                            <span>${opt.label}</span>
+                            ${gearBtn}
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+
+        // 绑定事件
+        const trigger = fyGroup.querySelector('#chat365-fy-trigger');
+        const menu = fyGroup.querySelector('#chat365-fy-menu');
+
+        trigger.onclick = (e) => {
+            e.stopPropagation();
+            const isShown = menu.classList.contains('show');
+            // 关闭其它可能打开的下拉框（包括 AI 配置的自定义下拉框）
+            document.querySelectorAll('.ai-custom-select.open, #chat365-fy-menu.show').forEach(el => {
+                if (el !== menu) el.classList.remove('open', 'show');
+            });
+            if (isShown) {
+                menu.classList.remove('show');
+                fyGroup.classList.remove('open');
+            } else {
+                menu.classList.add('show');
+                fyGroup.classList.add('open');
+            }
+        };
+
+        menu.querySelectorAll('.chat365-fy-option').forEach(option => {
+            option.onclick = (e) => {
+                if (e.target.closest('.chat365-fy-gear-btn')) return; // 齿轮点击交给齿轮处理器
+                e.stopPropagation();
+                const val = Number(option.getAttribute('data-value'));
+                console.log('wwwwww选择翻译类型', val);
+                setFyType(val);
+                menu.classList.remove('show');
+                fyGroup.classList.remove('open');
+            };
+        });
+
+        menu.querySelectorAll('.chat365-fy-gear-btn').forEach(btn => {
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                // 点击齿轮：打开主窗口“翻译”抽屉并跳到对应发送设置模式
+                window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+                    source: 'whatsApp_ai_tools.gear',
+                    platform: 'WhatsApp',
+                    settingsTarget: {
+                        topTab: 'send',
+                    },
+                });
+                menu.classList.remove('show');
+                fyGroup.classList.remove('open');
+            };
+        });
+    } else {
+        // 同步外部状态更新
+        const label = fyGroup.querySelector('#chat365-fy-label');
+        if (label) label.textContent = FY_OPTIONS.find(o => o.value === getFyType())?.label || '不翻译';
+        
+        const menu = fyGroup.querySelector('#chat365-fy-menu');
+        if (menu) {
+            menu.querySelectorAll('.chat365-fy-option').forEach(option => {
+                const val = Number(option.getAttribute('data-value'));
+                if (val === getFyType()) {
+                    option.classList.add('is-active');
+                } else {
+                    option.classList.remove('is-active');
+                }
+            });
+        }
+    }
+
+    // 全局点击监听，用于在点击外部时关闭翻译模式菜单
+    if (!window._chat365_state._fyMenuDocumentListenerBound) {
+        window._chat365_state._fyMenuDocumentListenerBound = true;
+        document.addEventListener('click', (e) => {
+            const menu = document.getElementById('chat365-fy-menu');
+            const fyGroup = document.getElementById('chat365-fy-btn-group');
+            if (menu && menu.classList.contains('show')) {
+                if (!fyGroup?.contains(e.target)) {
+                    menu.classList.remove('show');
+                    fyGroup?.classList.remove('open');
+                }
+            }
+        }, true);
+    }
+
+    if (!globalAiConfig?.aiReplyToggle) {
+        const existing = document.getElementById('chat365-ai-toolbar');
+        if (existing) existing.remove();
+        return;
+    }
     
     if (typeof window._chat365_state.aiToolbarCollapsed !== 'boolean') {
         try {
@@ -619,7 +928,7 @@ function injectAiToolbar() {
 
         if (toggleBtn) {
             toolbar.style.background  = collapsed ? 'transparent' : 'rgba(255, 255, 255, 0.92)';
-            toolbar.style.border  = collapsed ? 'none' : '1px solid rgba(0, 0, 0, 0.1';
+            toolbar.style.border  = collapsed ? 'none' : '1px solid rgba(0, 0, 0, 0.1)';
             toolbar.style.padding  = collapsed ? '0' : '8px 12px';
             toolbar.style.boxShadow  = collapsed ? 'none' : '0 8px 20px rgba(0, 0, 0, 0.12)';
             toggleBtn.classList.toggle('is-collapsed', collapsed);
@@ -646,24 +955,13 @@ function injectAiToolbar() {
     if (!toolbar) {
         toolbar = document.createElement('div');
         toolbar.id = 'chat365-ai-toolbar';
-        footer.parentNode.insertBefore(toolbar, footer);
+        wrapper.appendChild(toolbar);
     }
-    
-    hydrateFyTypeFromConfig();
-    const fyLabel = FY_OPTIONS.find(o => o.value === getFyType())?.label || '翻译设置';
 
     if (isChatChanged || !toolbar.innerHTML.trim()) {
         toolbar.innerHTML = `
             <div class="ai-toolbar-btn ai-toolbar-more-btn" id="ai-btn-expand-more" title="展开更多AI配置">
                 <span class="more-icon">AI</span>
-            </div>
-            <div class="ai-toolbar-btn" id="fySettingBtn" style="position: relative;">
-                <span id="fySettingLabel">${fyLabel}</span>
-                <div id="fySettingMenu" class="fy-setting-menu">
-                    ${FY_OPTIONS.map((opt) => {
-                        return `<div class="fy-option" data-value="${opt.value}">${opt.label}</div>`;
-                    }).join('')}
-                </div>
             </div>
             <div class="ai-toolbar-btn" id="ai-btn-auto-polish">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5z"/></svg>
@@ -679,28 +977,6 @@ function injectAiToolbar() {
                 </div>
             </div>
         `;
-        
-        const menu = toolbar.querySelector('#fySettingMenu');
-        const btn = toolbar.querySelector('#fySettingBtn');
-        
-        btn.onclick = (e) => {
-            e.stopPropagation();
-            menu.classList.toggle('show');
-        };
-
-        menu.querySelectorAll('.fy-option').forEach(opt => {
-            opt.onclick = (e) => {
-                e.stopPropagation();
-                const val = Number(opt.getAttribute('data-value'));
-                setFyType(val);
-                menu.classList.remove('show');
-                toolbar.querySelector('#fySettingLabel').textContent = opt.textContent;
-            };
-        });
-
-        document.addEventListener('click', () => {
-            menu.classList.remove('show');
-        });
     }
     
     const renderToolbarConfig = (container) => {
@@ -802,157 +1078,9 @@ function injectAiToolbar() {
         syncToolbarExpandUi(container);
     };
 
-    if (!document.getElementById('ai-toolbar-style')) {
-        const style = document.createElement('style');
-        style.id = 'ai-toolbar-style';
-        style.textContent = `
-            #chat365-ai-toolbar {
-                display: flex;
-                gap: 8px;
-                padding: 8px 12px;
-                background: rgba(255, 255, 255, 0.92);
-                backdrop-filter: blur(10px);
-                -webkit-backdrop-filter: blur(10px);
-                border: 1px solid rgba(0, 0, 0, 0.1);
-                border-radius: 12px;
-                align-items: center;
-                z-index: 100;
-                position: absolute;
-                bottom: 65px; /* 悬浮高度，适配 WhatsApp footer 常规高度 */
-                left: 20px;
-                box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
-                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            }
-            .ai-toolbar-btn {
-                display: flex;
-                align-items: center;
-                gap: 6px;
-                padding: 6px 12px;
-                background: #fff;
-                border: 1px solid #eee;
-                border-radius: 8px;
-                font-size: 11px;
-                font-weight: 600;
-                color: #555;
-                cursor: pointer;
-                transition: all 0.2s;
-            }
-            .ai-toolbar-btn:hover {
-                background: #f0fff4;
-                border-color: #2ed36a;
-                color: #2ed36a;
-                transform: translateY(-2px);
-                box-shadow: 0 4px 10px rgba(46, 211, 106, 0.2);
-            }
-            .ai-toolbar-btn svg { color: #2ed36a; }
-            .ai-toolbar-more-btn {
-                width: 32px;
-                min-width: 32px;
-                justify-content: center;
-                padding: 6px 0;
-                border-radius:50%;
-            }
-            .ai-toolbar-more-btn .more-icon {
-                font-size: 18px;
-                line-height: 1;
-                font-weight: 700;
-                margin-top: -1px;
-            }
-            .ai-toolbar-more-btn.is-active {
-                background: #f0fff4;
-                border-color: #2ed36a;
-                color: #2ed36a;
-                box-shadow: 0 4px 10px rgba(46, 211, 106, 0.18);
-                border-radius:8px;
-            }
-            #ai-toolbar-expand-panel {
-                display: flex;
-                align-items: center;
-                gap: 8px;
-            }
-            .ai-toolbar-toggle-btn {
-                min-width: 62px;
-                justify-content: center;
-                gap: 4px;
-            }
-            .ai-toolbar-toggle-btn .toggle-icon {
-                font-size: 10px;
-                line-height: 1;
-                font-weight: 700;
-            }
-            .ai-toolbar-toggle-btn.is-collapsed {
-                background: #f0fff4;
-                border-color: #2ed36a;
-                color: #2ed36a;
-            }
-
-            .ai-custom-select {
-                position: relative; display: flex; align-items: center; border: 1px solid #dcdfe6;
-                border-radius:8px; background: #fff;  padding:6px 12px; font-size: 11px; user-select: none;
-            }
-            .ai-select-label {
-                background: #fff; padding: 0 4px; height: 100%; display: flex; align-items: center;
-                 color: #606266; white-space: nowrap;
-            }
-            .ai-select-trigger {
-                padding: 0px; display: flex; align-items: center; justify-content: space-between;
-                cursor: pointer; color: #303133; white-space: nowrap; height: 100%;
-            }
-            .ai-select-arrow { color: #c0c4cc; margin-left: 4px; transition: transform .3s; }
-            .ai-custom-select.open .ai-select-arrow { transform: rotate(180deg); }
-            .ai-select-dropdown {
-                position: absolute; bottom: calc(100% + 4px); top: auto; left: 0; min-width: 100%; background: #fff;
-                border: 1px solid #e4e7ed; border-radius: 4px; box-shadow: 0 -2px 12px 0 rgba(0,0,0,.1);
-                display: none; padding: 4px 0; z-index: 2000; max-height: 300px; overflow-y: auto;
-            }
-            .ai-custom-select.open .ai-select-dropdown { display: block; }
-            .ai-select-option {
-                padding: 6px 12px; display: flex; align-items: center; justify-content: space-between;
-                cursor: pointer; white-space: nowrap; color: #606266; transition: background .2s, color .2s; gap: 8px;
-            }
-            .ai-select-option:hover { background: #f5f7fa; }
-            .ai-select-option.selected { color: #fff; font-weight: 600; background: #25d366; }
-
-            .fy-setting-menu {
-                position: absolute;
-                bottom: 100%;
-                left: 0;
-                margin-bottom: 8px;
-                background: #fff;
-                border: 1px solid rgba(0,0,0,0.08);
-                border-radius: 12px;
-                box-shadow: 0 10px 28px rgba(0,0,0,0.16);
-                padding: 6px;
-                display: none;
-                min-width: 140px;
-                z-index: 1000;
-            }
-            .fy-setting-menu.show {
-                display: block;
-            }
-            .fy-option {
-                padding: 8px 12px;
-                border-radius: 8px;
-                cursor: pointer;
-                font-size: 11px;
-                color: #1c1e21;
-                white-space: nowrap;
-                transition: background 0.2s;
-            }
-            .fy-option:hover {
-                background: #f0f2f5;
-                color: #2ed36a;
-            }
-        `;
-        document.head.appendChild(style);
-
+    if (toolbar.parentNode !== wrapper) {
+        wrapper.appendChild(toolbar);
     }
-    
-    // 注入到 footer 的直接父级，并确保父级是 relative
-    if (footer.parentElement && getComputedStyle(footer.parentElement).position === 'static') {
-        footer.parentElement.style.position = 'relative';
-    }
-    footer.parentNode.insertBefore(toolbar, footer);
     
     // 渲染初始配置区 (使用已有的或全局的)
     renderToolbarConfig(toolbar);
@@ -1012,6 +1140,67 @@ function injectAiToolbar() {
             });
         };
     }
+
+    // === 自适应高度修正：适配翻译预览组件的高度，防止遮挡译文 ===
+    const adjustToolbarsWrapperPosition = () => {
+        const wrapperEl = document.getElementById('chat365-toolbars-wrapper');
+        if (!wrapperEl) return;
+        const preview = document.getElementById('translationPreviewNode');
+        
+        const isVisible = preview && window.getComputedStyle(preview).display !== 'none';
+
+        if (isVisible) {
+            // 获取翻译预览的精确渲染高度，并动态推高工具栏包装容器（增加 16px 的安全间距以完全避开顶边框和文字）
+            const rect = preview.getBoundingClientRect();
+            const previewHeight = rect.height || preview.offsetHeight || 60;
+            wrapperEl.style.bottom = `${65 + previewHeight + 16}px`;
+        } else {
+            wrapperEl.style.bottom = '65px'; // 归位到基础高度
+        }
+
+        // 核心修正：使用最稳健的 ResizeObserver 精准跟踪预览框的物理尺寸与显隐变化
+        if (preview && !preview._hasResizeObserver) {
+            preview._hasResizeObserver = true;
+            const ro = new ResizeObserver(() => {
+                // 利用 requestAnimationFrame 确保在下一帧重绘前读取最新尺寸，避免 ResizeObserver loop limit 报错
+                window.requestAnimationFrame(() => {
+                    const el = document.getElementById('translationPreviewNode');
+                    const wrapper = document.getElementById('chat365-toolbars-wrapper');
+                    if (el && wrapper) {
+                        const visible = window.getComputedStyle(el).display !== 'none';
+                        if (visible) {
+                            const h = el.getBoundingClientRect().height || el.offsetHeight || 60;
+                            wrapper.style.bottom = `${65 + h + 16}px`;
+                        } else {
+                            wrapper.style.bottom = '65px';
+                        }
+                    }
+                });
+            });
+            ro.observe(preview);
+            window.addEventListener('resize', adjustToolbarsWrapperPosition, { passive: true });
+            console.log('👀 [AI] 已成功绑定 translationPreviewNode 的 ResizeObserver');
+        }
+    };
+
+    window.adjustToolbarsWrapperPosition = adjustToolbarsWrapperPosition;
+
+    // 核心拓展：如果当前 DOM 中的 footer 存在且该实例尚未被监控，则对其进行监听，一旦子节点创建就立即调整
+    const footerEl = document.querySelector('footer');
+    if (footerEl && !footerEl._hasObserver) {
+        footerEl._hasObserver = true;
+        const footerObserver = new MutationObserver(() => {
+            const preview = document.getElementById('translationPreviewNode');
+            if (preview) {
+                adjustToolbarsWrapperPosition();
+            }
+        });
+        footerObserver.observe(footerEl, { childList: true, subtree: true });
+        console.log('👀 [AI] 已成功绑定 footer 的子元素监听器（监听翻译预览节点的创建与挂载）');
+    }
+
+    // 首次运行或重新渲染时自适应调整一次
+    adjustToolbarsWrapperPosition();
 }
 
 /**

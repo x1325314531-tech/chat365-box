@@ -57,7 +57,7 @@ const _dictCache = {
 </script>
 
 <script setup>
-import { ref, reactive, watch, onMounted, computed } from 'vue'
+import { ref, reactive, watch, onMounted, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigPanel from './TranslationConfigPanel.vue'
@@ -342,6 +342,18 @@ watch([() => props.platformId, () => props.conversationId], ([newPlatform, newCo
   }
 })
 
+// 监听 IPC 配置更新通知以实现数据实时同步
+const handleConfigUpdated = (event, payload) => {
+  console.log('🔄 [ConfigForm] 收到配置更新广播, 正在同步更新配置...', payload);
+  if (
+    payload &&
+    payload.platformId &&
+    payload.platformId.toLowerCase() === props.platformId.toLowerCase()
+  ) {
+    loadConfig();
+  }
+}
+
 // 初始加载
 onMounted(() => {
   // loadConfig 与字典接口相互独立，全部并行发起
@@ -352,6 +364,12 @@ onMounted(() => {
     getAgentThemeDict(),
     getAgentRoleDict()
   ])
+  
+  ipc.on('config-updated', handleConfigUpdated)
+})
+
+onBeforeUnmount(() => {
+  ipc.removeAllListeners('config-updated')
 })
 </script>
 

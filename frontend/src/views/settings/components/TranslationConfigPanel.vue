@@ -495,7 +495,10 @@ const activeTopTab = ref('send')
   height: 100%;
   box-sizing: border-box;
 }
-
+.setting-info { 
+  font-size: 12px;
+  color:#909399
+}
 .config-scroll-area {
   flex: 1;
   overflow-y: auto;

@@ -403,47 +403,61 @@ async function loadSessionConfig(silent = false) {
     console.error('loadSessionConfig failed', e);
   }
 }
-// 保存AI润色配置
 // 保存AI配置到主进程及Webview
 async function syncSessionConfigToMain() {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   const accountId = userInfo.accountId || 'default';
   const sessionId = props.conversationId || '';
 
-  // 构建统一格式的数据保存到 session.db
-  const configData = {
-    send: {
-      text: {
-        isAuto: aiTranslateConfig.value.enabled,
-        autoOptions: {
-          channel: aiTranslateConfig.value.enabled ? 'ai' : 'google',
-          targetLang: aiTranslateConfig.value.aiTranslationTargetLang,
-          showPreview: globalAiTranslationConfig.value.aiTranslationPreview
-        },
-        aiConfig: {
-          model: globalAiTranslationConfig.value.model,
-          englishDialect: aiTranslateConfig.value.enTargetLang,
-          historyContext: {
-            isEnabled: globalAiTranslationConfig.value.historyCountToggle,
-            count: aiTranslateConfig.value.enabled ? aiTranslateConfig.value.historyCount : globalAiTranslationConfig.value.historyCount
-          },
-          polish: {
-            isEnabled: config.value.enabled,
-            model: globalConfig.value.model,
-            historyContext: {
-              isEnabled: Number(config.value.historyCount) > 0,
-              count: Number(config.value.historyCount) || 0
-            },
-            style: {
-              tone: config.value.tone,
-              theme: config.value.theme,
-              role: config.value.role
-            }
-          }
-        }
-      }
-    }
-  };
+  // 1. 获取当前保存在数据库中的完整配置
+  const res = await ipc.invoke('controller.setting.getTranslationConfig', { 
+    platformId: 'whatsapp',
+    accountId: accountId,
+    sessionId: sessionId
+  });
+
+  let configData = {};
+  if (res && res.status && res.data) {
+    configData = res.data;
+  }
+
+  // 移除服务端返回的辅助标记字段
+  delete configData._isSystemDefault;
+  delete configData._isIndependent;
+
+  // 2. 深度初始化嵌套路径，避免 undefined 错误
+  if (!configData.send) configData.send = {};
+  if (!configData.send.text) configData.send.text = {};
+  if (!configData.send.text.autoOptions) configData.send.text.autoOptions = {};
+  if (!configData.send.text.aiConfig) configData.send.text.aiConfig = {};
+  if (!configData.send.text.aiConfig.historyContext) configData.send.text.aiConfig.historyContext = {};
+  if (!configData.send.text.aiConfig.polish) configData.send.text.aiConfig.polish = {};
+  if (!configData.send.text.aiConfig.polish.historyContext) configData.send.text.aiConfig.polish.historyContext = {};
+  if (!configData.send.text.aiConfig.polish.style) configData.send.text.aiConfig.polish.style = {};
+
+  // 3. 仅更新侧边栏交互关联的字段，保留其他关键字段（如 blockContainsZh、sourceLang、manualOptions、语音及接收配置等）
+  configData.send.text.isAuto = aiTranslateConfig.value.enabled;
+  
+  // 更新频道设置时，如果是启用AI翻译，设为 'ai'，否则回退为 'google' 或原有的非 ai 渠道
+  configData.send.text.autoOptions.channel = aiTranslateConfig.value.enabled ? 'ai' : (configData.send.text.autoOptions.channel === 'ai' ? 'google' : (configData.send.text.autoOptions.channel || 'google'));
+  configData.send.text.autoOptions.targetLang = aiTranslateConfig.value.aiTranslationTargetLang;
+  configData.send.text.autoOptions.showPreview = globalAiTranslationConfig.value.aiTranslationPreview;
+  
+  configData.send.text.aiConfig.model = globalAiTranslationConfig.value.model;
+  configData.send.text.aiConfig.englishDialect = aiTranslateConfig.value.enTargetLang;
+  
+  configData.send.text.aiConfig.historyContext.isEnabled = globalAiTranslationConfig.value.historyCountToggle;
+  configData.send.text.aiConfig.historyContext.count = aiTranslateConfig.value.enabled ? aiTranslateConfig.value.historyCount : globalAiTranslationConfig.value.historyCount;
+  
+  configData.send.text.aiConfig.polish.isEnabled = config.value.enabled;
+  configData.send.text.aiConfig.polish.model = globalConfig.value.model;
+  
+  configData.send.text.aiConfig.polish.historyContext.isEnabled = Number(config.value.historyCount) > 0;
+  configData.send.text.aiConfig.polish.historyContext.count = Number(config.value.historyCount) || 0;
+  
+  configData.send.text.aiConfig.polish.style.tone = config.value.tone;
+  configData.send.text.aiConfig.polish.style.theme = config.value.theme;
+  configData.send.text.aiConfig.polish.style.role = config.value.role;
 
   await ipc.invoke('controller.setting.saveTranslationConfig', {
     platformId: 'whatsapp',
