@@ -386,10 +386,10 @@
       node.style.color = active ? '#1877f2' : '#1c1e21';
       node.style.fontWeight = active ? '600' : '500';
     });
-    if(current in [ 1, 2, 5, 6 ]) {
-      injectUi_alterInputTip('翻译已开启');
+    if(current in [ 0,9 ]) {
+      injectUi_alterInputTip();
     }else{
-      injectUi_alterInputTip('翻译已关闭');
+      injectUi_alterInputTip();
     }
   };
 
@@ -1306,7 +1306,12 @@
   const FB_INPUT_TIP_ALTERED_ATTR = 'data-chat365-fb-input-tip-altered';
 
   /** 将输入框同级下一节点内的子 div（原文案 Aa）改为「翻译已开启」。 */
-  const injectUi_alterInputTip = (text='翻译已开启') => {
+  const injectUi_alterInputTip = () => {
+    if (currentFyType in [ 0,9 ]){
+      text='翻译已关闭';
+    }else{
+      text='翻译已开启';
+    }
     //if (document.querySelector(`[${FB_INPUT_TIP_ALTERED_ATTR}="1"]`)) return true;//这个会导致不会更新文字。
     const input = getElement_ChatInput();
     if (!input) return false;
