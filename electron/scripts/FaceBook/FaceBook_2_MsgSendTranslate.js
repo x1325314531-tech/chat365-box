@@ -59,7 +59,6 @@
     { value: 2, label: '普通翻译(预览)' },
     { value: 5, label: 'AI翻译(直发)' },
     { value: 6, label: 'AI翻译(润色)' },
-
   ];
   let currentFyType = 2;
   // 规范化翻译模式值并兼容旧值映射。
@@ -380,6 +379,11 @@
       node.style.color = active ? '#1877f2' : '#1c1e21';
       node.style.fontWeight = active ? '600' : '500';
     });
+    if(current in [ 1, 2, 5, 6 ]) {
+      injectUi_alterInputTip('翻译已开启');
+    }else{
+      injectUi_alterInputTip('翻译已关闭');
+    }
   };
 
   // 将翻译模式控件定位到输入框附近。
@@ -1291,11 +1295,10 @@
   };
 
   const FB_INPUT_TIP_ALTERED_ATTR = 'data-chat365-fb-input-tip-altered';
-  const FB_INPUT_TIP_TEXT = '翻译已开启';
 
   /** 将输入框同级下一节点内的子 div（原文案 Aa）改为「翻译已开启」。 */
-  const injectUi_alterInputTip = () => {
-    if (document.querySelector(`[${FB_INPUT_TIP_ALTERED_ATTR}="1"]`)) return true;
+  const injectUi_alterInputTip = (text='翻译已开启') => {
+    //if (document.querySelector(`[${FB_INPUT_TIP_ALTERED_ATTR}="1"]`)) return true;//这个会导致不会更新文字。
     const input = getElement_ChatInput();
     if (!input) return false;
     const sibling = input.nextElementSibling;
@@ -1303,8 +1306,8 @@
     const tipDiv = Array.from(sibling.children).find((el) => el.tagName === 'DIV');
     if (!tipDiv) return false;
     const html = String(tipDiv.innerHTML || '').trim();
-    if (html !== 'Aa') return false;
-    tipDiv.textContent = FB_INPUT_TIP_TEXT;
+    // if (html !== 'Aa') return false;
+    tipDiv.textContent = text;
     tipDiv.setAttribute(FB_INPUT_TIP_ALTERED_ATTR, '1');
     return true;
   };
