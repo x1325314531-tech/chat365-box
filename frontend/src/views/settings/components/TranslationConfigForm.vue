@@ -12,7 +12,7 @@
       </div> 
       <!-- 中间滚动区域 -->
       <div class="scroll-area">
-        <TranslationConfigPanel 
+        <TranslationConfigFormPanel 
           :config="config" 
           :conversationId="conversationId"
           :options="computedOptions" 
@@ -20,13 +20,6 @@
           :isIndependent="isIndependent"
           @update:isIndependent="handleIndependentChange"
         />
-        <TranslationConfigFacebookPanel
-        v-if="platformId === 'facebook'"
-        :config="config"
-        :conversationId="conversationId"
-        :options="computedOptions"
-        :disabled="false"
-      />
       </div> 
       <!-- 底部固定操作按钮 -->
       <div class="form-actions">
@@ -60,8 +53,7 @@ const _dictCache = {
 import { ref, reactive, watch, onMounted, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ipc } from '@/utils/ipcRenderer'
-import TranslationConfigPanel from './TranslationConfigPanel.vue'
-import TranslationConfigFacebookPanel from './TranslationConfigFacebookPanel.vue'
+import TranslationConfigFormPanel from './TranslationConfigFormPanel.vue'
 import { get } from "@/utils/request"
 import Notification from "@/utils/notification";
 import { defaultTranslationConfig } from '../default-translation.config'
@@ -396,7 +388,7 @@ onBeforeUnmount(() => {
 
 .scroll-area {
   flex: 1;
-  overflow: hidden; /* 由内部 TranslationConfigPanel 处理滚动 */
+  overflow: hidden; /* 由内部 TranslationConfigFormPanel 处理滚动 */
   padding: 10px 10px  60px 30px; /* 增加底部 padding，为绝对定位按钮留出空间 */
   display: flex;
   flex-direction: column;

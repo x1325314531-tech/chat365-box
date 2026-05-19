@@ -270,10 +270,9 @@
     /** 仅从本地库拉画像摘要并写回左侧列表（不请求 listFbProfilesAndSyncDb）。 */
     const loadLocalPersonaSummariesByAppIds = async (appIds) => {
       if (!Array.isArray(appIds) || !appIds.length) return;
-      const ipc = ctx.ipc;
-      if (!ipc || typeof ipc.invoke !== 'function') return;
+      if (typeof ctx.invokeWithPlatform !== 'function') return;
       try {
-        const local = await ipc.invoke('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
+        const local = await ctx.invokeWithPlatform('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
         if (local && local.success && Array.isArray(local.data) && local.data.length) {
           applySummariesToSidebar(local.data);
         }
@@ -455,8 +454,7 @@
     };
 
     runFriendListPersonaPipeline = async () => {
-      const ipc = ctx.ipc;
-      if (!ipc || typeof ipc.invoke !== 'function') return;
+      if (typeof ctx.invokeWithPlatform !== 'function') return;
       ensureListObserverBound();
       const appIds = typeof ctx.getContent_AllChatId === 'function' ? ctx.getContent_AllChatId() : [];
       if (!appIds.length) return;
@@ -470,7 +468,7 @@
 
       try {
         await loadLocalPersonaSummariesByAppIds(appIds);
-        const remote = await ipc.invoke('controller.facebookCtr.listFbProfilesAndSyncDb', {
+        const remote = await ctx.invokeWithPlatform('controller.facebookCtr.listFbProfilesAndSyncDb', {
           appIds,
           userId,
         });

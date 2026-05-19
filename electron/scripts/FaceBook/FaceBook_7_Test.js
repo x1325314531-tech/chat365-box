@@ -22,7 +22,7 @@
     if (window._state_fb_?.controllerEchoTested) return;
     (window._state_fb_ = window._state_fb_ || {}).controllerEchoTested = true;
     try {
-      const res = await ipc.invoke('controller.facebookCtr.echo', {
+      const res = await ctx.invokeWithPlatform('controller.facebookCtr.echo', {
         source: 'electron/scripts/FaceBook/FaceBook_1_Bootstrap.js',
         triggeredAt: Date.now(),
       });
@@ -34,6 +34,37 @@
   ctx.runControllerEchoTestOnce = runControllerEchoTestOnce;
 
 
+
+
+ 
+    // if (!window.SCRM_BLOB_MAP) {
+    //     window.SCRM_BLOB_MAP = new Map();
+    //     const originalCreateObjectURL = window.URL.createObjectURL;
+    //     window.URL.createObjectURL = function (obj) {
+    //         const url = originalCreateObjectURL(obj);
+    //         if (obj instanceof Blob && (obj.type.includes('audio') || obj.type.includes('image'))) {
+    //             if (window.SCRM_BLOB_MAP.size >= 150) {
+    //                 const oldestKey = window.SCRM_BLOB_MAP.keys().next().value;
+    //                 window.SCRM_BLOB_MAP.delete(oldestKey);
+    //             }
+    //             window.SCRM_BLOB_MAP.set(url, obj);
+    //         }
+    //         return url;
+    //     };
+    //     const originalRevokeObjectURL = window.URL.revokeObjectURL;
+    //     window.URL.revokeObjectURL = function(url) {
+    //         if (window.SCRM_BLOB_MAP.has(url)) window.SCRM_BLOB_MAP.delete(url);
+    //         alert(url);
+    //         return originalRevokeObjectURL(url);
+    //     };
+    //     const originalPlay = window.HTMLAudioElement.prototype.play;
+    //     window.HTMLAudioElement.prototype.play = function() {
+    //         // window.dispatchEvent(new CustomEvent('scrm-fb-audio-play-triggered', { detail: { url: this.src } }));
+    //         alert(this.src);
+    //         return originalPlay.apply(this, arguments);
+    //     };
+    // }
+ 
   
 })();
 

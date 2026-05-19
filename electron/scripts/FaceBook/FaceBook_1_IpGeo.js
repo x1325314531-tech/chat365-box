@@ -32,7 +32,7 @@
   };
 
   const fetchGeoViaSessionBridge = async () => {
-    const res = await ipc.invoke('session-geo-fetch-current');
+    const res = await ctx.invokeWithPlatform('session-geo-fetch-current');
     if (!res?.status || !res?.data) throw new Error(res?.message || '会话定位获取失败');
     const row = res.data || {};
     return normalizeSessionGeo(

@@ -4,7 +4,7 @@
     return;
   }
   window.__fbAudioHookV2Ready = true;
-  const ipc = window.electronAPI?.ipcRenderer;
+  const ctx = window.__chat365_fb_ctx;
 
   const MAX_RECENT_BLOBS = 80;
   const ACTIVE_MESSAGE_TTL = 20000;
@@ -297,10 +297,10 @@
   window.FacebookAudioPcmConverter = FacebookAudioPcmConverter;
 
   const translatePcmEntry = async (entry, pcm, reason) => {
-    if (!ipc?.invoke || !entry?.messageId || !pcm?.pcmBase64) {
+    if (typeof ctx?.invokeWithPlatform !== 'function' || !entry?.messageId || !pcm?.pcmBase64) {
       return {
         success: false,
-        msg: !ipc?.invoke
+        msg: typeof ctx?.invokeWithPlatform !== 'function'
           ? 'IPC 未就绪'
           : !entry?.messageId
             ? 'messageId 为空'
@@ -320,8 +320,8 @@
       reason,
     });
 
-    entry.voiceTranslatePromise = ipc
-      .invoke('controller.facebookCtr.translateVoice', {
+    entry.voiceTranslatePromise = ctx
+      .invokeWithPlatform('controller.facebookCtr.translateVoice', {
         messageId: entry.messageId,
         audioData: pcm.pcmBase64,
         format: 'pcm',

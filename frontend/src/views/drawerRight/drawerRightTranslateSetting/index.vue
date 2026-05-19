@@ -187,8 +187,13 @@
     </div>
 
     <div class="form-actions">
-      <el-button @click="handleCancel">关闭</el-button>
-      <el-button type="primary" @click="handleSave">保存</el-button>
+      <div v-show="platformHintText" class="form-hint-row"> 
+        <span class="form-hint-text form-hint-text--error">{{ platformHintText }}</span>
+      </div>
+      <div class="form-actions-buttons">
+        <el-button @click="handleCancel">关闭</el-button>
+        <el-button type="primary" :disabled="!normalizedPlatform" @click="handleSave">保存</el-button>
+      </div>
     </div>
   </div>
 </template>
@@ -213,6 +218,11 @@ import {
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
 
 const props = defineProps({
+  /** 平台 ID，与 config.json 键 translateConfigV3_{platform} 对应 */
+  platform: {
+    type: String,
+    required: true,
+  },
   settingsTarget: {
     type: Object,
     default: () => ({ topTab: '', mode: '' }),
@@ -290,6 +300,21 @@ const resolveIndependentSessionKey = async () => {
 };
 
 const emit = defineEmits(['close', 'polishingChangeEnabled']);
+
+const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
+
+const platformHintText = computed(() => {
+  if (!normalizedPlatform.value) {
+    return 'platform is required!';
+  }
+  return '';
+});
+
+const translateCfgInvokeOpts = (extra = {}) => {
+  const platform = normalizedPlatform.value;
+  if (!platform) return null;
+  return { platform, ...extra };
+};
 
 const activeTopTab = ref('send');
 /** 独立翻译配置开关：与发送/接收表单并列，持久化在 translateConfig 根级 */
@@ -493,6 +518,9 @@ const buildSavePreviewText = ({ payload, saveResult }) => {
 };
 
 const handleSave = async () => {
+  const invokeBase = translateCfgInvokeOpts();
+  if (!invokeBase) return;
+
   try {
     const payload = buildTranslateConfigPayload();
     let saveResult;
@@ -505,13 +533,18 @@ const handleSave = async () => {
         });
         return;
       }
-      saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', { ...payload, _sessionKey: sessionKey });
+      saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
+        ...invokeBase,
+        ...payload,
+        _sessionKey: sessionKey,
+      });
     } else {
       const sessionKeyForClear = await resolveIndependentSessionKey();
-      saveResult = await ipc.invoke(
-        'controller.translateConfigCtr.saveTranslateConfigNew',
-        sessionKeyForClear ? { ...payload, _sessionKey: sessionKeyForClear } : payload,
-      );
+      saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
+        ...invokeBase,
+        ...payload,
+        ...(sessionKeyForClear ? { _sessionKey: sessionKeyForClear } : {}),
+      });
     }
     if (saveResult?.success) {
       Notification.message({ type: 'success', message: '已保存' });
@@ -581,20 +614,28 @@ const loadEmotionDictOptions = async () => {
   } catch (_) {}
 };
 
-/** 能解析当前会话键时优先读合并结果（含 DB，开关与 DB 快照 IsIndependentConfig 一致）；否则仅读 translateConfigNewV2（开关与其 IsIndependentConfig 一致） */
+/** 能解析当前会话键时优先读合并结果（含 DB）；否则读 translateConfigV3_{platform} 平台全局配置 */
 const reloadTranslateSettingsUi = async () => {
+  const invokeBase = translateCfgInvokeOpts();
+  if (!invokeBase) return;
 
   try {
     const sessionKey = await resolveIndependentSessionKey();
     console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'messengerSessionKey(prop):', props.messengerSessionKey);
 
     if (sessionKey) {
-      const merged = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', { sessionKey });
+      const merged = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
+        ...invokeBase,
+        sessionKey,
+      });
       console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'merged:', merged);
       applyTranslateConfigNew(merged);
       return;
     }
-    const savedConfig = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew');
+    const savedConfig = await ipc.invoke(
+      'controller.translateConfigCtr.getTranslateConfigNew',
+      invokeBase,
+    );
     applyTranslateConfigNew(savedConfig);
   } catch (_) {}
 };
@@ -603,8 +644,13 @@ const reloadTranslateSettingsUi = async () => {
 watch(IsIndependentConfig, async (enabled, wasEnabled) => {
   console.log(LOG_PREFIX,'44444444');
   if (wasEnabled !== true || enabled !== false) return;
+  const invokeBase = translateCfgInvokeOpts();
+  if (!invokeBase) return;
   try {
-    const globalCfg = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew');
+    const globalCfg = await ipc.invoke(
+      'controller.translateConfigCtr.getTranslateConfigNew',
+      invokeBase,
+    );
     applyTranslateConfigNew(globalCfg);
   } catch (_) {}
 });
@@ -931,7 +977,41 @@ watch(
   border-top: 1px solid #f0f0f0;
   padding-top: 10px;
   display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.form-hint-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.form-hint-label {
+  flex-shrink: 0;
+  color: #8c8c8c;
+}
+
+.form-hint-text {
+  flex: 1;
+  color: #595959;
+  word-break: break-word;
+}
+
+.form-hint-text--error {
+  color: #f56c6c;
+}
+
+.form-actions-buttons {
+  display: flex;
+  flex-shrink: 0;
   justify-content: flex-end;
   gap: 8px;
+  margin-left: auto;
 }
 </style>

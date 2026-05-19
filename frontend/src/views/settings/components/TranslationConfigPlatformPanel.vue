@@ -176,13 +176,21 @@
     </div>
 
     <div class="form-actions">
+      <el-button class="reset-btn" @click="handleReset">重置</el-button>
       <el-button type="primary" @click="handleSave">应用</el-button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+
+const props = defineProps({
+  platformId: {
+    type: String,
+    required: true,
+  },
+});
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
 import {
@@ -197,7 +205,15 @@ import {
   loadBoxAgentToneOptions,
   loadTranslationLanguageList,
 } from '@/utils/translationLanguageListCache';
-import LanguageTripleSelectRow from '@/views/drawerRight/TranslateSetting/LanguageTripleSelectRow.vue';  
+import LanguageTripleSelectRow from '@/views/drawerRight/drawerRightTranslateSetting/LanguageTripleSelectRow.vue';  
+
+const DEFAULT_SCHEMA_VERSION = 2;
+const schemaVersion = ref(DEFAULT_SCHEMA_VERSION);
+
+const resolveSchemaVersion = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_SCHEMA_VERSION;
+};
 
 const activeTopTab = ref('send');
 const expandedSections = reactive({
@@ -284,7 +300,7 @@ const normalizeSourceLangAutoForSave = (code) => {
   return normalizeLanguageCodeForTranslation(code);
 };
 
-/** 与抽屉内全局保存一致：写入 translateConfigNewV2，IsIndependentConfig 固定为 false */
+/** 平台全局配置 payload（写入 translateConfigV2_{platform}，IsIndependentConfig 固定为 false） */
 const buildTranslateConfigPayload = () => {
   const sendSettings = {
     send_blockChinese: !!sendForm.send_blockChinese,
@@ -310,7 +326,7 @@ const buildTranslateConfigPayload = () => {
   };
 
   return {
-    schemaVersion: 2,
+    schemaVersion: schemaVersion.value,
     IsIndependentConfig: false,
     uiState: {
       independentTranslateEnabled: false,
@@ -323,6 +339,7 @@ const buildTranslateConfigPayload = () => {
 
 const applyTranslateConfigNew = (savedConfig) => {
   if (!savedConfig || typeof savedConfig !== 'object') return;
+  schemaVersion.value = resolveSchemaVersion(savedConfig.schemaVersion);
   const { uiState = {}, sendSettings = {}, receiveSettings = {} } = savedConfig;
 
   if (uiState.activeTopTab === 'send' || uiState.activeTopTab === 'receive') {
@@ -375,7 +392,10 @@ const applyTranslateConfigNew = (savedConfig) => {
 const handleSave = async () => {
   try {
     const payload = buildTranslateConfigPayload();
-    const saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', payload);
+    const saveResult = await ipc.invoke(
+      'controller.translateConfigCtr.saveTranslateCfgByPlatform_onFile',
+      { platform: props.platformId, ...payload },
+    );
     if (saveResult?.success) {
       Notification.message({ type: 'success', message: '已保存' });
     } else {
@@ -383,7 +403,26 @@ const handleSave = async () => {
     }
   } catch (error) {
     Notification.message({ type: 'error', message: '保存失败，请稍后重试' });
-    console.error('[TranslationConfigFacebookPanel] save config failed:', error);
+    console.error('[TranslationConfigPlatformPanel] save config failed:', error);
+  }
+};
+
+const handleReset = async () => {
+  if (!props.platformId) return;
+  try {
+    const saveResult = await ipc.invoke(
+      'controller.translateConfigCtr.saveTranslateCfgByPlatformFromDefaultConfig_onFile',
+      { platform: props.platformId },
+    );
+    if (saveResult?.success) {
+      Notification.message({ type: 'success', message: '已重置' });
+      await reloadTranslateSettingsUi();
+    } else {
+      Notification.message({ type: 'error', message: saveResult?.error || '重置失败' });
+    }
+  } catch (error) {
+    Notification.message({ type: 'error', message: '重置失败，请稍后重试' });
+    console.error('[TranslationConfigPlatformPanel] reset config failed:', error);
   }
 };
 
@@ -436,10 +475,14 @@ const loadEmotionDictOptions = async () => {
   } catch (_) {}
 };
 
-/** 仅读全局 translateConfigNewV2（与后端 getTranslateConfigNewResolved 无 sessionKey 行为一致） */
+/** 读取当前平台全局配置（config.json 键 translateConfigV2_{platform}） */
 const reloadTranslateSettingsUi = async () => {
+  if (!props.platformId) return;
   try {
-    const savedConfig = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew');
+    const savedConfig = await ipc.invoke(
+      'controller.translateConfigCtr.getTranslateCfgByPlatform_onFile',
+      { platform: props.platformId },
+    );
     applyTranslateConfigNew(savedConfig);
   } catch (_) {}
 };
@@ -448,6 +491,13 @@ onMounted(async () => {
   await Promise.all([fetchLanguageList(), getModelOptions(), loadEmotionDictOptions()]);
   await reloadTranslateSettingsUi();
 });
+
+watch(
+  () => props.platformId,
+  () => {
+    reloadTranslateSettingsUi();
+  },
+);
 </script>
 
 <style scoped>
@@ -670,6 +720,11 @@ onMounted(async () => {
   padding-top: 10px;
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 16px;
+}
+
+.form-actions .reset-btn {
+  margin-right: 4px;
 }
 </style>

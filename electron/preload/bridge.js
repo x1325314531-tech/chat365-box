@@ -153,12 +153,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getTranslateConfig: () => {
     return ipcRenderer.invoke('get-translate-config');
   },
-  getTranslateConfigNew: (opts) => {
-    return ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', opts || {});
-  },
-  saveTranslateConfigNew: (args) => {
-    return ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateConfigNew', args);
-  },
   //租房配置
   getTenantConfig:()=> { 
     return ipcRenderer.invoke('get-tenant-config')

@@ -7,11 +7,15 @@
   if (!window.electronAPI?.ipcRenderer) return;
   if (window._state_fb_?.bootstrap) return;
   (window._state_fb_ = window._state_fb_ || {}).bootstrap = true;
-
   const ipc = window.electronAPI.ipcRenderer;
-
-  const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {}); 
-  ctx.ipc = ipc;
+  const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {});
+  ctx.ipc = ipc; 
+  ctx.PLATFORM = 'facebook';
+  ctx.getPlatform = () => String(ctx.PLATFORM).trim().toLowerCase();
+  ctx.invokeWithPlatform = (channel, payload) => {  /** 所有 ipc.invoke 统一附带 platform */
+    const data = payload && typeof payload === 'object' && !Array.isArray(payload) ? { ...payload } : {};
+    return ipc.invoke(channel, { ...data, platform: ctx.getPlatform() });
+  };
   console.log('！！！！！！！！！！成功注入！！！！！');  
   //-----------------------------------------------通用：获取元素---------------------------------------------------//
   /** Messenger 会话页统一 DOM 入口：带 `[aria-hidden]` 的 main（属性存在即可，不限定取值）。 */
@@ -364,10 +368,10 @@
   ctx.isPureEmojiText = isPureEmojiText;
   ctx.shouldSkipTranslateContent = shouldSkipTranslateContent;
 
-  /** 启动自检：通知主进程确保翻译配置存在（config 键 translateConfigNewV2）；若缺失则写入默认配置。 */
+  /** 启动自检：通知主进程确保当前平台翻译配置存在（translateConfig_V3_{platform}）；若缺失则写入默认配置。 */
   const initCtrOnWebStartup = async () => {
     try {
-      await ipc.invoke('controller.facebookCtr.initCtrOnWebStartup', {
+      await ctx.invokeWithPlatform('controller.facebookCtr.initCtrOnWebStartup', {
         source: 'electron/scripts/FaceBook/FaceBook_0_Bootstrap.js',
         triggeredAt: Date.now(),
       });
