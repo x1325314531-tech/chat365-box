@@ -80,8 +80,8 @@
         const nickname = String(data?.nickname || '').trim();
         if (!phone || !nickname) return;
         try {
-          ipc
-            .invoke('controller.facebookCtr.upsertFbUserPersonaNickName', {
+          ctx
+            .invokeWithPlatform('controller.facebookCtr.upsertFbUserPersonaNickName', {
               appId,
               nickName: nickname,
             })

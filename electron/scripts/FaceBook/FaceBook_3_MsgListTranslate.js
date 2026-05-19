@@ -108,7 +108,7 @@
       const getConfig =
         typeof window.electronAPI?.getTranslateConfigNew === 'function'
           ? () => window.electronAPI.getTranslateConfigNew(opts)
-          : () => ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', opts);
+          : () => ctx.invokeWithPlatform('controller.translateConfigCtr.getTranslateConfigNew', opts);
       const latest = await getConfig();
       translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
       translateConfigNewCacheSessionKey = sessionKey;
@@ -722,7 +722,7 @@
 
       try {
         const imageData = await getImageDataUrlForTranslate(imageEl);
-        const res = await ipc.invoke('controller.facebookCtr.translateImage', {
+        const res = await ctx.invokeWithPlatform('controller.facebookCtr.translateImage', {
           imageData,
           messageId: String(messageItem.getAttribute?.('data-message-id') || '').trim(),
           ...optionalSessionKeyPayload(),
@@ -780,7 +780,7 @@
 
   const invokeNormalTranslate = async (content) => {
     await fetchTranslateConfigNew();
-    const translate = (p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
+    const translate = (p) => ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', p);
     return translate({ content, scene: 'receive', ...optionalSessionKeyPayload() });
   };
 

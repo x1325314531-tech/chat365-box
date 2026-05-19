@@ -18,7 +18,8 @@
   /** IPC 传入后主进程按 sessionKey 解析全局/独立 translateConfigNew，发送侧与接收侧分别用 sendSettings / receiveSettings */
   const optionalSessionKeyPayload = () => {
     const sk = buildFbTranslateSessionKey();
-    return sk ? { sessionKey: sk } : {};
+    const base = { platform: ctx.getPlatform() };
+    return sk ? { ...base, sessionKey: sk } : base;
   };
 
   const getThreadComposer = ctx.getThreadComposer;
@@ -161,11 +162,14 @@
       return translateConfigNewCache;
     }
     try {
-      const opts = sessionKey ? { sessionKey } : {};
+      const opts = {
+        platform: ctx.getPlatform(),
+        ...(sessionKey ? { sessionKey } : {}),
+      };
       const getConfig =
         typeof window.electronAPI?.getTranslateConfigNew === 'function'
           ? () => window.electronAPI.getTranslateConfigNew(opts)
-          : () => ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', opts);
+          : () => ctx.invokeWithPlatform('controller.translateConfigCtr.getTranslateConfigNew', opts);
       const latest = await getConfig();
       translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
       translateConfigNewCacheSessionKey = sessionKey;
@@ -179,25 +183,26 @@
 
   // 将当前翻译模式写回 translateConfigNew（config.json 键 translateConfigNewV2）的 uiState。
   const persistFyTypeToConfigNew = async (fyType) => {
+    console.log('--------persistFyTypeToConfigNew-----------', fyType);
     try {
       const baseConfig = (await fetchTranslateConfigNew({ force: true })) || {};
       const nextConfig = {
         ...baseConfig,
         uiState: {
           ...(baseConfig.uiState || {}),
-          facebookFyType: Number(fyType),
+          fyType: Number(fyType),
         },
       };
-      await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', nextConfig);
+      await ctx.invokeWithPlatform('controller.translateConfigCtr.saveTranslateConfigNew', nextConfig);
       translateConfigNewCache = nextConfig;
-    } catch (_) {}
+    } catch (_) {console.log('--------persistFyTypeToConfigNew--error-----------', fyType);}
   };
 
   // 启动时从配置文件恢复翻译模式。
   const hydrateFyTypeFromConfigNew = async () => {
     try {
       const cfg = await fetchTranslateConfigNew({ force: true });
-      const savedFyType = Number(cfg?.uiState?.facebookFyType);
+      const savedFyType = Number(cfg?.uiState?.fyType);
       if ([0, 1, 2, 5, 6, 9].includes(savedFyType)) {
         currentFyType = savedFyType;
       }
@@ -289,8 +294,8 @@
     try {
       const fetchFn =
         typeof window.electronAPI?.fetchTenantSetting === 'function'
-          ? () => window.electronAPI.fetchTenantSetting({})
-          : () => ipc.invoke('fetch-tenant-setting', {});
+          ? () => window.electronAPI.fetchTenantSetting({ platform: ctx.getPlatform() })
+          : () => ctx.invokeWithPlatform('fetch-tenant-setting', {});
       const result = await fetchFn();
       if (result && result.success && result.data) {
         return {
@@ -305,10 +310,12 @@
   };
 
   const invokeCheckSensitiveContent = async (payload) => {
+    const data = payload && typeof payload === 'object' && !Array.isArray(payload) ? { ...payload } : {};
+    const withPlatform = { ...data, platform: ctx.getPlatform() };
     if (typeof window.electronAPI?.checkSensitiveContent === 'function') {
-      return window.electronAPI.checkSensitiveContent(payload);
+      return window.electronAPI.checkSensitiveContent(withPlatform);
     }
-    return ipc.invoke('check-sensitive-content', payload);
+    return ctx.invokeWithPlatform('check-sensitive-content', withPlatform);
   };
 
   /** 发送/翻译前敏感与合规检测（主进程 remote/tenant.checkSensitiveContent）。异常时放行，与 WhatsApp 注入脚本一致。 */
@@ -797,7 +804,8 @@
     row.innerHTML = buildZhRowInnerHtml(index);
     bindAiRecommendZhRetryHandlers();
   };
-  const resolveFacebookTranslateInvoker  = (p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
+  const resolveFacebookTranslateInvoker = (p) =>
+    ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', p);
   const fetchAiRecommendZhOne = async (index, sharedFromLang, sharedTranslate) => {
     const translate = typeof sharedTranslate === 'function' ? sharedTranslate : resolveFacebookTranslateInvoker;
     let fromLang = sharedFromLang;
@@ -1156,11 +1164,11 @@
       debugFbTranslate('translate-timing-ms', { sensitiveMs, translateMs, total: sensitiveMs + translateMs });
     };
 
-    const translate  =(p) => ipc.invoke('controller.facebookCtr.normalTranslate', p);
+    const translate = (p) => ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', p);
     const composer = getFacebookComposerElement(sendBtnEl);
     if (fyType === 5 ) {
       resetPreviewState();
-      const aiTranslateSimple = (p) => ipc.invoke('controller.facebookCtr.aiTranslateSimple', p);
+      const aiTranslateSimple = (p) => ctx.invokeWithPlatform('controller.facebookCtr.aiTranslateSimple', p);
       let history = [];
       if (
         !!sendSettings.send_ai_historyCountToggle &&
@@ -1208,7 +1216,8 @@
     }
     else if (fyType === 6) {
       resetPreviewState();
-      const aiTranslatePolishAndSuggest = (p) => ipc.invoke('controller.facebookCtr.aiTranslatePolishAndSuggest', p);
+      const aiTranslatePolishAndSuggest = (p) =>
+        ctx.invokeWithPlatform('controller.facebookCtr.aiTranslatePolishAndSuggest', p);
       const suggestionCount =3;
 
       let history = [];

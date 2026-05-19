@@ -27,10 +27,11 @@
       <div class="config-form-area">
         <!-- 使用 v-show 保证每个平台都有独立的 DOM 和状态，互相完全不干扰，切走也不会丢失未保存的内容 -->
         <template v-for="p in platforms" :key="p.id">
-          <TranslationConfigFacebookPanel
-            v-if="p.id === 'facebook'"
+          <TranslationConfigPlatformPanel
+            v-if="usesPlatformV2Panel(p.id)"
             v-show="currentPlatform === p.id"
-            class="translation-facebook-embed"
+            :platform-id="p.id"
+            class="translation-platform-embed"
           />
           <TranslationConfigForm
             v-else
@@ -49,7 +50,19 @@
 import { ref, onMounted } from 'vue'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigForm from './TranslationConfigForm.vue'
-import TranslationConfigFacebookPanel from './TranslationConfigFacebookPanel.vue'
+import TranslationConfigPlatformPanel from './TranslationConfigPlatformPanel.vue'
+// 当前选中的平台，默认选中第一个平台
+const currentPlatform = ref('whatsapp')
+// 支持的平台列表，去除了“全局配置”选项，从后端动态获取
+const platforms = ref([
+  { id: 'whatsapp', name: 'WhatsaApp' },
+  { id: 'facebook', name: 'Facebook' },
+  { id: 'x', name: 'X' },
+])
+/** 使用 translateConfigV3_{platform} 面板的平台（TranslationConfigPlatformPanel） */
+const PLATFORM_V2_PANEL_IDS = ['facebook', 'x']
+const usesPlatformV2Panel = (platformId) => PLATFORM_V2_PANEL_IDS.includes(platformId)
+
 
 const props = defineProps({
   chatId: {
@@ -74,21 +87,6 @@ const getIcon = (name) => {
   console.log('path', path);
   return assets[path] || assets['/src/assets/svgs/whatsapp.svg']; // 默认兜底图标
 };
-
-// 当前选中的平台，默认选中第一个平台
-const currentPlatform = ref('whatsapp')
-
-// 支持的平台列表，去除了“全局配置”选项，从后端动态获取
-const platforms = ref([
-{
-  id:'whatsapp',name:'WhatsaApp'
-}, 
-{
-  id:'facebook',name:'Facebook'
-}
-]
-
-)
 
 onMounted(async () => {
   // try {
@@ -193,7 +191,7 @@ onMounted(async () => {
   overflow: hidden;
 }
 
-.translation-facebook-embed {
+.translation-platform-embed {
   flex: 1;
   min-height: 0;
   display: flex;

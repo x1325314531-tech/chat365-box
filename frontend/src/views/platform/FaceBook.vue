@@ -105,6 +105,7 @@
       <drawerRightTranslateSetting
         v-if="currentCardId"
         :key="`${currentCardId}-${currentConversationId}-${String(messengerChatIdFromUrl || '')}-${String(messengerSessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
+        platform="facebook"
         :chat-id="currentCardId"
         :messenger-chat-id="messengerChatIdFromUrl"
         :messenger-session-key="messengerSessionKeyFromWebview"
@@ -124,7 +125,7 @@ import { ElMessage } from 'element-plus';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
 import rightSidebar2 from "@/views/platform/rightSidebar2.vue";
-import drawerRightTranslateSetting from "@/views/drawerRight/TranslateSetting/index.vue";
+import drawerRightTranslateSetting from "@/views/drawerRight/drawerRightTranslateSetting/index.vue";
 import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFaceBook.vue";
 import { ipc } from '@/utils/ipcRenderer';
 

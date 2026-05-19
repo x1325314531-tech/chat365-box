@@ -8,9 +8,13 @@ const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
 const { translateText, translateImage: translateImageMedia, translateVoice: translateVoiceMedia } = require('../remote/media');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
+const {
+  getDefaultConfigTranslate,
+  mergeConfigTranslate,
+  getTranslateConfigStorageKey,
+  normalizePlatformId,
+} = require('../config/default-config-translate');
 const request = require('../utils/request');
-
-const TRANSLATE_CONFIG_NEW_V2_KEY = 'translateConfigNewV2';
 
 function normalizeEnglishDialect(v) {
   return v === 'british' ? 'british' : 'american';
@@ -44,45 +48,21 @@ const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''))
  */
 class FacebookCtrController {
   _defaultTranslateConfigNew() {
-    return {
-      schemaVersion: 2,
-      sendSettings: {
-        send_blockChinese: true,
-        send_languageSource: 'auto',
-        send_languageTarget: 'en',
-        send_normal_LanguageChannel: 'Baidu',
-        send_ai_LanguageChannel: 'Gemini',
-        send_ai_historyCountToggle: false,
-        send_ai_historyCount: 3,
-        send_ai_emotionToggle: false,
-        send_ai_tone: 'friendly',
-        send_ai_theme: 'general',
-        send_ai_role: 'assistant',
-        send_englishDialect: 'american',
-      },
-      receiveSettings: {
-        rec_LanguageChannel: 'Baidu',
-        rec_LanguageSource: 'auto',
-        rec_LanguageTarget: 'zh',
-        rec_showTranslateConfigEntry: true,
-        rec_auto_translate: true,
-      },
-      savedAt: '2026-04-30T09:05:47.468Z',
-      uiState: {
-        facebookFyType: 2,
-        independentTranslateEnabled: false,
-      },
-      IsIndependentConfig: false,
-    };
+    return getDefaultConfigTranslate();
   }
 
   /**
-   * 读取 config.json 中的 translateConfigNew（base）；若传入 sessionKey，则按 session_key 查 session.db。
+   * 读取 config.json 中 translateConfigV3_{platform}（base）；若传入 sessionKey，则按 session_key 查 session.db。
    * 仅当该行 config_json 内 IsIndependentConfig === true 时，返回 base 与会话 JSON 的合并结果；否则返回 base。
    * opts.sessionKey：fb_${userId}_${getContent_ChatId_CurrentChat()}
    */
   async getTranslateConfigNewResolved(opts = {}) {
-    const base = this._resolveTranslateConfigNew(null);
+    const platform = normalizePlatformId(opts.platform);
+    if (!platform) {
+      Log.error('[facebookCtr.getTranslateConfigNewResolved] platform is required');
+      return { };
+    }
+    const base = this._resolveTranslateConfigNew(null, platform);
     const sessionKey = String(opts.sessionKey || '').trim();
     if (!sessionKey) return base;
     try {
@@ -91,14 +71,17 @@ class FacebookCtrController {
       if (!raw) return base;
       const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (rowObj.IsIndependentConfig !== true) return base;
-      return this._resolveTranslateConfigNew({
-        ...base,
-        ...rowObj,
-        sendSettings: { ...base.sendSettings, ...(rowObj.sendSettings || {}) },
-        receiveSettings: { ...base.receiveSettings, ...(rowObj.receiveSettings || {}) },
-        uiState: { ...base.uiState, ...(rowObj.uiState || {}) },
-        IsIndependentConfig: true,
-      });
+      return this._resolveTranslateConfigNew(
+        {
+          ...base,
+          ...rowObj,
+          sendSettings: { ...base.sendSettings, ...(rowObj.sendSettings || {}) },
+          receiveSettings: { ...base.receiveSettings, ...(rowObj.receiveSettings || {}) },
+          uiState: { ...base.uiState, ...(rowObj.uiState || {}) },
+          IsIndependentConfig: true,
+        },
+        platform,
+      );
     } catch (err) {
       Log.warn('[facebookCtr.getTranslateConfigNewResolved] merge session failed:', err?.message || err);
       return base;
@@ -137,37 +120,20 @@ class FacebookCtrController {
     }
   }
 
-  _resolveTranslateConfigNew(passedConfig) {
-    const defaults = this._defaultTranslateConfigNew();
-    const mergeWithDefaults = (cfg) => ({
-      ...defaults,
-      ...(cfg || {}),
-      sendSettings: {
-        ...defaults.sendSettings,
-        ...((cfg && cfg.sendSettings) || {}),
-      },
-      receiveSettings: {
-        ...defaults.receiveSettings,
-        ...((cfg && cfg.receiveSettings) || {}),
-      },
-      uiState: {
-        ...defaults.uiState,
-        ...((cfg && cfg.uiState) || {}),
-      },
-    });
-
+  _resolveTranslateConfigNew(passedConfig, platform = 'facebook') {
+    const p = normalizePlatformId(platform || 'facebook');
     if (passedConfig && typeof passedConfig === 'object') {
-      return mergeWithDefaults(passedConfig);
+      return mergeConfigTranslate(passedConfig);
     }
     try {
-      const raw = getConfigJsonStorage().getItem(TRANSLATE_CONFIG_NEW_V2_KEY);
+      const raw = getConfigJsonStorage().getItem(getTranslateConfigStorageKey(p));
       if (raw && typeof raw === 'object') {
-        return mergeWithDefaults(raw);
+        return mergeConfigTranslate(raw);
       }
     } catch (_) {
       /* ignore */
     }
-    return mergeWithDefaults(null);
+    return mergeConfigTranslate(null);
   }
 
   async getDefaultTranslateConfigNew(args = {}) {
@@ -179,9 +145,11 @@ class FacebookCtrController {
 
   async ensureTranslateConfigNewInitialized(args = {}) {
     const source = String(args?.source || 'unknown');
+    const platform = normalizePlatformId(args?.platform || 'facebook');
     try {
       const storage = getConfigJsonStorage();
-      const existing = storage.getItem(TRANSLATE_CONFIG_NEW_V2_KEY);
+      const storageKey = getTranslateConfigStorageKey(platform);
+      const existing = storage.getItem(storageKey);
       const hasValidConfig = !!(existing && typeof existing === 'object');
       if (hasValidConfig) {
         return { success: true, initialized: false, source };
@@ -191,7 +159,7 @@ class FacebookCtrController {
         ...defaults,
         savedAt: new Date().toISOString(),
       };
-      storage.setItem(TRANSLATE_CONFIG_NEW_V2_KEY, nextConfig);
+      storage.setItem(storageKey, nextConfig);
       return { success: true, initialized: true, source };
     } catch (error) {
       Log.error('[facebookCtr.ensureTranslateConfigNewInitialized] failed:', error);
@@ -362,7 +330,7 @@ class FacebookCtrController {
   /**
    * Messenger 发送前翻译：读取本地 AI 翻译配置并调用 {@link ../remote/ai.js} `agentChatTranslate`
    * ipc.invoke('controller.facebookCtr.normalTranslate', { content, sessionKey?, scene?, ... })
-   * - 有 sessionKey：始终以 getTranslateConfigNewResolved 为准（仅当 DB 中该会话 config_json.IsIndependentConfig === true 时合并会话配置，否则等同全局 translateConfigNewV2），忽略前端传入的 translateConfigNew，避免与持久化不一致。
+   * - 有 sessionKey：始终以 getTranslateConfigNewResolved 为准（仅当 DB 中该会话 config_json.IsIndependentConfig === true 时合并会话配置，否则等同平台全局配置），忽略前端传入的 translateConfigNew，避免与持久化不一致。
    * - 无 sessionKey：可用 translateConfigNew 临时覆盖；否则读全局配置文件。
    * scene === 'receive' 时用 receiveSettings；否则用 sendSettings。
    * @returns {Promise<{success:boolean,data?:{translatedContent:string,translateMsgCacheKey?:string,toLang?:string,sourceText?:string},msg?:string}>}
@@ -374,13 +342,14 @@ class FacebookCtrController {
       return { success: false, msg: 'content 为空' };
     }
     const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
     let config;
     if (sk) {
-      config = await this.getTranslateConfigNewResolved({ sessionKey: sk });
+      config = await this.getTranslateConfigNewResolved({ sessionKey: sk, platform });
     } else if (args.translateConfigNew && typeof args.translateConfigNew === 'object') {
-      config = this._resolveTranslateConfigNew(args.translateConfigNew);
+      config = this._resolveTranslateConfigNew(args.translateConfigNew, platform);
     } else {
-      config = this._resolveTranslateConfigNew();
+      config = this._resolveTranslateConfigNew(null, platform);
     }
     /** 原文规范化与预览：收发共用；`translateMsgCacheKey` 仍须在各自分支用对应 `toLang` 生成。 */
     const sourceNorm = normalizeSourceTextForCache(content);
@@ -523,9 +492,10 @@ class FacebookCtrController {
 
     const scene = args.scene === 'send' ? 'send' : 'receive';
     const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
     const config = sk
-      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
-      : this._resolveTranslateConfigNew(args.translateConfigNew);
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk, platform })
+      : this._resolveTranslateConfigNew(args.translateConfigNew, platform);
     const voiceConfig = scene === 'receive'
       ? (config?.receiveSettings || {})
       : (config?.sendSettings || {});
@@ -629,9 +599,10 @@ class FacebookCtrController {
     }
 
     const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
     const config = sk
-      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
-      : this._resolveTranslateConfigNew(args.translateConfigNew);
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk, platform })
+      : this._resolveTranslateConfigNew(args.translateConfigNew, platform);
     const receive = config?.receiveSettings || {};
     const fromLang = this._normalizeLangCode(args.fromLang || receive.rec_LanguageSource, 'auto');
     const toLang = this._normalizeLangCode(args.toLang || args.targetLang || receive.rec_LanguageTarget, 'zh');
@@ -734,9 +705,10 @@ class FacebookCtrController {
       return { success: false, msg: 'content 为空' };
     }
     const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
     const config = sk
-      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
-      : this._resolveTranslateConfigNew(translateConfigNew);
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk, platform })
+      : this._resolveTranslateConfigNew(translateConfigNew, platform);
     const send = config?.sendSettings || {};
     const modelName = send.send_ai_LanguageChannel || 'Gemini';
     const targetLanguage = this._normalizeLangCode(send.send_languageTarget, 'en');
@@ -794,9 +766,10 @@ class FacebookCtrController {
       return { success: false, msg: 'content 为空' };
     }
     const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
     const config = sk
-      ? await this.getTranslateConfigNewResolved({ sessionKey: sk })
-      : this._resolveTranslateConfigNew(translateConfigNew);
+      ? await this.getTranslateConfigNewResolved({ sessionKey: sk, platform })
+      : this._resolveTranslateConfigNew(translateConfigNew, platform);
     const send = config?.sendSettings || {};
     const modelName =
       args.modelName != null && String(args.modelName).trim() !== ''
