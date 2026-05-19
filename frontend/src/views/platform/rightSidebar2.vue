@@ -8,6 +8,11 @@ import { onBeforeUnmount, onMounted, computed, ref, watch } from 'vue'
 const { t } = useI18n();
 
 const props = defineProps({
+  /** 平台：`facebook` | `x`，控制快捷入口图标与文案（必填，由父页面传入） */
+  platform: {
+    type: String,
+    default: '',
+  },
   aiVisible: {
     type: Boolean,
     default: false
@@ -16,17 +21,29 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
-  /** FaceBook：Messenger URL 解析出的线程 ChatId，随 webview-url-changed 更新 */
+  /** 会话 URL 解析出的线程 ChatId，随 webview-url-changed 更新 */
   messengerChatId: {
     type: String,
     default: ''
   },
-  /** FaceBook：`fb_${userId}_${chatId}`，随 Bootstrap 与 chatId 一并更新 */
+  /** 独立翻译 sessionKey（如 `fb_${userId}_${chatId}`），随 Bootstrap 更新 */
   messengerSessionKey: {
     type: String,
     default: ''
   }
 });
+
+const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
+
+const platformHintText = computed(() => {
+  if (!normalizedPlatform.value) {
+    return 'platform is required!';
+  }
+  return '';
+});
+
+const isFacebook = computed(() => normalizedPlatform.value === 'facebook');
+const isX = computed(() => normalizedPlatform.value === 'x');
 
 const emits = defineEmits(['open-drawer', 'open-messenger-inbox']);
 
@@ -119,6 +136,9 @@ onBeforeUnmount(() => {
 });
 
 onMounted(async () => {
+  if (platformHintText.value) {
+    console.warn('[rightSidebar2]', platformHintText.value);
+  }
   await initConfig();
 });
 
@@ -139,6 +159,7 @@ defineExpose({
   <div class="right-sidebar">
     <div class="menu-container">
       <div
+        v-if="isFacebook"
         class="menu-item messenger-item"
         :class="{ 'messenger-ripple-playing': messengerRipplePlaying }"
         role="button"
@@ -151,7 +172,9 @@ defineExpose({
           <span class="messenger-ripple-ring messenger-ripple-ring--d0" aria-hidden="true" />
           <span class="messenger-ripple-ring messenger-ripple-ring--d1" aria-hidden="true" />
           <span class="messenger-ripple-ring messenger-ripple-ring--d2" aria-hidden="true" />
-          <div class="icon-wrapper messenger-icon-bg">
+          <div
+            class="icon-wrapper messenger-icon-bg"
+          >
             <svg
               class="messenger-logo-svg"
               viewBox="0 0 24 24"
@@ -167,6 +190,32 @@ defineExpose({
           </div>
         </div>
         <span class="label">Messenger</span>
+      </div>
+
+      <div
+        v-else-if="isX"
+        class="menu-item messenger-item x-inbox-item"
+        :class="{ 'messenger-ripple-playing': messengerRipplePlaying }"
+        role="button"
+        tabindex="0"
+        aria-label="打开 X 私信"
+        @click="handleMessengerShortcutClick"
+        @keydown.enter.prevent="handleMessengerShortcutClick"
+      >
+        <div class="messenger-icon-outer">
+          <span class="messenger-ripple-ring messenger-ripple-ring--d0" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d1" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d2" aria-hidden="true" />
+          <div class="icon-wrapper messenger-icon-bg x-icon-bg">
+            <svg class="messenger-logo-svg x-logo-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                fill="#ffffff"
+                d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
+              />
+            </svg>
+          </div>
+        </div>
+        <span class="label">Chat</span>
       </div>
 
       <!-- AI 润色按钮 -->
@@ -196,6 +245,8 @@ defineExpose({
         </div>
         <span class="label">画像</span>
       </div>
+
+      <p v-if="platformHintText" class="platform-hint" role="alert">{{ platformHintText }}</p>
     </div>
   </div>
 </template>
@@ -373,5 +424,32 @@ defineExpose({
 .messenger-logo-svg {
   display: block;
   pointer-events: none;
+}
+
+.x-icon-bg {
+  background: #000 !important;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25) !important;
+}
+
+.x-inbox-item:hover .icon-wrapper {
+  box-shadow: 0 6px 15px rgba(0, 0, 0, 0.35) !important;
+}
+
+.x-inbox-item .label {
+  color: #000;
+}
+
+.x-inbox-item .messenger-ripple-ring {
+  border-color: rgba(0, 0, 0, 0.35);
+}
+
+.platform-hint {
+  margin: 8px 4px 0;
+  padding: 4px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: #f56c6c;
+  text-align: center;
+  word-break: break-word;
 }
 </style>

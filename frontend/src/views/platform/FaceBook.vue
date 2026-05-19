@@ -31,6 +31,7 @@
       <rightSidebar2
         class="sidebar-main"
         ref="rightSidebarRef"
+        platform="facebook"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
         :messenger-chat-id="messengerChatIdFromUrl"
