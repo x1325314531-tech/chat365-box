@@ -31,10 +31,11 @@
       <rightSidebar2
         class="sidebar-main"
         ref="rightSidebarRef"
+        platform="facebook"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
-        :messenger-chat-id="messengerChatIdFromUrl"
-        :messenger-session-key="messengerSessionKeyFromWebview"
+        :session-chat-id="sessionChatIdFromUrl"
+        :session-key="sessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
         @open-messenger-inbox="handleOpenMessengerInbox"
       />
@@ -91,7 +92,7 @@
       <UserPersonaFaceBook
         v-if="currentCardId"
         :chat-id="currentCardId"
-        :conversation-id="currentConversationId"
+        :conversation-id="sessionChatIdFromUrl"
         @close="personaDrawerVisible = false"
       />
     </div>
@@ -102,25 +103,32 @@
       class="ai-polish-drawer-container ai-polish-drawer-auto"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
+      <!-- drawerRightTranslateSetting 传参（变量定义见下方 script）：
+           v-if="currentCardId" — 有左侧选中的 FaceBook 会话卡片才挂载
+           :key — Vue 列表/条件渲染用 key 区分实例：字符串任一组成部分变化 → 销毁旧子组件并重新挂载（onMounted、拉配置等会重跑）。
+                组成：currentCardId | sessionChatIdFromUrl | sessionKeyFromWebview | aiDrawerNavNonce。
+                典型触发：换左侧卡片、Messenger 切线程、WebView 上报 sessionKey、再次 open-ai-polish-drawer（navNonce++）。
+                注意：仅改 drawerTranslateSettingTarget（send/receive）不在 key 里，靠子组件 watch target 切换顶栏，不整页重建。
+           platform — 平台标识，对应 translateConfigV3_facebook
+           :card-id — 左侧会话卡片 ID（非 Messenger 线程 ID），子组件 IPC 定位 WebView
+           :session-key — 独立翻译配置主键（如 fb_${userId}_${chatId}）；:key 含 sessionKeyFromWebview，变化时重建子组件
+           :target — 翻译设置顶栏 send/receive；`open-ai-polish-drawer` 载荷为 WebView 传入的 `target`
+           @close — 子组件点「关闭」时 isVisibleForTranslateSetting=false -->
       <drawerRightTranslateSetting
         v-if="currentCardId"
-        :key="`${currentCardId}-${currentConversationId}-${String(messengerChatIdFromUrl || '')}-${String(messengerSessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
+        :key="`${currentCardId}-${String(sessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
         platform="facebook"
-        :chat-id="currentCardId"
-        :messenger-chat-id="messengerChatIdFromUrl"
-        :messenger-session-key="messengerSessionKeyFromWebview"
-        :conversation-id="currentConversationId"
-        :initial-text="polishText"
-        :settings-target="aiDrawerSettingsTarget"
+        :card-id="currentCardId"
+        :session-key="sessionKeyFromWebview"
+        :target="drawerTranslateSettingTarget"
         @close="isVisibleForTranslateSetting = false"
-        @polishingChangeEnabled="handlePolishingChangeEnabled"
       />
     </div>
   </div>
 </template>
 <script setup>
 const LOG_PREFIX = '[FaceBook.vue]';
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from "@/views/platform/AsideCard.vue";
 import SessionSettings from "@/views/components/SessionSettings.vue";
@@ -135,18 +143,20 @@ const isEditSettings = ref(false);
 const currentSettingCard = ref(null);
 const isPlacedTop = ref(false);
 const rightSidebarRef = ref(null);
+/** 右侧翻译设置抽屉是否显示（外层 v-if；与画像抽屉互斥） */
 const isVisibleForTranslateSetting = ref(false);
 const personaDrawerVisible = ref(false);
+/** 当前激活的左侧 FaceBook 会话卡片 ID → 传给子组件 card-id */
 const currentCardId = ref('');
-const currentConversationId = ref('');
-const polishText = ref('');
 const isMaximized = ref(false);
-const aiDrawerSettingsTarget = ref({ topTab: '', mode: '' });
+/** 打开翻译抽屉时顶栏 tab：send | receive，默认 send */
+const drawerTranslateSettingTarget = ref('send');
+/** 递增后参与 :key，使 WebView 再次 open-ai-polish-drawer 时子组件重建 */
 const aiDrawerNavNonce = ref(0);
-/** Messenger 地址栏解析出的线程 ChatId（≥8 位数字），供翻译独立配置主键 */
-const messengerChatIdFromUrl = ref('');
+/** 当前 Messenger 线程 ChatId（URL / webview-url-changed / IPC），画像、翻译抽屉、:key 唯一来源 */
+const sessionChatIdFromUrl = ref('');
 /** WebView Bootstrap 下发的 `fb_${userId}_${chatId}`，与 DB / 配置一致 */
-const messengerSessionKeyFromWebview = ref('');
+const sessionKeyFromWebview = ref('');
 /** WebView 解析的 FaceBook USER_ID（字符串），随 webview-url-changed 可选携带 */
 const messengerUserIdFromWebview = ref('');
 
@@ -193,16 +203,14 @@ const getActiveCard = async () => {
  * 仅当事件来自「当前激活」FaceBook 会话的 WebContents 时更新 UI（与主进程转发的 webContentsId 一致）。
  * 无 webContentsId（旧载荷）或库中尚无 window_id 时不做强校验，避免误拦。
  */
-const handleFbMessengerUrlChanged = async (_event, payload) => {
+const handleWebUrlChanged = async (_event, payload) => {
   console.log(LOG_PREFIX,'监听sessionKey变化:',payload?.sessionKey  );
   //ipc.invoke('controller.window.showDialogTip', { text: 'webview-url-changed:'+payload?.sessionKey , time: 2000 }).catch(() => {});
-  if (payload?.platform != null && payload.platform !== 'FaceBook') return;
+  if (payload?.platform != null && payload.platform.toLowerCase() !== 'facebook') return;
   const cid = String(payload?.chatId || '').trim();
-  messengerChatIdFromUrl.value = cid;
-  messengerSessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
+  sessionChatIdFromUrl.value = cid;
+  sessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
   messengerUserIdFromWebview.value = String(payload?.userId ?? '').trim();
-  // 用户画像等与翻译 session 一致：用 Messenger 会话线程 ID（URL / 列表 href 可解析），不用依赖资料页 friendId
-  currentConversationId.value = cid || '';
 };
 
 const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左侧选择一个 FaceBook 会话') => {
@@ -262,8 +270,7 @@ const syncMessengerThreadFromActiveWebviewForPersona = async () => {
   const href = d && typeof d === 'object' && d.href != null ? String(d.href) : '';
   const tid = parseFbMessengerThreadIdFromUrl(href);
   if (!tid) return;
-  currentConversationId.value = tid;
-  messengerChatIdFromUrl.value = tid;
+  sessionChatIdFromUrl.value = tid;
 };
 
 const MESSENGER_INBOX_URL = 'https://www.facebook.com/messages/t/';
@@ -682,12 +689,10 @@ const syncActiveChatId = async () => {
 const initFaceBookSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
   isVisibleForTranslateSetting.value = false;
-  polishText.value = '';
   aiDrawerNavNonce.value += 1;
-  aiDrawerSettingsTarget.value = { topTab: '', mode: '' };
-  currentConversationId.value = '';
-  messengerChatIdFromUrl.value = '';
-  messengerSessionKeyFromWebview.value = '';
+  drawerTranslateSettingTarget.value = 'send';
+  sessionChatIdFromUrl.value = '';
+  sessionKeyFromWebview.value = '';
   messengerUserIdFromWebview.value = '';
   const fromEmit = targetCard ? String(targetCard.card_id || targetCard.cardId || '').trim() : '';
   if (fromEmit) {
@@ -712,7 +717,6 @@ const handleOpenDrawer = async (id) => {
     const nextVisible = !isVisibleForTranslateSetting.value;
     if (nextVisible) {
       await syncActiveChatId();
-      polishText.value = '';
       personaDrawerVisible.value = false;
     }
     isVisibleForTranslateSetting.value = nextVisible;
@@ -803,21 +807,16 @@ onMounted(() => {
 
   ipc.on('open-ai-polish-drawer', (event, data) => {
     const nextCardId = data?.cardId || currentCardId.value;
-    const nextConversationId = data?.conversationId || currentConversationId.value;
+    const nextSessionChatId = data?.conversationId || sessionChatIdFromUrl.value;
     currentCardId.value = String(nextCardId || '');
-    currentConversationId.value = String(nextConversationId || '');
-    polishText.value = data?.text || data?.originalText || '';
-    
-    // 互斥逻辑：打开 AI 润色面板时关闭画像抽屉
+    sessionChatIdFromUrl.value = String(nextSessionChatId || '');
+
+    // 互斥逻辑：打开翻译设置抽屉时关闭画像抽屉
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
     }
 
-    const target = data?.settingsTarget || {};
-    aiDrawerSettingsTarget.value = {
-      topTab: typeof target.topTab === 'string' ? target.topTab : '',
-      mode: typeof target.mode === 'string' ? target.mode : '',
-    };
+    drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
     aiDrawerNavNonce.value += 1;
     isVisibleForTranslateSetting.value = true;
   });
@@ -825,16 +824,9 @@ onMounted(() => {
   ipc.on('chat-id-change', (event, data) => {
     if (String(data?.platform || '').trim() !== 'FaceBook') return;
     const nextCardId = data?.cardId || currentCardId.value;
-    const nextConversationId = data?.conversationId || '';
-    const hasConversationChanged =
-      String(nextCardId || '') !== String(currentCardId.value || '') ||
-      String(nextConversationId || '') !== String(currentConversationId.value || '');
-
+    const nextSessionChatId = data?.conversationId || '';
     currentCardId.value = String(nextCardId || '');
-    currentConversationId.value = String(nextConversationId || '');
-    if (hasConversationChanged) {
-      polishText.value = '';
-    }
+    sessionChatIdFromUrl.value = String(nextSessionChatId || '');
   });
 
   ipc.removeAllListeners('facebook-main-push');
@@ -842,7 +834,7 @@ onMounted(() => {
     console.log('[FaceBook.vue] facebook-main-push:', payload);
   });
 
-  ipc.on('webview-url-changed', handleFbMessengerUrlChanged);
+  ipc.on('webview-url-changed', handleWebUrlChanged);
 
   runFacebookControllerExample();
 });
@@ -865,14 +857,8 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
-  ipc.removeListener('webview-url-changed', handleFbMessengerUrlChanged);
-}); 
-
-
-const handlePolishingChangeEnabled = async () => {
-  await nextTick();
-  rightSidebarRef.value?.initConfig();
-};
+  ipc.removeListener('webview-url-changed', handleWebUrlChanged);
+});
 
 </script>
 <style scoped>

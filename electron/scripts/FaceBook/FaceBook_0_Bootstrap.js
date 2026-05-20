@@ -333,16 +333,12 @@
   ctx.getFbMessengerConversationMessageItems = getFbMessengerConversationMessageItems;
 
 
-  /** 与主进程 `fb_${userId}_${chatId}` 独立翻译配置主键一致，供各子脚本/IPC 传 sessionKey */
+  /** 与主进程 `fb_${userId}_${chatId}` 独立翻译配置主键一致；无 userId/chatId 时返回 null */
   ctx.buildFbTranslateSessionKey = () => {
-    try {
-      const uid = getContent_UserId();
-      const cid = String(getContent_ChatId_CurrentChat() || '').trim();
-      if (uid == null || !cid) return '';
-      return `fb_${String(uid)}_${cid}`;
-    } catch (_) {
-      return '';
-    }
+    const uid = getContent_UserId();
+    const cid = getContent_ChatId_CurrentChat();
+    if (uid == null || uid === '' || cid == null || cid === '') return null;
+    return `fb_${String(uid)}_${cid}`;
   };
   ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
   ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
@@ -622,10 +618,14 @@
       const uidRaw = getContent_UserId();
       const userId = uidRaw != null && uidRaw !== '' ? String(uidRaw) : '';
       const sessionKey =
-      typeof ctx.buildFbTranslateSessionKey === 'function' ? String(ctx.buildFbTranslateSessionKey() || '').trim() : '';
+        typeof ctx.getSessionKey === 'function'
+          ? String(ctx.getSessionKey() || '').trim()
+          : typeof ctx.buildFbTranslateSessionKey === 'function'
+            ? String(ctx.buildFbTranslateSessionKey() || '').trim()
+            : '';
       const friendId = String(getContent_FriendId_CurrentChat() || '').trim();
       ipc.send('webview-url-changed', {
-        platform: 'FaceBook',
+        platform: ctx.getPlatform() ,
         href,
         chatId,
         userId,
@@ -642,6 +642,17 @@
   } else {
     emitFbMessengerUrlToShell();
   }
-  
+  //全局，方便前端vue调用
+  window.chat365_getSessionKey = () => {//全局获取sessionKey的函数
+    if (window.__chat365_fb_ctx?.buildFbTranslateSessionKey){
+      const sessionKey = window.__chat365_fb_ctx.buildFbTranslateSessionKey();
+      return {
+        sessionKey,
+        platform: ctx.getPlatform() 
+      }
+    } 
+    return null;
+  };
+
 })();
 

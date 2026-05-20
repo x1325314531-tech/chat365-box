@@ -3,7 +3,7 @@
   if (!ctx) return;
 
   const FB_INPUT_FLOAT_COVER_ID = '__chat365_fb_input_float-cover';
-  const DEFAULT_TIMEOUT_MS = 10000;
+  const DEFAULT_TIMEOUT_MS = 12000;
   const DEFAULT_HIDE_DELAY_MS = 100;
 
   /**

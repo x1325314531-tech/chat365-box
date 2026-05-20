@@ -5,6 +5,15 @@
   (window._state_fb_ = window._state_fb_ || {}).translatePanelBound = true;//序号1-9业务逻辑的固定代码//防止脚本被重复注入时，重复绑定事件、重复创建定时器、重复发请求。
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
+  let currentFyType = 2;// 0 不翻译不限制；9 不翻译限中文；
+  const FY_OPTIONS = [
+    { value: 9, label: '不翻译' },    //    { value: 0, label: '不翻译' },
+    { value: 1, label: '普通翻译(直发)' },
+    { value: 2, label: '普通翻译(预览)' },
+    { value: 5, label: 'AI翻译(直发)' },
+    { value: 6, label: 'AI翻译(润色)' },
+  ];
+
   /** 独立翻译配置 sessionKey，与 FaceBook_0_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
   const buildFbTranslateSessionKey = () => {
     try {
@@ -53,15 +62,6 @@
       sel.addRange(range);
     } catch (_) {}
   };
-
-  const FY_OPTIONS = [
-    { value: 9, label: '不翻译' },//    { value: 0, label: '不翻译' },
-    { value: 1, label: '普通翻译(直发)' },
-    { value: 2, label: '普通翻译(预览)' },
-    { value: 5, label: 'AI翻译(直发)' },
-    { value: 6, label: 'AI翻译(润色)' },
-  ];
-  let currentFyType = 2;
   // 规范化翻译模式值并兼容旧值映射。
   const normalizeFyType = (value) => {
     const raw = Number(value);
@@ -386,10 +386,10 @@
       node.style.color = active ? '#1877f2' : '#1c1e21';
       node.style.fontWeight = active ? '600' : '500';
     });
-    if(current in [ 1, 2, 5, 6 ]) {
-      injectUi_alterInputTip('翻译已开启');
+    if(current in [ 0,9 ]) {
+      injectUi_alterInputTip();
     }else{
-      injectUi_alterInputTip('翻译已关闭');
+      injectUi_alterInputTip();
     }
   };
 
@@ -1306,7 +1306,14 @@
   const FB_INPUT_TIP_ALTERED_ATTR = 'data-chat365-fb-input-tip-altered';
 
   /** 将输入框同级下一节点内的子 div（原文案 Aa）改为「翻译已开启」。 */
-  const injectUi_alterInputTip = (text='翻译已开启') => {
+  const injectUi_alterInputTip = () => {
+    if (currentFyType==9 || currentFyType==0){
+      text='翻译已关闭';
+    }else if (currentFyType==5 || currentFyType==6){
+      text='Ai翻译已开启';
+    }else{
+      text='翻译已开启';
+    }
     //if (document.querySelector(`[${FB_INPUT_TIP_ALTERED_ATTR}="1"]`)) return true;//这个会导致不会更新文字。
     const input = getElement_ChatInput();
     if (!input) return false;
@@ -1364,9 +1371,7 @@
           ipc.send('open-ai-drawer', {
             source: 'FaceBook_2_MsgSendTranslate.gear',
             platform: 'FaceBook',
-            settingsTarget: {
-              topTab: 'send',
-            },
+            target: 'send',
           });
           closeFyMenu();
         };

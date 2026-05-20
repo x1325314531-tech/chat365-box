@@ -1,5 +1,25 @@
+<!--
+（1）页面脚本，平台必须有定义：chat365_getSessionKey函数，用于获取sessionKey；返回结果是：
+{
+  sessionKey,
+  platform
+}
+-->
 <template>
   <div class="translate-config">
+    <template v-if="showSessionKeyEmpty">
+      <div class="empty-state-wrapper empty-state-wrapper--page">
+        <el-empty>
+          <template #description>
+            <div class="empty-state-desc">
+              <p class="empty-state-desc__primary">{{ sessionKeyEmptyDescription }}</p>
+              <p v-if="sessionKeyEmptyDetail" class="empty-state-desc__secondary">{{ sessionKeyEmptyDetail }}</p>
+            </div>
+          </template>
+        </el-empty>
+      </div>
+    </template>
+    <template v-else>
     <div class="config-header">
       <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
 
@@ -195,6 +215,7 @@
         <el-button type="primary" :disabled="!normalizedPlatform" @click="handleSave">保存</el-button>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -216,6 +237,8 @@ import {
   loadTranslationLanguageList,
 } from '@/utils/translationLanguageListCache';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
+const SESSION_KEY_JS =
+  `(function(){try{if(typeof window.chat365_getSessionKey==='function'){var sk=window.chat365_getSessionKey();if(sk==null||sk==='')return null;return sk;}return null;}catch(e){return null;}})()`;
 
 const props = defineProps({
   /** 平台 ID，与 config.json 键 translateConfigV3_{platform} 对应 */
@@ -223,92 +246,111 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  settingsTarget: {
-    type: Object,
-    default: () => ({ topTab: '', mode: '' }),
-  },
-  /** FaceBook 会话卡片 ID，用于向 WebView 取 fb_${userId}_${chatId} 独立配置主键 */
-  chatId: {
+  /** 打开抽屉时默认顶栏：send=发送设置，receive=接收设置 */
+  target: {
     type: String,
-    default: '',
+    default: 'send',
+    validator: (v) => v === 'send' || v === 'receive',
   },
-  /** Messenger URL 解析出的线程 ChatId（与地址栏一致，如 …/t/1223135639674726） */
-  messengerChatId: {
+  /** 左侧会话卡片 ID（WebView cardId），用于 IPC 定位页面并解析独立配置主键 */
+  cardId: {
     type: String,
     default: '',
   },
   /**
-   * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（`fb_${userId}_${chatId}`），
+   * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（如facebook:`fb_${userId}_${chatId}`），
    * 有值时优先使用，避免再 invoke 页内 JS 解析。
    */
-  messengerSessionKey: {
+  sessionKey: {
+    type: String,
+    default: '',
+  },
+  /**
+   * 当前 WebView 无法解析出可用 SessionKey 时，`el-empty` 的说明文案（覆盖默认/错误提示）。
+   * 留空则使用主文案 `sessionKeyHintError`；二级说明见 `sessionKeyHintErrorDetail`。
+   */
+  independentSessionKeyErrorDescription: {
     type: String,
     default: '',
   },
 });
 
-/** 仅从页面取 USER_ID（ChatId 优先用 props.messengerChatId，与 URL 监听一致） */
-const FB_USER_ID_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||!c.getContent_UserId)return '';var u=c.getContent_UserId();return u!=null?String(u):'';}catch(e){return '';}})()`;
-
-/** 回退：页内 getContent_UserId + getContent_ChatId_CurrentChat */
-const FB_SESSION_KEY_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||!c.getContent_UserId||!c.getContent_ChatId_CurrentChat)return JSON.stringify({ok:false});var u=c.getContent_UserId();var id=c.getContent_ChatId_CurrentChat()||'';return JSON.stringify({ok:true,userId:u!=null?String(u):'',chatId:String(id||'')});}catch(e){return JSON.stringify({ok:false});}})()`;
-
-const resolveIndependentSessionKey = async () => {
-  const fromShell = String(props.messengerSessionKey || '').trim();
-  if (fromShell) {
-    console.log(LOG_PREFIX, 'SessionKey从props中获取:',fromShell);
-    return fromShell;
-  }
-  if (!props.chatId) return '';
-  const urlChat = String(props.messengerChatId || '').trim();
-  if (urlChat) {
-    try {
-      const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
-        cardId: props.chatId,
-        code: FB_USER_ID_JS,
-      });
-      const uid = res?.status ? String(res.data ?? '').trim() : '';
-      if (uid && urlChat) {
-        console.log(LOG_PREFIX, 'SessionKey从网页中获取1（待测）:',`fb_${uid}_${urlChat}`);
-        return `fb_${uid}_${urlChat}`;
-      }
-    } catch (_) {}
-  }
-  try {
-    const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
-      cardId: props.chatId,
-      code: FB_SESSION_KEY_JS,
-    });
-    if (!res?.status) return '';
-    let data = res.data;
-    if (typeof data === 'string') {
-      try {
-        data = JSON.parse(data);
-      } catch (_) {
-        return '';
-      }
-    }
-    if (!data?.ok) return '';
-    const uid = String(data.userId || '').trim();
-    const cid = String(data.chatId || '').trim();
-    if (!uid || !cid) return '';
-    console.log(LOG_PREFIX, 'SessionKey从网页中获取2（待测）:',`fb_${uid}_${cid}`);
-    return `fb_${uid}_${cid}`;
-  } catch (_) {
-    return '';
-  }
-};
-
-const emit = defineEmits(['close', 'polishingChangeEnabled']);
 
 const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
 
-const platformHintText = computed(() => {
-  if (!normalizedPlatform.value) {
-    return 'platform is required!';
+/** 空态主文案（用户可读） */
+const sessionKeyHintError = ref('');
+/** 空态二级说明（技术/原因补充，可为空） */
+const sessionKeyHintErrorDetail = ref('');
+/** 最近一次成功解析到的会话主键（props 或页内 JS）；为空表示当前无可用 SessionKey */
+const lastResolvedSessionKey = ref('');
+
+const getIndependentSessionKey = async () => {
+  sessionKeyHintError.value = '';
+  sessionKeyHintErrorDetail.value = '';
+  const skFromProps = String(props.sessionKey || '').trim();
+  if (skFromProps) {//从前端props中获取
+    lastResolvedSessionKey.value = skFromProps;
+    console.log(LOG_PREFIX, 'SessionKey从props中获取:', skFromProps);
+    return skFromProps;
   }
+  if (!props.cardId) {//cardId为空，是异常的
+    lastResolvedSessionKey.value = '';
+    sessionKeyHintError.value = '请选择一个会话';
+    sessionKeyHintErrorDetail.value = 'cardId is null';
+    return '';
+  }
+  try {//什么时候会出现呢？？？？平台切换到其他平台的时候
+    const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+      cardId: props.cardId,
+      code: SESSION_KEY_JS,
+    });
+    if (!res?.status) {
+      lastResolvedSessionKey.value = '';
+      sessionKeyHintError.value = '请选择一个会话';
+      sessionKeyHintErrorDetail.value = 'sendToWebViewAndRunJS failed';
+      return '';
+    }
+    const raw = res.data;
+    let sk = '';
+    let webPlatform = '';
+    if (raw != null && raw !== '') {
+      if (typeof raw === 'object' && !Array.isArray(raw)) {
+        sk =
+          raw.sessionKey != null && raw.sessionKey !== ''
+            ? String(raw.sessionKey).trim()
+            : '';
+        webPlatform = String(raw.platform ?? '')
+          .trim()
+          .toLowerCase();
+      } else if (typeof raw === 'string') {
+        sk = raw.trim();
+      } else {
+        sk = String(raw).trim();
+      }
+      const localP = normalizedPlatform.value;
+      console.log(LOG_PREFIX, '收到sendToWebViewAndRunJS消息（sk, webPlatform, localP）：',sk, webPlatform, localP);
+      if (webPlatform && localP && webPlatform !== localP) {
+        lastResolvedSessionKey.value = '';
+        sessionKeyHintError.value = '请重新选择一个会话';
+        sessionKeyHintErrorDetail.value = `「${webPlatform}」-「${localP}」 is not consistent`;
+        return '';
+      }
+      if (sk) {
+        lastResolvedSessionKey.value = sk;
+        sessionKeyHintError.value = '';
+        sessionKeyHintErrorDetail.value = '';
+        return sk;
+      }
+    }
+  } catch (_) {}
+  lastResolvedSessionKey.value = '';
+  sessionKeyHintError.value = '请选择一个会话';
+  sessionKeyHintErrorDetail.value = '';
   return '';
-});
+};
+
+const emit = defineEmits(['close']);
 
 const translateCfgInvokeOpts = (extra = {}) => {
   const platform = normalizedPlatform.value;
@@ -319,6 +361,28 @@ const translateCfgInvokeOpts = (extra = {}) => {
 const activeTopTab = ref('send');
 /** 独立翻译配置开关：与发送/接收表单并列，持久化在 translateConfig 根级 */
 const IsIndependentConfig = ref(false);
+/** 底部：平台缺失；Session 异常由中间 el-empty 展示时不再重复底部红字 */
+const platformHintText = computed(() => {
+  if (!normalizedPlatform.value) return 'platform is required!';
+  if (showSessionKeyEmpty.value) return '';
+  return sessionKeyHintError.value;
+});
+
+/** 有平台时，只要当前无可用 SessionKey（props 与页内解析均无），统一展示空态（独立/全局一致） */
+const showSessionKeyEmpty = computed(
+  () => !!normalizedPlatform.value && !String(lastResolvedSessionKey.value || '').trim(),
+);
+
+const sessionKeyEmptyDescription = computed(() => {
+  const override = String(props.independentSessionKeyErrorDescription || '').trim();
+  if (override) return override;
+  return sessionKeyHintError.value || '请选择一个会话';
+});
+
+const sessionKeyEmptyDetail = computed(() => {
+  if (String(props.independentSessionKeyErrorDescription || '').trim()) return '';
+  return String(sessionKeyHintErrorDetail.value || '').trim();
+});
 /** 全局模式：除「关闭」「独立翻译配置」外全部禁用 */
 const controlsDisabled = computed(() => !IsIndependentConfig.value);
 const expandedSections = reactive({
@@ -382,11 +446,8 @@ const receiveForm = reactive({
   showTranslateConfig: true,
 });
 
-const applySettingsTarget = (target) => {
-  const topTab = target?.topTab;
-  if (topTab === 'send' || topTab === 'receive') {
-    activeTopTab.value = topTab;
-  }
+const applyTarget = (tab) => {
+  activeTopTab.value = tab === 'receive' ? 'receive' : 'send';
 };
 
 const handleCancel = () => {
@@ -525,7 +586,7 @@ const handleSave = async () => {
     const payload = buildTranslateConfigPayload();
     let saveResult;
     if (IsIndependentConfig.value) {
-      const sessionKey = await resolveIndependentSessionKey();
+      const sessionKey = await getIndependentSessionKey();
       if (!sessionKey) {
         Notification.message({
           type: 'warning',
@@ -539,7 +600,7 @@ const handleSave = async () => {
         _sessionKey: sessionKey,
       });
     } else {
-      const sessionKeyForClear = await resolveIndependentSessionKey();
+      const sessionKeyForClear = await getIndependentSessionKey();
       saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
         ...invokeBase,
         ...payload,
@@ -561,7 +622,7 @@ const handleSave = async () => {
     // });
   } catch (error) {
     Notification.message({ type: 'error', message: '保存失败，请稍后重试' });
-    console.error('[aiPolishing2] save config failed:', error);
+    console.error(LOG_PREFIX,'  save config failed:', error);
   }
 };
 
@@ -620,8 +681,8 @@ const reloadTranslateSettingsUi = async () => {
   if (!invokeBase) return;
 
   try {
-    const sessionKey = await resolveIndependentSessionKey();
-    console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'messengerSessionKey(prop):', props.messengerSessionKey);
+    const sessionKey = await getIndependentSessionKey();
+    console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'sessionKey(prop):', props.sessionKey);
 
     if (sessionKey) {
       const merged = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
@@ -661,26 +722,24 @@ onMounted(async () => {
   console.log(LOG_PREFIX, 'onMounted','0000000', 'key =', parentKey);
   await Promise.all([fetchLanguageList(), getModelOptions(), loadEmotionDictOptions()]);
   await reloadTranslateSettingsUi();
-  applySettingsTarget(props.settingsTarget);
+  applyTarget(props.target);
 });
 
 watch(
-  () => [props.messengerChatId, props.messengerSessionKey],
-  async ([nextC, nextSk], [prevC, prevSk]) => {
-    console.log(LOG_PREFIX,'11111','nextC===》', nextC, nextSk, prevC, prevSk,props.messengerSessionKey);
-    if (nextC === prevC && nextSk === prevSk) return;
-    if (!props.chatId && !String(props.messengerSessionKey || '').trim()) return;
+  () => props.sessionKey,
+  async (nextSk, prevSk) => {
+    if (nextSk === prevSk) return;
+    if (!props.cardId && !String(props.sessionKey || '').trim()) return;
     await reloadTranslateSettingsUi();
   },
 );
 
 watch(
-  () => props.settingsTarget,
-  (next) =>{
-    applySettingsTarget(next);
+  () => props.target,
+  (next) => {
+    applyTarget(next);
     console.log(LOG_PREFIX,'222222222');
   },
-  { deep: true },
 );
 </script>
 
@@ -807,8 +866,49 @@ watch(
 
 .config-scroll-area {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-state-wrapper {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+}
+
+/** SessionKey 缺失时占满整块翻译设置面板（含原顶栏、独立开关、底部按钮区域） */
+.empty-state-wrapper--page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  align-self: stretch;
+}
+
+.empty-state-desc {
+  text-align: center;
+  max-width: 280px;
+  margin: 0 auto;
+}
+
+.empty-state-desc__primary {
+  margin: 0;
+  font-size: 14px;
+  color: #606266;
+  line-height: 1.5;
+}
+
+.empty-state-desc__secondary {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 .config-scroll-area::-webkit-scrollbar {
