@@ -645,7 +645,11 @@
   //全局，方便前端vue调用
   window.chat365_getSessionKey = () => {//全局获取sessionKey的函数
     if (window.__chat365_fb_ctx?.buildFbTranslateSessionKey){
-      return window.__chat365_fb_ctx.buildFbTranslateSessionKey();
+      const sessionKey = window.__chat365_fb_ctx.buildFbTranslateSessionKey();
+      return {
+        sessionKey,
+        platform: ctx.getPlatform() 
+      }
     } 
     return null;
   };

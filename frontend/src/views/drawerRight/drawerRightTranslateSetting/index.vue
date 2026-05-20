@@ -1,3 +1,10 @@
+<!--
+（1）页面脚本，平台必须有定义：chat365_getSessionKey函数，用于获取sessionKey；返回结果是：
+{
+  sessionKey,
+  platform
+}
+-->
 <template>
   <div class="translate-config">
     <div class="config-header">
@@ -216,7 +223,6 @@ import {
   loadTranslationLanguageList,
 } from '@/utils/translationLanguageListCache';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
-/* 各个平台的通用方法：获取sessionKey的函数 */
 const SESSION_KEY_JS =
   `(function(){try{if(typeof window.chat365_getSessionKey==='function'){var sk=window.chat365_getSessionKey();if(sk==null||sk==='')return null;return sk;}return null;}catch(e){return null;}})()`;
 
@@ -279,11 +285,34 @@ const resolveIndependentSessionKey = async () => {
       sessionKeyHintError.value = '获取SessionKey失败';
       return '';
     }
-    const sk =
-      res.data != null && res.data !== '' ? String(res.data).trim() : '';
-    if (sk) {
-      console.log(LOG_PREFIX, 'SessionKey从网页 chat365_getSessionKey 获取:', sk);
-      return sk;
+    const raw = res.data;
+    let sk = '';
+    let webPlatform = '';
+    if (raw != null && raw !== '') {
+      if (typeof raw === 'object' && !Array.isArray(raw)) {
+        sk =
+          raw.sessionKey != null && raw.sessionKey !== ''
+            ? String(raw.sessionKey).trim()
+            : '';
+        webPlatform = String(raw.platform ?? '')
+          .trim()
+          .toLowerCase();
+      } else if (typeof raw === 'string') {
+        sk = raw.trim();
+      } else {
+        sk = String(raw).trim();
+      }
+      const localP = normalizedPlatform.value;
+      console.log(LOG_PREFIX, '收到sendToWebViewAndRunJS消息（sk, webPlatform, localP）：',sk, webPlatform, localP);
+      if (webPlatform && localP && webPlatform !== localP) {
+        const msg = `「${webPlatform}」「${localP}」不一致`;
+        sessionKeyHintError.value = msg;
+        Notification.message({ type: 'warning', message: msg });
+        return '';
+      }
+      if (sk) { 
+        return sk;
+      }
     }
   } catch (_) {}
 
