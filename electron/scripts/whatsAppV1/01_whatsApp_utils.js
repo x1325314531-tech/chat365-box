@@ -79,7 +79,10 @@ function shouldBlockChinese(text, isTranslation = null) {
     if (!cleanText) return false;
 
     const hasChinese = containsChinese(cleanText);
-    const isAuto = !!globalConfig?.sendAutoTranslate;
+    const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+    // 当 fyType 为 1(直发)、5(AI直发)、2(预览) 时，都属于自动翻译模式
+    const isAuto = !!globalConfig?.sendAutoTranslate || [1, 2, 5].includes(fyType);
+    
     const translationMode = typeof isTranslation === 'boolean'
         ? isTranslation
         : isKnownGeneratedTranslationText(cleanText);

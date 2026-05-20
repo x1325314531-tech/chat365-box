@@ -10,6 +10,23 @@ window.currentPdrAiSuggestion = window.currentPdrAiSuggestion || '';
 window.currentPdrTab = window.currentPdrTab || 'polish'; // polish | draft | rewrite
 window.isPdrTranslationEnabled = window.isPdrTranslationEnabled || false;
 window.lastPolishedText = window.lastPolishedText || ''; // 记录最后一次润色后的文本，避免重复弹出面板
+let lastPreviewedTranslation = window.lastPreviewedTranslation;
+let lastPreviewedSource = window.lastPreviewedSource;
+let currentPreviewText = window.currentPreviewText;
+let lastPreviewIsLoading = window.lastPreviewIsLoading;
+let lastGeneratedTranslationText = window.lastGeneratedTranslationText;
+let previewNode = window.previewNode;
+let pdrPanelNode = window.pdrPanelNode;
+let currentPdrOriginalText = window.currentPdrOriginalText;
+let currentPdrAiSuggestion = window.currentPdrAiSuggestion;
+let currentPdrTab = window.currentPdrTab;
+let isPdrTranslationEnabled = window.isPdrTranslationEnabled;
+let lastPolishedText = window.lastPolishedText;
+let pdrSuggestions = [];
+let pdrSelectedIndex = -1;
+let pdrShowZhTranslation = true;
+let pdrSuggestionTranslations = [];
+let pdrPanelResizeObserver = null;
 const AI_TOOLBAR_COLLAPSE_STORAGE_KEY = 'chat365_whatsapp_ai_toolbar_collapsed';
 
 const FY_OPTIONS = [
@@ -43,69 +60,62 @@ const setFyType = (val) => {
 
 async function persistFyTypeToConfig(type) {
     try {
-        const userRes = await window.electronAPI.getUserInfo();
-        const accountId = userRes?.data?.accountId || userRes?.data?.id || 'default';
-        const rawChatId = window._chat365_state.currentChatId || getCurrentChatId();
-        const sessionId = formatSessionId(rawChatId);
+        const config = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
+           platform: 'whatsapp'
+         });
+         if (!config) {
+         console.error('鉂?[Config] 鑾峰彇褰撳墠閰嶇疆澶辫触:', config);
+             return;
+         }
+         if (!config.sendSettings) config.sendSettings = {};
+         if (!config.uiState) config.uiState = {};
+         const normalizedType = normalizeFyType(type);
+const getNonAiChannel = () => {
+    const current = String(config.sendSettings.send_normal_LanguageChannel || '');
+    if (!current || current.toLowerCase() === 'ai') return 'Baidu';
+    return current;
+};
 
-        // 1. 获取当前配置
-        const res = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', {
-            platformId: 'whatsapp',
-            accountId: accountId,
-            sessionId: sessionId
-        });
+const applyByType = {
+    1: () => {
+        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+        config.sendSettings.send_ai_emotionToggle = false;
+    },
+    2: () => {
+        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+        config.sendSettings.send_ai_emotionToggle = false;
+    },
+    5: () => {
+        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+        config.sendSettings.send_ai_emotionToggle = false;
+    },
+    6: () => {
+        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+        config.sendSettings.send_ai_emotionToggle = true;
+    },
+    9: () => {
+        config.sendSettings.send_ai_emotionToggle = false;
+    }
+};
 
-        if (!res || !res.status || !res.data) {
-            console.error('❌ [Config] 获取当前配置失败:', res);
-            return;
-        }
+if (applyByType[normalizedType]) {
+    applyByType[normalizedType]();
+}
+config.uiState.fyType = normalizedType;
+config.savedAt = new Date().toISOString();
+console.log('💾 [Config] 正在保存翻译模式:', type, config);
 
-        let config = res.data;
-        // 移除服务端返回的辅助标记字段
-        delete config._isSystemDefault;
-        delete config._isIndependent;
+const saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateCfgByPlatform_onFile', {
+    platform: 'whatsapp',
+    ...config
+});
 
-        // 2. 根据 type 更新嵌套配置路径
-        if (type === 9) {
-            config.send.text.isAuto = false;
-        } else {
-            config.send.text.isAuto = true;
-            if (type === 1) {
-                config.send.text.autoOptions.showPreview = false;
-                if (config.send.text.autoOptions.channel === 'ai') {
-                    config.send.text.autoOptions.channel = 'google';
-                }
-                config.send.text.aiConfig.polish.isEnabled = false;
-            } else if (type === 2) {
-                config.send.text.autoOptions.showPreview = true;
-                if (config.send.text.autoOptions.channel === 'ai') {
-                    config.send.text.autoOptions.channel = 'google';
-                }
-                config.send.text.aiConfig.polish.isEnabled = false;
-            } else if (type === 5) {
-                config.send.text.autoOptions.channel = 'ai';
-                config.send.text.autoOptions.showPreview = false;
-                config.send.text.aiConfig.polish.isEnabled = false;
-            } else if (type === 6) {
-                config.send.text.autoOptions.channel = 'ai';
-                config.send.text.aiConfig.polish.isEnabled = true;
-            }
-        }
-
-        console.log('📡 [Config] 正在保存翻译模式:', type, config);
-        
-        // 3. 持久化到 session.db
-        const saveRes = await window.electronAPI.ipcRenderer.invoke('controller.setting.saveTranslationConfig', {
-            platformId: 'whatsapp',
-            accountId: accountId,
-            sessionId: sessionId,
-            configData: config
-        });
-
-        if (saveRes && saveRes.status) {
-            console.log('✅ [Config] 翻译模式持久化成功');
-            await syncGlobalConfig();
-        }
+if (saveRes && saveRes.success) {
+    console.log('✅ [Config] 翻译模式持久化成功');
+    await syncGlobalConfig();
+} else {
+    console.error('❌ [Config] 翻译模式持久化失败', saveRes);
+}
     } catch (e) {
         console.error('❌ [Config] persistFyTypeToConfig 异常:', e);
     }
@@ -183,7 +193,8 @@ async function callAgentChatAPI(content, type = 'polish') {
         theme: theme,
         role: role,
         targetLanguage: getTargetLanguage() || 'zh',
-        modelName: globalAiConfig?.model || 'Gemini'
+        modelName: globalAiConfig?.model || 'Gemini',
+        suggestionCount:3
     };
     
     console.log(`🚀 发起 AI [${type}] 请求，参数:`, params);
@@ -298,8 +309,229 @@ function showPdrPanel(text) {
         originalText: text,
         chatId: sessionId || 'default'
     }); 
+    console.log('✅ [AI Polish] 准备唤起网页润色面板, 原文:', text.substring(0, 30));
+currentPdrOriginalText = text;
+ensurePdrPanel();
+if (!pdrPanelNode) return;
+pdrPanelNode.style.display = 'flex';
+const originNode = pdrPanelNode.querySelector('#pdr-origin-text');
+if (originNode) originNode.textContent = text;
+const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
+if (listNode) listNode.innerHTML = '<div style="padding: 20px 8px; font-size: 13px; color: #6b7280; display: flex; align-items: center; justify-content: center; gap: 8px;"><style>@keyframes pdr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: pdr-spin 1s linear infinite; transform-origin: center;"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>加载建议中...</div>';
+syncPdrSpacerHeight();
+performAiPolish(text, true).catch(console.error);
+}
+ // 8. 新增的本地布局自适应函数
+function getPdrSpacerNode() {
+    const panelBody = document.querySelector('div[data-testid="conversation-panel-wrapper"]');
+    console.log('聊天窗口节点', panelBody);
+    if (!panelBody) return null;
+    return panelBody.querySelector('div.x1c4vz4f.x2lah0s.xdl72j9.x14yy4lh');
 }
 
+function syncPdrSpacerHeight() {
+    const spacer = getPdrSpacerNode();
+    console.log('eeeeee', spacer);
+    
+    if (!spacer) return;
+    const isVisible = !!(pdrPanelNode && pdrPanelNode.style.display !== 'none');
+    if (!isVisible) {
+        spacer.style.height = '0px';
+        return;
+    }
+    const h = Math.min(320, Math.ceil(pdrPanelNode.getBoundingClientRect().height || 0));
+    spacer.style.height = `${h}px`;
+}
+
+// 9. 新增的创建 PDR 弹窗 UI 树结构函数
+function ensurePdrPanel() {
+    const footer = document.querySelector('footer');
+    if (!footer) return;
+    if (pdrPanelNode && document.body.contains(pdrPanelNode)) return;
+
+    pdrPanelNode = document.createElement('div');
+    pdrPanelNode.id = 'chat365-pdr-panel';
+    pdrPanelNode.style.cssText = `
+        position: absolute;
+        bottom: 64px;
+        right: 16px;
+        width: 420px;
+        max-height: 320px;
+        overflow: hidden;
+        background: rgba(255,255,255,0.98);
+        border: 1px solid rgba(0,0,0,0.12);
+        border-radius: 12px;
+        box-shadow: 0 10px 26px rgba(0,0,0,0.16);
+        z-index: 1200;
+        display: none;
+        flex-direction: column;
+    `;
+    pdrPanelNode.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #eee;">
+            <span style="font-size:13px;font-weight:700;color:#1f2937;">AI润色推荐</span>
+            <div style="display:flex;align-items:center;gap:10px;">
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#374151;cursor:pointer;user-select:none;">
+                    <input id="pdr-zh-toggle" type="checkbox" ${pdrShowZhTranslation ? 'checked' : ''} style="display:none;" />
+                    <span id="pdr-zh-switch" style="
+                        position:relative;
+                        width:34px;
+                        height:18px;
+                        border-radius:999px;
+                        background:${pdrShowZhTranslation ? '#22c55e' : '#d1d5db'};
+                        transition:all .2s ease;
+                        display:inline-block;
+                    ">
+                        <span id="pdr-zh-switch-dot" style="
+                            position:absolute;
+                            top:2px;
+                            left:${pdrShowZhTranslation ? '18px' : '2px'};
+                            width:14px;
+                            height:14px;
+                            border-radius:50%;
+                            background:#fff;
+                            box-shadow:0 1px 3px rgba(0,0,0,.25);
+                            transition:all .2s ease;
+                        "></span>
+                    </span>
+                    中文翻译
+                </label>
+                <button id="pdr-close-btn" style="border:none;background:transparent;color:#666;cursor:pointer;font-size:16px;">×</button>
+            </div>
+        </div>
+        <div id="pdr-loading-ui" style="display:none;padding:8px 12px;font-size:12px;color:#666;">处理中...</div>
+        <div style="padding:8px 12px;border-bottom:1px dashed #eee;">
+            <div style="font-size:11px;color:#6b7280;">原文</div>
+            <div id="pdr-origin-text" style="font-size:12px;color:#111827;line-height:1.35;max-height:40px;overflow:auto;"></div>
+        </div>
+        <div id="pdr-suggestions-list" style="padding:8px 10px;overflow:auto;max-height:190px;"></div>
+    `;
+    const host = footer.parentElement || footer;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    host.appendChild(pdrPanelNode);
+
+    const closeBtn = pdrPanelNode.querySelector('#pdr-close-btn');
+    if (closeBtn) closeBtn.onclick = () => {
+        pdrPanelNode.style.display = 'none';
+        syncPdrSpacerHeight();
+    };
+    const zhToggle = pdrPanelNode.querySelector('#pdr-zh-toggle');
+    const zhSwitch = pdrPanelNode.querySelector('#pdr-zh-switch');
+    const zhDot = pdrPanelNode.querySelector('#pdr-zh-switch-dot');
+    if (zhToggle) {
+        zhToggle.onchange = async (e) => {
+            pdrShowZhTranslation = !!e.target.checked;
+            if (zhSwitch) zhSwitch.style.background = pdrShowZhTranslation ? '#22c55e' : '#d1d5db';
+            if (zhDot) zhDot.style.left = pdrShowZhTranslation ? '18px' : '2px';
+            renderPdrSuggestionList(pdrSuggestions);
+            if (pdrShowZhTranslation) {
+                await loadSuggestionTranslations();
+                renderPdrSuggestionList(pdrSuggestions);
+            }
+        };
+    }
+
+    if (!pdrPanelResizeObserver) {
+        pdrPanelResizeObserver = new ResizeObserver(() => {
+            syncPdrSpacerHeight();
+        });
+    }
+    pdrPanelResizeObserver.observe(pdrPanelNode);
+}
+
+// 10. 新增的渲染润色候选列表逻辑
+function renderPdrSuggestionList(items) {
+    if (!pdrPanelNode) return;
+    const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
+    if (!listNode) return;
+    if (!Array.isArray(items) || !items.length) {
+        listNode.innerHTML = '<div style="font-size:12px;color:#6b7280;padding:8px;">暂无润色建议</div>';
+        return;
+    }
+    listNode.innerHTML = items.map((item, idx) => `
+        <div class="chat365-suggest-item" data-index="${idx}" style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin-bottom:8px;background:#fff;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span style="font-size:12px;color:#10b981;font-weight:600;">建议 ${idx + 1}</span>
+                <div style="display:flex;gap:6px;">
+                    <button class="pdr-add-btn" data-index="${idx}" style="border:1px solid #d1d5db;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;">+</button>
+                    <button class="pdr-send-btn" data-index="${idx}" style="border:none;background:#22c55e;color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;">发送</button>
+                </div>
+            </div>
+            <div class="pdr-suggest-text" data-index="${idx}" style="font-size:12px;color:#111827;line-height:1.4;white-space:pre-wrap;">${item}</div>
+            ${pdrShowZhTranslation ? `<div class="pdr-suggest-zh" data-index="${idx}" style="margin-top:6px;font-size:12px;color:#16a34a;line-height:1.35;white-space:pre-wrap;">中文翻译：${pdrSuggestionTranslations[idx] || '加载中...'}</div>` : ''}
+        </div>
+    `).join('');
+
+    listNode.querySelectorAll('.pdr-suggest-text').forEach(el => {
+        const startEdit = () => {
+            el.contentEditable = 'true';
+            el.style.background = '#f9fafb';
+            el.style.outline = '1px solid #22c55e';
+            el.focus();
+        };
+        el.ondblclick = startEdit;
+        el.oncontextmenu = (e) => { e.preventDefault(); startEdit(); };
+        el.onblur = () => {
+            const i = Number(el.getAttribute('data-index'));
+            pdrSuggestions[i] = (el.innerText || '').trim();
+            el.contentEditable = 'false';
+            el.style.background = '';
+            el.style.outline = '';
+        };
+        el.onclick = async () => {
+            pdrSelectedIndex = Number(el.getAttribute('data-index'));
+        };
+    });
+
+    listNode.querySelectorAll('.pdr-add-btn').forEach(btn => {
+        btn.onclick = () => {
+            const i = Number(btn.getAttribute('data-index'));
+            replaceInputWithPdrSuggestion(pdrSuggestions[i] || '');
+        };
+    });
+
+    listNode.querySelectorAll('.pdr-send-btn').forEach(btn => {
+        btn.onclick = () => {
+            const i = Number(btn.getAttribute('data-index'));
+            sendPolishedMessage(pdrSuggestions[i] || '');
+            setTimeout(() => {
+                clearPdrPanelAfterSend();
+            }, 700);
+        };
+    });
+}
+
+// 11. 新增的发送成功后清理面板数据函数
+function clearPdrPanelAfterSend() {
+    pdrSuggestions = [];
+    pdrSuggestionTranslations = [];
+    pdrSelectedIndex = -1;
+    currentPdrAiSuggestion = '';
+    currentPdrOriginalText = '';
+    if (!pdrPanelNode) return;
+    const originNode = pdrPanelNode.querySelector('#pdr-origin-text');
+    const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
+    if (originNode) originNode.textContent = '';
+    if (listNode) listNode.innerHTML = '';
+    pdrPanelNode.style.display = 'none';
+    syncPdrSpacerHeight();
+}
+
+// 12. 新增的将润色结果自动翻译回中文的接口调用逻辑
+async function loadSuggestionTranslations() {
+    if (!Array.isArray(pdrSuggestions) || !pdrSuggestions.length) return;
+    if (!Array.isArray(pdrSuggestionTranslations) || pdrSuggestionTranslations.length !== pdrSuggestions.length) {
+        pdrSuggestionTranslations = new Array(pdrSuggestions.length).fill('');
+    }
+    await Promise.all(pdrSuggestions.map(async (item, idx) => {
+        if (pdrSuggestionTranslations[idx]) return;
+        try {
+            const res = await translateTextAPI(item, 'auto', 'zh');
+            pdrSuggestionTranslations[idx] = res?.success ? (res.data || '') : '';
+        } catch (_) {
+            pdrSuggestionTranslations[idx] = '';
+        }
+    }));
+}
 async function performAiPolish(text, force = false) {
     await performAiGeneric('polish', text, force);
 }
@@ -321,8 +553,9 @@ async function performAiGeneric(type, text, force = false) {
     const suggestionText = pdrPanelNode.querySelector('#pdr-suggestion-text');
     const replaceBtn = pdrPanelNode.querySelector('#pdr-replace-btn');
     const addBtn = pdrPanelNode.querySelector('#pdr-add-btn');
-
+    const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
     if (loadingUi) loadingUi.style.display = 'flex';
+    if (listNode) listNode.innerHTML = '<div style="padding: 20px 8px; font-size: 13px; color: #6b7280; display: flex; align-items: center; justify-content: center; gap: 8px;"><style>@keyframes pdr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: pdr-spin 1s linear infinite; transform-origin: center;"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>加载建议中...</div>';
     if (suggestionText) suggestionText.textContent = '';
     if (replaceBtn) replaceBtn.disabled = true;
     if (addBtn) addBtn.disabled = true;
@@ -332,12 +565,21 @@ async function performAiGeneric(type, text, force = false) {
         if (!force) {
             const cached = await getPolishCache(text, type);
             if (cached && cached.suggestion) {
-                console.log('✨ [Cache] 命中 AI 润色缓存:', type);
-                currentPdrAiSuggestion = cached.suggestion;
+                console.log('✨ [Cache] 命中 AI 润色缓存:',cached, type);
                 
-                if (suggestionText) {
-                    await renderContentWithOptionalTranslation(suggestionText, cached.suggestion);
+                const cachedData = cached.suggestion;
+                const suggestions = Array.isArray(cachedData?.suggestions) ? cachedData.suggestions : [];
+                pdrSuggestions = suggestions.length ? suggestions : [(cachedData?.content || cachedData || '').toString()];
+                pdrSuggestionTranslations = new Array(pdrSuggestions.length).fill('');
+                currentPdrAiSuggestion = pdrSuggestions[0] || '';
+                
+                if (pdrShowZhTranslation) await loadSuggestionTranslations();
+                renderPdrSuggestionList(pdrSuggestions);
+
+                if (suggestionText && currentPdrAiSuggestion) {
+                    await renderContentWithOptionalTranslation(suggestionText, currentPdrAiSuggestion);
                 }
+                
                 if (replaceBtn) replaceBtn.disabled = false;
                 if (addBtn) addBtn.disabled = false;
                 if (loadingUi) loadingUi.style.display = 'none';
@@ -348,21 +590,32 @@ async function performAiGeneric(type, text, force = false) {
         // 2. 调用 API
         const res = await callAgentChatAPI(text, type);
         if (res && res.success) {
-            currentPdrAiSuggestion = res.data;
+            const data = res.data;
+            const suggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
+            pdrSuggestions = suggestions.length ? suggestions : [(data?.content || data || '').toString()];
+            pdrSuggestionTranslations = new Array(pdrSuggestions.length).fill('');
+            currentPdrAiSuggestion = pdrSuggestions[0] || '';
             
             // 存入缓存
-            await savePolishCache(text, type, res.data);
+            await savePolishCache(text, type, data);
 
-            if (suggestionText) {
-                await renderContentWithOptionalTranslation(suggestionText, res.data);
-            }
+            if (pdrShowZhTranslation) await loadSuggestionTranslations();
+            renderPdrSuggestionList(pdrSuggestions);
+
+            if (suggestionText && currentPdrAiSuggestion) {
+                await renderContentWithOptionalTranslation(suggestionText, currentPdrAiSuggestion);
+            }   
+
             if (replaceBtn) replaceBtn.disabled = false;
             if (addBtn) addBtn.disabled = false;
+            syncPdrSpacerHeight();
         } else {
             if (suggestionText) suggestionText.innerHTML = `<span style="color: #ff4d4f; font-size: 13px;">❌ ${res?.msg || 'AI 服务当前不可用'}</span>`;
+            if (listNode) listNode.innerHTML = `<div style="padding:10px 8px;font-size:12px;color:#ff4d4f;">❌ ${res?.msg || 'AI 服务当前不可用'}</div>`;
         }
     } catch (e) {
         if (suggestionText) suggestionText.innerHTML = `<span style="color: #ff4d4f; font-size: 13px;">❌ 接口异常，请稍后刷新重试</span>`;
+        if (listNode) listNode.innerHTML = `<div style="padding:10px 8px;font-size:12px;color:#ff4d4f;">❌ 接口异常，请稍后刷新重试</div>`;
     } finally {
         if (loadingUi) loadingUi.style.display = 'none';
     }

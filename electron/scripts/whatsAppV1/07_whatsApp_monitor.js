@@ -2375,8 +2375,10 @@ async function restoreSentMessageHistory() {
 
             if (globalConfig?.sendAutoTranslate) {
                 // 当前是译文，取回原文显示在下方
+                 console.log('当前是译文，取回原文显示在下方 globalConfig',  globalConfig);
+                 
                 try {
-                    const res = await translateTextAPI(msgText, toLang_Auto, fromLang_Auto); 
+                    const res = await translateTextAPI(msgText,  globalConfig?.receiveSourceLang, globalConfig?.receiveTargetLang);  
                     if (res && res.success && res.data && normalizeText(res.data) !== msgText) {
                         renderAdditionalTextBelow(span, res.data, 'original-text-result');
                         await saveSentMessage(msgText, res.data);

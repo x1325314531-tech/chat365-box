@@ -223,11 +223,10 @@ async function syncGlobalConfig(targetId = null) {
         const rawChatId = targetId || getCurrentChatId() || 'default';
         const sessionId = formatSessionId(rawChatId);
         console.log('🔍 [Chat365] 当前会话 ID (格式化后):',  sessionId);
-        const res = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', {
-            platformId: 'whatsapp',
-            accountId: accountId,
-            sessionId: sessionId
+        const cfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
+            platform: 'whatsapp'
         });
+        const res = { status: !!cfg, data: cfg };
         console.log('🔍 [Chat365] syncGlobalConfig() 响应结果:', res);
 
         
@@ -235,64 +234,58 @@ async function syncGlobalConfig(targetId = null) {
             console.log('🔄 [Chat365] 获取到最新翻译配置:', res.data);
             
             const configData = res.data;
+            const sendSettings = configData.sendSettings || {};
+            const receiveSettings = configData.receiveSettings || {};
+            const uiState = configData.uiState || {};
+            const fyType = Number(uiState.fyType ?? 1);
+            const isAiChannel = String(sendSettings.send_normal_LanguageChannel || '').toLowerCase() === 'ai';
             const oldInterval = globalConfig?.refreshInterval;
             const oldAuto = globalConfig?.autoRefresh;
 
             // 1. 映射到 globalConfig
             globalConfig = {
-                // 发送自动翻译
-                sendAutoTranslate: configData.send?.text?.isAuto ,
-                // 发送原文后显示译文 (从 manualOptions 读取)
-                sendAutoNotTranslate: configData.send?.text?.manualOptions?.showTranslationBelow,
-                
-                // 根据模式判断预览开关
-                translatePreview: configData.send?.text?.isAuto 
-                    ? configData.send?.text?.autoOptions?.showPreview 
-                    : configData.send?.text?.manualOptions?.showTranslationBelow,
-                
-                blockChineseMessage: configData.send?.text?.manualOptions?.blockZhMessage,
-                blockChineseTranslation: configData.send?.text?.autoOptions?.blockContainsZh,
-                
-                sendAutoSourceLang: configData.send?.text?.autoOptions?.sourceLang,
-                sendAutoTargetLang: configData.send?.text?.autoOptions?.targetLang,
-                sendTargetLang: configData.send?.text?.autoOptions?.targetLang,
-                
-                sendAutoNotSourceLang: configData.send?.text?.manualOptions?.sourceLang,
-                sendAutoNotTargetLang: configData.send?.text?.manualOptions?.targetLang,
-                
-                // 接收文本翻译
-                receiveAutoTranslate: configData.receive?.text?.isAuto,
-                receiveSourceLang: configData.receive?.text?.autoOptions?.sourceLang,
-                receiveTargetLang: configData.receive?.text?.autoOptions?.targetLang,
-                
-                // 语音翻译
-                sendVoiceSourceLang: configData.send?.voice?.sourceLang,
-                sendVoiceTargetLang: configData.send?.voice?.targetLang,
-                receiveVoiceSourceLang: configData.receive?.voice?.sourceLang,
-                receiveVoiceTargetLang: configData.receive?.voice?.targetLang,
-
-                // 其他设置
-                refreshInterval: configData.chat?.refreshInterval || 1,
-                autoRefresh: configData.chat?.autoRefresh || false
+                sendAutoTranslate: [1, 2, 5, 6].includes(fyType),
+                sendAutoNotTranslate: fyType === 5,
+                translatePreview: fyType === 2,
+                blockChineseMessage: !!sendSettings.send_blockChinese,
+                blockChineseTranslation: !!sendSettings.send_blockChinese,
+                sendAutoSourceLang: sendSettings.send_languageSource || 'auto',
+                sendAutoTargetLang: sendSettings.send_languageTarget || 'en',
+                sendTargetLang: sendSettings.send_languageTarget || 'en',
+                sendAutoNotSourceLang: sendSettings.send_languageSource || 'auto',
+                sendAutoNotTargetLang: sendSettings.send_languageTarget || 'en',
+                receiveAutoTranslate: !!receiveSettings.rec_auto_translate,
+                receiveSourceLang: receiveSettings.rec_LanguageSource || 'auto',
+                receiveTargetLang: receiveSettings.rec_LanguageTarget || 'zh',
+                sendVoiceSourceLang: 'zh',
+                sendVoiceTargetLang: 'en',
+                receiveVoiceSourceLang: 'en',
+                receiveVoiceTargetLang: 'zh',
+                refreshInterval: 1,
+                autoRefresh: false
             };
 
             // 2. 映射到 globalAiConfig
             globalAiConfig = {
-                aiReplyToggle: configData.send?.text?.isAuto&&configData.send?.text?.autoOptions?.channel==='ai'&&configData.send?.text?.aiConfig?.polish?.isEnabled,
-                historyCount: configData.send?.text?.aiConfig?.historyContext?.count || 0,
-                tone: configData.send?.text?.aiConfig?.polish?.style?.tone || 'default',
-                theme: configData.send?.text?.aiConfig?.polish?.style?.theme || 'default',
-                role: configData.send?.text?.aiConfig?.polish?.style?.role || 'default',
-                model: configData.send?.text?.aiConfig?.model || 'Gemini'
+                aiReplyToggle: !!sendSettings.send_ai_emotionToggle,
+                historyCount: Number(sendSettings.send_ai_historyCount || 3),
+                tone: sendSettings.send_ai_tone || 'friendly',
+                theme: sendSettings.send_ai_theme || 'general',
+                role: sendSettings.send_ai_role || 'assistant',
+                model: sendSettings.send_ai_LanguageChannel || 'Gemini'
             };
                
             // 3. 映射到 globalAiTranslateConfig
             globalAiTranslateConfig = {
-                // 保存频道字符串，便于区分 ai, google, baidu 等
-                // 根据 isAuto 状态选择正确的渠道
-                aiTranslationToggle: (configData.send?.text?.isAuto ? configData.send?.text?.autoOptions?.channel : configData.send?.text?.manualOptions?.channel) || 'google',
-                aiTranslationPreview: configData.send?.text?.autoOptions?.showPreview || false,
-                imageScreenshotToggle: configData.chat?.imageScreenshotToggle || false
+                aiTranslationToggle: fyType === 5 ? 'ai' : 'google',
+                aiTranslationPreview: fyType === 2,
+                imageScreenshotToggle: false,
+                historyCountToggle: !!sendSettings.send_ai_historyCountToggle,
+                historyCount: Number(sendSettings.send_ai_historyCount || 3),
+                aiTranslationTargetLang: sendSettings.send_languageTarget || 'en', 
+                enTargetLang: sendSettings.send_englishDialect || 'american',
+                validationLevel: 'rules',
+                model: sendSettings.send_ai_LanguageChannel || 'Gemini'
             };
             console.log('whatsAPP翻译配置', globalConfig,  globalAiConfig, globalAiTranslateConfig );
             console.log('🔄 翻译配置已从 session.db (translation_configs) 同步成功');
@@ -311,7 +304,7 @@ async function syncGlobalConfig(targetId = null) {
 
             // 核心同步逻辑：将来自 session.db 的独立配置状态同步到 AI 工具栏的本地缓存中
             if (window._chat365_state && window._chat365_state._local_ai_configs) {
-                const isIndependent = !!res.data._isIndependent;
+                const isIndependent = !!res.data.IsIndependentConfig;
                 // 确保当前会话的配置对象存在，并更新其状态
                 window._chat365_state._local_ai_configs[sessionId] = {
                     ...(window._chat365_state._local_ai_configs[sessionId] || {}),

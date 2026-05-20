@@ -60,7 +60,7 @@ const platforms = ref([
   { id: 'x', name: 'X' },
 ])
 /** 使用 translateConfigV3_{platform} 面板的平台（TranslationConfigPlatformPanel） */
-const PLATFORM_V2_PANEL_IDS = ['facebook', 'x']
+const PLATFORM_V2_PANEL_IDS = ['whatsapp','facebook', 'x']
 const usesPlatformV2Panel = (platformId) => PLATFORM_V2_PANEL_IDS.includes(platformId)
 
 
