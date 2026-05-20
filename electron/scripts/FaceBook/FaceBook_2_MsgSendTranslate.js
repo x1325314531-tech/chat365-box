@@ -1371,9 +1371,7 @@
           ipc.send('open-ai-drawer', {
             source: 'FaceBook_2_MsgSendTranslate.gear',
             platform: 'FaceBook',
-            settingsTarget: {
-              topTab: 'send',
-            },
+            target: 'send',
           });
           closeFyMenu();
         };

@@ -216,6 +216,9 @@ import {
   loadTranslationLanguageList,
 } from '@/utils/translationLanguageListCache';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
+/* 各个平台的通用方法：获取sessionKey的函数 */
+const SESSION_KEY_JS =
+  `(function(){try{if(typeof window.chat365_getSessionKey==='function'){var sk=window.chat365_getSessionKey();if(sk==null||sk==='')return null;return sk;}return null;}catch(e){return null;}})()`;
 
 const props = defineProps({
   /** 平台 ID，与 config.json 键 translateConfigV3_{platform} 对应 */
@@ -223,17 +226,14 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  settingsTarget: {
-    type: Object,
-    default: () => ({ topTab: '', mode: '' }),
-  },
-  /** FaceBook 会话卡片 ID，用于向 WebView 取 fb_${userId}_${chatId} 独立配置主键 */
-  chatId: {
+  /** 打开抽屉时默认顶栏：send=发送设置，receive=接收设置 */
+  target: {
     type: String,
-    default: '',
+    default: 'send',
+    validator: (v) => v === 'send' || v === 'receive',
   },
-  /** Messenger URL 解析出的线程 ChatId（与地址栏一致，如 …/t/1223135639674726） */
-  messengerChatId: {
+  /** 左侧会话卡片 ID（WebView cardId），用于 IPC 定位页面并解析独立配置主键 */
+  cardId: {
     type: String,
     default: '',
   },
@@ -241,74 +241,57 @@ const props = defineProps({
    * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（`fb_${userId}_${chatId}`），
    * 有值时优先使用，避免再 invoke 页内 JS 解析。
    */
-  messengerSessionKey: {
+  sessionKey: {
     type: String,
     default: '',
   },
 });
 
-/** 仅从页面取 USER_ID（ChatId 优先用 props.messengerChatId，与 URL 监听一致） */
-const FB_USER_ID_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||!c.getContent_UserId)return '';var u=c.getContent_UserId();return u!=null?String(u):'';}catch(e){return '';}})()`;
-
-/** 回退：页内 getContent_UserId + getContent_ChatId_CurrentChat */
-const FB_SESSION_KEY_JS = `(function(){try{var c=window.__chat365_fb_ctx;if(!c||!c.getContent_UserId||!c.getContent_ChatId_CurrentChat)return JSON.stringify({ok:false});var u=c.getContent_UserId();var id=c.getContent_ChatId_CurrentChat()||'';return JSON.stringify({ok:true,userId:u!=null?String(u):'',chatId:String(id||'')});}catch(e){return JSON.stringify({ok:false});}})()`;
-
-const resolveIndependentSessionKey = async () => {
-  const fromShell = String(props.messengerSessionKey || '').trim();
-  if (fromShell) {
-    console.log(LOG_PREFIX, 'SessionKey从props中获取:',fromShell);
-    return fromShell;
-  }
-  if (!props.chatId) return '';
-  const urlChat = String(props.messengerChatId || '').trim();
-  if (urlChat) {
-    try {
-      const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
-        cardId: props.chatId,
-        code: FB_USER_ID_JS,
-      });
-      const uid = res?.status ? String(res.data ?? '').trim() : '';
-      if (uid && urlChat) {
-        console.log(LOG_PREFIX, 'SessionKey从网页中获取1（待测）:',`fb_${uid}_${urlChat}`);
-        return `fb_${uid}_${urlChat}`;
-      }
-    } catch (_) {}
-  }
-  try {
-    const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
-      cardId: props.chatId,
-      code: FB_SESSION_KEY_JS,
-    });
-    if (!res?.status) return '';
-    let data = res.data;
-    if (typeof data === 'string') {
-      try {
-        data = JSON.parse(data);
-      } catch (_) {
-        return '';
-      }
-    }
-    if (!data?.ok) return '';
-    const uid = String(data.userId || '').trim();
-    const cid = String(data.chatId || '').trim();
-    if (!uid || !cid) return '';
-    console.log(LOG_PREFIX, 'SessionKey从网页中获取2（待测）:',`fb_${uid}_${cid}`);
-    return `fb_${uid}_${cid}`;
-  } catch (_) {
-    return '';
-  }
-};
-
-const emit = defineEmits(['close', 'polishingChangeEnabled']);
 
 const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
+
+const sessionKeyHintError = ref('');
 
 const platformHintText = computed(() => {
   if (!normalizedPlatform.value) {
     return 'platform is required!';
   }
-  return '';
+  return sessionKeyHintError.value;
 });
+
+const resolveIndependentSessionKey = async () => {
+  sessionKeyHintError.value = '';
+  const skFromProps = String(props.sessionKey || '').trim();
+  if (skFromProps) {
+    console.log(LOG_PREFIX, 'SessionKey从props中获取:', skFromProps);
+    return skFromProps;
+  }
+  if (!props.cardId) {
+    sessionKeyHintError.value = '异常：cardId为空';
+    return '';
+  }
+  try {
+    const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+      cardId: props.cardId,
+      code: SESSION_KEY_JS,
+    });
+    if (!res?.status) {
+      sessionKeyHintError.value = '获取SessionKey失败';
+      return '';
+    }
+    const sk =
+      res.data != null && res.data !== '' ? String(res.data).trim() : '';
+    if (sk) {
+      console.log(LOG_PREFIX, 'SessionKey从网页 chat365_getSessionKey 获取:', sk);
+      return sk;
+    }
+  } catch (_) {}
+
+  sessionKeyHintError.value = '获取SessionKey失败';
+  return '';
+};
+
+const emit = defineEmits(['close']);
 
 const translateCfgInvokeOpts = (extra = {}) => {
   const platform = normalizedPlatform.value;
@@ -382,11 +365,8 @@ const receiveForm = reactive({
   showTranslateConfig: true,
 });
 
-const applySettingsTarget = (target) => {
-  const topTab = target?.topTab;
-  if (topTab === 'send' || topTab === 'receive') {
-    activeTopTab.value = topTab;
-  }
+const applyTarget = (tab) => {
+  activeTopTab.value = tab === 'receive' ? 'receive' : 'send';
 };
 
 const handleCancel = () => {
@@ -621,7 +601,7 @@ const reloadTranslateSettingsUi = async () => {
 
   try {
     const sessionKey = await resolveIndependentSessionKey();
-    console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'messengerSessionKey(prop):', props.messengerSessionKey);
+    console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'sessionKey(prop):', props.sessionKey);
 
     if (sessionKey) {
       const merged = await ipc.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
@@ -661,26 +641,24 @@ onMounted(async () => {
   console.log(LOG_PREFIX, 'onMounted','0000000', 'key =', parentKey);
   await Promise.all([fetchLanguageList(), getModelOptions(), loadEmotionDictOptions()]);
   await reloadTranslateSettingsUi();
-  applySettingsTarget(props.settingsTarget);
+  applyTarget(props.target);
 });
 
 watch(
-  () => [props.messengerChatId, props.messengerSessionKey],
-  async ([nextC, nextSk], [prevC, prevSk]) => {
-    console.log(LOG_PREFIX,'11111','nextC===》', nextC, nextSk, prevC, prevSk,props.messengerSessionKey);
-    if (nextC === prevC && nextSk === prevSk) return;
-    if (!props.chatId && !String(props.messengerSessionKey || '').trim()) return;
+  () => props.sessionKey,
+  async (nextSk, prevSk) => {
+    if (nextSk === prevSk) return;
+    if (!props.cardId && !String(props.sessionKey || '').trim()) return;
     await reloadTranslateSettingsUi();
   },
 );
 
 watch(
-  () => props.settingsTarget,
-  (next) =>{
-    applySettingsTarget(next);
+  () => props.target,
+  (next) => {
+    applyTarget(next);
     console.log(LOG_PREFIX,'222222222');
   },
-  { deep: true },
 );
 </script>
 

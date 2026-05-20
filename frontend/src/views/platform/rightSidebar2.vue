@@ -22,12 +22,12 @@ const props = defineProps({
     default: false
   },
   /** 会话 URL 解析出的线程 ChatId，随 webview-url-changed 更新 */
-  messengerChatId: {
+  sessionChatId: {
     type: String,
     default: ''
   },
   /** 独立翻译 sessionKey（如 `fb_${userId}_${chatId}`），随 Bootstrap 更新 */
-  messengerSessionKey: {
+  sessionKey: {
     type: String,
     default: ''
   }
@@ -143,7 +143,7 @@ onMounted(async () => {
 });
 
 watch(
-  () => [props.messengerChatId, props.messengerSessionKey],
+  () => [props.sessionChatId, props.sessionKey],
   async ([nextC, nextSk], [prevC, prevSk]) => {
     if (nextC === prevC && nextSk === prevSk) return;
     await initConfig();

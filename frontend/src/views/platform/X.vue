@@ -34,8 +34,8 @@
         platform="x"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
-        :messenger-chat-id="xChatIdFromUrl"
-        :messenger-session-key="xSessionKeyFromWebview"
+        :session-chat-id="xChatIdFromUrl"
+        :session-key="xSessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
         @open-messenger-inbox="handleOpenXMessages"
       />
@@ -85,14 +85,10 @@
         v-if="currentCardId"
         :key="`${currentCardId}-${currentConversationId}-${String(xChatIdFromUrl || '')}-${String(xSessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
         platform="x"
-        :chat-id="currentCardId"
-        :messenger-chat-id="xChatIdFromUrl"
-        :messenger-session-key="xSessionKeyFromWebview"
-        :conversation-id="currentConversationId"
-        :initial-text="polishText"
-        :settings-target="aiDrawerSettingsTarget"
+        :card-id="currentCardId"
+        :session-key="xSessionKeyFromWebview"
+        :target="drawerTranslateSettingTarget"
         @close="isVisibleForTranslateSetting = false"
-        @polishingChangeEnabled="handlePolishingChangeEnabled"
       />
     </div>
   </div>
@@ -100,7 +96,7 @@
 
 <script setup>
 const LOG_PREFIX = '[X.vue]';
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from '@/views/platform/AsideCard.vue';
 import SessionSettings from '@/views/components/SessionSettings.vue';
@@ -119,9 +115,8 @@ const isVisibleForTranslateSetting = ref(false);
 const personaDrawerVisible = ref(false);
 const currentCardId = ref('');
 const currentConversationId = ref('');
-const polishText = ref('');
 const isMaximized = ref(false);
-const aiDrawerSettingsTarget = ref({ topTab: '', mode: '' });
+const drawerTranslateSettingTarget = ref('send');
 const aiDrawerNavNonce = ref(0);
 const xChatIdFromUrl = ref('');
 const xSessionKeyFromWebview = ref('');
@@ -416,9 +411,8 @@ const syncActiveChatId = async () => {
 const initXSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
   isVisibleForTranslateSetting.value = false;
-  polishText.value = '';
   aiDrawerNavNonce.value += 1;
-  aiDrawerSettingsTarget.value = { topTab: '', mode: '' };
+  drawerTranslateSettingTarget.value = 'send';
   currentConversationId.value = '';
   xChatIdFromUrl.value = '';
   xSessionKeyFromWebview.value = '';
@@ -444,7 +438,6 @@ const handleOpenDrawer = async (id) => {
     const nextVisible = !isVisibleForTranslateSetting.value;
     if (nextVisible) {
       await syncActiveChatId();
-      polishText.value = '';
       personaDrawerVisible.value = false;
     }
     isVisibleForTranslateSetting.value = nextVisible;
@@ -490,11 +483,6 @@ const handleSettingsCancel = () => {
   asideCardRef.value?.setActiveStatus();
 };
 
-const handlePolishingChangeEnabled = async () => {
-  await nextTick();
-  rightSidebarRef.value?.initConfig();
-};
-
 onMounted(() => {
   ipc
     .invoke('controller.window.getWindowStatus')
@@ -515,15 +503,11 @@ onMounted(() => {
     const nextConversationId = data?.conversationId || currentConversationId.value;
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
-    polishText.value = data?.text || data?.originalText || '';
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
     }
-    const target = data?.settingsTarget || {};
-    aiDrawerSettingsTarget.value = {
-      topTab: typeof target.topTab === 'string' ? target.topTab : '',
-      mode: typeof target.mode === 'string' ? target.mode : '',
-    };
+    const rawTarget = data?.target ?? data?.settingsTarget?.topTab;
+    drawerTranslateSettingTarget.value = rawTarget === 'receive' ? 'receive' : 'send';
     aiDrawerNavNonce.value += 1;
     isVisibleForTranslateSetting.value = true;
   });
@@ -532,14 +516,8 @@ onMounted(() => {
     if (String(data?.platform || '').trim() !== 'X') return;
     const nextCardId = data?.cardId || currentCardId.value;
     const nextConversationId = data?.conversationId || '';
-    const hasConversationChanged =
-      String(nextCardId || '') !== String(currentCardId.value || '') ||
-      String(nextConversationId || '') !== String(currentConversationId.value || '');
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
-    if (hasConversationChanged) {
-      polishText.value = '';
-    }
   });
 
   ipc.on('webview-url-changed', handleXUrlChanged);
