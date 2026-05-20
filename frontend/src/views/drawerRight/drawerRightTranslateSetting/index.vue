@@ -258,7 +258,7 @@ const props = defineProps({
     default: '',
   },
   /**
-   * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（`fb_${userId}_${chatId}`），
+   * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（如facebook:`fb_${userId}_${chatId}`），
    * 有值时优先使用，避免再 invoke 页内 JS 解析。
    */
   sessionKey: {
@@ -622,7 +622,7 @@ const handleSave = async () => {
     // });
   } catch (error) {
     Notification.message({ type: 'error', message: '保存失败，请稍后重试' });
-    console.error('[aiPolishing2] save config failed:', error);
+    console.error(LOG_PREFIX,'  save config failed:', error);
   }
 };
 
