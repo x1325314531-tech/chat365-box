@@ -397,8 +397,8 @@ function startMonitor() {
         if (lastPreviewedTranslation && lastPreviewedSource) {
             const currentContent = getInputContent();
             if (currentContent && currentContent.trim() === lastPreviewedSource.trim()) {
-                // 如果预览已经存在且显示正确，则不再重复调用，防止闪烁
-                if (previewNode && previewNode.style.display === 'flex' && currentPreviewText === lastPreviewedTranslation) {
+                // 如果预览已经存在且显示正确，则不再重复调用，防止闪烁或覆盖用户修改的内容
+                if (previewNode && previewNode.style.display === 'flex' && currentPreviewText && currentPreviewText.trim()) {
                     return;
                 }
                 console.log('🔄 检测到内容匹配，尝试恢复翻译预览');
@@ -482,9 +482,10 @@ function startMonitor() {
                             }
                         } else if (fyType === 1 || fyType === 5) { // 直发
                             console.log('🖱️ 点击发送按钮 - 自动翻译(直发)');
-                            // 核心修复：直接检查预览框 DOM 状态，避免依赖配置变量（配置可能被覆写为 false）
                             if (hasActiveTranslationPreview()) {
                                 await confirmPreviewAndSend();
+                            } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
+                                window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                             } else {
                                 await executeTranslationFlow(inputText);
                             }
@@ -492,6 +493,8 @@ function startMonitor() {
                             console.log('🖱️ 点击发送按钮 - 自动翻译(预览)');
                             if (hasActiveTranslationPreview()) {
                                 await confirmPreviewAndSend();
+                            } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
+                                window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                             } else {
                                 await executeTranslationFlow(inputText);
                             }
@@ -778,10 +781,11 @@ function handleKeyDown(event) {
                     }
                 } else if (fyType === 1 || fyType === 5) { // 直发
                     console.log('🔄 自动翻译(直发)模式');
-                    console.log('🔄 Al翻译 2222', previewNode, hasActiveTranslationPreview());
-                    // 核心修复：直接检查预览框2 DOM 状态，避免依赖配置变量（配置可能被覆写为 false）
                     if (hasActiveTranslationPreview()) {
                         await confirmPreviewAndSend();
+                    } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
+                        // 上次翻译已含中文被拦截，不重复调接口
+                        window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                     } else {
                         await executeTranslationFlow(inputText);
                     }
@@ -789,6 +793,9 @@ function handleKeyDown(event) {
                     console.log('🔄 自动翻译(预览)模式');
                     if (hasActiveTranslationPreview()) {
                         await confirmPreviewAndSend();
+                    } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
+                        // 上次翻译已含中文被拦截，不重复调接口
+                        window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                     } else {
                         await executeTranslationFlow(inputText);
                     }
@@ -974,16 +981,20 @@ async function executeTranslationFlow(inputText) {
             finalInput = result.data;
             lastGeneratedTranslationText = finalInput;
 
-            // --- 新增：翻译结果中文拦截逻辑 ---
+            // --- 翻译结果中文拦截逻辑 ---
             if (shouldBlockChinese(finalInput, true)) {
-                console.warn('🚫 [Execute] 译文包含中文，拦截发送');
-                // 移除加载状态
-                operationNode('remove', document.getElementById('editDivLoadingNode'));
-                // 如果开启了预览且拦截，更新预览显示
-                if (_isPreviewEnabled) {
-                    updatePreviewUI(null);
+                console.warn('🚫 [Execute] 译文包含中文');
+                if (!_isPreviewEnabled) {
+                    // 直发模式：直接拦截，提示用户
+                    operationNode('remove', document.getElementById('editDivLoadingNode'));
+                    window.electronAPI.showNotification({
+                        message: '译文包含中文，已拦截发送',
+                        type: 'is-danger'
+                    });
+                    return;
                 }
-                return;
+                // 预览模式：不提前返回，继续走到 updatePreviewUI 显示预览
+                // 让 confirmPreviewAndSend 在用户回车时统一拦截并弹通知
             }
     
             await saveTranslationCache(inputText, finalInput, globalConfig?.sendAutoSourceLang,globalConfig?.sendAutoTargetLang);

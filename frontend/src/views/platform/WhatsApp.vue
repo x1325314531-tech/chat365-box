@@ -56,7 +56,7 @@
     <!-- 全屏/最大化时 order:1 → 在 sidebar 左边 -->
     <!-- 非全屏/非最大化时 order:3 → 在 sidebar 右边 -->
     
-    <div
+    <!-- <div
       v-if="aiDrawerVisible"
       :class="!isMaximized?'ai-polish-drawer-auto':''"
       class="ai-polish-drawer-container ai-polish-drawer-auto"
@@ -70,7 +70,7 @@
         @close="aiDrawerVisible = false"
         @polishingChangeEnabled="handlePolishingChangeEnabled"
       />
-    </div>
+    </div> -->
 
     <!-- Translation drawer：仅当 WhatsApp 网页已登录（会话 online）时才展示翻译配置，否则提示先选会话/完成登录 -->
     <div

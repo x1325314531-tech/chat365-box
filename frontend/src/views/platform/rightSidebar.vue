@@ -146,7 +146,7 @@ defineExpose({
   <div class="right-sidebar">
     <div class="menu-container">
       <!-- AI 润色按钮 -->
-      <div
+      <!-- <div
         class="menu-item ai-item"
         :class="{ active: props.aiVisible }"
         @click="handleAiClick"
@@ -159,7 +159,7 @@ defineExpose({
           </div>
         </div>
         <span class="label">{{ configLabel }}</span>
-      </div>
+      </div> -->
 
       <!-- 用户画像按钮 -->
       <div

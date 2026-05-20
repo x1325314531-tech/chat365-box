@@ -398,7 +398,7 @@ function ensurePdrPanel() {
                 <button id="pdr-close-btn" style="border:none;background:transparent;color:#666;cursor:pointer;font-size:16px;">×</button>
             </div>
         </div>
-        <div id="pdr-loading-ui" style="display:none;padding:8px 12px;font-size:12px;color:#666;">处理中...</div>
+        <div id="pdr-loading-ui" style="display:none;padding:8px 12px;font-size:12px;color:#666;">AI润色中...</div>
         <div style="padding:8px 12px;border-bottom:1px dashed #eee;">
             <div style="font-size:11px;color:#6b7280;">原文</div>
             <div id="pdr-origin-text" style="font-size:12px;color:#111827;line-height:1.35;max-height:40px;overflow:auto;"></div>
@@ -750,6 +750,7 @@ function sendPolishedMessage(text) {
  * 注入输入框上方的 AI 工具栏
  */
 function injectAiToolbar() {
+
     const footer = document.querySelector('footer');
     if (!footer) return;
 
@@ -778,7 +779,7 @@ function injectAiToolbar() {
                 pointer-events: auto; /* 让子元素可以被鼠标点击 */
             }
             #chat365-ai-toolbar {
-                display: flex;
+                display: none;
                 gap: 8px;
                 padding: 8px 12px;
                 background: rgba(255, 255, 255, 0.92);
