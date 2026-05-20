@@ -112,11 +112,11 @@
            platform — 平台标识，对应 translateConfigV3_facebook
            :card-id — 左侧会话卡片 ID（非 Messenger 线程 ID），子组件 IPC 定位 WebView
            :session-key — 独立翻译配置主键（如 fb_${userId}_${chatId}）；:key 含 sessionKeyFromWebview，变化时重建子组件
-           :target — 打开后顶栏 send/receive，默认 send（drawerTranslateSettingTarget）
+           :target — 翻译设置顶栏 send/receive；`open-ai-polish-drawer` 载荷为 WebView 传入的 `target`
            @close — 子组件点「关闭」时 isVisibleForTranslateSetting=false -->
       <drawerRightTranslateSetting
         v-if="currentCardId"
-        :key="`${currentCardId}-${String(sessionChatIdFromUrl || '')}-${String(sessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
+        :key="`${currentCardId}-${String(sessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
         platform="facebook"
         :card-id="currentCardId"
         :session-key="sessionKeyFromWebview"
@@ -816,8 +816,7 @@ onMounted(() => {
       personaDrawerVisible.value = false;
     }
 
-    const rawTarget = data?.target ?? data?.settingsTarget?.topTab;
-    drawerTranslateSettingTarget.value = rawTarget === 'receive' ? 'receive' : 'send';
+    drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
     aiDrawerNavNonce.value += 1;
     isVisibleForTranslateSetting.value = true;
   });
