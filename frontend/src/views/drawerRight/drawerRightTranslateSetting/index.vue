@@ -7,6 +7,19 @@
 -->
 <template>
   <div class="translate-config">
+    <template v-if="showSessionKeyEmpty">
+      <div class="empty-state-wrapper empty-state-wrapper--page">
+        <el-empty>
+          <template #description>
+            <div class="empty-state-desc">
+              <p class="empty-state-desc__primary">{{ sessionKeyEmptyDescription }}</p>
+              <p v-if="sessionKeyEmptyDetail" class="empty-state-desc__secondary">{{ sessionKeyEmptyDetail }}</p>
+            </div>
+          </template>
+        </el-empty>
+      </div>
+    </template>
+    <template v-else>
     <div class="config-header">
       <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
 
@@ -202,6 +215,7 @@
         <el-button type="primary" :disabled="!normalizedPlatform" @click="handleSave">保存</el-button>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -251,38 +265,50 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  /**
+   * 当前 WebView 无法解析出可用 SessionKey 时，`el-empty` 的说明文案（覆盖默认/错误提示）。
+   * 留空则使用主文案 `sessionKeyHintError`；二级说明见 `sessionKeyHintErrorDetail`。
+   */
+  independentSessionKeyErrorDescription: {
+    type: String,
+    default: '',
+  },
 });
 
 
 const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
 
+/** 空态主文案（用户可读） */
 const sessionKeyHintError = ref('');
+/** 空态二级说明（技术/原因补充，可为空） */
+const sessionKeyHintErrorDetail = ref('');
+/** 最近一次成功解析到的会话主键（props 或页内 JS）；为空表示当前无可用 SessionKey */
+const lastResolvedSessionKey = ref('');
 
-const platformHintText = computed(() => {
-  if (!normalizedPlatform.value) {
-    return 'platform is required!';
-  }
-  return sessionKeyHintError.value;
-});
-
-const resolveIndependentSessionKey = async () => {
+const getIndependentSessionKey = async () => {
   sessionKeyHintError.value = '';
+  sessionKeyHintErrorDetail.value = '';
   const skFromProps = String(props.sessionKey || '').trim();
-  if (skFromProps) {
+  if (skFromProps) {//从前端props中获取
+    lastResolvedSessionKey.value = skFromProps;
     console.log(LOG_PREFIX, 'SessionKey从props中获取:', skFromProps);
     return skFromProps;
   }
-  if (!props.cardId) {
-    sessionKeyHintError.value = '异常：cardId为空';
+  if (!props.cardId) {//cardId为空，是异常的
+    lastResolvedSessionKey.value = '';
+    sessionKeyHintError.value = '请选择一个会话';
+    sessionKeyHintErrorDetail.value = 'cardId is null';
     return '';
   }
-  try {
+  try {//什么时候会出现呢？？？？平台切换到其他平台的时候
     const res = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
       cardId: props.cardId,
       code: SESSION_KEY_JS,
     });
     if (!res?.status) {
-      sessionKeyHintError.value = '获取SessionKey失败';
+      lastResolvedSessionKey.value = '';
+      sessionKeyHintError.value = '请选择一个会话';
+      sessionKeyHintErrorDetail.value = 'sendToWebViewAndRunJS failed';
       return '';
     }
     const raw = res.data;
@@ -305,18 +331,22 @@ const resolveIndependentSessionKey = async () => {
       const localP = normalizedPlatform.value;
       console.log(LOG_PREFIX, '收到sendToWebViewAndRunJS消息（sk, webPlatform, localP）：',sk, webPlatform, localP);
       if (webPlatform && localP && webPlatform !== localP) {
-        const msg = `「${webPlatform}」「${localP}」不一致`;
-        sessionKeyHintError.value = msg;
-        Notification.message({ type: 'warning', message: msg });
+        lastResolvedSessionKey.value = '';
+        sessionKeyHintError.value = '请重新选择一个会话';
+        sessionKeyHintErrorDetail.value = `「${webPlatform}」-「${localP}」 is not consistent`;
         return '';
       }
-      if (sk) { 
+      if (sk) {
+        lastResolvedSessionKey.value = sk;
+        sessionKeyHintError.value = '';
+        sessionKeyHintErrorDetail.value = '';
         return sk;
       }
     }
   } catch (_) {}
-
-  sessionKeyHintError.value = '获取SessionKey失败';
+  lastResolvedSessionKey.value = '';
+  sessionKeyHintError.value = '请选择一个会话';
+  sessionKeyHintErrorDetail.value = '';
   return '';
 };
 
@@ -331,6 +361,28 @@ const translateCfgInvokeOpts = (extra = {}) => {
 const activeTopTab = ref('send');
 /** 独立翻译配置开关：与发送/接收表单并列，持久化在 translateConfig 根级 */
 const IsIndependentConfig = ref(false);
+/** 底部：平台缺失；Session 异常由中间 el-empty 展示时不再重复底部红字 */
+const platformHintText = computed(() => {
+  if (!normalizedPlatform.value) return 'platform is required!';
+  if (showSessionKeyEmpty.value) return '';
+  return sessionKeyHintError.value;
+});
+
+/** 有平台时，只要当前无可用 SessionKey（props 与页内解析均无），统一展示空态（独立/全局一致） */
+const showSessionKeyEmpty = computed(
+  () => !!normalizedPlatform.value && !String(lastResolvedSessionKey.value || '').trim(),
+);
+
+const sessionKeyEmptyDescription = computed(() => {
+  const override = String(props.independentSessionKeyErrorDescription || '').trim();
+  if (override) return override;
+  return sessionKeyHintError.value || '请选择一个会话';
+});
+
+const sessionKeyEmptyDetail = computed(() => {
+  if (String(props.independentSessionKeyErrorDescription || '').trim()) return '';
+  return String(sessionKeyHintErrorDetail.value || '').trim();
+});
 /** 全局模式：除「关闭」「独立翻译配置」外全部禁用 */
 const controlsDisabled = computed(() => !IsIndependentConfig.value);
 const expandedSections = reactive({
@@ -534,7 +586,7 @@ const handleSave = async () => {
     const payload = buildTranslateConfigPayload();
     let saveResult;
     if (IsIndependentConfig.value) {
-      const sessionKey = await resolveIndependentSessionKey();
+      const sessionKey = await getIndependentSessionKey();
       if (!sessionKey) {
         Notification.message({
           type: 'warning',
@@ -548,7 +600,7 @@ const handleSave = async () => {
         _sessionKey: sessionKey,
       });
     } else {
-      const sessionKeyForClear = await resolveIndependentSessionKey();
+      const sessionKeyForClear = await getIndependentSessionKey();
       saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
         ...invokeBase,
         ...payload,
@@ -629,7 +681,7 @@ const reloadTranslateSettingsUi = async () => {
   if (!invokeBase) return;
 
   try {
-    const sessionKey = await resolveIndependentSessionKey();
+    const sessionKey = await getIndependentSessionKey();
     console.log(LOG_PREFIX, 'reloadTranslateSettingsUi', 'sessionKey(prop):', props.sessionKey);
 
     if (sessionKey) {
@@ -814,8 +866,49 @@ watch(
 
 .config-scroll-area {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-state-wrapper {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+}
+
+/** SessionKey 缺失时占满整块翻译设置面板（含原顶栏、独立开关、底部按钮区域） */
+.empty-state-wrapper--page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  align-self: stretch;
+}
+
+.empty-state-desc {
+  text-align: center;
+  max-width: 280px;
+  margin: 0 auto;
+}
+
+.empty-state-desc__primary {
+  margin: 0;
+  font-size: 14px;
+  color: #606266;
+  line-height: 1.5;
+}
+
+.empty-state-desc__secondary {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 .config-scroll-area::-webkit-scrollbar {

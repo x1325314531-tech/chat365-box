@@ -506,8 +506,7 @@ onMounted(() => {
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
     }
-    const rawTarget = data?.target ?? data?.settingsTarget?.topTab;
-    drawerTranslateSettingTarget.value = rawTarget === 'receive' ? 'receive' : 'send';
+    drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
     aiDrawerNavNonce.value += 1;
     isVisibleForTranslateSetting.value = true;
   });
