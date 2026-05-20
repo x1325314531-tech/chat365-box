@@ -223,9 +223,29 @@ async function syncGlobalConfig(targetId = null) {
         const rawChatId = targetId || getCurrentChatId() || 'default';
         const sessionId = formatSessionId(rawChatId);
         console.log('🔍 [Chat365] 当前会话 ID (格式化后):',  sessionId);
-        const cfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
-            platform: 'whatsapp'
-        });
+        let cfg = null;
+        if (sessionId && sessionId !== 'default') {
+            try {
+                const sessionCfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
+                    platform: 'whatsapp',
+                    sessionKey: sessionId
+                });
+                if (sessionCfg && sessionCfg.IsIndependentConfig) {
+                    cfg = sessionCfg;
+                    console.log('🔍 [Chat365] 命中独立翻译配置:', cfg);
+                }
+            } catch (e) {
+                console.error('🔍 [Chat365] 获取独立翻译配置失败:', e);
+            }
+        }
+
+        if (!cfg) {
+            cfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
+                platform: 'whatsapp'
+            });
+            console.log('🔍 [Chat365] 使用全局翻译配置:', cfg);
+        }
+
         const res = { status: !!cfg, data: cfg };
         console.log('🔍 [Chat365] syncGlobalConfig() 响应结果:', res);
 

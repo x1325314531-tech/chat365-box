@@ -78,11 +78,14 @@
       class="translation-drawer-container ai-polish-drawer-auto"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
-      <translateSettingNew
+      <drawerRightTranslateSetting
         v-if="currentCardId && currentConversationId"
-        :chat-id="currentCardId"
-        :conversation-id="currentConversationId"
-        :is-drawer="true"
+        :key="`${currentCardId}-${String(currentConversationId || '')}-${aiDrawerNavNonce}`"
+        platform="whatsapp"
+        :card-id="currentCardId"
+        :session-key="currentConversationId"
+        :target="drawerTranslateSettingTarget"
+        @close="translationDrawerVisible = false"
       />
       <div v-else-if="currentCardId && !activeCardOnline" class="translation-drawer-placeholder">
         <el-empty :description="$t('whatsapp.selectConversation')" />
@@ -101,7 +104,7 @@ import SessionSettings from "@/views/components/SessionSettings.vue";
 import rightSidebar from "@/views/platform/rightSidebar.vue";
 import aiPolishing from "@/views/drawerRight/aiPolishing/index.vue";
 import UserPersona from "@/views/drawerRight/UserPersona/index.vue";
-import translateSettingNew from "@/views/settings/components/translateSettingNew.vue";
+import drawerRightTranslateSetting from "@/views/drawerRight/drawerRightTranslateSetting/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 
 const { t } = useI18n();
@@ -121,6 +124,8 @@ const currentConversationId = ref('');
 /** 当前 card 对应 WhatsApp 网页是否已登录（与 AsideCard 中 online_status 一致） */
 const activeCardOnline = ref(false);
 const polishText = ref('');
+const drawerTranslateSettingTarget = ref('send');
+const aiDrawerNavNonce = ref(0);
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 
@@ -206,6 +211,8 @@ const handleOpenDrawer = async (id) => {
     const nextVisible = !translationDrawerVisible.value;
     if (nextVisible) {
       await syncActiveChatId();
+      aiDrawerNavNonce.value += 1;
+      drawerTranslateSettingTarget.value = 'send';
       aiDrawerVisible.value = false;
       personaDrawerVisible.value = false;
     }

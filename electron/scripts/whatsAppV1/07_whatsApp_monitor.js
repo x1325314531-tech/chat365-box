@@ -887,11 +887,45 @@ async function executeTranslationFlow(inputText) {
         if (fyType === 5) {
             console.log('📝 调用 AI 翻译API (agentChatTranslate)...');
             // 1. 获取 AI 翻译配置
-            const configRes = await window.electronAPI.ipcRenderer.invoke('controller.setting.getTranslationConfig', { platformId: 'whatsapp' });
-            const translationConfig = configRes?.data || {};
-            const sendTextConfig = translationConfig.send?.text || {};
-            const aiConfig = sendTextConfig.aiConfig || {};
-            const autoOptions = sendTextConfig.autoOptions || {};
+            const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
+            const sessionId = formatSessionId(rawChatId);
+            
+            let configResData = null;
+            if (sessionId && sessionId !== 'default') {
+                try {
+                    const sessionCfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
+                        platform: 'whatsapp',
+                        sessionKey: sessionId
+                    });
+                    if (sessionCfg && sessionCfg.IsIndependentConfig) {
+                        configResData = sessionCfg;
+                        console.log('📝 [AI 翻译] 命中独立翻译配置');
+                    }
+                } catch (e) {
+                    console.error('📝 [AI 翻译] 获取独立配置失败:', e);
+                }
+            }
+
+            if (!configResData) {
+                configResData = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
+                    platform: 'whatsapp'
+                });
+                console.log('📝 [AI 翻译] 使用全局翻译配置');
+            }
+            
+            const sendSettings = configResData?.sendSettings || {};
+            const aiConfig = {
+                historyContext: {
+                    isEnabled: !!sendSettings.send_ai_historyCountToggle,
+                    count: Number(sendSettings.send_ai_historyCount || 3)
+                },
+                model: sendSettings.send_ai_LanguageChannel || 'Gemini',
+                englishDialect: sendSettings.send_englishDialect === 'british' ? 'british' : 'american'
+            };
+            const autoOptions = {
+                targetLang: sendSettings.send_languageTarget || 'en',
+                sourceLang: sendSettings.send_languageSource || 'auto'
+            };
             
             // 2. 获取历史记录
             const resolvedHistoryCount = aiConfig.historyContext?.isEnabled && aiConfig.historyContext?.count > 0 ? Number(aiConfig.historyContext.count) : 0;
