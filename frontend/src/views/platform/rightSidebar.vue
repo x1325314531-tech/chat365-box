@@ -160,7 +160,21 @@ defineExpose({
         </div>
         <span class="label">{{ configLabel }}</span>
       </div> -->
-
+          <!-- 文本翻译按钮 -->
+      <div
+        class="menu-item ai-item"
+        :class="{ active: props.translationVisible }"
+        @click="handleTranslationClick"
+      >
+        <div class="icon-wrapper ai-icon-bg">
+               <div class="ai-logo">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2l2.4 7.2L22 12l-7.6 2.4L12 22l-2.4-7.2L2 12l7.6-2.4L12 2z"/>
+            </svg>
+          </div>
+        </div>
+        <span class="label">{{ $t('aside.tabs.translate') }}</span>
+      </div>
       <!-- 用户画像按钮 -->
       <div
         class="menu-item persona-item"
@@ -173,17 +187,7 @@ defineExpose({
         <span class="label">{{ $t('aside.tabs.persona') }}</span>
       </div>
 
-      <!-- 文本翻译按钮 -->
-      <div
-        class="menu-item translate-item"
-        :class="{ active: props.translationVisible }"
-        @click="handleTranslationClick"
-      >
-        <div class="icon-wrapper translate-icon-bg">
-          <el-icon :size="18"><ChatDotSquare /></el-icon>
-        </div>
-        <span class="label">{{ $t('aside.tabs.translate') }}</span>
-      </div>
+   
     </div>
   </div>
 </template>

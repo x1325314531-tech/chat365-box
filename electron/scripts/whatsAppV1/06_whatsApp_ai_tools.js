@@ -378,6 +378,37 @@ if (!pdrPanelNode) return;
 pdrPanelNode.style.display = 'flex';
 const originNode = pdrPanelNode.querySelector('#pdr-origin-text');
 if (originNode) originNode.textContent = text;
+
+const transNode = pdrPanelNode.querySelector('#pdr-origin-translation-text');
+if (transNode) {
+    transNode.style.display = 'block';
+    transNode.textContent = '翻译中...';
+    
+    let targetLang = 'en';
+    if (typeof globalAiTranslateConfig !== 'undefined' && globalAiTranslateConfig?.aiTranslationTargetLang) {
+        targetLang = globalAiTranslateConfig.aiTranslationTargetLang;
+    } else if (typeof globalAiConfig !== 'undefined' && globalAiConfig?.targetLang) {
+        targetLang = globalAiConfig.targetLang;
+    } else if (typeof getTargetLanguage === 'function') {
+        targetLang = getTargetLanguage() || 'en';
+    }
+
+    if (typeof translateTextAPI === 'function') {
+        translateTextAPI(text, 'auto', targetLang).then(res => {
+            if (res && res.success && res.data) {
+                transNode.textContent = res.data;
+            } else {
+                transNode.textContent = '翻译失败';
+            }
+        }).catch(err => {
+            console.error('原文翻译失败', err);
+            transNode.textContent = '翻译失败';
+        });
+    } else {
+        transNode.textContent = '翻译接口不可用';
+    }
+}
+
 const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
 if (listNode) listNode.innerHTML = '<div style="padding: 20px 8px; font-size: 13px; color: #6b7280; display: flex; align-items: center; justify-content: center; gap: 8px;"><style>@keyframes pdr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: pdr-spin 1s linear infinite; transform-origin: center;"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>加载建议中...</div>';
 syncPdrSpacerHeight();
@@ -464,6 +495,7 @@ function ensurePdrPanel() {
         <div style="padding:8px 12px;border-bottom:1px dashed #eee;">
             <div style="font-size:11px;color:#6b7280;">原文</div>
             <div id="pdr-origin-text" style="font-size:12px;color:#111827;line-height:1.35;max-height:40px;overflow:auto;"></div>
+            <div id="pdr-origin-translation-text" style="margin-top:6px;font-size:11px;color:#16a34a;line-height:1.35;max-height:40px;overflow:auto;display:none;"></div>
         </div>
         <div id="pdr-suggestions-list" style="padding:8px 10px;overflow:auto;max-height:190px;"></div>
     `;
@@ -828,7 +860,7 @@ function injectAiToolbar() {
             #chat365-toolbars-wrapper {
                 position: absolute;
                 bottom: 65px; /* 统一定位在输入框上方 65px 处 */
-                left: 20px;
+                left: 6px;
                 z-index: 100;
                 display: flex;
                 flex-direction: row;
@@ -848,7 +880,7 @@ function injectAiToolbar() {
                 backdrop-filter: blur(10px);
                 -webkit-backdrop-filter: blur(10px);
                 border: 1px solid rgba(0, 0, 0, 0.1);
-                border-radius: 12px;
+                border-radius: 26px;
                 align-items: center;
                 box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
                 transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
@@ -1460,21 +1492,33 @@ function injectAiToolbar() {
         };
     }
 
-    // === 自适应高度修正：适配翻译预览组件的高度，防止遮挡译文 ===
+    // === 自适应高度修正：适配翻译预览组件的高度和输入框动态高度，防止遮挡 ===
     const adjustToolbarsWrapperPosition = () => {
         const wrapperEl = document.getElementById('chat365-toolbars-wrapper');
+        const pdrPanel = document.getElementById('chat365-pdr-panel');
         if (!wrapperEl) return;
-        const preview = document.getElementById('translationPreviewNode');
         
-        const isVisible = preview && window.getComputedStyle(preview).display !== 'none';
+        const preview = document.getElementById('translationPreviewNode');
+        const footer = document.querySelector('footer');
+        
+        let baseBottom = 65;
+        if (footer) {
+            const footerHeight = footer.getBoundingClientRect().height || footer.offsetHeight || 62;
+            baseBottom = Math.max(65, footerHeight + 3);
+        }
 
+        const isVisible = preview && window.getComputedStyle(preview).display !== 'none';
+        
+        let finalBottom = baseBottom;
         if (isVisible) {
-            // 获取翻译预览的精确渲染高度，并动态推高工具栏包装容器（增加 16px 的安全间距以完全避开顶边框和文字）
             const rect = preview.getBoundingClientRect();
             const previewHeight = rect.height || preview.offsetHeight || 60;
-            wrapperEl.style.bottom = `${65 + previewHeight + 16}px`;
-        } else {
-            wrapperEl.style.bottom = '65px'; // 归位到基础高度
+            finalBottom = baseBottom + previewHeight + 16;
+        }
+        
+        wrapperEl.style.bottom = `${finalBottom}px`;
+        if (pdrPanel) {
+            pdrPanel.style.bottom = `${finalBottom - 1}px`;
         }
 
         // 核心修正：使用最稳健的 ResizeObserver 精准跟踪预览框的物理尺寸与显隐变化
@@ -1483,17 +1527,7 @@ function injectAiToolbar() {
             const ro = new ResizeObserver(() => {
                 // 利用 requestAnimationFrame 确保在下一帧重绘前读取最新尺寸，避免 ResizeObserver loop limit 报错
                 window.requestAnimationFrame(() => {
-                    const el = document.getElementById('translationPreviewNode');
-                    const wrapper = document.getElementById('chat365-toolbars-wrapper');
-                    if (el && wrapper) {
-                        const visible = window.getComputedStyle(el).display !== 'none';
-                        if (visible) {
-                            const h = el.getBoundingClientRect().height || el.offsetHeight || 60;
-                            wrapper.style.bottom = `${65 + h + 16}px`;
-                        } else {
-                            wrapper.style.bottom = '65px';
-                        }
-                    }
+                    adjustToolbarsWrapperPosition();
                 });
             });
             ro.observe(preview);
@@ -1516,6 +1550,19 @@ function injectAiToolbar() {
         });
         footerObserver.observe(footerEl, { childList: true, subtree: true });
         console.log('👀 [AI] 已成功绑定 footer 的子元素监听器（监听翻译预览节点的创建与挂载）');
+    }
+    
+    if (footerEl && !footerEl._hasHeightObserver) {
+        footerEl._hasHeightObserver = true;
+        const footerHeightObserver = new ResizeObserver(() => {
+            window.requestAnimationFrame(() => {
+                if (typeof adjustToolbarsWrapperPosition === 'function') {
+                    adjustToolbarsWrapperPosition();
+                }
+            });
+        });
+        footerHeightObserver.observe(footerEl);
+        console.log('👀 [AI] 已成功绑定 footer 高度监听器');
     }
 
     // 首次运行或重新渲染时自适应调整一次
