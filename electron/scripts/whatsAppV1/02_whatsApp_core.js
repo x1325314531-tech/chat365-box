@@ -458,6 +458,47 @@ function syncAllImageLangSelects(type, value) {
  * 从特定的联系人列表项节点中提取 ID
  * @param {HTMLElement} node 
  */
+function extractChatIdFromDataId(dataId) {
+    const raw = String(dataId || '').trim();
+    if (!raw) return null;
+
+    const jidMatch = raw.match(/([0-9A-Za-z._:+-]+@[0-9A-Za-z.-]+)/);
+    if (jidMatch && jidMatch[1]) return jidMatch[1];
+
+    const phoneMatch = raw.match(/\+\d[\d\s-]+/);
+    if (phoneMatch) {
+        const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
+        if (cleanPhone.length >= 8) return cleanPhone;
+    }
+
+    const digits = raw.replace(/[^\d]/g, '');
+    if (digits.length >= 8) return digits.startsWith('+') ? digits : `+${digits}`;
+
+    return raw;
+}
+
+function resolveChatIdFromTitle(title) {
+    const normalizedTitle = String(title || '').trim();
+    if (!normalizedTitle) return null;
+
+    const phoneMatch = normalizedTitle.match(/\+\d[\d\s-]+/);
+    if (phoneMatch) {
+        const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
+        if (cleanPhone.length >= 8) return cleanPhone;
+    }
+
+    const mappedChatId = typeof getNameToChatId === 'function' ? getNameToChatId(normalizedTitle) : null;
+    if (mappedChatId) return mappedChatId;
+
+    const mappedPhone = typeof getNameToPhone === 'function' ? getNameToPhone(normalizedTitle) : null;
+    if (mappedPhone) return mappedPhone;
+
+    const digits = normalizedTitle.replace(/[^\d]/g, '');
+    if (digits.length >= 8) return digits.startsWith('+') ? digits : `+${digits}`;
+
+    return `name:${normalizedTitle}`;
+}
+
 function getChatIdFromNode(node) {
     if (!node) return null;
 
@@ -467,24 +508,16 @@ function getChatIdFromNode(node) {
         const title = titleSpan.getAttribute('data-original-title') || titleSpan.getAttribute('title') || '';
         console.log('🔍 [Session] 节点 Title 识别:', title);
         
-        const phoneMatch = title.match(/\+\d[\d\s-]+/);
-        if (phoneMatch) {
-            const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
-            if (cleanPhone.length >= 8) return cleanPhone;
-        } else {
-            let phoneMatchFromStore = getNameToPhone(title) || title.replace(/[^\d]/g, '');
-            let phone = (phoneMatchFromStore && phoneMatchFromStore.length > 5) ? '+' + phoneMatchFromStore : null;
-            if (phone) return phone;
-        }
+        const idFromTitle = resolveChatIdFromTitle(title);
+        if (idFromTitle) return idFromTitle;
     }
 
     // 2. 尝试从 data-id 提取 (WhatsApp Web 核心唯一标识)
-    const dataId = node.getAttribute('data-id');
+    const dataId = (node.matches?.('[data-id]') ? node : node.querySelector?.('[data-id]'))?.getAttribute?.('data-id');
     if (dataId) {
         console.log('🔍 [Session] 节点 data-id 识别:', dataId);
-        const idPart = dataId.split('@')[0];
-        const finalId = idPart.startsWith('+') ? idPart : '+' + idPart;
-        return finalId;
+        const idFromDataId = extractChatIdFromDataId(dataId);
+        if (idFromDataId) return idFromDataId;
     }
 
     return null;
@@ -503,16 +536,11 @@ function getCurrentChatId() {
     if (headerTitleNode) {
         const fullTitle = headerTitleNode.getAttribute('title') || headerTitleNode.textContent || '';
         // 尝试从标题中提取包含 + 和数字的部分 (例如 "溯哥 +86 189...")
-        const phoneMatch = fullTitle.match(/\+\d[\d\s-]+/);
-        if (phoneMatch) {
-            const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
-            if (cleanPhone.length >= 8) {
-                return cleanPhone;
-            }
+        const idFromTitle = resolveChatIdFromTitle(fullTitle);
+        if (idFromTitle && !String(idFromTitle).startsWith('name:')) {
+            return idFromTitle;
         }
         // 如果标题本身看起来像个号码
-        const pureNumber = fullTitle.replace(/[^\d+]/g, '');
-        if (pureNumber.length >= 8 && pureNumber.includes('+')) return pureNumber;
     }
 
     // 2. 第二优先级：从左侧列表选中的项识别
@@ -527,17 +555,37 @@ function getCurrentChatId() {
     if (msgNode) {
         const dataId = msgNode.getAttribute('data-id');
         // WhatsApp Web 的消息 data-id 格式通常为: true_8613459007805@c.us_... 或 false_8613459007805@c.us_...
-        const match = dataId.match(/_(.+?)@c\.us/);
-        if (match && match[1]) {
-            const finalId = match[1].startsWith('+') ? match[1] : '+' + match[1];
+        const idFromDataId = extractChatIdFromDataId(dataId);
+        if (idFromDataId) {
+            const finalId = idFromDataId;
             console.log('🔍 [Session] 从消息节点兜底提取 ID:', finalId);
             return finalId;
         }
     }
 
+    if (headerTitleNode) {
+        const fullTitle = headerTitleNode.getAttribute('title') || headerTitleNode.textContent || '';
+        const fallbackTitleId = resolveChatIdFromTitle(fullTitle);
+        if (fallbackTitleId) return fallbackTitleId;
+    }
+
     return 'default';
 }
 
+window.chat365_getSessionKey = () => {
+    try {
+        const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
+        const sessionKey = formatSessionId(rawChatId);
+        if (!sessionKey) return null;
+        return {
+            sessionKey,
+            platform: 'whatsapp'
+        };
+    } catch (error) {
+        console.error('chat365_getSessionKey failed:', error);
+        return null;
+    }
+};
 
 // --- Global Exports ---
 if (typeof getMyPhone !== 'undefined') window.getMyPhone = getMyPhone;

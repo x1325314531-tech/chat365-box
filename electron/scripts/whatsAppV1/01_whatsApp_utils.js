@@ -28,23 +28,38 @@ function clearSafeInterval(key) {
  * - 独立配置：whatsapp:{当前登录手机号}:{联系人手机号}
  * - 全局配置：''
  */
+function normalizeWhatsAppChatId(chatId) {
+    const raw = String(chatId || '').trim();
+    if (!raw || raw === 'default') return '';
+    if (raw.startsWith('whatsapp:')) return raw;
+    return raw.replace(/\s+/g, ' ');
+}
+
+function encodeWhatsAppSessionPart(value) {
+    const normalized = String(value || '').trim();
+    if (!normalized) return '';
+    return encodeURIComponent(normalized);
+}
+
 function formatSessionId(chatId) {
-    if (!chatId || chatId === 'default' || chatId === '') return '';
+    const normalizedChatId = normalizeWhatsAppChatId(chatId);
+    if (!normalizedChatId) return '';
     
     // 如果已经是完美格式化好的 sessionId，直接返回以避免二次格式化拼接错误
-    if (typeof chatId === 'string' && chatId.startsWith('whatsapp:')) {
-        return chatId;
+    if (normalizedChatId.startsWith('whatsapp:')) {
+        return normalizedChatId;
     }
     
-    const myPhone = (getMyPhone() || '').replace(/\D/g, '');
-    const contactPhone = chatId.replace(/\D/g, '');
+    const myPhone = (getMyPhone() || '').replace(/\D/g, '') || 'unknown';
+    const contactPhone = normalizedChatId.replace(/\D/g, '');
     
-    if (!myPhone || !contactPhone) {
+    if (contactPhone) {
         // 如果无法获取手机号，退而求其次使用原始 ID，但加上前缀
-        return `whatsapp:unknown:${contactPhone || 'unknown'}`;
+        return `whatsapp:${myPhone}:${contactPhone}`;
     }
     
-    return `whatsapp:${myPhone}:${contactPhone}`;
+    const encodedRawId = encodeWhatsAppSessionPart(normalizedChatId);
+    return encodedRawId ? `whatsapp:${myPhone}:raw:${encodedRawId}` : '';
 }
 // ArrayBuffer 转 Base64 辅助函数
 function bufferToBase64(buffer) {
@@ -476,6 +491,8 @@ function formatSyncDate(date) {
 // --- Global Exports ---
 if (typeof setSafeInterval !== 'undefined') window.setSafeInterval = setSafeInterval;
 if (typeof clearSafeInterval !== 'undefined') window.clearSafeInterval = clearSafeInterval;
+if (typeof normalizeWhatsAppChatId !== 'undefined') window.normalizeWhatsAppChatId = normalizeWhatsAppChatId;
+if (typeof encodeWhatsAppSessionPart !== 'undefined') window.encodeWhatsAppSessionPart = encodeWhatsAppSessionPart;
 if (typeof formatSessionId !== 'undefined') window.formatSessionId = formatSessionId;
 if (typeof bufferToBase64 !== 'undefined') window.bufferToBase64 = bufferToBase64;
 if (typeof generateUUID !== 'undefined') window.generateUUID = generateUUID;

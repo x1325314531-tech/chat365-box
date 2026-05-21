@@ -171,6 +171,9 @@ function updatePreviewUI(text, isLoading = false) {
                 textContainer.onkeydown = (e) => {
                     if (e.key === 'Enter') {
                         e.preventDefault();
+                        e.stopPropagation();
+                        e.stopImmediatePropagation();
+                        currentPreviewText = textContainer.innerText;
                         textContainer.blur();
                         // 结束编辑，但不立即发送，让用户在主输入框回车确认
                     }
@@ -245,8 +248,12 @@ async function confirmPreviewAndSend() {
         return;
     }
 
+    const previewTextContainer = document.getElementById('previewTextContainer');
+    const latestPreviewText = ((previewTextContainer && previewTextContainer.innerText) || currentPreviewText || '').trim();
+
     _isConfirmingPreview = true;
-    const finalTranslated = (currentPreviewText || '').trim();
+    currentPreviewText = latestPreviewText;
+    const finalTranslated = latestPreviewText;
     const original = (lastPreviewedSource || '').trim();
 
     // --- 新增：中文消息拦截逻辑 ---
@@ -261,11 +268,11 @@ async function confirmPreviewAndSend() {
 
     }
 
-    // --- 新增：翻译结果中文拦截逻辑 ---
-    if (shouldBlockChinese(finalTranslated, true)) {
+    // 预览模式目的就是发外文，译文含中文时无条件拦截
+    if (containsChinese(finalTranslated)) {
         console.warn('🚫 [Confirm] 译文包含中文，拦截发送');
         window.electronAPI.showNotification({
-            message: '翻译后消息包含中文无法发送',
+            message: '译文包含中文，已拦截发送',
             type: 'is-danger'
         });
         _isConfirmingPreview = false;
@@ -410,10 +417,10 @@ function setupGlobalInputDelegation() {
     // 1. 代理 keydown
     document.addEventListener('keydown', (e) => {
         const target = e.target;
-        if (target && target.matches && (target.matches('footer div[contenteditable="true"]') || target.closest('footer div[contenteditable="true"]'))) {
-           
-        }
-         if (typeof handleKeyDown === 'function') handleKeyDown(e);
+        const targetEl = target?.nodeType === Node.ELEMENT_NODE ? target : target?.parentElement;
+        const isFooterEditableTarget = !!targetEl?.closest?.('footer div[contenteditable="true"]');
+        if (!isFooterEditableTarget) return;
+        if (typeof handleKeyDown === 'function') handleKeyDown(e);
     }, true);
 
     // 2. 代理 input
@@ -3223,13 +3230,28 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             contactsRaw.forEach(c => {
                 // 仅同步有手机号且是联系人的项 (或者有名字的)
                 const phone = (c.phoneNumber || '').replace(/[^\d+]/g, '');
+                const name = c.name || c.pushname || c.verifiedName || 'WhatsApp用户';
+                const rawContactId =
+                    c.id?._serialized ||
+                    c.id?.toString?.() ||
+                    c.id?.user ||
+                    c.contactHash ||
+                    c.phoneNumber ||
+                    '';
+                const chatIdentity = normalizeWhatsAppChatId(rawContactId || phone || name);
+
+                if (chatIdentity) {
+                    window._contactNameToChatIdMap = window._contactNameToChatIdMap || new Map();
+                    window._contactNameToChatIdMap.set(name, chatIdentity);
+                }
+
                 if (phone && phone.length > 2) {
-                    const name = c.name || c.pushname || c.verifiedName || 'WhatsApp用户';
                     fans.push({
                         // fansId: phone|| c.id?.toString() || c.contactHash || '',
                         fansId:phone,
                         fansPhone: phone,
                         fansName: name,
+                        chatIdentity: chatIdentity,
                         platform: 'WhatsAPP',
                         addTime: nowStr,
                         source: '自动扫描'
@@ -3366,6 +3388,23 @@ function getNameToPhone(name){
   if (state.contactPersonList.length > 0) { 
      const contact = state.contactPersonList.find(item => item.fansName === name);
      return contact ? contact.fansPhone : null;
+  }
+  return null;
+}
+
+function getNameToChatId(name){
+  const normalizedName = String(name || '').trim();
+  if (!normalizedName) return null;
+  if (window._contactNameToChatIdMap?.has(normalizedName)) {
+      return window._contactNameToChatIdMap.get(normalizedName) || null;
+  }
+
+  const state = window._chat365_state;
+  if (!state || !state.contactPersonList) return null;
+
+  if (state.contactPersonList.length > 0) {
+     const contact = state.contactPersonList.find(item => item.fansName === normalizedName);
+     return contact ? (contact.chatIdentity || contact.fansPhone || null) : null;
   }
   return null;
 }
@@ -3636,6 +3675,7 @@ console.log('🎤 语音翻译 & 新联系人监控功能已加载');
 // ==================== 重粉标签拉取与渲染 ====================
 window._heavyFansSet = new Set();
 window._contactNameToPhoneMap = window._contactNameToPhoneMap || new Map();
+window._contactNameToChatIdMap = window._contactNameToChatIdMap || new Map();
 setInterval(async () => {
     if (_nicknameRestoreRunning) return; // 防止 async 重叠执行
     _nicknameRestoreRunning = true;
@@ -3717,6 +3757,7 @@ if (typeof initFansSyncTimer !== 'undefined') window.initFansSyncTimer = initFan
 if (typeof fetchWhatsAppContacts !== 'undefined') window.fetchWhatsAppContacts = fetchWhatsAppContacts;
 if (typeof fetchHeavyFansData !== 'undefined') window.fetchHeavyFansData = fetchHeavyFansData;
 if (typeof getNameToPhone !== 'undefined') window.getNameToPhone = getNameToPhone;
+if (typeof getNameToChatId !== 'undefined') window.getNameToChatId = getNameToChatId;
 if (typeof renderHeavyFansTags !== 'undefined') window.renderHeavyFansTags = renderHeavyFansTags;
 if (typeof applyNicknameToDOM !== 'undefined') window.applyNicknameToDOM = applyNicknameToDOM;
 if (typeof _nicknameRestoreRunning !== 'undefined') window._nicknameRestoreRunning = _nicknameRestoreRunning;

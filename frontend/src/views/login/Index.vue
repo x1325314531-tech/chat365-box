@@ -325,17 +325,18 @@ const handleAccountLogin = async () => {
       localStorage.removeItem('aiTranslateConfig');
 
       // 登录成功后跳转逻辑：优先检查 session.db 中是否有该用户的翻译配置
-      const userInfoObj = JSON.parse(localStorage.getItem('userInfo') || '{}');
-      const accountId = userInfoObj.accountId || 'default';
-      
       try {
-        const transRes = await ipc.invoke('controller.setting.getTranslationConfig', {
-          platformId: 'whatsapp',
-          accountId: accountId,
-          sessionId: 'default'
+        const clearRes = await ipc.invoke('controller.setting.clearTranslationConfigs');
+        if (!clearRes?.status) {
+          console.warn('清空 translation_configs 失败:', clearRes);
+        }
+
+        const translateCfg = await ipc.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
+          platform: 'whatsapp',
+          withMeta: true
         });
 
-        if (transRes && transRes.status && !transRes.data?._isSystemDefault) {
+        if (translateCfg?._hasStoredConfig) {
           // 已经有保存过的非默认配置，跳转到首页
           router.replace({ name: 'HomeIndex' });
           firstTranslateSetting.value = false;

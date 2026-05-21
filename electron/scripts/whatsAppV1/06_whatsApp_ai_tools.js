@@ -570,8 +570,8 @@ function renderPdrSuggestionList(items) {
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                 <span style="font-size:12px;color:#10b981;font-weight:600;">建议 ${idx + 1}</span>
                 <div style="display:flex;gap:6px;">
-                    <button class="pdr-add-btn" data-index="${idx}" style="border:1px solid #d1d5db;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;">+</button>
-                    <button class="pdr-send-btn" data-index="${idx}" style="border:none;background:#22c55e;color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;">发送</button>
+                    <button class="pdr-add-btn" data-index="${idx}" style="display:none; border:1px solid #d1d5db;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;">+</button>
+                    <button class="pdr-send-btn" data-index="${idx}" title="直接发送" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 4px 8px rgba(34, 197, 94, 0.3)';" onmouseout="this.style.transform='none';this.style.boxShadow='0 2px 4px rgba(34, 197, 94, 0.2)';" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>发送</button>
                 </div>
             </div>
             <div class="pdr-suggest-text" data-index="${idx}" style="font-size:12px;color:#111827;line-height:1.4;white-space:pre-wrap;">${item}</div>

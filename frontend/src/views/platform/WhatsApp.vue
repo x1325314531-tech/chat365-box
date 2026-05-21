@@ -7,6 +7,7 @@
           :title="$t('whatsapp.title')" 
           @open-settings="handleOpenSettings"
           @layout-change="handleLayoutChange"
+          @active-card-change="handleActiveWhatsAppCardChange"
         ></AsideCard>
       </div>
       <div class="right-div">
@@ -79,7 +80,7 @@
       :style="{ order: isMaximized ? 1 : 3 }"
     >
       <drawerRightTranslateSetting
-        v-if="currentCardId && currentConversationId"
+        v-if="currentCardId"
         :key="`${currentCardId}-${String(currentConversationId || '')}-${aiDrawerNavNonce}`"
         platform="whatsapp"
         :card-id="currentCardId"
@@ -87,12 +88,6 @@
         :target="drawerTranslateSettingTarget"
         @close="translationDrawerVisible = false"
       />
-      <div v-else-if="currentCardId && !activeCardOnline" class="translation-drawer-placeholder">
-        <el-empty :description="$t('whatsapp.selectConversation')" />
-      </div>
-      <div v-else class="translation-drawer-placeholder">
-        <el-empty :description="$t('whatsapp.selectConversation')" />
-      </div>
     </div>
   </div>
 </template>
@@ -189,6 +184,33 @@ const syncActiveChatId = async () => {
   }
 };
 
+const initWhatsAppSessionUiForActiveCard = async (targetCard) => {
+  personaDrawerVisible.value = false;
+  translationDrawerVisible.value = false;
+  aiDrawerVisible.value = false;
+  aiDrawerNavNonce.value += 1;
+  drawerTranslateSettingTarget.value = 'send';
+  currentConversationId.value = '';
+
+  const fromEmit = targetCard ? String(targetCard.card_id || targetCard.cardId || '').trim() : '';
+  if (fromEmit) {
+    currentCardId.value = fromEmit;
+    await refreshActiveCardOnlineStatus();
+    return;
+  }
+
+  await syncActiveChatId();
+};
+
+const handleActiveWhatsAppCardChange = async (card, _phase) => {
+  const nextId = card ? String(card.card_id || card.cardId || '').trim() : '';
+  const prevId = String(currentCardId.value || '').trim();
+  if (nextId && prevId && nextId === prevId) {
+    return;
+  }
+  await initWhatsAppSessionUiForActiveCard(card);
+};
+
 const handleOpenDrawer = async (id) => {
   if (id === 'ai') {
     const nextVisible = !aiDrawerVisible.value;
@@ -236,6 +258,7 @@ onMounted(async () => {
 
   // Listen for open requests from WhatsApp.js
   ipc.on('open-ai-polish-drawer', (event, data) => {
+    if (String(data?.platform || '').trim() && data.platform !== 'WhatsApp') return;
     console.log('📥 [IPC] 收到打开 AI 润色面板请求:', data);
     // 立即同步会话 ID，防止后续 chat-id-change 触发清空
     const nextCardId = data?.cardId || currentCardId.value;
@@ -250,27 +273,26 @@ onMounted(async () => {
     // 避免在配置同步等可能产生的空事件中误关当前正在使用的翻译抽屉
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
-      translationDrawerVisible.value = false;
     }
-    
-    aiDrawerVisible.value = true;
+
+    drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
+    aiDrawerNavNonce.value += 1;
+    aiDrawerVisible.value = false;
+    translationDrawerVisible.value = true;
   });
 
   // Listen for conversation switch and sync chat id
   ipc.on('chat-id-change', (event, data) => {
+    const platform = String(data?.platform || '').trim();
+    if (platform && platform !== 'WhatsApp') return;
     const nextCardId = data?.cardId || currentCardId.value;
     const nextConversationId = data?.conversationId || '';
     const hasConversationChanged =
       String(nextCardId || '') !== String(currentCardId.value || '') ||
       String(nextConversationId || '') !== String(currentConversationId.value || '');
-      if(data.cardStatus==='false')  { 
-         console.log('eeeeee状态',  data);
-        return
-      }
 
     currentCardId.value = String(nextCardId || '');
     currentConversationId.value = String(nextConversationId || '');
-    console.log('eeeeee取值',  data);
     
     // Reset polish content when conversation changes to avoid stale text.
     if (hasConversationChanged) {

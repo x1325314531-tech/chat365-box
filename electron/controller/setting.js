@@ -55,6 +55,18 @@ class SettingController extends Controller {
       return { status: false, message: error.message };
     }
   }
+
+  /**
+   * 清空 translation_configs 表
+   */
+  async clearTranslationConfigs() {
+    try {
+      return await getSettingService().clearTranslationConfigs();
+    } catch (error) {
+      Log.error('[SettingController] clearTranslationConfigs error:', error);
+      return { status: false, message: error.message };
+    }
+  }
 }
 
 SettingController.toString = () => '[class SettingController]';

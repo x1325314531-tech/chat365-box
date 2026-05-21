@@ -3,12 +3,27 @@
 const { Service } = require('../lib/framework');
 const { logger: Log } = require('ee-core/log');
 const { app } = require('electron');
-const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const { DEFAULT_PLATFORM_TRANSLATION_CONFIG } = require('../bootstrap/defaults');
 
 class SettingService extends Service {
   constructor(ctx) {
     super(ctx);
+  }
+
+  notifyTranslationConfigUpdated(payload = {}) {
+    try {
+      const { webContents } = require('electron');
+      const allWebContents = webContents.getAllWebContents();
+      allWebContents.forEach((wc) => {
+        try {
+          wc.send('config-updated', payload);
+        } catch (_) {
+          // ignore
+        }
+      });
+    } catch (_) {
+      // ignore
+    }
   }
 
   /**
@@ -18,7 +33,7 @@ class SettingService extends Service {
     const platformId = String(args.platformId || '').toLowerCase();
     const accountId = String(args.accountId || 'default');
     const sessionId = String(args.sessionId || '');
-    
+
     try {
       let record = app.sdb.selectOne('translation_configs', {
         platform_id: platformId,
@@ -53,7 +68,7 @@ class SettingService extends Service {
         data: {
           ...config,
           _isSystemDefault: isSystemDefault,
-          _isIndependent: (record && record.session_id !== '') ? true : false
+          _isIndependent: !!(record && record.session_id !== '')
         }
       };
     } catch (err) {
@@ -76,7 +91,7 @@ class SettingService extends Service {
     const platformId = String(args.platformId || '').toLowerCase();
     const accountId = String(args.accountId || 'default');
     const sessionId = String(args.sessionId || '');
-    
+
     try {
       Log.info(`[SettingService] deleteTranslationConfig for platform: ${platformId}, account: ${accountId}, session: ${sessionId}`);
       app.sdb.delete('translation_configs', {
@@ -85,19 +100,10 @@ class SettingService extends Service {
         session_id: sessionId
       });
 
-      // 核心修复：删除独立配置后，也要实时通知所有窗口和 WebView 配置已更新，以便 UI 同步回退到全局配置
-      const { webContents } = require('electron');
-      const allWebContents = webContents.getAllWebContents();
-      allWebContents.forEach(wc => {
-        try {
-          wc.send('config-updated', {
-            platformId,
-            accountId,
-            sessionId
-          });
-        } catch (e) {
-          // ignore
-        }
+      this.notifyTranslationConfigUpdated({
+        platformId,
+        accountId,
+        sessionId
       });
 
       return {
@@ -121,7 +127,7 @@ class SettingService extends Service {
     const accountId = String(args.accountId || 'default');
     const sessionId = String(args.sessionId || '');
     const configData = args.configData;
-    
+
     try {
       Log.info(`[SettingService] saveTranslationConfig for platform: ${platformId}, account: ${accountId}`);
       const record = app.sdb.selectOne('translation_configs', {
@@ -129,9 +135,9 @@ class SettingService extends Service {
         platform_id: platformId,
         session_id: sessionId
       });
-      
+
       const configStr = JSON.stringify(configData);
-      
+
       if (record) {
         app.sdb.update('translation_configs', {
           config_data: configStr,
@@ -149,19 +155,10 @@ class SettingService extends Service {
         });
       }
 
-      // 实时通知所有窗口和 WebView 配置已更新
-      const { webContents } = require('electron');
-      const allWebContents = webContents.getAllWebContents();
-      allWebContents.forEach(wc => {
-        try {
-          wc.send('config-updated', {
-            platformId,
-            accountId,
-            sessionId
-          });
-        } catch (e) {
-          // ignore
-        }
+      this.notifyTranslationConfigUpdated({
+        platformId,
+        accountId,
+        sessionId
       });
 
       return {
@@ -173,6 +170,33 @@ class SettingService extends Service {
       return {
         status: false,
         message: '保存失败: ' + err.message
+      };
+    }
+  }
+
+  /**
+   * 清空 session.db 中的 translation_configs 表
+   */
+  async clearTranslationConfigs() {
+    try {
+      Log.info('[SettingService] clearTranslationConfigs');
+      const info = app.sdb.db.prepare('DELETE FROM translation_configs').run();
+
+      this.notifyTranslationConfigUpdated({
+        table: 'translation_configs',
+        cleared: true
+      });
+
+      return {
+        status: true,
+        message: '清空成功',
+        changes: info.changes || 0
+      };
+    } catch (err) {
+      Log.error('[SettingService] clearTranslationConfigs error:', err);
+      return {
+        status: false,
+        message: '清空失败: ' + err.message
       };
     }
   }

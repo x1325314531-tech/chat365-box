@@ -221,6 +221,7 @@ class TranslateConfigCtrController extends Controller {
    */
   async getTranslateCfgByPlatform_onFile(opts) {
     try {
+      const wantsMeta = !!(opts && typeof opts === 'object' && opts.withMeta === true);
       const platform =
         typeof opts === 'string'
           ? normalizePlatformId(opts)
@@ -229,8 +230,17 @@ class TranslateConfigCtrController extends Controller {
         return null;
       }
       const configStorage = getConfigJsonStorage();
-      const raw = configStorage.getItem(getTranslateConfigStorageKey(platform));
-      return mergeConfigTranslate(raw && typeof raw === 'object' ? raw : null);
+      const storageKey = getTranslateConfigStorageKey(platform);
+      const raw = configStorage.getItem(storageKey);
+      const hasStoredConfig = !!(raw && typeof raw === 'object' && Object.keys(raw).length > 0);
+      const mergedConfig = mergeConfigTranslate(hasStoredConfig ? raw : null);
+      if (!wantsMeta) {
+        return mergedConfig;
+      }
+      return {
+        ...mergedConfig,
+        _hasStoredConfig: hasStoredConfig,
+      };
     } catch (err) {
       Log.error('读取平台全局翻译配置失败:', err);
       return null;
