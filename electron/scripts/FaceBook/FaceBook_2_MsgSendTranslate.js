@@ -200,12 +200,26 @@
 
   // 启动时从配置文件恢复翻译模式。
   const hydrateFyTypeFromConfigNew = async () => {
+    const account = await ctx.fetchAccountInfo(); 
+    if(account && account.translated===0 && account.aiTranslated===0 &&account.aiPolishing===0){
+      currentFyType = 9;//强制切换到9不翻译
+      window.electronAPI?.showNotification?.({ message: '无翻译权限，请联系管理员开启', type: 'is-danger',duration:1500 });
+      return;
+    } 
     try {
       const cfg = await fetchTranslateConfigNew({ force: true });
       const savedFyType = Number(cfg?.uiState?.fyType);
       if ([0, 1, 2, 5, 6, 9].includes(savedFyType)) {
         currentFyType = savedFyType;
       }
+      if( (currentFyType===1 || currentFyType===2) && account && account.translated===0){
+        currentFyType = 9;//强制切换到9不翻译
+      }else if(currentFyType===5 && account && account.aiTranslated===0){
+        currentFyType = 9;//强制切换到9不翻译
+      }else if(currentFyType===6 && account && account.aiPolishing===0){ 
+        currentFyType = 9;//强制切换到9不翻译
+      }
+      return;
     } catch (_) {}
   };
 
@@ -1351,10 +1365,23 @@
         else openFyMenu();
       });
       fySettingMenu.querySelectorAll('[data-fy-option]').forEach((node) => {
-        node.onclick = (ev) => {
+        node.onclick = async (ev) => {
           if (ev.target.closest('[data-fy-gear]')) return;
           ev.stopPropagation();
-          const value = Number(node.getAttribute('data-value'));
+          let value = Number(node.getAttribute('data-value'));
+          const account = await ctx.fetchAccountInfo();
+          //account.translated=0;//测试用的
+          if( ( value===1 || value===2 )  &&  account?.translated===0        ){
+            window.electronAPI?.showNotification?.({ message: '无普通翻译权限，请联系管理员开启', type: 'is-danger',duration:1500 });
+            value=9;//强制切换到9不翻译
+          }else if(  value===5 &&  account?.aiTranslated===0        ){
+            window.electronAPI?.showNotification?.({ message: '无Ai翻译权限，请联系管理员开启', type: 'is-danger' ,duration:1500});
+            value=9;//强制切换到9不翻译
+          }else if(  value===6 &&  account?.aiPolishing===0        ){
+            window.electronAPI?.showNotification?.({ message: '无Ai润色权限，请联系管理员开启', type: 'is-danger',duration:1500 });
+            value=9;//强制切换到9不翻译
+          }
+          console.log('------fetchAccountInfo------',);
           setFyType(value);
           if (value !== 2) resetPreviewState();
           if (value !== 6) hideAiRecommendUI();

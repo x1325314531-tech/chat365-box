@@ -4,6 +4,8 @@
   sessionKey,
   platform
 }
+(2)webview-url-changed
+通知变化
 -->
 <template>
   <div class="translate-config">
@@ -22,18 +24,17 @@
     <template v-else>
     <div class="config-header">
       <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
-
     </div>
 
-    <div class="form-item form-item--independent">
+    <div class="form-item form-item--independent"   >
       <div class="form-item-left">
         <div class="form-label">独立翻译配置</div>
-        
       </div>
       <el-switch v-model="IsIndependentConfig" style="--el-switch-on-color:#2ed36a;--el-switch-off-color:#bfbfbf" />
     </div>
 
     <div class="config-scroll-area">
+      <div class="config-scroll-inner">
       <div class="top-tabs">
         <button
           type="button"
@@ -204,6 +205,7 @@
           </div>
         </div>
       </template>
+      </div>
     </div>
 
     <div class="form-actions">
@@ -590,7 +592,7 @@ const handleSave = async () => {
       if (!sessionKey) {
         Notification.message({
           type: 'warning',
-          message: '无法获取当前 Messenger 会话，请先打开具体聊天再保存独立配置',
+          message: '无法获取当前会话，请先打开具体聊天再保存独立配置',
         });
         return;
       }
@@ -744,14 +746,33 @@ watch(
 </script>
 
 <style scoped>
-.translate-config {
+.translate-config { 
   background: #fff;
   border-radius: 8px;
-  padding: 14px;
+  /* 上/左/下 14px；右侧 0，滚动条贴面板右缘 */
+  padding-top: 14px;
+  padding-bottom: 14px;
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
   box-sizing: border-box;
+}
+
+.config-header,
+.form-item--independent,
+.config-scroll-inner,
+.form-actions,
+.empty-state-wrapper--page {
+  padding-right: 20px;
+  padding-left: 20px;
+  box-sizing: border-box;
+}
+
+.config-header {
+  flex-shrink: 0;
+  padding-top: 14px;
 }
 
 .config-header h3 {
@@ -868,9 +889,8 @@ watch(
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 4px;
-  display: flex;
-  flex-direction: column;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
 .empty-state-wrapper {
@@ -886,7 +906,6 @@ watch(
   flex: 1;
   min-height: 0;
   width: 100%;
-  box-sizing: border-box;
   align-self: stretch;
 }
 
@@ -962,21 +981,24 @@ watch(
 }
 
 .section-content {
-  padding: 14px 6px 6px;
+  padding: 14px 0 6px;
 }
 
 .form-item {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 8px 0;
+  padding-top: 8px ;
+  padding-bottom: 8px;
   border-bottom: 1px solid #f5f5f5;
   gap: 0px;
 }
 
 .form-item--independent {
   align-items: center;
-  padding: 10px 6px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  flex-shrink: 0;
 }
 
 .form-item--independent .form-label {
@@ -1074,6 +1096,7 @@ watch(
 }
 
 .form-actions {
+  flex-shrink: 0;
   border-top: 1px solid #f0f0f0;
   padding-top: 10px;
   display: flex;
