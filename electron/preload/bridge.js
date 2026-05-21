@@ -4,9 +4,28 @@ const { contextBridge, ipcRenderer } = require('electron');
 console.log('🌉 [Chat365] Bridge loaded for:', window.location.href);
 
 // ========== 核心：独立通知函数（preload 作用域内） ==========
+/** 通知自动隐藏默认时长（毫秒） */
+const NOTIFICATION_DEFAULT_DURATION_MS = 3789;
+/** 鼠标移出后重新计时的默认时长（毫秒） */
+const NOTIFICATION_HOVER_RESUME_DURATION_MS = 2000;
+
+const resolveNotificationDurationMs = (value, fallback) => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+};
+
 // 此函数在 preload 作用域中定义，contextBridge 和 IPC 监听器都可以直接调用
 // 解决了 contextIsolation 下 preload 无法访问 window.electronAPI 的问题
-function _showNotification({ message = '默认通知', type = 'is-info', position = 'center' }) {
+function _showNotification({
+  message = '默认通知',
+  type = 'is-info',
+  position = 'center',
+  duration = NOTIFICATION_DEFAULT_DURATION_MS,
+  hoverDuration = NOTIFICATION_HOVER_RESUME_DURATION_MS,
+}) {
+  const autoHideMs = resolveNotificationDurationMs(duration, NOTIFICATION_DEFAULT_DURATION_MS);
+  const hoverHideMs = resolveNotificationDurationMs(hoverDuration, NOTIFICATION_HOVER_RESUME_DURATION_MS);
   const normalizedType = type.startsWith('is-') ? type : `is-${type}`;
 
   const types = {
@@ -95,18 +114,23 @@ function _showNotification({ message = '默认通知', type = 'is-info', positio
   };
 
   notification.lastElementChild.onclick = closeHandler;
-  const startTimer = (duration) => { removeTimer = setTimeout(closeHandler, duration); };
-  startTimer(4500);
-  notification.onmouseenter = () => clearTimeout(removeTimer);
-  notification.onmouseleave = () => startTimer(2000);
+  const startTimer = (ms) => {
+    clearTimeout(removeTimer);
+    if (ms > 0) removeTimer = setTimeout(closeHandler, ms);
+  };
+  if (autoHideMs > 0) {
+    startTimer(autoHideMs);
+    notification.onmouseenter = () => clearTimeout(removeTimer);
+    notification.onmouseleave = () => startTimer(hoverHideMs);
+  }
 }
 
 // ========== IPC 监听：在 contextBridge 之前注册，直接调用 _showNotification ==========
 // 不依赖 window.electronAPI，不依赖页面 load 事件，确保第一时间接收消息
 ipcRenderer.on('show-notify', (_event, args) => {
   console.log('🌉 [Chat365] show-notify received (preload scope):', args);
-  const { type, message, position = 'center' } = args || {};
-  _showNotification({ message, type, position });
+  const { type, message, position = 'center', duration, hoverDuration } = args || {};
+  _showNotification({ message, type, position, duration, hoverDuration });
 });
 
 // ========== contextBridge：暴露 API 给渲染进程 ==========
