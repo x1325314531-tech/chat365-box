@@ -1,3 +1,4 @@
+/**----  在输入框，添加遮罩层，用于提示：翻译中 -----**/
 (() => {
   const ctx = window.__chat365_fb_ctx;
   if (!ctx) return;
