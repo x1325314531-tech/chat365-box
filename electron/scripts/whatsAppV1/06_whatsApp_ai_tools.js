@@ -60,62 +60,103 @@ const setFyType = (val) => {
 
 async function persistFyTypeToConfig(type) {
     try {
-        const config = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
-           platform: 'whatsapp'
-         });
-         if (!config) {
-         console.error('鉂?[Config] 鑾峰彇褰撳墠閰嶇疆澶辫触:', config);
-             return;
-         }
-         if (!config.sendSettings) config.sendSettings = {};
-         if (!config.uiState) config.uiState = {};
-         const normalizedType = normalizeFyType(type);
-const getNonAiChannel = () => {
-    const current = String(config.sendSettings.send_normal_LanguageChannel || '');
-    if (!current || current.toLowerCase() === 'ai') return 'Baidu';
-    return current;
-};
+        const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
+        const sessionId = formatSessionId(rawChatId);
+        
+        let isIndependent = false;
+        let config = null;
+        
+        if (sessionId && sessionId !== 'default') {
+            try {
+                const sessionCfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
+                    platform: 'whatsapp',
+                    sessionKey: sessionId
+                });
+                if (sessionCfg && sessionCfg.IsIndependentConfig) {
+                    config = sessionCfg;
+                    isIndependent = true;
+                    console.log('💾 [Config] 命中独立配置，准备修改模式');
+                }
+            } catch (e) {
+                console.error('❌ [Config] 获取独立配置失败:', e);
+            }
+        }
+        
+        if (!config) {
+            config = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
+                platform: 'whatsapp'
+            });
+            console.log('💾 [Config] 使用全局配置，准备修改模式');
+        }
 
-const applyByType = {
-    1: () => {
-        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-        config.sendSettings.send_ai_emotionToggle = false;
-    },
-    2: () => {
-        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-        config.sendSettings.send_ai_emotionToggle = false;
-    },
-    5: () => {
-        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-        config.sendSettings.send_ai_emotionToggle = false;
-    },
-    6: () => {
-        config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-        config.sendSettings.send_ai_emotionToggle = true;
-    },
-    9: () => {
-        config.sendSettings.send_ai_emotionToggle = false;
-    }
-};
+        if (!config) {
+            console.error('❌ [Config] 获取配置失败');
+            return;
+        }
 
-if (applyByType[normalizedType]) {
-    applyByType[normalizedType]();
-}
-config.uiState.fyType = normalizedType;
-config.savedAt = new Date().toISOString();
-console.log('💾 [Config] 正在保存翻译模式:', type, config);
+        if (!config.sendSettings) config.sendSettings = {};
+        if (!config.uiState) config.uiState = {};
+        const normalizedType = normalizeFyType(type);
+        const getNonAiChannel = () => {
+            const current = String(config.sendSettings.send_normal_LanguageChannel || '');
+            if (!current || current.toLowerCase() === 'ai') return 'Baidu';
+            return current;
+        };
 
-const saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateCfgByPlatform_onFile', {
-    platform: 'whatsapp',
-    ...config
-});
+        const applyByType = {
+            1: () => {
+                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+                config.sendSettings.send_ai_emotionToggle = false;
+            },
+            2: () => {
+                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+                config.sendSettings.send_ai_emotionToggle = false;
+            },
+            5: () => {
+                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+                config.sendSettings.send_ai_emotionToggle = false;
+            },
+            6: () => {
+                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
+                config.sendSettings.send_ai_emotionToggle = true;
+            },
+            9: () => {
+                config.sendSettings.send_ai_emotionToggle = false;
+            }
+        };
 
-if (saveRes && saveRes.success) {
-    console.log('✅ [Config] 翻译模式持久化成功');
-    await syncGlobalConfig();
-} else {
-    console.error('❌ [Config] 翻译模式持久化失败', saveRes);
-}
+        if (applyByType[normalizedType]) {
+            applyByType[normalizedType]();
+        }
+        config.uiState.fyType = normalizedType;
+        config.savedAt = new Date().toISOString();
+
+        let saveRes;
+        if (isIndependent) {
+            console.log('💾 [Config] 正在保存独立翻译模式:', type, config);
+            saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
+                platform: 'whatsapp',
+                IsIndependentConfig: true,
+                _sessionKey: sessionId,
+                sendSettings: config.sendSettings,
+                receiveSettings: config.receiveSettings,
+                uiState: config.uiState,
+                globalSettings: config.globalSettings || {}
+            });
+        } else {
+            console.log('💾 [Config] 正在保存全局翻译模式:', type, config);
+            saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateCfgByPlatform_onFile', {
+                platform: 'whatsapp',
+                ...config
+            });
+        }
+
+        if (saveRes && saveRes.success) {
+            console.log('✅ [Config] 翻译模式持久化成功');
+            await syncGlobalConfig();
+        } else {
+            console.error('❌ [Config] 翻译模式持久化失败', saveRes);
+        }
     } catch (e) {
         console.error('❌ [Config] persistFyTypeToConfig 异常:', e);
     }
@@ -123,6 +164,27 @@ if (saveRes && saveRes.success) {
 
 function updateFyTypeUi() {
     const currentVal = getFyType();
+    
+    // 1. 更新主输入框上方翻译选择按钮的文本标签 (对应蓝色圈圈)
+    const label = document.getElementById('chat365-fy-label');
+    if (label) {
+        label.textContent = FY_OPTIONS.find(o => o.value === currentVal)?.label || '不翻译';
+    }
+    
+    // 2. 更新主输入框上方翻译下拉菜单中选项的激活状态 (is-active)
+    const menu = document.getElementById('chat365-fy-menu');
+    if (menu) {
+        menu.querySelectorAll('.chat365-fy-option').forEach(option => {
+            const val = Number(option.getAttribute('data-value'));
+            if (val === currentVal) {
+                option.classList.add('is-active');
+            } else {
+                option.classList.remove('is-active');
+            }
+        });
+    }
+
+    // 3. 更新其他可能存在的翻译选项按钮状态
     document.querySelectorAll('.fy-option-btn').forEach(btn => {
         const val = Number(btn.getAttribute('data-value'));
         if (val === currentVal) {
@@ -304,11 +366,11 @@ function showPdrPanel(text) {
     const rawChatId = getCurrentChatId();
     const sessionId = formatSessionId(rawChatId);
     
-    window.electronAPI.ipcRenderer.send('open-ai-drawer', {
-        text: text,
-        originalText: text,
-        chatId: sessionId || 'default'
-    }); 
+    // window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+    //     text: text,
+    //     originalText: text,
+    //     chatId: sessionId || 'default'
+    // }); 
     console.log('✅ [AI Polish] 准备唤起网页润色面板, 原文:', text.substring(0, 30));
 currentPdrOriginalText = text;
 ensurePdrPanel();
@@ -1035,6 +1097,9 @@ function injectAiToolbar() {
                 const val = Number(option.getAttribute('data-value'));
                 console.log('wwwwww选择翻译类型', val);
                 setFyType(val);
+                if (typeof clearPdrPanelAfterSend === 'function') {
+                    clearPdrPanelAfterSend();
+                }
                 menu.classList.remove('show');
                 fyGroup.classList.remove('open');
             };
