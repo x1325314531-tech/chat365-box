@@ -135,7 +135,10 @@ export function getCachedBoxAgentDictOptions(dictType) {
  * @returns {Promise<Array<{label:string,value:string}>|null>}
  */
 export async function loadBoxAgentDictOptions(dictType, force = false) {
+  console.log('参数',dictCaches, dictType);
   const cache = dictCaches[dictType];
+  console.log('本地存储', cache);
+  
   if (!cache) return null;
   if (!force && isDictCacheFresh(dictType)) {
     return cache.data;

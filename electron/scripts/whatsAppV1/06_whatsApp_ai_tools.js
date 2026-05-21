@@ -347,10 +347,10 @@ function replaceInputWithAiTranslation(translatedText) {
 
         // window.electronAPI.showNotification({ message: '✨ AI 翻译已应用', type: 'is-success' });
         
-        // 视觉反馈动画
-        editableDiv.style.transition = 'background 0.3s';
-        editableDiv.style.background = 'rgba(37, 211, 102, 0.15)';
-        setTimeout(() => editableDiv.style.background = '', 500);
+            // 视觉反馈动画
+            editableDiv.style.transition = 'background 0.3s';
+            editableDiv.style.background = 'rgba(37, 211, 102, 0.15)';
+            setTimeout(() => editableDiv.style.background = '', 500);
     }
 }
 
@@ -398,7 +398,29 @@ if (transNode) {
         translateTextAPI(text, 'auto', targetLang).then(res => {
             if (res && res.success && res.data) {
                 const safeText = res.data.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                transNode.innerHTML = transIcon + '<span>' + safeText + '</span>';
+                transNode.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                        <div style="flex:1;">
+                            ${transIcon}<span>${safeText}</span>
+                        </div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+                            <button class="pdr-origin-add-btn" title="应用到输入框" onmouseover="this.style.background='#f3f4f6';this.style.transform='translateY(-1px)';" onmouseout="this.style.background='#fff';this.style.transform='none';" style="display:flex;align-items:center;gap:4px;border:1px solid #e5e7eb;background:#fff;color:#4b5563;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 1px 2px rgba(0,0,0,0.05);">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>应用
+                            </button>
+                            <button class="pdr-origin-send-btn" title="直接发送" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 4px 8px rgba(34, 197, 94, 0.3)';" onmouseout="this.style.transform='none';this.style.boxShadow='0 2px 4px rgba(34, 197, 94, 0.2)';" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>发送
+                            </button>
+                        </div>
+                    </div>
+                `;
+                transNode.style.maxHeight = 'none'; // 移除高度限制，确保按钮完整显示
+                const addBtn = transNode.querySelector('.pdr-origin-add-btn');
+                const sendBtn = transNode.querySelector('.pdr-origin-send-btn');
+                if (addBtn) addBtn.onclick = () => replaceInputWithPdrSuggestion(res.data);
+                if (sendBtn) sendBtn.onclick = () => {
+                    sendPolishedMessage(res.data);
+                    setTimeout(() => clearPdrPanelAfterSend(), 700);
+                };
             } else {
                 transNode.innerHTML = transIcon + '<span>翻译失败</span>';
             }
@@ -792,12 +814,12 @@ function replaceInputWithPdrSuggestion(suggestion) {
                       }, 50)
                     }, 100)
                  }, 150)
-        window.electronAPI.showNotification({ message: '✨ AI 优化内容已应用至草稿', type: 'is-success' });
+            window.electronAPI.showNotification({ message: '✨ AI 优化内容已应用至草稿', type: 'is-success' });
         
-        // 微动画反馈
-        editableDiv.style.transition = 'background 0.3s';
-        editableDiv.style.background = 'rgba(46, 211, 106, 0.1)';
-        setTimeout(() => editableDiv.style.background = '', 500);
+            // 微动画反馈
+            editableDiv.style.transition = 'background 0.3s';
+            editableDiv.style.background = 'rgba(46, 211, 106, 0.1)';
+            setTimeout(() => editableDiv.style.background = '', 500);
     }
 }
 
@@ -829,15 +851,15 @@ function sendPolishedMessage(text) {
                     }, 100)
                  }, 150)
         // 稍微延迟后点击发送
-        setTimeout(() => {
-            const sendBtn = document.querySelector('footer span[data-icon="wds-ic-send-filled"]')?.closest('button') || 
-                            document.querySelector('footer span[data-icon="send"]')?.closest('button');
-            if (sendBtn) {
-                console.log('🚀 [AI] 正在自动点击发送按钮');
-                _isSendingProgrammatically = true;
-                sendBtn.click();
-                setTimeout(() => { _isSendingProgrammatically = false; }, 1000);
-            }
+            setTimeout(() => {
+                const sendBtn = document.querySelector('footer span[data-icon="wds-ic-send-filled"]')?.closest('button') || 
+                                document.querySelector('footer span[data-icon="send"]')?.closest('button');
+                if (sendBtn) {
+                    console.log('🚀 [AI] 正在自动点击发送按钮');
+                    _isSendingProgrammatically = true;
+                    sendBtn.click();
+                    setTimeout(() => { _isSendingProgrammatically = false; }, 1000);
+                }
         }, 500);
     }
 }

@@ -380,19 +380,8 @@ function startMonitor() {
     console.log('输入框元素:', editableDiv ? '找到' : '未找到');
 
     if (editableDiv) {
-        console.log('✅ 找到输入框，添加事件监听');
+        console.log('✅ 找到输入框，检查状态恢复');
 
-        // 移除可能存在的旧监听器
-        // 关键修复：移除监听器时必须与添加时的 useCapture 参数（true）一致
-        editableDiv.removeEventListener('keydown', handleKeyDown, true);
-        editableDiv.removeEventListener('input', handleInput, true);
-
-        // 添加新的事件监听器
-        editableDiv.addEventListener('keydown', handleKeyDown, true);
-        editableDiv.addEventListener('input', handleInput, true);
-
-        console.log('✅ 事件监听器已添加');
-        
         // 关键增强：如果是会话切换触发的重新监控，检测是否有之前产生的未发送预览需要恢复
         if (lastPreviewedTranslation && lastPreviewedSource) {
             const currentContent = getInputContent();
@@ -406,114 +395,139 @@ function startMonitor() {
                 setTimeout(() => updatePreviewUI(lastPreviewedTranslation), 100);
             }
         }
-
-        // ====== 发送按钮点击拦截 ======
-        // 使用捕获阶段监听 footer 内的点击，判断是否点击了发送按钮
-        const footer = document.querySelector('footer');
-        if (footer && !footer.__sendBtnIntercepted) {
-            footer.__sendBtnIntercepted = true;
-            footer.addEventListener('click', function handleSendButtonClick(e) {
-                // 检查点击目标是否是发送按钮或其子元素
-                const sendIcon = e.target.closest('span[data-icon="wds-ic-send-filled"]') ||
-                                 e.target.querySelector('[data-icon="wds-ic-send-filled"]');
-                if (!sendIcon) return; // 不是发送按钮，放行
-
-                // 如果是程序内部调用 sendMsg()，直接放行，不拦截
-                if (_isSendingProgrammatically) return;
-
-                const inputText = getInputContent();
-                if (!inputText || !inputText.trim()) return; // 空内容，放行
-
-                // 核心修复：立即同步拦截，防止异步导致发送中文
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-
-                // --- 1. 发送防抖与防重复提交锁 (Anti-Shake & Submit Lock) ---
-                const now = Date.now();
-                if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
-                    console.log('⚡ [Anti-Shake] 点击太快,已拦截重复发送');
-                    return;
-                }
-                if (window._chat365_state.isSending) {
-                    console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复点击');
-                    return;
-                }
-                
-                window._chat365_state.lastSendTime = now;
-                window._chat365_state.isSending = true;
-
-                const unlockTimeout = setTimeout(() => {
-                    window._chat365_state.isSending = false;
-                }, 15000); // 15秒兜底解锁
-
-                const releaseLock = () => {
-                    window._chat365_state.isSending = false;
-                    clearTimeout(unlockTimeout);
-                };
-
-                // --- 2. 异步处理流程 ---
-                (async () => {
-                    try {
-                        // 中文消息拦截 (shouldBlockChinese 内部已处理 isAuto 逻辑)
-                        if (shouldBlockChinese(inputText)) return releaseLock();
-
-                        // 敏感词检测
-                        const sensitiveCheck = await checkSensitiveContent(inputText);
-                        if (sensitiveCheck.isSensitive) {
-                            console.warn('🚫 检测到敏感内容，阻止发送');
-                            window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
-                            showSensitiveWarning(sensitiveCheck.reason);
-                            return releaseLock();
-                        }
-
-                        // 场景分发
-                        const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
-
-                        if (fyType === 9) { // 不翻译
-                            console.log('🖱️ 点击发送按钮 - 直接发送');
-                            sendMsg();
-                        } else if (fyType === 6) { // AI 润色
-                            if (inputText !== lastPolishedText) {
-                                console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
-                                showPdrPanel(inputText);
-                            } else {
-                                sendMsg();
-                            }
-                        } else if (fyType === 1 || fyType === 5) { // 直发
-                            console.log('🖱️ 点击发送按钮 - 自动翻译(直发)');
-                            if (hasActiveTranslationPreview()) {
-                                await confirmPreviewAndSend();
-                            } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
-                                window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
-                            } else {
-                                await executeTranslationFlow(inputText);
-                            }
-                        } else if (fyType === 2) { // 预览
-                            console.log('🖱️ 点击发送按钮 - 自动翻译(预览)');
-                            if (hasActiveTranslationPreview()) {
-                                await confirmPreviewAndSend();
-                            } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
-                                window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
-                            } else {
-                                await executeTranslationFlow(inputText);
-                            }
-                        } else {
-                            sendMsg();
-                        }
-                    } catch (error) {
-                        console.error('发送流程异常:', error);
-                    } finally {
-                        releaseLock();
-                    }
-                })();
-            }, true); // 捕获阶段
-            console.log('✅ 发送按钮点击拦截器已添加');
-        }
-    } else {
-        console.error('❌ 未找到输入框元素，500ms后重试');
-        setTimeout(startMonitor, 500);
     }
+}
+
+// ================= 全局事件代理 =================
+/**
+ * 核心：使用全局捕获阶段代理事件，彻底免疫 WhatsApp (React) 对 footer 或输入框的重建。
+ * 无论输入框何时被销毁重铸，监听永远生效。
+ */
+function setupGlobalInputDelegation() {
+    if (window._chat365_globalDelegationSetup) return;
+    window._chat365_globalDelegationSetup = true;
+
+    // 1. 代理 keydown
+    document.addEventListener('keydown', (e) => {
+        const target = e.target;
+        if (target && target.matches && (target.matches('footer div[contenteditable="true"]') || target.closest('footer div[contenteditable="true"]'))) {
+           
+        }
+         if (typeof handleKeyDown === 'function') handleKeyDown(e);
+    }, true);
+
+    // 2. 代理 input
+    document.addEventListener('input', (e) => {
+        const target = e.target;
+        if (target && target.matches && (target.matches('footer div[contenteditable="true"]') || target.closest('footer div[contenteditable="true"]'))) {
+            if (typeof handleInput === 'function') handleInput(e);
+        }
+    }, true);
+
+    // 3. 代理发送按钮点击
+    document.addEventListener('click', (async (e) => {
+        const target = e.target;
+        if (!target || !target.closest) return;
+
+        // 必须在 footer 内
+        const footer = target.closest('footer');
+        if (!footer) return;
+
+        // 检查点击目标是否是发送按钮或其子元素
+        const sendIcon = target.closest('span[data-icon="wds-ic-send-filled"]') ||
+                         (target.nodeType === Node.ELEMENT_NODE && target.querySelector('[data-icon="wds-ic-send-filled"]'));
+        if (!sendIcon) return; // 不是发送按钮，放行
+
+        // 如果是程序内部调用 sendMsg()，直接放行，不拦截
+        if (_isSendingProgrammatically) return;
+
+        const inputText = getInputContent();
+        if (!inputText || !inputText.trim()) return; // 空内容，放行
+
+        // 核心修复：立即同步拦截，防止异步导致发送中文
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        // --- 1. 发送防抖与防重复提交锁 (Anti-Shake & Submit Lock) ---
+        const now = Date.now();
+        if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
+            console.log('⚡ [Anti-Shake] 点击太快,已拦截重复发送');
+            return;
+        }
+        if (window._chat365_state.isSending) {
+            console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复点击');
+            return;
+        }
+        
+        window._chat365_state.lastSendTime = now;
+        window._chat365_state.isSending = true;
+
+        const unlockTimeout = setTimeout(() => {
+            window._chat365_state.isSending = false;
+        }, 15000); // 15秒兜底解锁
+
+        const releaseLock = () => {
+            window._chat365_state.isSending = false;
+            clearTimeout(unlockTimeout);
+        };
+
+        // --- 2. 异步处理流程 ---
+        try {
+            // 中文消息拦截 (shouldBlockChinese 内部已处理 isAuto 逻辑)
+            if (shouldBlockChinese(inputText)) return releaseLock();
+
+            // 敏感词检测
+            const sensitiveCheck = await checkSensitiveContent(inputText);
+            if (sensitiveCheck.isSensitive) {
+                console.warn('🚫 检测到敏感内容，阻止发送');
+                window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
+                showSensitiveWarning(sensitiveCheck.reason);
+                return releaseLock();
+            }
+
+            // 场景分发
+            const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+
+            if (fyType === 9) { // 不翻译
+                console.log('🖱️ 点击发送按钮 - 直接发送');
+                sendMsg();
+            } else if (fyType === 6) { // AI 润色
+                if (inputText !== lastPolishedText) {
+                    console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
+                    showPdrPanel(inputText);
+                } else {
+                    sendMsg();
+                }
+            } else if (fyType === 1 || fyType === 5) { // 直发
+                console.log('🖱️ 点击发送按钮 - 自动翻译(直发)');
+                if (hasActiveTranslationPreview()) {
+                    await confirmPreviewAndSend();
+                } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
+                    window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
+                } else {
+                    await executeTranslationFlow(inputText);
+                }
+            } else if (fyType === 2) { // 预览
+                console.log('🖱️ 点击发送按钮 - 自动翻译(预览)');
+                if (hasActiveTranslationPreview()) {
+                    await confirmPreviewAndSend();
+                } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
+                    window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
+                } else {
+                    await executeTranslationFlow(inputText);
+                }
+            } else {
+                sendMsg();
+            }
+        } catch (error) {
+            console.error('发送流程异常:', error);
+        } finally {
+            releaseLock();
+        }
+    }), true); // 捕获阶段
+    
+    console.log('✅ 全局事件代理 (Input/Keydown/Click) 已启动');
 }
 
 // 处理输入变化，清除预览状态
@@ -1584,9 +1598,11 @@ function monitorMainNode() {
                         processImageMessageList();
                         processVoiceMessageList(); // 已包含语音，startVoiceMessageMonitor 不再重复
                         initSidebarResize();
-                        startMonitor(); // 【性能优化】循环兜底检查输入框绑定
+                        // startMonitor 已迁移至 setupInputObserver 事件驱动，移除轮询
                     }, 2000); // 【性能优化】500ms → 2000ms，大幅减少 CPU 占用
-                    setSafeInterval('injectAiToolbar', () => injectAiToolbar(), 5000); // 【性能优化】3000ms → 5000ms
+                    setupAiToolbarObserver(); // 【性能优化】5s轮询 → MutationObserver 事件驱动，零空转 CPU 占用
+                    setupInputObserver();     // 【性能优化】2s轮询 startMonitor → MutationObserver 精准感知输入框挂载
+                    setupGlobalInputDelegation(); // 启动全局事件代理 (键盘/点击)
                     startMediaPreviewMonitor();
                     startVoiceMessageMonitor(); // 启动语音消息监控
                     // 登录成功后延迟读取 WhatsApp 联系人 (等待 IndexedDB 同步完成)
@@ -1676,6 +1692,126 @@ function monitorMainNode() {
                 });
             }
         }, true);
+    }
+
+    /**
+     * 【替代 setSafeInterval】事件驱动注入 AI 工具栏：
+     * 监听 #main 容器，一旦 footer 节点被 React 重建（切换会话/首次加载），立即触发注入。
+     * 相比 5s 轮询，完全无空转 CPU 占用，响应也更即时（毫秒级）。
+     */
+    function setupAiToolbarObserver() {
+        // 防重：只允许挂载一个 Observer 实例
+        if (window._chat365_aiToolbarObserver) return;
+
+        const triggerInject = () => {
+            if (typeof injectAiToolbar === 'function') {
+                injectAiToolbar();
+            }
+        };
+
+        const main = document.getElementById('main');
+        if (!main) {
+            // #main 还未渲染（极端冷启动场景），用一次性 Observer 等它出现后再重试
+            const waitForMain = new MutationObserver((_, obs) => {
+                if (document.getElementById('main')) {
+                    obs.disconnect();
+                    setupAiToolbarObserver();
+                }
+            });
+            waitForMain.observe(document.body, { childList: true, subtree: true });
+            return;
+        }
+
+        // 首次立即执行一次（页面已存在 footer 的场景）
+        triggerInject();
+
+        // 核心：监听 #main 子树，捕捉 footer 被 React 新增的瞬间
+        window._chat365_aiToolbarObserver = new MutationObserver((mutations) => {
+            for (const mutation of mutations) {
+                if (mutation.type !== 'childList' || mutation.addedNodes.length === 0) continue;
+
+                // 判断新增节点中是否包含 footer，或新增的子树里有 footer
+                let footerFound = false;
+                for (const node of mutation.addedNodes) {
+                    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                    if (node.tagName === 'FOOTER' || node.querySelector?.('footer')) {
+                        footerFound = true;
+                        break;
+                    }
+                }
+
+                if (footerFound) {
+                    // 工具栏尚未注入才触发，避免无意义重绘
+                    if (!document.getElementById('chat365-toolbars-wrapper')) {
+                        console.log('🔧 [AI] footer 节点已重建，触发工具栏注入');
+                        triggerInject();
+                    }
+                    break;
+                }
+            }
+        });
+
+        // subtree:false + childList:true 只监听 #main 一级子节点，性能极佳
+        window._chat365_aiToolbarObserver.observe(main, { childList: true, subtree: false });
+        console.log('👀 [AI] AI 工具栏 MutationObserver 已启动（监听 #main 直接子节点）');
+    }
+
+    /**
+     * 【替代 mainLoop 中的 startMonitor 轮询】事件驱动绑定输入框监听器：
+     * 监听 #main 子树，一旦 WhatsApp 输入框（editableDiv）被 React 挂载，立即调用 startMonitor()。
+     * 相比 2s 轮询，零空转，且响应更即时（毫秒级）。
+     */
+    function setupInputObserver() {
+        // 防重：只允许挂载一个实例
+        if (window._chat365_inputObserver) return;
+
+        // 50ms 防抖：将同一帧内的多次 DOM 变更合并为一次 startMonitor 调用
+        let _debounceTimer = null;
+        const triggerMonitor = () => {
+            clearTimeout(_debounceTimer);
+            _debounceTimer = setTimeout(() => {
+                if (typeof startMonitor === 'function') startMonitor();
+            }, 50);
+        };
+
+        const main = document.getElementById('main');
+        if (!main) {
+            // #main 尚未渲染，等待后重试
+            const waitForMain = new MutationObserver((_, obs) => {
+                if (document.getElementById('main')) {
+                    obs.disconnect();
+                    setupInputObserver();
+                }
+            });
+            waitForMain.observe(document.body, { childList: true, subtree: true });
+            return;
+        }
+
+        // 首次立即绑定（输入框可能已存在）
+        triggerMonitor();
+
+        // 核心：监听 #main 整棵子树，捕捉 editableDiv 被 React 挂载的瞬间
+        window._chat365_inputObserver = new MutationObserver((mutations) => {
+            for (const mutation of mutations) {
+                if (mutation.type !== 'childList' || mutation.addedNodes.length === 0) continue;
+                for (const node of mutation.addedNodes) {
+                    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                    // 新增节点本身就是输入框，或其子树内包含输入框
+                    const isInputBox =
+                        node.matches?.('div[aria-owns="emoji-suggestion"][contenteditable="true"]') ||
+                        node.querySelector?.('div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+                    if (isInputBox) {
+                        console.log('🎯 [Monitor] 检测到输入框节点出现，触发 startMonitor()');
+                        triggerMonitor();
+                        break;
+                    }
+                }
+            }
+        });
+
+        // subtree:true 确保能捕获深层嵌套的 editableDiv 挂载事件
+        window._chat365_inputObserver.observe(main, { childList: true, subtree: true });
+        console.log('👀 [Monitor] 输入框 MutationObserver 已启动（监听 #main 子树）');
     }
 
     // 处理消息列表翻译 - 只翻译对方发送的接收消息（英文 -> 中文）
