@@ -228,7 +228,41 @@
   ctx.markFriendListWrapSynced = markFriendListWrapSynced;
   ctx.FB_FRIEND_LIST_WRAP_SYNC_ATTR = FB_FRIEND_LIST_WRAP_SYNC_ATTR;
 
-  
+  //-----------------------------------------------通用：账户信息（/app/account/getInfo；页面缓存）---------------------------------------------------//
+  let accountInfoCache = null;
+  const normalizeAccountInfoPayload = (res) => {
+    if (!res || typeof res !== 'object') return null;
+    const ok = res.status === true || res.code === 200;
+    const data = res.data;
+    if (data && typeof data === 'object' && !Array.isArray(data) && ok) {
+      return data;
+    }
+    return null;
+  };
+
+  /**
+   * 获取账户信息（结构同 /app/account/getInfo 的 data）。
+   * 有页面缓存则直接返回；无缓存时才走 electronAPI / IPC，成功后写入缓存。
+   * @param {{ force?: boolean }} [opts] force 为 true 时忽略缓存重新拉取
+   * @returns {Promise<object|null>} data 含 translated / imageTranslated / voiceTranslated / aiPolishing / aiTranslated
+   */
+  const  fetchAccountInfo = async (opts = {}) => {
+    const force = !!opts?.force;
+    if (!force && accountInfoCache) return accountInfoCache;
+    try {
+      const res =
+        typeof window.electronAPI?.getUserInfo === 'function'
+          ? await window.electronAPI.getUserInfo()
+          : await ctx.invokeWithPlatform('controller.login.getUserInfo', {});
+      const data = normalizeAccountInfoPayload(res);
+      if (data) {
+        accountInfoCache = data;
+        return accountInfoCache;
+      }
+    } catch (_) {}
+    return accountInfoCache;
+  };
+  ctx.fetchAccountInfo = fetchAccountInfo; 
   //-----------------------------------------------Messenger 消息列表底部留白（列表容器末尾 spacer；FaceBook_2/3 只调 ctx）---------------------------------------------------//
   const FB_MSG_LIST_BOTTOM_SPACER_ATTR = 'data-chat365-fb-msglist-bottom-spacer';
   const FB_MSG_LIST_BOTTOM_GAP_PX = 30;

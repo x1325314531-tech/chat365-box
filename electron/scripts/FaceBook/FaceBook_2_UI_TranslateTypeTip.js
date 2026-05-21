@@ -1,7 +1,7 @@
 /**
- * Messenger 顶栏：接收翻译目标语漂浮提示（转中文 / 转英文）。
+ * Messenger 顶栏：只读展示收发语种（如「收:中文 - 发:英文」），数据来自 getTranslateConfigNew。
  * 挂载：getElement_FriendProfileLink_CurrentChat 向上 6 层父节点。
- * 配置变更后通知消息列表：chat365-fb-receive-target-lang-changed（由 FaceBook_3 监听）。
+ * 配置变更：依赖 translate-config-updated IPC 触发重新拉取渲染。
  */
 (() => {
   const ctx = window.__chat365_fb_ctx;
@@ -12,22 +12,50 @@
   const STYLE_ID = '__chat365_fb_header_trans_hint_style__';
   const ROOT_CLASS = '__chat365_fb_header_trans_hint__';
   const MOUNT_PARENT_LEVELS = 6;
-  const LANG_OPTIONS = [
-    { code: 'zh', label: '转中文' },
-    { code: 'en', label: '转英文' },
-  ];
+
+  /** 语种码 → 中文简称（用于「收:xx」「发:xx」） */
+  const SHORT_NAME_BY_CODE = {
+    zh: '中文',
+    en: '英文',
+    ja: '日语',
+    ko: '韩语',
+    es: '西班牙语',
+    fr: '法语',
+    de: '德语',
+    pt: '葡萄牙语',
+    ru: '俄语',
+    ar: '阿拉伯语',
+    vi: '越南语',
+    th: '泰语',
+    id: '印尼语',
+    ms: '马来语',
+    hi: '印地语',
+    it: '意大利语',
+    tr: '土耳其语',
+    pl: '波兰语',
+    nl: '荷兰语',
+  };
 
   let hintRoot = null;
   let configCache = null;
   let configCacheSessionKey = '';
-  let targetLang = 'zh';
   let renderTimer = 0;
+  /** 并发拉配置时递增，避免切换会话后旧请求晚到覆盖新会话文案 */
+  let labelSyncGen = 0;
+  let receiveDisplay = '中文';
+  let sendDisplay = '英文';
 
-  const normalizeLang = (code, fallback = 'zh') => {
-    if (!code) return fallback;
+  const normalizeLang = (code, fallback = '') => {
+    if (code === undefined || code === null || String(code).trim() === '') return fallback;
     const n = String(code).toLowerCase();
     const map = { 'zh-cn': 'zh', 'zh-tw': 'zh', 'zh-hk': 'zh', 'en-us': 'en', 'en-gb': 'en' };
     return map[n] || n || fallback;
+  };
+
+  const shortNameForCode = (code) => {
+    const c = normalizeLang(code, '');
+    if (!c) return '自动';
+    return SHORT_NAME_BY_CODE[c] || c.toUpperCase();
   };
 
   const sessionKey = () => {
@@ -40,17 +68,50 @@
     }
   };
 
+  const getPlatform = () => {
+    try {
+      return typeof ctx.getPlatform === 'function' ? String(ctx.getPlatform() || '').trim() : '';
+    } catch (_) {
+      return '';
+    }
+  };
+
+  /** 左：接收目标语 rec_LanguageTarget；右：发送目标语 send_languageTarget */
+  const buildReceiveSendDisplays = (cfg) => {
+    const rs = cfg?.receiveSettings || {};
+    const ss = cfg?.sendSettings || {};
+    const recT = normalizeLang(rs.rec_LanguageTarget, 'zh') || 'zh';
+    const sendT = normalizeLang(ss.send_languageTarget, 'en') || 'en';
+    const left = `${shortNameForCode(recT)}`;
+    const right = `${shortNameForCode(sendT)}`;
+    return { receiveDisplay: left, sendDisplay: right };
+  };
+
   const fetchConfig = async (force = false) => {
     const sk = sessionKey();
     if (!force && configCache && sk === configCacheSessionKey) return configCache;
     try {
-      const opts = sk ? { sessionKey: sk } : {};
+      const platform = getPlatform();
+      if (!platform) {
+        configCache = null;
+        configCacheSessionKey = '';
+        return null;
+      }
+      const opts = {
+        platform,
+        ...(sk ? { sessionKey: sk } : {}),
+      };
       const get =
         typeof window.electronAPI?.getTranslateConfigNew === 'function'
           ? () => window.electronAPI.getTranslateConfigNew(opts)
           : () => ctx.invokeWithPlatform('controller.translateConfigCtr.getTranslateConfigNew', opts);
       const latest = await get();
-      configCache = latest && typeof latest === 'object' ? latest : null;
+      if (!latest || typeof latest !== 'object' || latest.success === false) {
+        configCache = null;
+        configCacheSessionKey = '';
+        return null;
+      }
+      configCache = latest;
       configCacheSessionKey = sk;
       return configCache;
     } catch (_) {
@@ -60,10 +121,13 @@
     }
   };
 
-  const syncTargetLang = async (force = false) => {
+  const syncHeaderLabels = async (force = false) => {
+    const gen = (labelSyncGen += 1);
     const cfg = await fetchConfig(force);
-    targetLang = normalizeLang(cfg?.receiveSettings?.rec_LanguageTarget, 'zh');
-    return targetLang;
+    if (gen !== labelSyncGen) return;
+    const next = buildReceiveSendDisplays(cfg || {});
+    receiveDisplay = next.receiveDisplay;
+    sendDisplay = next.sendDisplay;
   };
 
   const getMount = () => {
@@ -81,21 +145,11 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      .${ROOT_CLASS}{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:12;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 6px 20px rgba(0,0,0,.12);font:12px/1.2 Helvetica,Arial,sans-serif;color:#65676b;user-select:none;pointer-events:auto;white-space:nowrap}
-      .${ROOT_CLASS} [data-rec-lang]{border:none;background:transparent;padding:2px 4px;margin:0;cursor:pointer;font:inherit;color:#65676b;border-radius:6px}
-      .${ROOT_CLASS} [data-rec-lang].is-active{color:#1877f2;font-weight:600}
-      .${ROOT_CLASS} [data-rec-lang]:hover{background:rgba(24,119,242,.08)}
+      .${ROOT_CLASS}{position:absolute;left:50%;top:50%;transform:translate3d(-50%,-50%,0);z-index:12;display:inline-flex;align-items:center;gap:8px;min-width:10em;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 6px 20px rgba(0,0,0,.12);font:12px/1.2 Helvetica,Arial,sans-serif;color:#65676b;user-select:none;pointer-events:none;white-space:nowrap;box-sizing:border-box;justify-content:center;transition:opacity .12s ease,transform .12s ease;will-change:transform}
+      .${ROOT_CLASS} .hint-left,.${ROOT_CLASS} .hint-right{padding:2px 4px;margin:0;font:inherit;color:#65676b;border-radius:6px;pointer-events:none;transition:color .1s ease}
       .${ROOT_CLASS} .hint-sep{opacity:.45;pointer-events:none}
     `;
     document.head.appendChild(style);
-  };
-
-  const applyActiveState = () => {
-    if (!hintRoot) return;
-    const active = normalizeLang(targetLang, 'zh');
-    hintRoot.querySelectorAll('[data-rec-lang]').forEach((btn) => {
-      btn.classList.toggle('is-active', normalizeLang(btn.getAttribute('data-rec-lang'), '') === active);
-    });
   };
 
   const ensureHintRoot = () => {
@@ -104,56 +158,19 @@
     hintRoot.id = ROOT_ID;
     hintRoot.className = ROOT_CLASS;
     hintRoot.setAttribute('data-chat365-fb-header-trans-hint', '1');
-    hintRoot.innerHTML = LANG_OPTIONS.map(
-      (opt, i) =>
-        `${i ? '<span class="hint-sep" aria-hidden="true">-</span>' : ''}<button type="button" data-rec-lang="${opt.code}">${opt.label}</button>`,
-    ).join('');
-    hintRoot.addEventListener('click', (ev) => {
-      const btn = ev.target.closest('[data-rec-lang]');
-      if (!btn) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      persistLang(btn.getAttribute('data-rec-lang')).catch(() => {});
-    });
-  };
-
-  const notifyLangChanged = () => {
-    window.dispatchEvent(
-      new CustomEvent('chat365-fb-receive-target-lang-changed', { detail: { lang: targetLang } }),
-    );
-  };
-
-  const persistLang = async (langCode) => {
-    const next = normalizeLang(langCode, 'zh');
-    try {
-      const base = (await fetchConfig(true)) || {};
-      const nextConfig = {
-        ...base,
-        receiveSettings: { ...(base.receiveSettings || {}), rec_LanguageTarget: next },
-      };
-      if (typeof window.electronAPI?.saveTranslateConfigNew === 'function') {
-        await window.electronAPI.saveTranslateConfigNew(nextConfig);
-      } else {
-        await ctx.invokeWithPlatform('controller.translateConfigCtr.saveTranslateConfigNew', nextConfig);
-      }
-      configCache = nextConfig;
-      configCacheSessionKey = sessionKey();
-      targetLang = next;
-      if (hintRoot && getMount()) applyActiveState();
-      else await renderHeaderTranslateHint(false);
-      notifyLangChanged();
-    } catch (err) {
-      console.error('[FaceBook_2_UI_TranslateTypeTip] persistLang failed:', err);
-    }
+    hintRoot.innerHTML = `<span class="hint-left">${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-right">${sendDisplay}</span>`;
   };
 
   const renderHeaderTranslateHint = async (refreshConfig = false) => {
-    if (refreshConfig) await syncTargetLang(true);
-    else await syncTargetLang(false);
+    if (refreshConfig) await syncHeaderLabels(true);
+    else await syncHeaderLabels(false);
 
     const mount = getMount();
     if (!mount) {
-      if (hintRoot) hintRoot.style.display = 'none';
+      if (hintRoot) {
+        hintRoot.style.opacity = '0';
+        hintRoot.style.display = 'none';
+      }
       return;
     }
 
@@ -162,7 +179,18 @@
     if (hintRoot.parentElement !== mount) mount.appendChild(hintRoot);
     if (getComputedStyle(mount).position === 'static') mount.style.position = 'relative';
     hintRoot.style.display = 'inline-flex';
-    applyActiveState();
+    hintRoot.style.opacity = '1';
+    const leftEl = hintRoot.querySelector('.hint-left');
+    const rightEl = hintRoot.querySelector('.hint-right');
+    const applyText = () => {
+      if (leftEl) leftEl.textContent = receiveDisplay;
+      if (rightEl) rightEl.textContent = sendDisplay;
+    };
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(applyText);
+    } else {
+      applyText();
+    }
   };
 
   const scheduleRender = (refreshConfig = false) => {
@@ -170,7 +198,7 @@
     renderTimer = window.setTimeout(() => {
       renderTimer = 0;
       renderHeaderTranslateHint(refreshConfig).catch(() => {});
-    }, 320);
+    }, 100);
   };
 
   renderHeaderTranslateHint(false).catch(() => {});

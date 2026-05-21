@@ -544,11 +544,15 @@
     </svg>`;
     retryBtn.title = '点击翻译语音';
     retryBtn.setAttribute('aria-label', '点击翻译语音');
-    retryBtn.addEventListener('click', (event) => {
+    retryBtn.addEventListener('click', async (event) => {
       event.preventDefault();
       event.stopPropagation();
       if (retryBtn.disabled) return;
-
+      const account = await ctx.fetchAccountInfo();
+      if (account && Number(account.voiceTranslated) === 0) {
+        window.electronAPI?.showNotification?.({ message: '无语音翻译权限，请联系管理员开启', type: 'is-danger', duration: 1500 });
+        return;
+      }
       if (!messageId) {
         console.error('[FaceBook_3_MessageTranslate] voice translate missing messageId');
         return;
@@ -706,7 +710,11 @@
       event.preventDefault();
       event.stopPropagation();
       if (retryBtn.disabled) return;
-
+      const account = await ctx.fetchAccountInfo();
+      if(account && Number(account.imageTranslated)===0){
+        window.electronAPI?.showNotification?.({ message: '无图片翻译权限，请联系管理员开启', type: 'is-danger',duration:1500 });
+        return;
+      }
       retryBtn.disabled = true;
       retryBtn.title = '正在翻译图片...';
       retryBtn.setAttribute('aria-label', '正在翻译图片...');

@@ -99,8 +99,7 @@
 
     <div
       v-if="isVisibleForTranslateSetting"
-      :class="!isMaximized ? 'ai-polish-drawer-auto' : ''"
-      class="ai-polish-drawer-container ai-polish-drawer-auto"
+      class="drawer-right-translate-setting-container"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
       <!-- drawerRightTranslateSetting 传参（变量定义见下方 script）：
@@ -984,38 +983,18 @@ onBeforeUnmount(() => {
 }
 
 .persona-drawer-container,
-.ai-polish-drawer-container {
+.drawer-right-translate-setting-container {
   width: 330px;
   height: 100%;
+  min-height: 0;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   background: #fff;
   border-left: 1px solid #eee;
   overflow: hidden;
   position: relative;
   z-index: 2;
-}
-
-.ai-polish-drawer-auto {
-  overflow-y: auto;
-}
-
-.ai-polish-drawer-auto::-webkit-scrollbar {
-  width: 6px;
-}
-
-.ai-polish-drawer-auto::-webkit-scrollbar-thumb {
-  background: #c1cdd1;
-  border-radius: 10px;
-  transition: background 0.3s;
-}
-
-.ai-polish-drawer-auto::-webkit-scrollbar-thumb:hover {
-  background: #aab6ba;
-}
-
-.ai-polish-drawer-auto::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.03);
-  border-radius: 10px;
 }
 
 </style>
