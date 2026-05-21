@@ -184,7 +184,7 @@
   };
 
   // --- 用户画像：列表批量展示（本地库 → 远端 listProfiles → 回写库与 DOM）；列表变化以头像 src / 新链接为主 ---
-  const FB_PERSONA_DEBOUNCE_MS = 450;
+  const FB_PERSONA_DEBOUNCE_MS = 300;
 
   const resolveSystemNameForNickEl = (nickEl) => {
     let stored = nickEl.getAttribute('data-chat365-fb-system-name');
@@ -268,7 +268,7 @@
     let runFriendListPersonaPipeline;
 
     /** 仅从本地库拉画像摘要并写回左侧列表（不请求 listFbProfilesAndSyncDb）。 */
-    const loadLocalPersonaSummariesByAppIds = async (appIds) => {
+    const loadFriendProfileByAppIds_UpdateUI_ViaDb = async (appIds) => {
       if (!Array.isArray(appIds) || !appIds.length) return;
       if (typeof ctx.invokeWithPlatform !== 'function') return;
       try {
@@ -279,9 +279,31 @@
       } catch (_) {}
     };
 
-    /** 路由类事件与左侧 tab 点击共用：先保证列表 observer，再双 rAF 后仅从库刷新摘要。 */
-    let scheduleLoadLocalPersonaSummariesOnUrlChange = () => {};
+    /** 远端 listFbProfilesAndSyncDb 同步落库后，用返回结果写回左侧列表昵称。 */
+    const loadFriendProfileByAppIds_UpdateUI_ViaNet = async (appIds, userId) => {
+      if (!Array.isArray(appIds) || !appIds.length) return;
+      if (typeof ctx.invokeWithPlatform !== 'function') return;
+      try {
+        const remote = await ctx.invokeWithPlatform('controller.facebookCtr.listFbProfilesAndSyncDb', {
+          appIds,
+          userId: userId != null && userId !== '' ? String(userId) : '',
+        });
+        if (remote && remote.success && Array.isArray(remote.data) && remote.data.length) {
+          applyProfilesToSidebar(remote.data);
+        }
+      } catch (_) {}
+    };
 
+    /** 路由 / 窗口尺寸类事件与左侧 tab 点击共用：先保证列表 observer，再双 rAF 后仅从库刷新摘要。 */
+    let scheduleLoadLocalPersonaSummariesOnUrlChange = () => {};
+    let resizeReloadTimer = 0;//resize 连续触发时的防抖 timer，避免拖动窗口时频繁 IPC 
+    
+    /**
+     * 左侧好友列表「完整画像同步」的防抖调度器（450ms）。
+     * 列表 DOM 突变（MutationObserver）、切回可见、首次绑 observer 等会调用 schedule()；
+     * 到期后执行 runFriendListPersonaPipeline：ViaDb → ViaNet（listFbProfilesAndSyncDb）。
+     * 与 scheduleLoadLocalPersonaSummariesOnUrlChange 不同：后者仅路由/resize 时读本地库，不走远端同步。
+     */
     const schedule = () => {
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -291,6 +313,7 @@
         }
       }, FB_PERSONA_DEBOUNCE_MS);
     };
+
 
     const isRelevantListMutationNode = (node) => {
       if (!node || node.nodeType !== 1) return false;
@@ -467,14 +490,8 @@
       const userId = uidRaw != null && uidRaw !== '' ? String(uidRaw) : '';
 
       try {
-        await loadLocalPersonaSummariesByAppIds(appIds);
-        const remote = await ctx.invokeWithPlatform('controller.facebookCtr.listFbProfilesAndSyncDb', {
-          appIds,
-          userId,
-        });
-        if (remote && remote.success && Array.isArray(remote.data) && remote.data.length) {
-          applyProfilesToSidebar(remote.data);
-        }
+        await loadFriendProfileByAppIds_UpdateUI_ViaDb(appIds);
+        await loadFriendProfileByAppIds_UpdateUI_ViaNet(appIds, userId);
       } catch (_) {
         /* ignore */
       } finally {
@@ -529,7 +546,7 @@
       },
       false,
     );
-    /** 地址栏 / 路由变化：仅从数据库拉画像摘要并刷新左侧列表。
+    /** 地址栏 / 路由 / 窗口 resize：仅从数据库拉画像摘要并刷新左侧列表。
      * 注意：Messenger 切会话多用 pushState/replaceState，不会触发 popstate；无 # 片段时也无 hashchange。
      * FaceBook_3 在劫持 History 后会派发 `chat365-fb-route-change`，此处一并监听。 */
     scheduleLoadLocalPersonaSummariesOnUrlChange = () => {
@@ -537,11 +554,18 @@
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
           const appIds = typeof ctx.getContent_AllChatId === 'function' ? ctx.getContent_AllChatId() : [];
-          loadLocalPersonaSummariesByAppIds(appIds).catch(() => {});
+          loadFriendProfileByAppIds_UpdateUI_ViaDb(appIds).catch(() => {});
         });
       });
     };
-
+    /** 窗口尺寸变化：防抖后复用 scheduleLoadLocalPersonaSummariesOnUrlChange，刷新左侧列表本地画像摘要 */
+    const scheduleLoadLocalPersonaSummariesOnResize = () => {
+      if (resizeReloadTimer) window.clearTimeout(resizeReloadTimer);
+      resizeReloadTimer = window.setTimeout(() => {
+        resizeReloadTimer = 0;
+        scheduleLoadLocalPersonaSummariesOnUrlChange();
+      }, FB_PERSONA_DEBOUNCE_MS);
+    };
     /** 任意 `[role="tablist"]` 内点击：不绑具体 DOM 节点（Messenger 会整段替换），用 document 捕获 + closest 判断。 */
     const ensureDocumentTablistClickDelegate = () => {
       const st = (window._state_fb_ = window._state_fb_ || {});
@@ -560,13 +584,11 @@
         true
       );
     };
-
     ensureDocumentTablistClickDelegate();
-
     window.addEventListener('popstate', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
     window.addEventListener('hashchange', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
     window.addEventListener('chat365-fb-route-change', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
-
+    window.addEventListener('resize', scheduleLoadLocalPersonaSummariesOnResize, { passive: true });/** 分屏、缩放 WebView 等导致列表重排时，与路由变化同样从库刷新昵称展示 */
     tryBindObserver();
   };
 
