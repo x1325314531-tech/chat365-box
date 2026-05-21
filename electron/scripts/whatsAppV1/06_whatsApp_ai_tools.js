@@ -382,7 +382,8 @@ if (originNode) originNode.textContent = text;
 const transNode = pdrPanelNode.querySelector('#pdr-origin-translation-text');
 if (transNode) {
     transNode.style.display = 'block';
-    transNode.textContent = '翻译中...';
+    const transIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; flex-shrink: 0; position:relative; top:2px; color: #16a34a;"><path d="M5 8l6 6"></path><path d="M4 14l6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="M22 22l-5-10-5 10"></path><path d="M14 18h6"></path></svg>`;
+    transNode.innerHTML = transIcon + '<span>翻译中...</span>';
     
     let targetLang = 'en';
     if (typeof globalAiTranslateConfig !== 'undefined' && globalAiTranslateConfig?.aiTranslationTargetLang) {
@@ -396,16 +397,17 @@ if (transNode) {
     if (typeof translateTextAPI === 'function') {
         translateTextAPI(text, 'auto', targetLang).then(res => {
             if (res && res.success && res.data) {
-                transNode.textContent = res.data;
+                const safeText = res.data.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                transNode.innerHTML = transIcon + '<span>' + safeText + '</span>';
             } else {
-                transNode.textContent = '翻译失败';
+                transNode.innerHTML = transIcon + '<span>翻译失败</span>';
             }
         }).catch(err => {
             console.error('原文翻译失败', err);
-            transNode.textContent = '翻译失败';
+            transNode.innerHTML = transIcon + '<span>翻译失败</span>';
         });
     } else {
-        transNode.textContent = '翻译接口不可用';
+        transNode.innerHTML = transIcon + '<span>翻译接口不可用</span>';
     }
 }
 
@@ -895,7 +897,7 @@ function injectAiToolbar() {
                 backdrop-filter: blur(10px);
                 -webkit-backdrop-filter: blur(10px);
                 border: 1px solid rgba(0, 0, 0, 0.1);
-                border-radius: 12px;
+                border-radius: 26px;
                 box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
                 cursor: pointer;
                 user-select: none;
