@@ -71,7 +71,7 @@ class TranslateConfigCtrController extends Controller {
 
       if (payloadForArgs.IsIndependentConfig && sessionKey) {
         Log.info('保存独立翻译配置到 session.db，sessionKey=', sessionKey);
-
+        //先从数据库获取，兜底。避免fyType丢失
         let dbRowObj = null;
         try {
           const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
@@ -82,7 +82,7 @@ class TranslateConfigCtrController extends Controller {
         } catch (err) {
           Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
         }
-
+        //准备存储，合并参数
         const FacebookCtrController = require('./facebookCtr');
         const ctr = new FacebookCtrController();
         const payloadForMerger = {
