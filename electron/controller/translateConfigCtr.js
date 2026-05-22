@@ -11,6 +11,25 @@ const {
   getTranslateConfigStorageKey,
 } = require('../config/default-config-translate');
 
+const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
+const ALLOWED_FY_TYPES = new Set([0, 1, 2, 5, 6, 9]);
+
+function normalizeFyTypeValue(value) {
+  const raw = Number(value);
+  if (!Number.isFinite(raw) || !ALLOWED_FY_TYPES.has(raw)) {
+    return getDefaultConfigTranslate().uiState.fyType;
+  }
+  return raw;
+}
+
+function pickFyTypePayload(config) {
+  const cfg = config && typeof config === 'object' ? config : {};
+  return {
+    fyType: normalizeFyTypeValue(cfg?.uiState?.fyType),
+    IsIndependentConfig: cfg.IsIndependentConfig === true,
+  };
+}
+
 function broadcastTranslateConfigUpdated(type) {
   try {
     webContents.getAllWebContents().forEach((wc) => {
@@ -246,7 +265,120 @@ class TranslateConfigCtrController extends Controller {
       return null;
     }
   }
+  /**
+   * 按平台/会话读取翻译模式 fyType。
+   * 输入：{ platform: string, sessionKey: string }
+   * 返回：{ success: boolean, sessionKey: string, fyType: number, IsIndependentConfig: boolean }
+   */
+  async getFyTypeByPlatform(opts = {}) {
+    const p = normalizePlatformId(opts.platform);
+    const sk = String(opts.sessionKey || '').trim();
+    try { 
+      if (!p) {
+        return { success: false, error: 'platform is required' };
+      }
+      if (sk) {
+        try {
+          const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sk });
+          const raw = row?.config_json; 
+          if (raw) {
+            const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (rowObj.IsIndependentConfig === true) {
+              return { success: true,sessionKey: sk, ...pickFyTypePayload(rowObj) };
+            }
+          }else{
+            Log.info('执行getFyTypeByPlatform，不存在独立配置！！！！' );
+          }
+        } catch (err) {
+          Log.warn('[translateConfigCtr.getFyTypeByPlatform] db read failed:', err?.message || err);
+        }
+      }
 
+      const fileCfg = await this.getTranslateCfgByPlatform_onFile({ platform: p });
+      return { success: true,sessionKey: sk, ...pickFyTypePayload(fileCfg) };
+    } catch (err) {
+      Log.error('[translateConfigCtr.getFyTypeByPlatform] failed:', err);
+      return { success: false,sessionKey: sk, error: err.message };
+    }
+  }
+
+  /**
+   * 按平台/会话保存翻译模式 fyType。
+   * 独立配置写 session.db；否则写 config.json（saveTranslateCfgByPlatform_onFile）。
+   * 输入：{ platform: string, sessionKey: string, fyType: number }
+   * 返回：{ success: boolean, sessionKey: string, fyType: number, IsIndependentConfig: boolean }
+   */
+  async saveFyTypeByPlatform(opts = {}) {//，platform, sessionKey, fyType
+    try {
+      const p = normalizePlatformId(opts.platform);
+      const sk = String(opts.sessionKey || '').trim();
+      const nextFyType = normalizeFyTypeValue(opts.fyType);
+      if (!p) {
+        return { success: false, error: 'platform is required' };
+      }
+      if (!sk) {
+        return { success: false, error: 'sessionKey is required' };
+      }
+      if (!nextFyType) {
+        return { success: false, error: 'fyType is required' };
+      }
+      let rowObj = null;
+      try {
+        const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sk });
+        const raw = row?.config_json;
+        if (raw) {
+          rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        }
+      } catch (err) {
+        Log.warn('[translateConfigCtr.saveFyTypeByPlatform] db read failed:', err?.message || err);
+      }
+
+      if (rowObj?.IsIndependentConfig === true) {
+        const FacebookCtrController = require('./facebookCtr');
+        const ctr = new FacebookCtrController();
+        const dbPayload = {
+          ...rowObj,
+          IsIndependentConfig: true,
+          uiState: {
+            ...(rowObj.uiState || {}),
+            fyType: nextFyType,
+            independentTranslateEnabled: true,
+          },
+          savedAt: new Date().toISOString(),
+        };
+        const dbRet = await ctr.saveIndependentTranslateConfigSession({
+          sessionKey: sk,
+          payload: dbPayload,
+        });
+        if (!dbRet?.success) {
+          return { success: false, error: dbRet?.msg || 'db save failed' };
+        }
+        return { success: true, fyType: nextFyType, IsIndependentConfig: true };
+      }
+
+      const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: p })) || {};
+      const fileSave = await this.saveTranslateCfgByPlatform_onFile({
+        platform: p,
+        uiState: {
+          ...(prevObj.uiState || {}),
+          fyType: nextFyType,
+        },
+        savedAt: new Date().toISOString(),
+      });
+      // if (fileSave?.success) {
+      //   app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform: p });
+      //   broadcastTranslateConfigUpdated('translateConfigNew');
+      // }
+      return {
+        ...fileSave,
+        fyType: nextFyType,
+        IsIndependentConfig: false,
+      };
+    } catch (err) {
+      Log.error('[translateConfigCtr.saveFyTypeByPlatform] failed:', err);
+      return { success: false, error: err.message };
+    }
+  }
 
 
 }
