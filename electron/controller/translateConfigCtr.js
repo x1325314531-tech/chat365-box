@@ -65,25 +65,47 @@ class TranslateConfigCtrController extends Controller {
         return { success: false, error: 'platform is required' };
       }
       const sessionKey = String(nextArg._sessionKey || '').trim();
-      const payloadForDb = { ...nextArg };
-      delete payloadForDb._sessionKey;
-      delete payloadForDb.platform;
+      const payloadForArgs = { ...nextArg };
+      delete payloadForArgs._sessionKey;
+      delete payloadForArgs.platform;
 
-      if (payloadForDb.IsIndependentConfig && sessionKey) {
+      if (payloadForArgs.IsIndependentConfig && sessionKey) {
         Log.info('保存独立翻译配置到 session.db，sessionKey=', sessionKey);
+
+        let dbRowObj = null;
+        try {
+          const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
+          const raw = row?.config_json;
+          if (raw) {
+            dbRowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          }
+        } catch (err) {
+          Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
+        }
+
         const FacebookCtrController = require('./facebookCtr');
         const ctr = new FacebookCtrController();
-        const dbPayload = {
-          ...payloadForDb,
+        const payloadForMerger = {
+          ...(dbRowObj && typeof dbRowObj === 'object' ? dbRowObj : {}),
+          ...payloadForArgs,
           IsIndependentConfig: true,
+          sendSettings: {
+            ...(dbRowObj?.sendSettings || {}),
+            ...(payloadForArgs.sendSettings || {}),
+          },
+          receiveSettings: {
+            ...(dbRowObj?.receiveSettings || {}),
+            ...(payloadForArgs.receiveSettings || {}),
+          },
           uiState: {
-            ...(payloadForDb.uiState || {}),
+            ...(dbRowObj?.uiState || {}),
+            ...(payloadForArgs.uiState || {}),
             independentTranslateEnabled: true,
           },
         };
         const dbRet = await ctr.saveIndependentTranslateConfigSession({
           sessionKey,
-          payload: dbPayload,
+          payload: payloadForMerger,
         });
         if (!dbRet?.success) {
           return { success: false, error: dbRet?.msg || 'db save failed' };
@@ -92,11 +114,11 @@ class TranslateConfigCtrController extends Controller {
         const nextFile = {
           ...prevObj,
           IsIndependentConfig: false,
-          schemaVersion: dbPayload.schemaVersion ?? prevObj.schemaVersion ?? 2,
-          savedAt: dbPayload.savedAt || new Date().toISOString(),
+          schemaVersion: payloadForMerger.schemaVersion ?? prevObj.schemaVersion ?? 2,
+          savedAt: payloadForMerger.savedAt || new Date().toISOString(),
           uiState: {
             ...(prevObj.uiState || {}),
-            ...(payloadForDb.uiState || {}),
+            ...(payloadForArgs.uiState || {}),
             independentTranslateEnabled: true,
           },
         };
@@ -123,7 +145,7 @@ class TranslateConfigCtrController extends Controller {
       }
 
       Log.info(`保存翻译配置(新)到平台配置文件 platform=${platform}`);
-      const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform, ...payloadForDb });
+      const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform, ...payloadForArgs });
       if (fileSave?.success) {
         app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform });
         broadcastTranslateConfigUpdated('translateConfigNew');
