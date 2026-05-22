@@ -29,12 +29,12 @@ function pickFyTypePayload(config) {
     IsIndependentConfig: cfg.IsIndependentConfig === true,
   };
 }
-
-function broadcastTranslateConfigUpdated(type) {
+//-------------广播：通知前台注入的脚本有配件文件更新了-------------
+function broadcastTranslateConfigUpdated(platform,type,sessionKey='') {
   try {
     webContents.getAllWebContents().forEach((wc) => {
       if (!wc.isDestroyed()) {
-        wc.send('translate-config-updated', { type });
+        wc.send('translate-config-updated', { platform, type, sessionKey });
       }
     });
   } catch (err) {
@@ -57,6 +57,7 @@ class TranslateConfigCtrController extends Controller {
    */
   async saveTranslateConfigNew(args) {
     Log.info('   -------------------saveTranslateConfigNew-----------------   ');
+    Log.info('【saveTranslateConfigNew】args=', args);
     try {
       const nextArg = args && typeof args === 'object' ? args : {};
       const platform = normalizePlatformId(nextArg.platform);
@@ -64,20 +65,20 @@ class TranslateConfigCtrController extends Controller {
         Log.info('   -------------------saveTranslateConfigNew出错了----------------- platform is required  ');
         return { success: false, error: 'platform is required' };
       }
-      const sessionKey = String(nextArg._sessionKey || '').trim();
+      const sessionKey = String(nextArg.sessionKey || '').trim();
       const payloadForArgs = { ...nextArg };
-      delete payloadForArgs._sessionKey;
+      delete payloadForArgs.sessionKey;
       delete payloadForArgs.platform;
-
-      if (payloadForArgs.IsIndependentConfig && sessionKey) {
-        Log.info('保存独立翻译配置到 session.db，sessionKey=', sessionKey);
+      
+      if (payloadForArgs.IsIndependentConfig && sessionKey) {//1.是独立配置
+        Log.info('【saveTranslateConfigNew】保存独立翻译配置到 session.db，sessionKey=', sessionKey);
         //先从数据库获取，兜底。避免fyType丢失
-        let dbRowObj = null;
+        let payloadForDb = null;
         try {
           const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
           const raw = row?.config_json;
           if (raw) {
-            dbRowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            payloadForDb = typeof raw === 'string' ? JSON.parse(raw) : raw;
           }
         } catch (err) {
           Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
@@ -86,19 +87,19 @@ class TranslateConfigCtrController extends Controller {
         const FacebookCtrController = require('./facebookCtr');
         const ctr = new FacebookCtrController();
         const payloadForMerger = {
-          ...(dbRowObj && typeof dbRowObj === 'object' ? dbRowObj : {}),
+          ...(payloadForDb && typeof payloadForDb === 'object' ? payloadForDb : {}),
           ...payloadForArgs,
           IsIndependentConfig: true,
           sendSettings: {
-            ...(dbRowObj?.sendSettings || {}),
+            ...(payloadForDb?.sendSettings || {}),
             ...(payloadForArgs.sendSettings || {}),
           },
           receiveSettings: {
-            ...(dbRowObj?.receiveSettings || {}),
+            ...(payloadForDb?.receiveSettings || {}),
             ...(payloadForArgs.receiveSettings || {}),
           },
           uiState: {
-            ...(dbRowObj?.uiState || {}),
+            ...(payloadForDb?.uiState || {}),
             ...(payloadForArgs.uiState || {}),
             independentTranslateEnabled: true,
           },
@@ -110,7 +111,7 @@ class TranslateConfigCtrController extends Controller {
         if (!dbRet?.success) {
           return { success: false, error: dbRet?.msg || 'db save failed' };
         }
-        const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform })) || {};
+        const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: platform })) || {};
         const nextFile = {
           ...prevObj,
           IsIndependentConfig: false,
@@ -122,18 +123,12 @@ class TranslateConfigCtrController extends Controller {
             independentTranslateEnabled: true,
           },
         };
-        await this.saveTranslateCfgByPlatform_onFile({ platform, ...nextFile });
-        app.translateConfigNew = await ctr.getTranslateConfigNewResolved({ sessionKey, platform });
-        broadcastTranslateConfigUpdated('translateConfigNew');
+        await this.saveTranslateCfgByPlatform_onFile({ platform: platform, sessionKey:sessionKey, ...nextFile });
+        app.translateConfigNew = await ctr.getTranslateConfigNewResolved({ sessionKey:sessionKey, platform: platform });
+        broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
         return { success: true };//====>返回成功
-      }
-
-      const clearIndependentRow =
-        sessionKey &&
-        nextArg.uiState &&
-        Object.prototype.hasOwnProperty.call(nextArg.uiState, 'independentTranslateEnabled') &&
-        nextArg.uiState.independentTranslateEnabled === false;
-      if (clearIndependentRow) {
+      } else if (sessionKey){//2.非独立，则删除配置
+        Log.info('【saveTranslateConfigNew】删除独立翻译配置，sessionKey=', sessionKey);
         const FacebookCtrController = require('./facebookCtr');
         const ctr = new FacebookCtrController();
         const delRet = await ctr.deleteIndependentTranslateConfigSession({ sessionKey });
@@ -143,14 +138,14 @@ class TranslateConfigCtrController extends Controller {
           Log.info('[translateConfigCtr.saveTranslateConfigNew] removed independent translate row for sessionKey=', sessionKey);
         }
       }
-
-      Log.info(`保存翻译配置(新)到平台配置文件 platform=${platform}`);
-      const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform, ...payloadForArgs });
-      if (fileSave?.success) {
-        app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform });
-        broadcastTranslateConfigUpdated('translateConfigNew');
-      }
-      return fileSave;
+      // 这里不对全局配置文件进行操作。
+      // Log.info(`保存翻译配置(新)到平台配置文件 platform=${platform}`);
+      // const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform: platform, sessionKey, ...payloadForArgs });
+      // if (fileSave?.success) {
+      //   app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform: platform });
+      //   broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
+      // }
+      return { success: true };
     } catch (err) {
       Log.error('保存翻译配置(新)失败:', err);
       return { success: false, error: err.message };
@@ -189,14 +184,14 @@ class TranslateConfigCtrController extends Controller {
       if (!platform) {
         return { success: false, error: 'platform is required' };
       }
-
+      const sessionKey=String(raw.sessionKey || '').trim();
       const configStorage = getConfigJsonStorage();
       const storageKey = getTranslateConfigStorageKey(platform);
       const prev = configStorage.getItem(storageKey);
       const prevObj = prev && typeof prev === 'object' ? prev : {};
       const nextArg = { ...raw };
       delete nextArg.platform;
-      delete nextArg._sessionKey;
+      delete nextArg.sessionKey;
 
       Log.info(`保存平台全局翻译配置到 config.json（键 ${storageKey}）`);
 
@@ -219,8 +214,8 @@ class TranslateConfigCtrController extends Controller {
       merged.IsIndependentConfig = false;
 
       configStorage.setItem(storageKey, merged);
-      broadcastTranslateConfigUpdated(storageKey);
-      return { success: true };
+      broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
+      return { success: true, config: merged };
     } catch (err) {
       Log.error('保存平台全局翻译配置失败:', err);
       return { success: false, error: err.message };
@@ -238,17 +233,17 @@ class TranslateConfigCtrController extends Controller {
       if (!platform) {
         return { success: false, error: 'platform is required' };
       }
-
+      const sessionKey=String(raw.sessionKey || '').trim();
       const configStorage = getConfigJsonStorage();
       const storageKey = getTranslateConfigStorageKey(platform);
       const sysConfig = {
         ...getDefaultConfigTranslate(),
         savedAt: new Date().toISOString(),
       };
-
+      delete sysConfig.sessionKey;
       Log.info(`重置平台翻译配置为系统默认（键 ${storageKey}）`);
       configStorage.setItem(storageKey, sysConfig);
-      broadcastTranslateConfigUpdated(storageKey);
+      broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
       return { success: true, data: sysConfig };
     } catch (err) {
       Log.error('重置平台翻译配置为系统默认失败:', err);
@@ -332,21 +327,22 @@ class TranslateConfigCtrController extends Controller {
    */
   async saveFyTypeByPlatform(opts = {}) {//，platform, sessionKey, fyType
     try {
-      const p = normalizePlatformId(opts.platform);
-      const sk = String(opts.sessionKey || '').trim();
+      const platform = normalizePlatformId(opts.platform);
+      const sessionKey = String(opts.sessionKey || '').trim();
       const nextFyType = normalizeFyTypeValue(opts.fyType);
-      if (!p) {
+      if (!platform) {
         return { success: false, error: 'platform is required' };
       }
-      if (!sk) {
+      if (!sessionKey) {
         return { success: false, error: 'sessionKey is required' };
       }
-      if (!nextFyType) {
-        return { success: false, error: 'fyType is required' };
+      const rawFy = Number(opts.fyType);
+      if (!Number.isFinite(rawFy) || !ALLOWED_FY_TYPES.has(rawFy)) {
+        return { success: false, error: 'fyType is invalid' };
       }
       let rowObj = null;
       try {
-        const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sk });
+        const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
         const raw = row?.config_json;
         if (raw) {
           rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -369,32 +365,31 @@ class TranslateConfigCtrController extends Controller {
           savedAt: new Date().toISOString(),
         };
         const dbRet = await ctr.saveIndependentTranslateConfigSession({
-          sessionKey: sk,
+          sessionKey: sessionKey,
           payload: dbPayload,
         });
         if (!dbRet?.success) {
           return { success: false, error: dbRet?.msg || 'db save failed' };
         }
-        return { success: true, fyType: nextFyType, IsIndependentConfig: true };
+        return { success: true, config: dbRet.config };//主要：dbPayload没再从DB提取！！！
       }
 
-      const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: p })) || {};
+      const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: platform })) || {};
       const fileSave = await this.saveTranslateCfgByPlatform_onFile({
-        platform: p,
+        platform: platform,
+        sessionKey: sessionKey,
         uiState: {
           ...(prevObj.uiState || {}),
           fyType: nextFyType,
         },
         savedAt: new Date().toISOString(),
       });
-      // if (fileSave?.success) {
-      //   app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform: p });
-      //   broadcastTranslateConfigUpdated('translateConfigNew');
-      // }
+      if (!fileSave?.success) {
+        return { success: false, error: fileSave?.error || 'file save failed' };
+      }
       return {
-        ...fileSave,
-        fyType: nextFyType,
-        IsIndependentConfig: false,
+        success: true,
+        config: fileSave.config,
       };
     } catch (err) {
       Log.error('[translateConfigCtr.saveFyTypeByPlatform] failed:', err);
