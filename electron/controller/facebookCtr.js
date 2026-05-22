@@ -100,7 +100,7 @@ class FacebookCtrController {
         config_json: JSON.stringify(payload),
         updated_at: Date.now(),
       });
-      return { success: true };
+      return { success: true, config: payload };
     } catch (err) {
       Log.error('[facebookCtr.saveIndependentTranslateConfigSession]', err);
       return { success: false, msg: err?.message || String(err) };

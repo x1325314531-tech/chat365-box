@@ -586,29 +586,20 @@ const handleSave = async () => {
 
   try {
     const payload = buildTranslateConfigPayload();
-    let saveResult;
-    if (IsIndependentConfig.value) {
-      const sessionKey = await getIndependentSessionKey();
-      if (!sessionKey) {
-        Notification.message({
-          type: 'warning',
-          message: '无法获取当前会话，请先打开具体聊天再保存独立配置',
-        });
-        return;
-      }
-      saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
-        ...invokeBase,
-        ...payload,
-        _sessionKey: sessionKey,
+    const sessionKey = await getIndependentSessionKey();
+    if (!sessionKey) {
+      Notification.message({
+        type: 'warning',
+        message: '无法获取当前会话，请先打开具体聊天再保存独立配置',
       });
-    } else {
-      const sessionKeyForClear = await getIndependentSessionKey();
-      saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
-        ...invokeBase,
-        ...payload,
-        ...(sessionKeyForClear ? { _sessionKey: sessionKeyForClear } : {}),
-      });
+      return;
     }
+    let saveResult = await ipc.invoke('controller.translateConfigCtr.saveTranslateConfigForDrawerRight', {
+      ...invokeBase,
+      ...payload,
+      sessionKey: sessionKey,
+    });
+  
     if (saveResult?.success) {
       Notification.message({ type: 'success', message: '已保存' });
     } else {

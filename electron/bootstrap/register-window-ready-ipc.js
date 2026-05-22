@@ -421,11 +421,15 @@ function registerWindowReadyIpc({
         }
       }
       // 通用脚本平台，注入 common_ui.js(优先级比较高)
-      const use_common_script_platforms = new Set(['FaceBook', 'Telegram','Browser']);
+      const use_common_script_platforms = new Set(['FaceBook', 'Telegram', 'Browser', 'X']);
       if (use_common_script_platforms.has(fileName)) {
         const common_path = path.join(scriptsDir, 'common_ui.js');
         if (fs.existsSync(common_path)) {
           await senderWebContents.executeJavaScript(fs.readFileSync(common_path, 'utf-8'));
+        }
+        const common_path2 = path.join(scriptsDir, 'common_ui_translate.js');
+        if (fs.existsSync(common_path2)) {
+          await senderWebContents.executeJavaScript(fs.readFileSync(common_path2, 'utf-8'));
         }
       }
 
@@ -460,7 +464,7 @@ function registerWindowReadyIpc({
         try {
           if (!fs.existsSync(scriptPath)) {
             Log.error(`❌ [Chat365] [Injection] 脚本文件不存在: ${scriptPath}`);
-            return;
+            continue;
           }
           const content = fs.readFileSync(scriptPath, 'utf-8');
           Log.info(`📄 [Chat365] [Injection] 读取脚本成功: ${rel}, 长度: ${content.length}`);

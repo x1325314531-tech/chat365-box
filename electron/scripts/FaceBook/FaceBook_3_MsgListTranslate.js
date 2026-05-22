@@ -1075,6 +1075,7 @@
   // 注意：config-updated 事件在 FaceBook_2_MsgSendTranslate.js 中已有用法，这里复用同通道。
   try {
     ipc.on('translate-config-updated', (_event, payload) => {
+      if (payload?.platform !== ctx.getPlatform()) return;
       if (payload?.type !== 'translateConfigNew') return;
       onTranslateConfigNewUpdated().catch(() => {});
     });

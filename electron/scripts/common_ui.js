@@ -1,4 +1,4 @@
-// 由主进程在 FaceBook.js / Telegram.js 之前注入。命名：_inner_* 会话页内浮层；_sys_* 主进程系统级确认框（controller.window.showCustomDialog）。
+// 约定命名：_inner_* 会话页内浮层；_sys_* 主进程系统级确认框（controller.window.showCustomDialog）。
 (() => {
   /** 挂载 window._inner_show_dialog_tip_：会话页内顶部浮层（inner） */
   if (typeof window._inner_show_dialog_tip_ === 'function') {

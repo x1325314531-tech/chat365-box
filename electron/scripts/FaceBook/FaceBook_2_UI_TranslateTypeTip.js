@@ -218,6 +218,7 @@
 
   try {
     ctx.ipc.on('translate-config-updated', (_e, payload) => {
+      if (payload?.platform !== ctx.getPlatform()) return;
       if (payload?.type !== 'translateConfigNew') return;
       configCache = null;
       scheduleRender(true);

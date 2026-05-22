@@ -12,7 +12,8 @@
     ctx.runLocationMonitorOnPageReady?.();//?.()存在且是可调用的，不存在跳过
     ctx.runProfileSyncOnPageReady?.();
     ctx.runControllerEchoTestOnce?.();
-    ctx.injectUiMutilSelecter?.();//?.()存在且是可调用的，不存在跳过
+    ctx.showTypeSelector?.();//?.()存在且是可调用的，不存在跳过
+    ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
   }; 
