@@ -11,6 +11,24 @@ const {
   getTranslateConfigStorageKey,
 } = require('../config/default-config-translate');
 
+const ALLOWED_FY_TYPES = new Set([0, 1, 2, 5, 6, 9]);
+
+function normalizeFyTypeValue(value) {
+  const raw = Number(value);
+  if (!Number.isFinite(raw) || !ALLOWED_FY_TYPES.has(raw)) {
+    return getDefaultConfigTranslate().uiState.fyType;
+  }
+  return raw;
+}
+
+function pickFyTypePayload(config) {
+  const cfg = config && typeof config === 'object' ? config : {};
+  return {
+    fyType: normalizeFyTypeValue(cfg?.uiState?.fyType),
+    IsIndependentConfig: cfg.IsIndependentConfig === true,
+  };
+}
+
 function broadcastTranslateConfigUpdated(type) {
   try {
     webContents.getAllWebContents().forEach((wc) => {
@@ -246,7 +264,94 @@ class TranslateConfigCtrController extends Controller {
       return null;
     }
   }
+  /**
+   * 按平台/会话读取翻译模式 fyType。
+   * 返回：{ fyType: number, IsIndependentConfig: boolean }
+   */
+  async getFyTypeByPlatform(platform, sessionKey) {
+    try {
+      const p = normalizePlatformId(platform);
+      const sk = String(sessionKey || '').trim();
+      if (!p) {
+        return { success: false, error: 'platform is required' };
+      }
 
+      const config = await this.getTranslateConfigNew({ platform: p, sessionKey: sk });
+      if (config && config.IsIndependentConfig === true) {
+        return { success: true, ...pickFyTypePayload(config) };
+      }
+
+      const fileCfg = await this.getTranslateCfgByPlatform_onFile({ platform: p });
+      return { success: true, ...pickFyTypePayload(fileCfg) };
+    } catch (err) {
+      Log.error('[translateConfigCtr.getFyTypeByPlatform] failed:', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * 按平台/会话保存翻译模式 fyType。
+   * 独立配置写 session.db；否则写 config.json（saveTranslateCfgByPlatform_onFile）。
+   */
+  async saveFyTypeByPlatform(platform, sessionKey, fyType) {
+    try {
+      const p = normalizePlatformId(platform);
+      const sk = String(sessionKey || '').trim();
+      const nextFyType = normalizeFyTypeValue(fyType);
+      if (!p) {
+        return { success: false, error: 'platform is required' };
+      }
+
+      const config = await this.getTranslateConfigNew({ platform: p, sessionKey: sk });
+      const FacebookCtrController = require('./facebookCtr');
+      const ctr = new FacebookCtrController();
+
+      if (config?.IsIndependentConfig === true && sk) {
+        const dbPayload = {
+          ...config,
+          IsIndependentConfig: true,
+          uiState: {
+            ...(config.uiState || {}),
+            fyType: nextFyType,
+            independentTranslateEnabled: true,
+          },
+          savedAt: new Date().toISOString(),
+        };
+        const dbRet = await ctr.saveIndependentTranslateConfigSession({
+          sessionKey: sk,
+          payload: dbPayload,
+        });
+        if (!dbRet?.success) {
+          return { success: false, error: dbRet?.msg || 'db save failed' };
+        }
+        app.translateConfigNew = await ctr.getTranslateConfigNewResolved({ sessionKey: sk, platform: p });
+        broadcastTranslateConfigUpdated('translateConfigNew');
+        return { success: true, fyType: nextFyType, IsIndependentConfig: true };
+      }
+
+      const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: p })) || {};
+      const fileSave = await this.saveTranslateCfgByPlatform_onFile({
+        platform: p,
+        uiState: {
+          ...(prevObj.uiState || {}),
+          fyType: nextFyType,
+        },
+        savedAt: new Date().toISOString(),
+      });
+      // if (fileSave?.success) {
+      //   app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform: p });
+      //   broadcastTranslateConfigUpdated('translateConfigNew');
+      // }
+      return {
+        ...fileSave,
+        fyType: nextFyType,
+        IsIndependentConfig: false,
+      };
+    } catch (err) {
+      Log.error('[translateConfigCtr.saveFyTypeByPlatform] failed:', err);
+      return { success: false, error: err.message };
+    }
+  }
 
 
 }
