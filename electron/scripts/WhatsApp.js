@@ -4363,26 +4363,52 @@ function monitorMainNode() {
     // ==========================================================
     function initSidebarResize() {
         const side = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
-        const asgw = document.querySelector('._aigw.xwfak60');
-        
         if (!side) return;
 
         // 取包含 header + #side 的公共父容器（._aigw 或其等价元素）
         const wrapper = side.parentElement;
         if (!wrapper) return;
 
-        // 1. 持久化应用宽度：直接设置父容器宽度
+        // 给 wrapper 加上自定义类名，以便应用我们的 CSS 样式
+        wrapper.classList.add('custom-whatsapp-sidebar');
+
+        // 1. 注入/更新自定义 CSS 样式（使用 CSS 变量控制宽度，完美同步抽屉及消除多余直线）
+        let styleEl = document.getElementById('custom-whatsapp-sidebar-style');
+        if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'custom-whatsapp-sidebar-style';
+            styleEl.innerHTML = `
+                :root {
+                    --whatsapp-sidebar-width: 450px;
+                }
+                /* 侧边栏 wrapper */
+                .custom-whatsapp-sidebar {
+                    width: var(--whatsapp-sidebar-width) !important;
+                    max-width: var(--whatsapp-sidebar-width) !important;
+                    flex: none !important;
+                    min-width: 0 !important;
+                    border-right: 1px solid rgba(134,150,160,0.15) !important;
+                    position: relative !important;
+                }
+                /* 动态渲染的左侧抽屉（Drawer）及其祖先包装容器 */
+                .two div:has([data-testid="drawer-left"]),
+                [data-testid="drawer-left"] {
+                    width: var(--whatsapp-sidebar-width) !important;
+                    max-width: var(--whatsapp-sidebar-width) !important;
+                }
+                /* 清除可能限制宽度的 _aigw 容器 max-width */
+                ._aigw, [class*="_aigw"] {
+                    max-width: none !important;
+                }
+            `;
+            document.head.appendChild(styleEl);
+        }
+
+        // 2. 持久化应用宽度：从 localStorage 读取并设置到 CSS 变量中
         const savedWidth = localStorage.getItem('whatsapp_side_width');
-        // 默认设置为 450px 以匹配截图需求，如果有保存则用保存的
         const widthToApply = savedWidth || '450px';
+        document.documentElement.style.setProperty('--whatsapp-sidebar-width', widthToApply);
         
-        // 设置容器样式，确保其右边框作为唯一的侧边栏边缘
-        wrapper.style.setProperty('width', widthToApply, 'important');
-        wrapper.style.setProperty('flex', 'none', 'important');
-        wrapper.style.setProperty('min-width', '0', 'important');
-        wrapper.style.setProperty('border-right', '1px solid rgba(134,150,160,0.15)', 'important');
-        wrapper.style.setProperty('position', 'relative', 'important');
-        if (asgw) asgw.style.setProperty('max-width', widthToApply);
         // 强制所有子元素（Header 和 #side）充满父容器，消除重影边框
         const children = wrapper.children;
         for (let child of children) {
@@ -4395,7 +4421,7 @@ function monitorMainNode() {
         const iconId = 'side-resize-trigger-btn';
         if (document.getElementById(iconId)) return; // 已存在
 
-        // 2. 寻找头部和三点菜单按钮
+        // 3. 寻找头部和三点菜单按钮
         const header = wrapper.querySelector('header') || document.querySelector('header');
         if (!header) return;
 
@@ -4417,7 +4443,7 @@ function monitorMainNode() {
             iconsContainer.style.setProperty('justify-content', 'flex-end', 'important');
         }
 
-        // 3. 注入图标
+        // 4. 注入图标
         const iconBtn = document.createElement('div');
         iconBtn.id = iconId;
         iconBtn.title = '拖动调整宽度';
@@ -4464,7 +4490,7 @@ function monitorMainNode() {
             iconsContainer.appendChild(iconBtn);
         }
 
-        // 4. 全局拖动逻辑 (只绑定一次)
+        // 5. 全局拖动逻辑 (只绑定一次)
         if (!window._resizeEventsBound) {
             window._resizeEventsBound = true;
 
@@ -4472,28 +4498,9 @@ function monitorMainNode() {
                 if (!window._isResizing) return;
                 const width = window._resizeStartWidth + (e.clientX - window._resizeStartX);
                 if (width < 200 || width > 900) return;
-                // 调整公共父容器宽度，header + #side 自动同步
-                const s = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
-                const w = s?.parentElement;
-                const asgw = document.querySelector('._aigw.xwfak60');
                 
-                if (w) {
-                    w.style.setProperty('width', width + 'px', 'important');
-                    w.style.setProperty('flex', 'none', 'important');
-                    w.style.setProperty('min-width', '0', 'important');
-                    w.style.setProperty('border-right', '1px solid rgba(134,150,160,0.15)', 'important');
-                    if (asgw) asgw.style.setProperty('max-width', width + 'px', 'important');
-                    // 强制内部所有子元素同步填充父容器并移除冗余边框
-                    const children = w.children;
-                    for (let child of children) {
-                        child.style.setProperty('width', '100%', 'important');
-                        child.style.setProperty('border-right', 'none', 'important');
-                    }
-                    if (s) {
-                        s.style.setProperty('width', '100%', 'important');
-                        s.style.setProperty('border-right', 'none', 'important');
-                    }
-                }
+                // 直接更新 CSS 变量即可，所有相关样式自动同步
+                document.documentElement.style.setProperty('--whatsapp-sidebar-width', width + 'px');
             });
 
             document.addEventListener('mouseup', () => {
@@ -4503,10 +4510,11 @@ function monitorMainNode() {
                     document.body.style.userSelect = '';
                     const b = document.getElementById(iconId);
                     if (b) b.style.background = 'transparent';
-                    // 保存 wrapper 的宽度
-                    const s = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
-                    const w = s?.parentElement;
-                    if (w) localStorage.setItem('whatsapp_side_width', w.style.width);
+                    // 保存当前的宽度
+                    const currentWidth = document.documentElement.style.getPropertyValue('--whatsapp-sidebar-width');
+                    if (currentWidth) {
+                        localStorage.setItem('whatsapp_side_width', currentWidth);
+                    }
                 }
             });
         }

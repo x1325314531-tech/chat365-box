@@ -6,21 +6,21 @@
 function updatePreviewUI(text, isLoading = false) {
     const footer = document.querySelector('footer');
     // 幂等性检查：如果内容没变、加载状态没变，且已经挂载到当前的 footer 上，则不重复渲染
-    if (previewNode && 
-        previewNode.style.display === 'flex' && 
-        currentPreviewText === text && 
-        lastPreviewIsLoading === isLoading && 
+    if (previewNode &&
+        previewNode.style.display === 'flex' &&
+        currentPreviewText === text &&
+        lastPreviewIsLoading === isLoading &&
         previewNode.parentElement === footer) {
         return;
     }
-    
+
     // 更新状态记录
     lastPreviewIsLoading = isLoading;
-    
+
     if (!previewNode) {
         previewNode = document.createElement('div');
         previewNode.id = 'translationPreviewNode';
-        
+
         // 添加增强的动画和样式
         const style = document.createElement('style');
         style.textContent = `
@@ -98,7 +98,7 @@ function updatePreviewUI(text, isLoading = false) {
 
     if (isLoading || text) {
         currentPreviewText = text || '';
-        
+
         let headerHtml = `
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -131,13 +131,13 @@ function updatePreviewUI(text, isLoading = false) {
             </div>
         `;
 
-        let contentHtml = isLoading ? 
+        let contentHtml = isLoading ?
             `<div style="color: #8696a0; font-style: italic;">...</div>` :
             `<div id="previewTextContainer" style="color: #3b3c3e; line-height: 1.4; font-weight: 450; cursor: pointer; min-height: 20px; margin-left:120px" title="双击进行修改">${text}</div>`;
 
         previewNode.innerHTML = headerHtml + contentHtml;
         previewNode.style.display = 'flex';
-        
+
         if (!isLoading && text) {
             // 绑定事件
             const textContainer = previewNode.querySelector('#previewTextContainer');
@@ -150,10 +150,10 @@ function updatePreviewUI(text, isLoading = false) {
                 textContainer.style.background = '#f0f2f5';
                 textContainer.style.padding = '4px 8px';
                 textContainer.style.borderRadius = '4px';
-                textContainer.style.border ='1px solid #2ed36a'
+                textContainer.style.border = '1px solid #2ed36a'
                 textContainer.style.outline = 'none';
                 textContainer.focus();
-                
+
                 // 聚焦及全选
                 const range = document.createRange();
                 range.selectNodeContents(textContainer);
@@ -240,10 +240,10 @@ function hasActiveTranslationPreview() {
 // 确认并发送预览的最终内容
 async function confirmPreviewAndSend() {
     if (_isConfirmingPreview || !currentPreviewText || !currentPreviewText.trim()) {
-        console.log('🚫 [Confirm] 确认跳过:', { 
-            isConfirming: _isConfirmingPreview, 
+        console.log('🚫 [Confirm] 确认跳过:', {
+            isConfirming: _isConfirmingPreview,
             hasSource: !!lastPreviewedSource,
-            hasCurrent: !!currentPreviewText 
+            hasCurrent: !!currentPreviewText
         });
         return;
     }
@@ -284,29 +284,29 @@ async function confirmPreviewAndSend() {
     try {
         // 1. 立即清除预览 UI
         updatePreviewUI(null);
-         if((globalConfig?.sendAutoTranslate && globalConfig?.translatePreview) || (globalAiTranslateConfig?.aiTranslationToggle=='ai' && globalAiTranslateConfig?.aiTranslationPreview)) { 
+        if ((globalConfig?.sendAutoTranslate && globalConfig?.translatePreview) || (globalAiTranslateConfig?.aiTranslationToggle == 'ai' && globalAiTranslateConfig?.aiTranslationPreview)) {
             const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
             if (editableDiv) {
-                 // 彻底无感隐藏：避免全选、删除和插入时文字闪烁
-                 const originalOpacity = editableDiv.style.opacity || '1';
-                 editableDiv.style.opacity = '0';
-                 editableDiv.style.caretColor = 'transparent';
+                // 彻底无感隐藏：避免全选、删除和插入时文字闪烁
+                const originalOpacity = editableDiv.style.opacity || '1';
+                editableDiv.style.opacity = '0';
+                editableDiv.style.caretColor = 'transparent';
 
-                 editableDiv.focus();
-                 setTimeout(()=> { 
+                editableDiv.focus();
+                setTimeout(() => {
                     document.execCommand('selectAll', false, null);
-                    setTimeout(()=> {
+                    setTimeout(() => {
                         document.execCommand('delete', false, null);
-                          setTimeout(()=> {
-                          document.execCommand('insertText', false, finalTranslated);
-                      }, 50)
+                        setTimeout(() => {
+                            document.execCommand('insertText', false, finalTranslated);
+                        }, 50)
                     }, 100)
-                 }, 150)
-                console.log('wwwwwwwww 无感注入', finalTranslated);   
-                  setTimeout(() => {
+                }, 150)
+                console.log('wwwwwwwww 无感注入', finalTranslated);
+                setTimeout(() => {
                     sendMsg();
                     console.log('📤 [Confirm] 最终内容已发送');
-                    
+
                     // 恢复可见性 (如果用户没有删除，则恢复；保险起见)
                     setTimeout(() => {
                         if (editableDiv) {
@@ -327,7 +327,7 @@ async function confirmPreviewAndSend() {
                     lastPreviewedSource = '';
                     currentPreviewText = '';
                     updatePreviewUI(null);
-                    
+
                     // 为防止异步事件导致重新弹出，延迟再清一次
                     setTimeout(() => {
                         lastPreviewedTranslation = '';
@@ -338,13 +338,13 @@ async function confirmPreviewAndSend() {
                 }, 500);
             }
             return;
-         }
+        }
         // 2. 模拟原生键盘输入最终译文
         const result = await window.electronAPI.simulateTyping({
             text: finalTranslated,
             clearFirst: true
         });
-        
+
         if (result && result.success) {
             // 给 WhatsApp/Lexical 一点点处理 DOM 的时间
             setTimeout(() => {
@@ -442,7 +442,7 @@ function setupGlobalInputDelegation() {
 
         // 检查点击目标是否是发送按钮或其子元素
         const sendIcon = target.closest('span[data-icon="wds-ic-send-filled"]') ||
-                         (target.nodeType === Node.ELEMENT_NODE && target.querySelector('[data-icon="wds-ic-send-filled"]'));
+            (target.nodeType === Node.ELEMENT_NODE && target.querySelector('[data-icon="wds-ic-send-filled"]'));
         if (!sendIcon) return; // 不是发送按钮，放行
 
         // 如果是程序内部调用 sendMsg()，直接放行，不拦截
@@ -466,7 +466,7 @@ function setupGlobalInputDelegation() {
             console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复点击');
             return;
         }
-        
+
         window._chat365_state.lastSendTime = now;
         window._chat365_state.isSending = true;
 
@@ -533,7 +533,7 @@ function setupGlobalInputDelegation() {
             releaseLock();
         }
     }), true); // 捕获阶段
-    
+
     console.log('✅ 全局事件代理 (Input/Keydown/Click) 已启动');
 }
 
@@ -568,22 +568,22 @@ function checkAndResetReusedNode(span) {
         const clone = node.cloneNode(true);
         // 排除我们注入的所有类以及换行、分割线 div
         const excludeSelectors = [
-            '.translation-result', 
-            '.original-text-result', 
-            '.translate-icon-btn', 
-            '.translation-loading', 
+            '.translation-result',
+            '.original-text-result',
+            '.translate-icon-btn',
+            '.translation-loading',
             '.voice-translate-btn',
-            'br', 
+            'br',
             'hr',
             'div',
-            '[class*="time"]', 
+            '[class*="time"]',
             '[class*="timestamp"]',
             '[data-testid="msg-meta"]'
         ];
         excludeSelectors.forEach(sel => {
             try {
                 clone.querySelectorAll(sel).forEach(n => n.remove());
-            } catch (e) {}
+            } catch (e) { }
         });
         return normalizeText(clone.textContent);
     };
@@ -632,13 +632,13 @@ function renderAdditionalTextBelow(span, text, className = 'original-text-result
         [data-testid="msg-quoted"]
     `);
 
-    
+
     if (isExcluded) {
         // console.log('🛡️ [Safety] 拒绝在排除区域渲染辅助内容');
         return;
     }
 
-      
+
     // 创建底层展示节点
     const node = document.createElement('span');
 
@@ -653,7 +653,7 @@ function renderAdditionalTextBelow(span, text, className = 'original-text-result
         white-space: pre-wrap;
         word-break: break-word;
     `;
-    
+
     // 创建带文字的分割线 (chat365 居中)
     const separator = document.createElement('div');
     separator.style.cssText = `
@@ -688,9 +688,9 @@ function renderAdditionalTextBelow(span, text, className = 'original-text-result
     if (!span.querySelector('br:last-of-type') || span.lastElementChild.tagName !== 'BR') {
         span.appendChild(document.createElement('br'));
     }
-    
+
     span.appendChild(node);
-    
+
     // 标记状态防止重复处理
     if (className === 'original-text-result') {
         span.setAttribute('data-original-restored', 'true');
@@ -703,9 +703,9 @@ function renderAdditionalTextBelow(span, text, className = 'original-text-result
         while (el && depth < 12) { // 稍微增加深度以应对更深层的容器
             const cs = window.getComputedStyle(el);
             // 针对 flex 容器或有尺寸限制的容器进行处理
-            if ((cs.maxHeight && cs.maxHeight !== 'none') || 
-                (cs.height && cs.height !== 'auto' && parseInt(cs.height) < 100) || 
-                cs.overflow === 'hidden' || 
+            if ((cs.maxHeight && cs.maxHeight !== 'none') ||
+                (cs.height && cs.height !== 'auto' && parseInt(cs.height) < 100) ||
+                cs.overflow === 'hidden' ||
                 cs.display === 'flex') {
                 el.style.maxHeight = 'none';
                 el.style.height = 'auto';
@@ -718,7 +718,7 @@ function renderAdditionalTextBelow(span, text, className = 'original-text-result
             el = el.parentElement;
             depth++;
         }
-    } catch (e) {}
+    } catch (e) { }
 }
 // 分离事件处理函数，便于管理
 function handleKeyDown(event) {
@@ -730,13 +730,13 @@ function handleKeyDown(event) {
         });
         // --- 1. 获取并校验基础内容 ---
         const inputText = getInputContent();
-        
+
         // 纯表情判断：如果输入框里有 span (表情) 且文字内容为空，视为纯表情，直接放行
         const hasEmojiSpan = document.querySelector('footer div[contenteditable="true"]')?.querySelector('span');
         if (hasEmojiSpan && (!inputText || !inputText.trim())) {
             console.log('😀 纯表情发送，直接放行');
             window._chat365_state.lastSendTime = Date.now();
-            return; 
+            return;
         }
 
         if (!inputText || !inputText.trim()) return;
@@ -756,7 +756,7 @@ function handleKeyDown(event) {
             console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复回车');
             return;
         }
-        
+
         window._chat365_state.lastSendTime = now;
         window._chat365_state.isSending = true;
 
@@ -785,8 +785,8 @@ function handleKeyDown(event) {
                 }
 
                 // 判断模式
-                console.log('获取全局翻译设置',globalConfig, globalAiConfig, globalAiTranslateConfig);
-                
+                console.log('获取全局翻译设置', globalConfig, globalAiConfig, globalAiTranslateConfig);
+
                 // 判断模式
                 const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
 
@@ -843,22 +843,22 @@ function getInputContent() {
 async function checkSensitiveContent(text) {
     try {
         console.log('🔍 开始敏感词及特殊内容检测:', text);
-        const tenantConfig  = await initTenantConfig()
+        const tenantConfig = await initTenantConfig()
         // 使用 electronAPI 调用后端接口
-        const result = await window.electronAPI.checkSensitiveContent({ content: text,tenantConfig:tenantConfig } );
+        const result = await window.electronAPI.checkSensitiveContent({ content: text, tenantConfig: tenantConfig });
         console.log('后端验证结果:', result);
-        
+
         if (result && result.success && result.data) {
             // 后端现在统一判断并在 data.isSensitive 中返回结果
             return result.data;
         }
-        
+
         return {
             isSensitive: false,
             reason: '',
             details: {}
         };
-        
+
     } catch (error) {
         console.error('❌ 敏感词检测失败:', error);
         // 检测失败时，为了不影响正常沟通，允许发送
@@ -875,7 +875,7 @@ async function checkSensitiveContent(text) {
 async function executeTranslationFlow(inputText) {
     try {
         console.log('🔄 开始翻译流程，原文:', inputText);
-        
+
         // --- 新增：中文消息拦截逻辑 ---
         if (shouldBlockChinese(inputText)) {
             console.warn('🚫 [Execute] 原消息包含中文，拦截发送');
@@ -901,7 +901,7 @@ async function executeTranslationFlow(inputText) {
         // --- 翻译预览加载状态 ---
         const _isPreviewEnabled = !!(globalConfig?.translatePreview || globalAiTranslateConfig?.aiTranslationPreview);
         if (_isPreviewEnabled) {
-            updatePreviewUI('', true); 
+            updatePreviewUI('', true);
         }
 
         // 显示显示加载状态 (输入框级别的 loading)
@@ -917,7 +917,7 @@ async function executeTranslationFlow(inputText) {
             // 1. 获取 AI 翻译配置
             const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
             const sessionId = formatSessionId(rawChatId);
-            
+
             let configResData = null;
             if (sessionId && sessionId !== 'default') {
                 try {
@@ -940,7 +940,7 @@ async function executeTranslationFlow(inputText) {
                 });
                 console.log('📝 [AI 翻译] 使用全局翻译配置');
             }
-            
+
             const sendSettings = configResData?.sendSettings || {};
             const aiConfig = {
                 historyContext: {
@@ -954,7 +954,7 @@ async function executeTranslationFlow(inputText) {
                 targetLang: sendSettings.send_languageTarget || 'en',
                 sourceLang: sendSettings.send_languageSource || 'auto'
             };
-            
+
             // 2. 获取历史记录
             const resolvedHistoryCount = aiConfig.historyContext?.isEnabled && aiConfig.historyContext?.count > 0 ? Number(aiConfig.historyContext.count) : 0;
             const chatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
@@ -966,7 +966,7 @@ async function executeTranslationFlow(inputText) {
                 });
                 history = Array.isArray(historyRes?.data) ? historyRes.data : (Array.isArray(historyRes) ? historyRes : []);
             }
-            
+
             // 3. 构造与前端 handleAiTranslation 一致的参数
             const params = {
                 content: inputText,
@@ -976,9 +976,9 @@ async function executeTranslationFlow(inputText) {
                 modelName: aiConfig.model || 'Gemini',
                 history: history
             };
-            
+
             console.log('📝 AI 翻译请求参数:', params);
-            
+
             // 4. 调用主进程接口
             const translateRes = await window.electronAPI.ipcRenderer.invoke('agent-chat-translate', params);
             if (translateRes && translateRes.success) {
@@ -993,7 +993,7 @@ async function executeTranslationFlow(inputText) {
             console.log('📝语言来源', globalConfig);
             result = await translateTextAPI(inputText, globalConfig?.sendAutoSourceLang, globalConfig?.sendAutoTargetLang);
         }
-       
+
         console.log('✅ 翻译结果:', result);
 
         let finalInput = inputText;
@@ -1017,8 +1017,8 @@ async function executeTranslationFlow(inputText) {
                 // 预览模式：不提前返回，继续走到 updatePreviewUI 显示预览
                 // 让 confirmPreviewAndSend 在用户回车时统一拦截并弹通知
             }
-    
-            await saveTranslationCache(inputText, finalInput, globalConfig?.sendAutoSourceLang,globalConfig?.sendAutoTargetLang);
+
+            await saveTranslationCache(inputText, finalInput, globalConfig?.sendAutoSourceLang, globalConfig?.sendAutoTargetLang);
         } else {
             console.warn('⚠️ 翻译失败:', result?.msg);
             window.electronAPI.showNotification({
@@ -1029,7 +1029,7 @@ async function executeTranslationFlow(inputText) {
             if (_isPreviewEnabled) {
                 updatePreviewUI(null);
             }
-             operationNode('remove', document.getElementById('editDivLoadingNode'));
+            operationNode('remove', document.getElementById('editDivLoadingNode'));
             return
         }
 
@@ -1054,11 +1054,11 @@ async function executeTranslationFlow(inputText) {
             editableDiv.style.caretColor = 'transparent';
 
             editableDiv.focus();
-            setTimeout(()=> { 
+            setTimeout(() => {
                 document.execCommand('selectAll', false, null);
-                setTimeout(()=> {
+                setTimeout(() => {
                     document.execCommand('delete', false, null);
-                    setTimeout(()=> {
+                    setTimeout(() => {
                         document.execCommand('insertText', false, finalInput);
                         console.log('⌨️ [Execute] 无感注入最终译文');
                     }, 50)
@@ -1085,7 +1085,7 @@ async function executeTranslationFlow(inputText) {
         console.log('⌨️ 使用原生键盘模拟输入并发送...');
         const typResult = await window.electronAPI.simulateTyping({
             text: finalInput,
-            clearFirst: true  
+            clearFirst: true
         });
 
         if (typResult && typResult.success) {
@@ -1136,34 +1136,34 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
             }
             return;
         }
-        
+
         // 倒序遍历最后几条发送的消息，防止由于快速发送导致目标消息不是数组最后一个
         const searchRange = Math.min(sentMessages.length, 5);
         let textSpan = null;
         let normTranslated = normalizeText(translatedText);
         let searchKey = normTranslated.substring(0, 30); // 截取前30个字符作为比较依据
-        
+
         for (let i = 1; i <= searchRange; i++) {
             const msgNode = sentMessages[sentMessages.length - i];
             const span = msgNode.querySelector('span[dir="ltr"], span[dir="rtl"]');
-            
+
             if (!span) continue;
-            
+
             // 提取纯文本，排除时间戳等子节点以便精确匹配
             let clone = span.cloneNode(true);
             const timeNodes = clone.querySelectorAll('span, div[class*="time"], [class*="timestamp"]');
             timeNodes.forEach(node => node.remove());
-            
+
             const rawText = clone.innerText || clone.textContent;
             const normContent = normalizeText(rawText);
-            
+
             // 匹配条件：只要DOM消息内容包含译文前缀，或者整体译文包含DOM内容
             if (normContent.includes(searchKey) || normTranslated.includes(normContent)) {
                 textSpan = span;
                 break; // 找到离底部最近的匹配项，跳出循环
             }
         }
-        
+
         if (!textSpan) {
             if (retryCount < MAX_RETRIES) {
                 console.log('⚠️ 未找到内容匹配的发送消息元素，500ms 后重试...');
@@ -1173,7 +1173,7 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
             }
             return;
         }
-        
+
         // 检查是否已经添加过原文避免重复渲染
         if (textSpan.querySelector('.original-text-result')) {
             console.log('⏳ 原文已在 DOM 中显示，跳过');
@@ -1182,7 +1182,7 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
 
         renderAdditionalTextBelow(textSpan, originalText, 'original-text-result');
         console.log('✅ 原文已成功显示在 DOM:', originalText);
-        
+
     } catch (error) {
         console.error('❌ 添加原文失败:', error);
     }
@@ -1203,10 +1203,10 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
     let loadingNode = null;
     let textSpan = null;
     const MAX_RETRIES = 3;
-    
+
     try {
         console.log(`🌐 [Attempt ${retryCount + 1}] 开始查找已发送的消息:`, originalText.substring(0, 30));
-        
+
         // 1. 查找发送的消息 (message-out 是发送的消息)
         const sentMessages = Array.from(document.querySelectorAll('.message-out'));
         if (sentMessages.length === 0) {
@@ -1218,7 +1218,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             }
             return;
         }
-        
+
         // 2. 倒序遍历最后几条消息寻找匹配项 (防止乱序或消息堆叠)
         const searchRange = Math.min(sentMessages.length, 5);
         let matchedMessage = null;
@@ -1251,7 +1251,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             }
             return;
         }
-        
+
         // 3. 立即创建并显示翻译图标 (Before Translation)
         // 检查是否已经存在图标
         let iconContainer = textSpan.querySelector('.translate-icon-btn');
@@ -1279,7 +1279,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                 <path d="M22 22l-5-10-5 10"></path>
                 <path d="M14 18h6"></path>
             </svg>`;
-            
+
             // 优先追加图标到已有的译文或原文结果节点末尾，否则追加到 textSpan
             const resultNode = textSpan.querySelector('.translation-result, .original-text-result');
             if (resultNode) {
@@ -1292,11 +1292,11 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
         // 定义点击事件
         iconContainer.onclick = async (e) => {
             e.stopPropagation();
-            
+
             // 添加旋转动画
             iconContainer.style.transition = 'transform 0.5s ease';
             iconContainer.style.transform = 'rotate(360deg)';
-            
+
             // 创建并显示加载状态指示器
             let localLoadingNode = document.createElement('span');
             localLoadingNode.className = 'translation-loading';
@@ -1318,7 +1318,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                     <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite 0.4s;"></div>
                 </div>
             `;
-            
+
             // 确保动画样式存在
             if (!document.getElementById('translation-loading-animation')) {
                 const style = document.createElement('style');
@@ -1331,17 +1331,17 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                 `;
                 document.head.appendChild(style);
             }
-            
+
             textSpan.appendChild(localLoadingNode);
-            
+
             // 获取当前语言配置
             const currentFrom = globalConfig?.receiveSourceLang || 'en';
             const currentTo = globalConfig?.receiveTargetLang || 'zh';
-            
+
             try {
                 console.log('🔄 用户点击图标，开始重新翻译:', originalText.substring(0, 20));
                 const res = await translateTextAPI(originalText, currentFrom, currentTo);
-                
+
                 if (res && res.success) {
                     // 如果还没有翻译结果节点，则创建一个
                     if (!translationNode) {
@@ -1357,14 +1357,14 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                             font-style: italic;
                         `;
                         textSpan.appendChild(translationNode);
-                        
+
                         // 将图标移动到译文节点末尾
                         if (iconContainer) {
                             translationNode.appendChild(iconContainer);
                         }
                     }
                     translationNode.textContent = res.data;
-                    
+
                     // 再次确保图标留在主体行末尾 (而不是跟入译文节点)
                     if (iconContainer) {
                         textSpan.appendChild(iconContainer);
@@ -1381,14 +1381,14 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                     localLoadingNode.remove();
                 }
             }
-            
+
             // 重置动画
             setTimeout(() => {
                 iconContainer.style.transition = 'none';
                 iconContainer.style.transform = 'rotate(0deg)';
             }, 500);
         };
-        
+
         // 3.5 创建并显示加载状态指示器
         loadingNode = document.createElement('span');
         loadingNode.className = 'translation-loading';
@@ -1410,7 +1410,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                 <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite 0.4s;"></div>
             </div>
         `;
-        
+
         // 添加动画样式
         if (!document.getElementById('translation-loading-animation')) {
             const style = document.createElement('style');
@@ -1423,13 +1423,13 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             `;
             document.head.appendChild(style);
         }
-        
+
         textSpan.appendChild(loadingNode);
-        
+
         // 4. 获取语言配置
         const fromLang = globalConfig?.receiveSourceLang || 'en';
         const toLang = globalConfig?.receiveTargetLang || 'zh';
-        
+
         // 5. 调用翻译API (先查缓存 - 使用归一化文本查缓存)
         const normOriginalForCache = normalizeText(originalText);
         let translatedText = await getTranslationCache(normOriginalForCache, fromLang, toLang);
@@ -1450,7 +1450,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             renderAdditionalTextBelow(textSpan, translatedText, 'translation-result');
             console.log('✅ 译文已追加');
         }
-        
+
     } catch (error) {
         console.error('❌ 异步翻译过程出错:', error);
         if (loadingNode && loadingNode.parentNode) loadingNode.remove();
@@ -1473,7 +1473,7 @@ function getChatHistory(count = 3) {
                 const clone = span.cloneNode(true);
                 const excludeSelectors = ['.translation-result', '.original-text-result', 'br', 'hr', 'div', '[data-testid="msg-meta"]'];
                 excludeSelectors.forEach(sel => {
-                    try { clone.querySelectorAll(sel).forEach(n => n.remove()); } catch(e) {}
+                    try { clone.querySelectorAll(sel).forEach(n => n.remove()); } catch (e) { }
                 });
                 content = normalizeText(clone.textContent);
             }
@@ -1499,17 +1499,17 @@ function scrollChatToBottomAggressive() {
     if (_scrollAggressiveTimer) {
         clearInterval(_scrollAggressiveTimer);
         _scrollAggressiveTimer = null;
-         
+
     }
 
     function doScroll() {
         // 策略1：点击 WhatsApp 原生的 "滚动到底部" 按钮（最可靠）
         const scrollDownBtn = document.querySelector('[data-testid="chat-composer-scroll-to-bottom"]') ||
-                              document.querySelector('span[data-icon="chevron-down"]')?.closest('button') ||
-                              document.querySelector('span[data-icon="chevron-down"]')?.closest('[role="button"]') ||
-                              document.querySelector('._1ZMSM') || // WhatsApp 旧版类名
-                              document.querySelector('button > span[data-icon="chevron-down"]')?.parentElement;
-        
+            document.querySelector('span[data-icon="chevron-down"]')?.closest('button') ||
+            document.querySelector('span[data-icon="chevron-down"]')?.closest('[role="button"]') ||
+            document.querySelector('._1ZMSM') || // WhatsApp 旧版类名
+            document.querySelector('button > span[data-icon="chevron-down"]')?.parentElement;
+
         if (scrollDownBtn) {
             scrollDownBtn.click();
             console.log('📜 [Scroll] 已点击 WhatsApp 原生滚动到底部按钮');
@@ -1522,7 +1522,7 @@ function scrollChatToBottomAggressive() {
             const lastMsg = allMessages[allMessages.length - 1];
             lastMsg.scrollIntoView({ behavior: 'instant', block: 'end' });
             console.log('📜 [Scroll] 已通过 scrollIntoView 滚动到最后一条消息');
-           
+
             return true;
         }
 
@@ -1597,7 +1597,7 @@ function monitorMainNode() {
                     observePaneSide(mainNode);
                     getLanguageList();
                     syncGlobalConfig(); // 初始同步
-                     MediaInterceptor.init()
+                    MediaInterceptor.init()
                     // 【性能优化】已迁移至 IPC 事件通知，移除 10s 轮询定时器
                     // setSafeInterval('syncGlobalConfig', syncGlobalConfig, 10000); // 每10秒同步一次
                     setSafeInterval('mainLoop', () => {
@@ -1654,7 +1654,7 @@ function monitorMainNode() {
                             if (refinedId !== '' && refinedId !== initialChatId) {
                                 console.log('🔄 [Session] 修正会话 ID (Header 已更新):', refinedId);
                                 window._chat365_state.currentChatId = refinedId;
-                                
+
                                 // ID 修正后，重新发送通知并刷新配置
                                 window.electronAPI.ipcRenderer.send('chat-id-change', {
                                     chatId: refinedId
@@ -1673,7 +1673,7 @@ function monitorMainNode() {
 
                         // 刷新 AI 边栏及翻译按钮组配置
                         if (typeof injectAiToolbar === 'function') {
-                            injectAiToolbar(); 
+                            injectAiToolbar();
                         }
 
                         // 强制滚动到底部（独立于 processMessageList 的异步翻译完成时机）
@@ -1692,7 +1692,7 @@ function monitorMainNode() {
                 const rawChatId = getChatIdFromNode(targetNode) || getCurrentChatId();
                 const initialChatId = formatSessionId(rawChatId);
                 console.log('📬 [Session] 手动点击会话同步:', initialChatId);
-                
+
                 window._chat365_state.currentChatId = initialChatId;
                 window.electronAPI.ipcRenderer.send('chat-id-change', {
                     chatId: initialChatId
@@ -1825,7 +1825,7 @@ function monitorMainNode() {
     async function processMessageList() {
         const state = window._chat365_state;
         if (state.isProcessingLock) return;
-        
+
         state.isProcessingLock = true;
         try {
             // 恢复发送消息的历史显示（包含原文/译文的双向还原与 API 补偿）
@@ -1834,7 +1834,7 @@ function monitorMainNode() {
             await restoreSentMessageTranslations();
             // 新增：恢复接收消息的历史显示（从缓存中还原已有的翻译结果）
             await restoreReceivedMessageHistory();
-            
+
             // 全局接收自动翻译开关的提前返回，以便即使关闭自动翻译也能添加手动翻译图标
             if (!globalConfig?.receiveAutoTranslate) {
                 return;
@@ -1851,11 +1851,11 @@ function monitorMainNode() {
             if (incomingMessages.length > 0) {
                 // console.log('📨 扫描接收消息，找到数量:', incomingMessages.length);
             }
-            
+
             // 采用逆序遍历：由新到旧优先处理最新消息
             for (let i = incomingMessages.length - 1; i >= 0; i--) {
                 let span = incomingMessages[i];
-                
+
                 // 排除引用消息区域：
                 // 1. 之前基于 class 和 testid 的规则
                 // 2. 引用消息通常整体包裹在一个可点击的 button 内 (role="button")
@@ -1865,7 +1865,7 @@ function monitorMainNode() {
                 }
                 // 1. 深度复用检查
                 checkAndResetReusedNode(span);
-                
+
                 // 2. 如果已经处理过（且节点内容未变），则跳过
                 // 但 failed 状态允许重试
                 const existingStatus = span.getAttribute('data-translate-status');
@@ -1877,24 +1877,24 @@ function monitorMainNode() {
                     span.querySelectorAll('.translate-icon-btn').forEach(el => el.remove());
                     span.removeAttribute('data-translate-status');
                 }
-                
+
                 if (span.querySelector('.translation-result')) {
                     span.setAttribute('data-translate-status', 'already-has-translation');
                     continue;
                 }
-                
+
                 let msg = span.textContent.trim();
                 if (!msg || msg.length < 2) {
                     span.setAttribute('data-translate-status', 'skipped-short');
                     continue;
                 }
-                
+
                 if (span.closest('[data-translate-status]')) {
                     continue;
                 }
-                
+
                 const msgKey = msg.substring(0, 100);
-                
+
                 console.log('📩 优先处理最新接收消息:', msg.substring(0, 50));
                 await processMessageTranslation(span, msgKey);
             }
@@ -1910,7 +1910,7 @@ function monitorMainNode() {
         const state = window._chat365_state;
         let msg = span.textContent.trim();
         if (!msg) return;
-        
+
         if (msg.length < 2) {
             span.setAttribute('data-translate-status', 'skipped-short');
             return;
@@ -1920,7 +1920,7 @@ function monitorMainNode() {
         try {
             const fromLang = getTargetLanguage(); // 英文
             const toLang = getLocalLanguage(); // 中文
-            
+
             let translatedText = await getTranslationCache(msg, fromLang, toLang);
             let isFromCache = false;
 
@@ -1930,14 +1930,14 @@ function monitorMainNode() {
             } else if (globalConfig?.receiveAutoTranslate) {
                 // 仅在开启自动翻译时调用 API，此时才需要进行“并发锁”检查
                 if (state.processingMessages.has(msgKey)) {
-                    return; 
+                    return;
                 }
-                
+
                 state.processingMessages.add(msgKey);
-                
+
                 console.log('🌐 缓存未命中，调用翻译API:', fromLang, '->', toLang);
                 const result = await translateTextAPI(msg, fromLang, toLang);
-                
+
                 if (result && result.success && result.data) {
                     translatedText = result.data;
                     // 保存到缓存
@@ -1983,7 +1983,7 @@ function monitorMainNode() {
             const incomingMessages = document.querySelectorAll(`
                 .message-in .copyable-text span[dir],
                 .message-in .selectable-text span[dir]
-            `); 
+            `);
             if (incomingMessages.length === 0) return;
 
             const fromLang = globalConfig?.receiveSourceLang || getTargetLanguage(); // 对方语言 (通常是英文)
@@ -1992,7 +1992,7 @@ function monitorMainNode() {
 
             for (let i = incomingMessages.length - 1; i >= 0; i--) {
                 const span = incomingMessages[i];
-                
+
                 // 排除元数据和引用消息
                 if (span.closest('[data-testid="msg-meta"], .msg-meta, [data-testid*="quoted"], [class*="quoted"], .quoted-mention, [data-testid="msg-quoted"], [aria-label*="uoted"], [aria-label*="引用"], [aria-label*="Responder"], [role="button"]')) {
                     continue;
@@ -2014,7 +2014,7 @@ function monitorMainNode() {
                     span.querySelectorAll('.translate-icon-btn').forEach(el => el.remove());
                     span.removeAttribute('data-translate-status');
                 }
-                
+
                 const msg = span.textContent.trim();
                 if (!msg || msg.length < 2) {
                     span.setAttribute('data-translate-status', 'skipped-short');
@@ -2034,7 +2034,7 @@ function monitorMainNode() {
                     }
                     span.setAttribute('data-translate-status', 'cached');
                     renderAdditionalTextBelow(span, translatedText, 'translation-result');
-                } 
+                }
 
                 // 2. 缓存未命中的异步补偿逻辑 (仅在开启自动翻译时)
                 else if (globalConfig?.receiveAutoTranslate) {
@@ -2045,8 +2045,8 @@ function monitorMainNode() {
                     (async () => {
                         state.processingMessages.add(msgKey);
                         try {
-                           console.log('接收自动翻译', msg);
-                           
+                            console.log('接收自动翻译', msg);
+
                             const result = await translateTextAPI(msg, fromLang, toLang);
                             if (result && result.success && result.data) {
                                 // 查重复：API 归来后再次检查节点是否仍在页面上且未被处理
@@ -2083,28 +2083,56 @@ function monitorMainNode() {
     // 侧边栏拉伸功能 (轮询式注入 - 更兼容且可靠)
     // ==========================================================
     function initSidebarResize() {
+        console.log('侧边栏拉伸功能');
+
         const side = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
-        const asgw = document.querySelector('._aigw.xwfak60');
-        
         if (!side) return;
 
-        // 取包含 header + #side 的公共父容器（._aigw 或其等价元素）
+        // 取包含 header + #side 的公共父容器
         const wrapper = side.parentElement;
         if (!wrapper) return;
 
-        // 1. 持久化应用宽度：直接设置父容器宽度
+        // 给 wrapper 加上自定义类名，以便应用我们的 CSS 样式
+        wrapper.classList.add('custom-whatsapp-sidebar');
+
+        // 1. 注入/更新自定义 CSS 样式（使用 CSS 变量控制宽度，完美同步抽屉及消除多余直线）
+        let styleEl = document.getElementById('custom-whatsapp-sidebar-style');
+        if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'custom-whatsapp-sidebar-style';
+            styleEl.innerHTML = `
+                :root {
+                    --whatsapp-sidebar-width: 450px;
+                }
+                /* 侧边栏 wrapper */
+                .custom-whatsapp-sidebar {
+                    width: var(--whatsapp-sidebar-width) !important;
+                    max-width: var(--whatsapp-sidebar-width) !important;
+                    flex: none !important;
+                    min-width: 0 !important;
+                    border-right: 1px solid rgba(134,150,160,0.15) !important;
+                    position: relative !important;
+                }
+                /* 动态渲染的左侧抽屉（Drawer）及其祖先包装容器 */
+                .two div:has([data-testid="drawer-left"]),
+                [data-testid="drawer-left"] {
+                    width: var(--whatsapp-sidebar-width) !important;
+                    max-width: var(--whatsapp-sidebar-width) !important;
+                }
+                /* 清除可能限制宽度的 _aigw 容器 max-width */
+                ._aigw, [class*="_aigw"] {
+                    max-width: none !important;
+                }
+            `;
+            document.head.appendChild(styleEl);
+        }
+
+        // 2. 持久化应用宽度：从 localStorage 读取并设置到 CSS 变量中
         const savedWidth = localStorage.getItem('whatsapp_side_width');
-        // 默认设置为 450px 以匹配截图需求，如果有保存则用保存的
         const widthToApply = savedWidth || '450px';
-        
-        // 设置容器样式，确保其右边框作为唯一的侧边栏边缘
-        wrapper.style.setProperty('width', widthToApply, 'important');
-        wrapper.style.setProperty('flex', 'none', 'important');
-        wrapper.style.setProperty('min-width', '0', 'important');
-        wrapper.style.setProperty('border-right', '1px solid rgba(134,150,160,0.15)', 'important');
-        wrapper.style.setProperty('position', 'relative', 'important');
-        if (asgw) asgw.style.setProperty('max-width', widthToApply);
-        // 强制所有子元素（Header 和 #side）充满父容器，消除重影边框
+        document.documentElement.style.setProperty('--whatsapp-sidebar-width', widthToApply);
+
+        // 强制所有子元素充满父容器
         const children = wrapper.children;
         for (let child of children) {
             child.style.setProperty('width', '100%', 'important');
@@ -2116,14 +2144,14 @@ function monitorMainNode() {
         const iconId = 'side-resize-trigger-btn';
         if (document.getElementById(iconId)) return; // 已存在
 
-        // 2. 寻找头部和三点菜单按钮
+        // 3. 寻找头部和三点菜单按钮
         const header = wrapper.querySelector('header') || document.querySelector('header');
         if (!header) return;
 
-        const menuBtn = header.querySelector('[data-testid="menu"]') || 
-                        header.querySelector('[data-icon="menu"]')?.closest('[role="button"]') ||
-                        header.querySelector('button[aria-label*="菜单"]') ||
-                        header.querySelector('button[aria-label*="Menu"]');
+        const menuBtn = header.querySelector('[data-testid="menu"]') ||
+            header.querySelector('[data-icon="menu"]')?.closest('[role="button"]') ||
+            header.querySelector('button[aria-label*="菜单"]') ||
+            header.querySelector('button[aria-label*="Menu"]');
 
         let iconsContainer = menuBtn?.parentElement;
         if (!iconsContainer) {
@@ -2138,7 +2166,7 @@ function monitorMainNode() {
             iconsContainer.style.setProperty('justify-content', 'flex-end', 'important');
         }
 
-        // 3. 注入图标
+        // 4. 注入图标
         const iconBtn = document.createElement('div');
         iconBtn.id = iconId;
         iconBtn.title = '拖动调整宽度';
@@ -2163,7 +2191,7 @@ function monitorMainNode() {
             vertical-align: middle;
             -webkit-app-region: no-drag;
         `;
-        
+
         iconBtn.onmouseover = () => { iconBtn.style.background = 'rgba(0,0,0,0.06)'; };
         iconBtn.onmouseout = () => { if (!window._isResizing) iconBtn.style.background = 'transparent'; };
 
@@ -2185,7 +2213,7 @@ function monitorMainNode() {
             iconsContainer.appendChild(iconBtn);
         }
 
-        // 4. 全局拖动逻辑 (只绑定一次)
+        // 5. 全局拖动逻辑 (只绑定一次)
         if (!window._resizeEventsBound) {
             window._resizeEventsBound = true;
 
@@ -2193,28 +2221,9 @@ function monitorMainNode() {
                 if (!window._isResizing) return;
                 const width = window._resizeStartWidth + (e.clientX - window._resizeStartX);
                 if (width < 200 || width > 900) return;
-                // 调整公共父容器宽度，header + #side 自动同步
-                const s = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
-                const w = s?.parentElement;
-                const asgw = document.querySelector('._aigw.xwfak60');
                 
-                if (w) {
-                    w.style.setProperty('width', width + 'px', 'important');
-                    w.style.setProperty('flex', 'none', 'important');
-                    w.style.setProperty('min-width', '0', 'important');
-                    w.style.setProperty('border-right', '1px solid rgba(134,150,160,0.15)', 'important');
-                    if (asgw) asgw.style.setProperty('max-width', width + 'px', 'important');
-                    // 强制内部所有子元素同步填充父容器并移除冗余边框
-                    const children = w.children;
-                    for (let child of children) {
-                        child.style.setProperty('width', '100%', 'important');
-                        child.style.setProperty('border-right', 'none', 'important');
-                    }
-                    if (s) {
-                        s.style.setProperty('width', '100%', 'important');
-                        s.style.setProperty('border-right', 'none', 'important');
-                    }
-                }
+                // 直接更新 CSS 变量即可，所有相关样式自动同步
+                document.documentElement.style.setProperty('--whatsapp-sidebar-width', width + 'px');
             });
 
             document.addEventListener('mouseup', () => {
@@ -2224,10 +2233,11 @@ function monitorMainNode() {
                     document.body.style.userSelect = '';
                     const b = document.getElementById(iconId);
                     if (b) b.style.background = 'transparent';
-                    // 保存 wrapper 的宽度
-                    const s = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
-                    const w = s?.parentElement;
-                    if (w) localStorage.setItem('whatsapp_side_width', w.style.width);
+                    // 保存当前的宽度
+                    const currentWidth = document.documentElement.style.getPropertyValue('--whatsapp-sidebar-width');
+                    if (currentWidth) {
+                        localStorage.setItem('whatsapp_side_width', currentWidth);
+                    }
                 }
             });
         }
@@ -2264,11 +2274,11 @@ function monitorMainNode() {
 
         iconContainer.onclick = async (e) => {
             e.stopPropagation();
-            
+
             // 旋转动画
             iconContainer.style.transition = 'transform 0.5s ease';
             iconContainer.style.transform = 'rotate(360deg)';
-            
+
             // 加载指示器
             let localLoadingNode = document.createElement('span');
             localLoadingNode.className = 'translation-loading';
@@ -2290,7 +2300,7 @@ function monitorMainNode() {
                     <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite 0.4s;"></div>
                 </div>
             `;
-            
+
             // 确保动画样式存在
             if (!document.getElementById('translation-loading-animation')) {
                 const style = document.createElement('style');
@@ -2303,15 +2313,15 @@ function monitorMainNode() {
                 `;
                 document.head.appendChild(style);
             }
-            
+
             span.appendChild(localLoadingNode);
-            
+
             const fromLang = getTargetLanguage();
             const toLang = getLocalLanguage();
-            
+
             try {
                 const res = await translateTextAPI(originalText, fromLang, toLang);
-                
+
                 if (res && res.success && res.data) {
                     let translationNode = span.querySelector('.translation-result');
                     if (!translationNode) {
@@ -2380,7 +2390,7 @@ function addTranslateButtonWithSelect() {
     // 来源语言
     const { wrapper: fromWrapper, select: fromSelect } = createStyledSelectFooter('fromImageLangSelect', '来源:', fromImageLang);
     fromSelect.id = 'fromImageLang';
-    fromSelect.onchange = (e) => { 
+    fromSelect.onchange = (e) => {
         fromImageLang = e.target.value;
         syncAllImageLangSelects('from', e.target.value);
     };
@@ -2393,7 +2403,7 @@ function addTranslateButtonWithSelect() {
     // 目标语言
     const { wrapper: targetWrapper, select: targetSelect } = createStyledSelectFooter('targetImageLangSelect', '目标:', targetImageLang);
     targetSelect.id = 'targetImageLang';
-    targetSelect.onchange = (e) => { 
+    targetSelect.onchange = (e) => {
         targetImageLang = e.target.value;
         syncAllImageLangSelects('target', e.target.value);
     };
@@ -2406,11 +2416,11 @@ function addTranslateButtonWithSelect() {
     function createStyledSelectFooter(className, labelText, defaultVal) {
         const wrapper = document.createElement('div');
         wrapper.style.cssText = 'display: flex; align-items: center; gap: 3px;';
-        
+
         const label = document.createElement('span');
         label.textContent = labelText;
         label.style.cssText = 'font-size: 11px; color: #667781;';
-        
+
         const select = document.createElement('select');
         select.className = className;
         select.style.cssText = `
@@ -2424,7 +2434,7 @@ function addTranslateButtonWithSelect() {
             color: #111b21;
         `;
         select.value = defaultVal;
-        
+
         wrapper.appendChild(label);
         wrapper.appendChild(select);
         return { wrapper, select };
@@ -2454,7 +2464,7 @@ function addTranslateButtonWithSelect() {
         display:none;
     `;
 
-    button.addEventListener('click', function() {
+    button.addEventListener('click', function () {
         window.electronAPI.showNotification({
             message: `当前图片翻译设置: ${fromSelect.options[fromSelect.selectedIndex].text} → ${targetSelect.options[targetSelect.selectedIndex].text}`,
             type: 'is-info'
@@ -2487,7 +2497,7 @@ async function restoreSentMessageHistory() {
         `);
 
 
-        
+
         // 逆序遍历：优先处理最近发出的消息
         for (let i = sentMessages.length - 1; i >= 0; i--) {
             const span = sentMessages[i];
@@ -2498,7 +2508,7 @@ async function restoreSentMessageHistory() {
             }
 
 
-            
+
             // 1. 节点复用检查
             checkAndResetReusedNode(span);
 
@@ -2507,14 +2517,14 @@ async function restoreSentMessageHistory() {
             if (span.hasAttribute('data-history-restored')) {
                 continue;
             }
-            
+
             const clone = span.cloneNode(true);
             const excludeSelectors = ['.translation-result', '.original-text-result', '.translate-icon-btn', '.translation-loading', '[class*="time"]', '[class*="timestamp"]'];
             excludeSelectors.forEach(sel => clone.querySelectorAll(sel).forEach(n => n.remove()));
 
             const msgText = normalizeText(clone.textContent);
             if (!msgText || msgText.length < 1) continue;
-            
+
             // 标记已初步处理
             span.setAttribute('data-history-restored', 'true');
 
@@ -2563,10 +2573,10 @@ async function restoreSentMessageHistory() {
 
             if (globalConfig?.sendAutoTranslate) {
                 // 当前是译文，取回原文显示在下方
-                 console.log('当前是译文，取回原文显示在下方 globalConfig',  globalConfig);
-                 
+                console.log('当前是译文，取回原文显示在下方 globalConfig', globalConfig);
+
                 try {
-                    const res = await translateTextAPI(msgText,  globalConfig?.receiveSourceLang, globalConfig?.receiveTargetLang);  
+                    const res = await translateTextAPI(msgText, globalConfig?.receiveSourceLang, globalConfig?.receiveTargetLang);
                     if (res && res.success && res.data && normalizeText(res.data) !== msgText) {
                         renderAdditionalTextBelow(span, res.data, 'original-text-result');
                         await saveSentMessage(msgText, res.data);
@@ -2579,7 +2589,7 @@ async function restoreSentMessageHistory() {
             } else if (globalConfig?.sendAutoNotTranslate) {
                 // 当前是原文，补全译文显示在下方
                 try {
-                    const res = await translateTextAPI(msgText, fromLang_Not, toLang_Not); 
+                    const res = await translateTextAPI(msgText, fromLang_Not, toLang_Not);
                     if (res && res.success && res.data && normalizeText(res.data) !== msgText) {
                         renderAdditionalTextBelow(span, res.data, 'translation-result');
                         await saveTranslationCache(msgText, res.data, fromLang_Not, toLang_Not);
@@ -2610,11 +2620,11 @@ async function restoreSentMessageTranslations() {
             .message-out span[dir="ltr"], 
             .message-out span[dir="rtl"]
         `);
-        
+
         // 逆序遍历：由新到旧
         for (let i = sentMessages.length - 1; i >= 0; i--) {
             const span = sentMessages[i];
-            
+
             // 排除引用消息区域
             if (span.closest('[data-testid="msg-meta"], .msg-meta, [data-testid*="quoted"], [class*="quoted"], .quoted-mention, [data-testid="msg-quoted"], [aria-label*="uoted"], [aria-label*="引用"], [aria-label*="Responder"], [role="button"]')) {
                 continue;
@@ -2626,14 +2636,14 @@ async function restoreSentMessageTranslations() {
             if (span.hasAttribute('data-translation-icon-added') && span.querySelector('.translate-icon-btn')) {
                 continue;
             }
-            
+
             const spanText = span.innerText || span.textContent;
             const msgText = spanText.trim();
             if (!msgText || msgText.length < 1) {
                 span.setAttribute('data-translation-icon-added', 'skipped');
                 continue;
             }
-            
+
             // 标记已初步扫描，下次循环跳过该节点
             span.setAttribute('data-translation-icon-added', 'true');
 
@@ -2664,11 +2674,11 @@ async function restoreSentMessageTranslations() {
                 // 定义点击事件
                 iconContainer.onclick = async (e) => {
                     e.stopPropagation();
-                    
+
                     // 添加旋转动画
                     iconContainer.style.transition = 'transform 0.5s ease';
                     iconContainer.style.transform = 'rotate(360deg)';
-                    
+
                     // 创建并显示加载状态指示器
                     let localLoadingNode = document.createElement('span');
                     localLoadingNode.className = 'translation-loading';
@@ -2690,7 +2700,7 @@ async function restoreSentMessageTranslations() {
                             <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite 0.4s;"></div>
                         </div>
                     `;
-                    
+
                     // 确保动画样式存在
                     if (!document.getElementById('translation-loading-animation')) {
                         const style = document.createElement('style');
@@ -2703,17 +2713,17 @@ async function restoreSentMessageTranslations() {
                         `;
                         document.head.appendChild(style);
                     }
-                    
+
                     span.appendChild(localLoadingNode);
-                    
+
                     // 获取当前语言配置
                     const currentFrom = globalConfig?.receiveSourceLang;
                     const currentTo = globalConfig?.receiveTargetLang || 'zh';
-                    
+
                     try {
                         console.log('🔄 用户点击图标，开始重新翻译(恢复消息):', msgText.substring(0, 20));
                         const res = await translateTextAPI(msgText, currentFrom, currentTo);
-                        
+
                         if (res && res.success) {
                             // 查找或创建译文节点
                             let translationNode = span.querySelector('.translation-result');
@@ -2732,9 +2742,9 @@ async function restoreSentMessageTranslations() {
                                 span.appendChild(document.createElement('br'));
                                 span.appendChild(translationNode);
                             }
-                            
+
                             translationNode.textContent = res.data;
-                            
+
                             // 再次确保图标留在主体行末尾 (而不是跟入译文节点)
                             const iconBtn = span.querySelector('.translate-icon-btn');
                             if (iconBtn) {
@@ -2753,7 +2763,7 @@ async function restoreSentMessageTranslations() {
                             localLoadingNode.remove();
                         }
                     }
-                    
+
                     // 重置动画
                     setTimeout(() => {
                         iconContainer.style.transition = 'none';
@@ -2778,15 +2788,15 @@ async function restoreSentMessageTranslations() {
                 const fromLang = globalConfig?.receiveSourceLang || 'en';
                 const toLang = globalConfig?.receiveTargetLang || 'en';
                 const normalizedMsgText = normalizeText(msgText);
-                
+
                 let cachedTrans = await getTranslationCache(normalizedMsgText, fromLang, toLang);
-                
+
                 // 如果精确匹配没找到，尝试只用原文查找
                 if (!cachedTrans) {
-                     if (normalizedMsgText.length > 1) {
+                    if (normalizedMsgText.length > 1) {
                         const record = await getTranslationByOriginalText(normalizedMsgText);
                         if (record) cachedTrans = record.translatedText;
-                     }
+                    }
                 }
 
                 if (cachedTrans) {
@@ -2804,7 +2814,7 @@ async function restoreSentMessageTranslations() {
                     span.appendChild(document.createElement('br')); // Added <br>
                     span.appendChild(translationNode);
                     translationNode.textContent = cachedTrans;
-                    
+
                     span.setAttribute('data-translation-restored', 'true');
                     console.log('🔄 已从缓存恢复发送消息译文:', msgText.substring(0, 20));
                 }
@@ -2830,14 +2840,14 @@ async function monitorNewContactPanel() {
             break;
         }
     }
-    
+
     if (!isNewContactPanel) return;
 
     // 2. 找到确认按钮 (红色方框内：拥有 aria-label="保存联系人" 的按钮)
-    const saveBtn = document.querySelector('[aria-label="保存联系人"]') || 
-                    document.querySelector('[aria-label="Save contact"]') ||
-                    document.querySelector('span[data-icon="checkmark"]')?.closest('[role="button"]');
-                    
+    const saveBtn = document.querySelector('[aria-label="保存联系人"]') ||
+        document.querySelector('[aria-label="Save contact"]') ||
+        document.querySelector('span[data-icon="checkmark"]')?.closest('[role="button"]');
+
     if (!saveBtn) return;
     if (saveBtn.hasAttribute('data-hook-inited')) return;
 
@@ -2850,7 +2860,7 @@ async function monitorNewContactPanel() {
         try {
             // 延迟以确保内容同步到 DOM
             await new Promise(r => setTimeout(r, 200));
-            
+
             const data = extractNewContactInfo();
             if (data) {
                 if (!data.myPhone) {
@@ -2896,13 +2906,13 @@ function monitorMyProfile() {
     const sections = document.querySelectorAll('div');
     for (let div of sections) {
         const text = div.textContent.trim();
-        
+
         // 1. 抓取手机号
         if (text === '电话号码' || text === 'Phone number') {
             const phoneContainer = div.parentElement;
             if (phoneContainer) {
-                const phoneVal = phoneContainer.querySelector('span[dir="auto"]')?.textContent || 
-                               phoneContainer.querySelector('div[contenteditable="false"]')?.textContent || '';
+                const phoneVal = phoneContainer.querySelector('span[dir="auto"]')?.textContent ||
+                    phoneContainer.querySelector('div[contenteditable="false"]')?.textContent || '';
                 const cleaned = phoneVal.replace(/[^\d+]/g, '');
                 if (cleaned.length > 5) {
                     if (localStorage.getItem('last_known_my_phone') !== cleaned) {
@@ -2917,8 +2927,8 @@ function monitorMyProfile() {
         if (text === '姓名' || text === 'Your name' || text === 'Name') {
             const nameContainer = div.parentElement;
             if (nameContainer) {
-                const nameVal = nameContainer.querySelector('span[dir="auto"]')?.textContent || 
-                               nameContainer.querySelector('div[contenteditable="false"]')?.textContent || '';
+                const nameVal = nameContainer.querySelector('span[dir="auto"]')?.textContent ||
+                    nameContainer.querySelector('div[contenteditable="false"]')?.textContent || '';
                 if (nameVal && nameVal.trim()) {
                     const state = window._chat365_state;
                     if (state.appName !== nameVal.trim()) {
@@ -2956,18 +2966,18 @@ function extractNewContactInfo() {
         }
 
         if (text === '名字' || text === 'First name') {
-            firstName = parent.querySelector('div[contenteditable="true"]')?.textContent || 
-                        parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent || 
-                        parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || '';
+            firstName = parent.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || '';
         } else if (text === '姓氏' || text === 'Last name') {
-            lastName = parent.querySelector('div[contenteditable="true"]')?.textContent || 
-                       parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent || 
-                       parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || '';
+            lastName = parent.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || '';
         } else if (text === '电话号码' || text === 'Phone number') {
-            phoneNumber = parent.querySelector('div[contenteditable="true"]')?.textContent || 
-                          parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent || 
-                          parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || 
-                          parent.querySelector('input[type="tel"]')?.value || '';
+            phoneNumber = parent.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent ||
+                parent.querySelector('input[type="tel"]')?.value || '';
             console.log('📱 [New Contact] 解析到原始号码:', phoneNumber);
         } else if (text === '国家/地区' || text === 'Country/Region') {
             const match = parent.textContent.trim().match(/\+\d+/);
@@ -2983,15 +2993,15 @@ function extractNewContactInfo() {
 
     // 兜底策略 1: data-testid 强力定位
     if (!phoneNumber) {
-        phoneNumber = document.querySelector('[data-testid="contact-input-phone"] div[contenteditable="true"]')?.textContent || 
-                      document.querySelector('[data-testid="contact-input-phone"] input')?.value || '';
+        phoneNumber = document.querySelector('[data-testid="contact-input-phone"] div[contenteditable="true"]')?.textContent ||
+            document.querySelector('[data-testid="contact-input-phone"] input')?.value || '';
         if (phoneNumber) console.log('📱 [New Contact] 通过 data-testid 兜底捕获到号码:', phoneNumber);
     }
-    
+
     if (!firstName) {
         firstName = document.querySelector('[data-testid="contact-input-first-name"] div[contenteditable="true"]')?.textContent || '';
     }
-    
+
     // 兜底策略 2: 遍历所有 contenteditable div 尝试匹配 placeholder (如果有)
     if (!phoneNumber) {
         const editables = document.querySelectorAll('div[contenteditable="true"]');
@@ -3045,7 +3055,7 @@ function initPageAttributeObserver() {
         const observer = new MutationObserver((mutations) => {
             mutations.forEach((mutation) => {
                 console.log(`🔔 [Observer] 属性变更检测: ${mutation.attributeName}`, mutation);
-                
+
                 if (mutation.type === 'attributes') {
                     if (mutation.attributeName === 'lang' || mutation.attributeName === 'dir') {
                         const newLang = document.documentElement.lang;
@@ -3095,20 +3105,20 @@ function initGlobalDomObserver() {
     try {
         const throttledHandler = throttle((mutations) => {
             let hasSignificantChange = false;
-            
+
             for (const mutation of mutations) {
                 // 检查是否有新节点增加
                 if (mutation.addedNodes && mutation.addedNodes.length > 0) {
                     // 过滤掉我们自己添加的 UI 节点，防止无限递归
                     const isOurNode = Array.from(mutation.addedNodes).some(node => {
                         if (!(node instanceof HTMLElement)) return false;
-                        return node.id === 'translationPreviewNode' || 
-                               node.id === 'chat365-sidebar-resizer' || 
-                               node.classList.contains('voice-translate-btn') ||
-                               node.classList.contains('heavy-fan-tag') ||
-                               node.id === 'sensitive-warning';
+                        return node.id === 'translationPreviewNode' ||
+                            node.id === 'chat365-sidebar-resizer' ||
+                            node.classList.contains('voice-translate-btn') ||
+                            node.classList.contains('heavy-fan-tag') ||
+                            node.id === 'sensitive-warning';
                     });
-                    
+
                     if (!isOurNode) {
                         hasSignificantChange = true;
                         break;
@@ -3119,7 +3129,7 @@ function initGlobalDomObserver() {
             if (hasSignificantChange) {
                 const addedNodesCount = mutations.reduce((sum, m) => sum + (m.addedNodes?.length || 0), 0);
                 console.log(`⚡ [Observer] 检测到显著 DOM 变化 (新增节点数: ${addedNodesCount})，执行自动扫描...`);
-                
+
                 // 记录显著变化的详细摘要
                 const sampleNodes = mutations.find(m => m.addedNodes?.length > 0)?.addedNodes;
                 if (sampleNodes && sampleNodes.length > 0) {
@@ -3133,14 +3143,14 @@ function initGlobalDomObserver() {
                 if (typeof processImageMessageList === 'function') processImageMessageList();
                 if (typeof processVoiceMessageList === 'function') processVoiceMessageList();
                 if (typeof initSidebarResize === 'function') initSidebarResize();
-                
+
                 // --- 核心修复：重新绑定输入框及按钮监听器，防止切换联系人后监听丢失 ---
                 if (typeof startMonitor === 'function') startMonitor();
             }
         }, 800); // 800ms 节流，平衡灵敏度与性能
 
         const observer = new MutationObserver(throttledHandler);
-        
+
         // 监控 body 下的所有子节点及子树
         observer.observe(document.body, {
             childList: true,
@@ -3157,7 +3167,7 @@ function initGlobalDomObserver() {
  */
 function initFansSyncTimer() {
     const state = window._chat365_state;
-    
+
     // 先清除旧定时器
     if (state.fansSyncTimer) {
         clearInterval(state.fansSyncTimer);
@@ -3167,7 +3177,7 @@ function initFansSyncTimer() {
     if (globalConfig?.autoRefresh) {
         const interval = (globalConfig.refreshInterval || 1) * 60 * 1000;
         console.log(`⏰ [FansSync] 启动自动同步定时器，间隔: ${globalConfig.refreshInterval} 分钟`);
-        
+
         state.fansSyncTimer = setInterval(async () => {
             console.log('⏰ [FansSync] 触发定时同步任务...');
             await fetchWhatsAppContacts(true); // true 表示是由定时器触发的自动同步
@@ -3193,24 +3203,24 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
         console.log('📇 [Contacts] 同步任务正在进行中，跳过本次触发');
         return;
     }
-    
+
     _isSyncingFans = true;
     console.log(`📇 [Contacts] 开始读取 WhatsApp IndexedDB 联系人... (${isAutoSync ? '自动同步' : '初始读取'})`);
-    
+
     try {
         const db = await new Promise((resolve, reject) => {
             const request = indexedDB.open('model-storage');
             request.onsuccess = (event) => resolve(event.target.result);
             request.onerror = (event) => reject('打开 model-storage 失败: ' + event.target.errorCode);
         });
-        
+
         if (!db.objectStoreNames.contains('contact')) {
             console.warn('📇 [Contacts] model-storage 中不存在 contact 对象存储');
             db.close();
             _isSyncingFans = false;
             return;
         }
-        
+
         const contactsRaw = await new Promise((resolve, reject) => {
             const transaction = db.transaction(['contact'], 'readonly');
             const store = transaction.objectStore('contact');
@@ -3218,15 +3228,15 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             request.onsuccess = (event) => resolve(event.target.result || []);
             request.onerror = (event) => reject('读取 contact 失败: ' + event.target.error);
         });
-           
+
         db.close();
-        
+
         if (contactsRaw.length > 0) {
             // 过滤并转换数据格式
             const nowStr = formatSyncDate(new Date());
             const fans = [];
             console.log('联系人', contactsRaw);
-            
+
             contactsRaw.forEach(c => {
                 // 仅同步有手机号且是联系人的项 (或者有名字的)
                 const phone = (c.phoneNumber || '').replace(/[^\d+]/g, '');
@@ -3248,7 +3258,7 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
                 if (phone && phone.length > 2) {
                     fans.push({
                         // fansId: phone|| c.id?.toString() || c.contactHash || '',
-                        fansId:phone,
+                        fansId: phone,
                         fansPhone: phone,
                         fansName: name,
                         chatIdentity: chatIdentity,
@@ -3256,7 +3266,7 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
                         addTime: nowStr,
                         source: '自动扫描'
                     });
-                    
+
                     // 缓冲名称到号码的映射，供重粉打标等功能快速匹配
                     window._contactNameToPhoneMap = window._contactNameToPhoneMap || new Map();
                     window._contactNameToPhoneMap.set(name, phone.replace(/[^\d]/g, ''));
@@ -3269,16 +3279,16 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             const myPhone = getMyPhone();
             // 优先获取用户提到的 WALId 缓存
             const walId = localStorage.getItem('WALid');
-             console.log('WHATSPP', walId );
-             
+            console.log('WHATSPP', walId);
+
             // 尝试通过 IPC 获取更完整的账户信息 (如果内存中没有或 ID 为空)
             if (!state.appId || !state.appName || walId) {
                 try {
                     const sessionRes = await window.electronAPI.getSessions({ platform: 'WhatsApp' });
                     console.log('sessionRes', sessionRes);
-                    
+
                     if (sessionRes && sessionRes.data) {
-                        
+
                         const current = sessionRes.data.find(s => (s.my_phone || s.myPhone) === myPhone);
                         if (current) {
                             state.appId = walId || current.id?.toString() || '';
@@ -3291,18 +3301,18 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             }
 
             console.log(' fans', fans);
-            
+
             // 灵活匹配自己的账号信息，因为 fans 过滤掉了没有手机号的联系人，而自己的账号可能没有 phoneNumber 字段
             // 因此改从最初的 contactsRaw 中去寻找
             let appName = null;
             if (walId) {
-                 console.log(' myPhone', myPhone, );
-                 const phoneFormat = myPhone.replace(/^\+/, "");
+                console.log(' myPhone', myPhone,);
+                const phoneFormat = myPhone.replace(/^\+/, "");
                 const baseId = walId.replace(/:.*/, "").replace(/@.*/, "");
-                console.log('phoneFormat', phoneFormat,fans.find(item=>item.fansPhone===phoneFormat));
-                
-                appName =fans.find(item=>item.fansPhone===phoneFormat)?.fansName
-                
+                console.log('phoneFormat', phoneFormat, fans.find(item => item.fansPhone === phoneFormat));
+
+                appName = fans.find(item => item.fansPhone === phoneFormat)?.fansName
+
                 console.log(' appName', myPhone, baseId, 'appName:', appName);
             }
 
@@ -3315,15 +3325,15 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             };
 
             // 发起同步请求 (复用 syncWhatsAppContacts 或新增特定接口)
-            console.log('🚀 [Contacts] 发起批量同步请求:',  payload, payload.appPhone, '粉丝数:', fans.length);
-            
+            console.log('🚀 [Contacts] 发起批量同步请求:', payload, payload.appPhone, '粉丝数:', fans.length);
+
             // 注意：这里建议在 main 进程增加 controller.fansStore.batchAddFans 路由
             const result = await window.electronAPI.syncWhatsAppContacts({
                 ...payload,
                 isBatchAdd: true // 标记使用 batchAddFans 逻辑
             });
 
-            if (result && (result.status || result.code==200)){
+            if (result && (result.status || result.code == 200)) {
                 if (!isAutoSync) _contactsFetched = true;
                 state.lastFansSyncTime = Date.now();
                 console.log('✅ [Contacts] 粉丝数据同步成功');
@@ -3356,15 +3366,15 @@ async function fetchHeavyFansData() {
     try {
         const myPhone = getMyPhone();
         if (!myPhone) return;
-        
+
         const res = await window.electronAPI.getHeavyFans({
             // appPhone: myPhone.replace(/[^\d]/g, ''),
-            appPhone:'',
+            appPhone: '',
             fansType: '重粉',
             pageSize: 10000,
             pageNum: 1
         });
-        
+
         if (res && res.code === 200 && res.data) {
             const records = res.data.records || res.data.list || res.data || [];
             const newSet = new Set();
@@ -3381,38 +3391,38 @@ async function fetchHeavyFansData() {
         console.error('❌ 获取重粉数据报错:', e);
     }
 }
-function getNameToPhone(name){
-  const state = window._chat365_state;
-  if (!state || !state.contactPersonList) return null;
-   
-  if (state.contactPersonList.length > 0) { 
-     const contact = state.contactPersonList.find(item => item.fansName === name);
-     return contact ? contact.fansPhone : null;
-  }
-  return null;
+function getNameToPhone(name) {
+    const state = window._chat365_state;
+    if (!state || !state.contactPersonList) return null;
+
+    if (state.contactPersonList.length > 0) {
+        const contact = state.contactPersonList.find(item => item.fansName === name);
+        return contact ? contact.fansPhone : null;
+    }
+    return null;
 }
 
-function getNameToChatId(name){
-  const normalizedName = String(name || '').trim();
-  if (!normalizedName) return null;
-  if (window._contactNameToChatIdMap?.has(normalizedName)) {
-      return window._contactNameToChatIdMap.get(normalizedName) || null;
-  }
+function getNameToChatId(name) {
+    const normalizedName = String(name || '').trim();
+    if (!normalizedName) return null;
+    if (window._contactNameToChatIdMap?.has(normalizedName)) {
+        return window._contactNameToChatIdMap.get(normalizedName) || null;
+    }
 
-  const state = window._chat365_state;
-  if (!state || !state.contactPersonList) return null;
+    const state = window._chat365_state;
+    if (!state || !state.contactPersonList) return null;
 
-  if (state.contactPersonList.length > 0) {
-     const contact = state.contactPersonList.find(item => item.fansName === normalizedName);
-     return contact ? (contact.chatIdentity || contact.fansPhone || null) : null;
-  }
-  return null;
+    if (state.contactPersonList.length > 0) {
+        const contact = state.contactPersonList.find(item => item.fansName === normalizedName);
+        return contact ? (contact.chatIdentity || contact.fansPhone || null) : null;
+    }
+    return null;
 }
 function renderHeavyFansTags() {
     if (!window._heavyFansSet || window._heavyFansSet.size === 0) return;
-     const chatListContainer = document.querySelector('div[aria-label="聊天列表"], div[aria-label="Chat list"]');
+    const chatListContainer = document.querySelector('div[aria-label="聊天列表"], div[aria-label="Chat list"]');
 
-// 2. 提取所有 role="row" 的元素
+    // 2. 提取所有 role="row" 的元素
     const listItems = chatListContainer ? chatListContainer.querySelectorAll('[role="row"]') : [];
     // 筛选出侧边栏聊天列表的所有项
     // const listItems = document.querySelectorAll('#pane-side div[role="listitem"]', '#pane-side div[role="row"]');
@@ -3420,22 +3430,22 @@ function renderHeavyFansTags() {
         // WhatsApp 的联系人名字通常保存在拥有 title 属性的 span 中
         const titleSpan = item.querySelector('span[title][dir="auto"], span[title]');
         if (!titleSpan) return;
-        
+
         const title = titleSpan.getAttribute('data-original-title') || titleSpan.getAttribute('title');
         if (!title) return;
         // 尝试从 title 中提取手机号（如果没存联系人）
-        let phoneMatch = getNameToPhone(title)|| title.replace(/[^\d]/g, '')  ;
+        let phoneMatch = getNameToPhone(title) || title.replace(/[^\d]/g, '');
         let phone = phoneMatch.length > 5 ? phoneMatch : null;
-        
+
         // 如果是已存的名称，从映射表中匹配
         if (!phone && window._contactNameToPhoneMap) {
             phone = window._contactNameToPhoneMap.get(title);
         }
-      
+
         if (phone && window._heavyFansSet.has(phone)) {
             // 如果成功匹配重粉且节点尚未添加重粉标签，则追加
             if (!item.querySelector('.heavy-fan-tag')) {
-                
+
                 const createTag = () => {
                     const tag = document.createElement('span'); // 改用 span 防止块级元素折行
                     tag.className = 'heavy-fan-tag';
@@ -3462,7 +3472,7 @@ function renderHeavyFansTags() {
 
                 let current = titleSpan;
                 let targetContainer = null;
-                
+
                 // 向上遍历DOM，寻找负责垂直排列(上下两行)的容器
                 while (current && current !== item) {
                     const parent = current.parentElement;
@@ -3483,7 +3493,7 @@ function renderHeavyFansTags() {
                     tag.style.marginTop = '4px'; // 与上方消息文本增加一点间距
                     tag.style.display = 'flex';  // 确保它是块级/弹性布局以占位
                     tag.style.width = 'fit-content';
-                    
+
                     // 移除之前可能存在的 margin-right
                     tag.style.marginRight = '0';
 
@@ -3515,7 +3525,7 @@ function renderHeavyFansTags() {
 // 将所有的昵称保存到 localStorage 防止刷新页面后丢失
 const applyNicknameToDOM = (phone, nickname, sex, occupation, tags) => {
     if (!phone || !nickname) return;
-    
+
     // 提取纯数字用于对比
     const pureTargetPhone = String(phone).replace(/\D/g, '');
     if (!pureTargetPhone) return;
@@ -3528,9 +3538,9 @@ const applyNicknameToDOM = (phone, nickname, sex, occupation, tags) => {
     const checkAndReplace = (el) => {
         const elTitle = el.getAttribute('title') || '';
         const elText = el.innerText || '';
-        
+
         const isHeader = el.closest('header') !== null;
-        
+
         // 保存原始的 title 以便 getCurrentChatId 持久化追踪原始号码
         if (!el.hasAttribute('data-original-title')) {
             el.setAttribute('data-original-title', elTitle || elText || '');
@@ -3555,7 +3565,7 @@ const applyNicknameToDOM = (phone, nickname, sex, occupation, tags) => {
                 extraInfo = `  ${parts.join(' ')}`;
             }
         }
-        
+
         // 检查原本有 title 属性的情况
         if (el.hasAttribute('title') && String(originalTitle).replace(/\D/g, '') === pureTargetPhone) {
             const originalPhone = getOriginalPhoneFormatted(originalTitle);
@@ -3584,7 +3594,7 @@ const applyNicknameToDOM = (phone, nickname, sex, occupation, tags) => {
     document.querySelectorAll('span, div[role="button"] div, h2').forEach(el => {
         checkAndReplace(el);
     });
-    
+
     // 还可能是特定 testid 的文本
     document.querySelectorAll('[data-testid="cell-frame-title"] span, span[dir="auto"]').forEach(el => {
         checkAndReplace(el);
@@ -3619,13 +3629,13 @@ window.electronAPI.ipcRenderer.on('sync-ai-config', async (event, config) => {
     window._chat365_state._local_ai_configs[chatId] = normalizedConfig;
     window._local_ai_config = normalizedConfig;
     await saveSessionIndependentAiConfig(chatId, normalizedConfig);
-    
+
     // 强制重绘工具栏以反映开关状态
     injectAiToolbar();
 });
 
 // 设置按钮功能
-(function() {
+(function () {
     var button = document.createElement('button');
     button.id = 'settings-button';
     button.innerHTML = '⚙️';
@@ -3644,14 +3654,14 @@ window.electronAPI.ipcRenderer.on('sync-ai-config', async (event, config) => {
         display:none
     `;
 
-    button.addEventListener('click', function() {
+    button.addEventListener('click', function () {
         var element = document.querySelector('div#main');
         for (let key in element) {
             if (key.startsWith('__reactProps$')) {
                 var reactProps = element[key];
-                if(reactProps.children.key){
+                if (reactProps.children.key) {
                     let userNum = reactProps.children.key;
-                    window.electronAPI.showUserPortraitPanel({platform:'WhatsApp',phone_number:userNum});
+                    window.electronAPI.showUserPortraitPanel({ platform: 'WhatsApp', phone_number: userNum });
                     console.log('用户画像:', userNum);
                 }
                 break;
@@ -3697,7 +3707,7 @@ if (window.electronAPI && window.electronAPI.ipcRenderer) {
         if (!phone || !nickname) return;
 
         console.log(`🔄 [Chat365] 收到昵称更新请求: ${phone} -> ${nickname}`);
-        
+
         savePersonaNickname(phone, nickname, sex, occupation, tag);
         applyNicknameToDOM(phone, nickname, sex, occupation, tag);
     });
