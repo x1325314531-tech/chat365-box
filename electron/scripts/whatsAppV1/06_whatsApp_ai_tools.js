@@ -62,101 +62,32 @@ async function persistFyTypeToConfig(type) {
     try {
         const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
         const sessionId = formatSessionId(rawChatId);
+        const normalizedType = normalizeFyType(type);
 
-        let isIndependent = false;
-        let config = null;
-
-        if (sessionId && sessionId !== 'default') {
-            try {
-                const sessionCfg = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', {
-                    platform: 'whatsapp',
-                    sessionKey: sessionId
-                });
-                if (sessionCfg && sessionCfg.IsIndependentConfig) {
-                    config = sessionCfg;
-                    isIndependent = true;
-                    console.log('💾 [Config] 命中独立配置，准备修改模式');
-                }
-            } catch (e) {
-                console.error('❌ [Config] 获取独立配置失败:', e);
-            }
-        }
-
-        if (!config) {
-            config = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
-                platform: 'whatsapp'
-            });
-            console.log('💾 [Config] 使用全局配置，准备修改模式');
-        }
-
-        if (!config) {
-            console.error('❌ [Config] 获取配置失败');
+        if (!sessionId) {
+            console.warn('[Config] persistFyTypeToConfig skipped: empty sessionId');
             return;
         }
 
-        if (!config.sendSettings) config.sendSettings = {};
-        if (!config.uiState) config.uiState = {};
-        const normalizedType = normalizeFyType(type);
-        const getNonAiChannel = () => {
-            const current = String(config.sendSettings.send_normal_LanguageChannel || '');
-            if (!current || current.toLowerCase() === 'ai') return 'Baidu';
-            return current;
-        };
+        console.log('[Config] saveFyTypeByPlatform:', {
+            platform: 'whatsapp',
+            sessionKey: sessionId,
+            fyType: normalizedType
+        });
 
-        const applyByType = {
-            1: () => {
-                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-                config.sendSettings.send_ai_emotionToggle = false;
-            },
-            2: () => {
-                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-                config.sendSettings.send_ai_emotionToggle = false;
-            },
-            5: () => {
-                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-                config.sendSettings.send_ai_emotionToggle = false;
-            },
-            6: () => {
-                config.sendSettings.send_normal_LanguageChannel = getNonAiChannel();
-                config.sendSettings.send_ai_emotionToggle = true;
-            },
-            9: () => {
-                config.sendSettings.send_ai_emotionToggle = false;
-            }
-        };
-
-        if (applyByType[normalizedType]) {
-            applyByType[normalizedType]();
-        }
-        config.uiState.fyType = normalizedType;
-        config.savedAt = new Date().toISOString();
-
-        let saveRes;
-        if (isIndependent) {
-            console.log('💾 [Config] 正在保存独立翻译模式:', type, config);
-            saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateConfigNew', {
-                platform: 'whatsapp',
-                IsIndependentConfig: true,
-                _sessionKey: sessionId,
-                sendSettings: config.sendSettings,
-                receiveSettings: config.receiveSettings,
-                uiState: config.uiState,
-                globalSettings: config.globalSettings || {}
-            });
-        } else {
-            console.log('💾 [Config] 正在保存全局翻译模式:', type, config);
-            saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveTranslateCfgByPlatform_onFile', {
-                platform: 'whatsapp',
-                ...config
-            });
-        }
+        const saveRes = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.saveFyTypeByPlatform', {
+            platform: 'whatsapp',
+            sessionKey: sessionId,
+            fyType: normalizedType
+        });
 
         if (saveRes && saveRes.success) {
-            console.log('✅ [Config] 翻译模式持久化成功');
-            await syncGlobalConfig();
+            console.log('[Config] saveFyTypeByPlatform success:', saveRes);
+            await syncGlobalConfig(rawChatId || sessionId);
         } else {
-            console.error('❌ [Config] 翻译模式持久化失败', saveRes);
+            console.error('[Config] saveFyTypeByPlatform failed:', saveRes);
         }
+        return;
     } catch (e) {
         console.error('❌ [Config] persistFyTypeToConfig 异常:', e);
     }

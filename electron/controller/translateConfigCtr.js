@@ -381,21 +381,21 @@ class TranslateConfigCtrController extends Controller {
   async getFyTypeByPlatform(opts = {}) {
     const p = normalizePlatformId(opts.platform);
     const sk = String(opts.sessionKey || '').trim();
-    try { 
+    try {
       if (!p) {
         return { success: false, error: 'platform is required' };
       }
       if (sk) {
         try {
           const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sk });
-          const raw = row?.config_json; 
+          const raw = row?.config_json;
           if (raw) {
             const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
             if (rowObj.IsIndependentConfig === true) {
-              return { success: true,sessionKey: sk, ...pickFyTypePayload(rowObj) };
+              return { success: true, sessionKey: sk, ...pickFyTypePayload(rowObj) };
             }
-          }else{
-            Log.info('执行getFyTypeByPlatform，不存在独立配置！！！！' );
+          } else {
+            Log.info('执行getFyTypeByPlatform，不存在独立配置！！！！');
           }
         } catch (err) {
           Log.warn('[translateConfigCtr.getFyTypeByPlatform] db read failed:', err?.message || err);
@@ -403,10 +403,10 @@ class TranslateConfigCtrController extends Controller {
       }
 
       const fileCfg = await this.getTranslateCfgByPlatform_onFile({ platform: p });
-      return { success: true,sessionKey: sk, ...pickFyTypePayload(fileCfg) };
+      return { success: true, sessionKey: sk, ...pickFyTypePayload(fileCfg) };
     } catch (err) {
       Log.error('[translateConfigCtr.getFyTypeByPlatform] failed:', err);
-      return { success: false,sessionKey: sk, error: err.message };
+      return { success: false, sessionKey: sk, error: err.message };
     }
   }
 

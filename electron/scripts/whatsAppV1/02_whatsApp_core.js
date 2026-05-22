@@ -258,15 +258,17 @@ async function syncGlobalConfig(targetId = null) {
             const receiveSettings = configData.receiveSettings || {};
             const uiState = configData.uiState || {};
             const fyType = Number(uiState.fyType ?? 1);
+            const normalizedFyType = [1, 2, 5, 6, 9].includes(fyType) ? fyType : 1;
+            const hasExplicitFyType = Object.prototype.hasOwnProperty.call(uiState, 'fyType');
             const isAiChannel = String(sendSettings.send_normal_LanguageChannel || '').toLowerCase() === 'ai';
             const oldInterval = globalConfig?.refreshInterval;
             const oldAuto = globalConfig?.autoRefresh;
 
             // 1. 映射到 globalConfig
             globalConfig = {
-                sendAutoTranslate: [1, 2, 5, 6].includes(fyType),
-                sendAutoNotTranslate: fyType === 5,
-                translatePreview: fyType === 2,
+                sendAutoTranslate: [1, 2, 5, 6].includes(normalizedFyType),
+                sendAutoNotTranslate: normalizedFyType === 5,
+                translatePreview: normalizedFyType === 2,
                 blockChineseMessage: !!sendSettings.send_blockChinese,
                 blockChineseTranslation: !!sendSettings.send_blockChinese,
                 sendAutoSourceLang: sendSettings.send_languageSource || 'auto',
@@ -287,7 +289,7 @@ async function syncGlobalConfig(targetId = null) {
 
             // 2. 映射到 globalAiConfig
             globalAiConfig = {
-                aiReplyToggle: !!sendSettings.send_ai_emotionToggle,
+                aiReplyToggle: hasExplicitFyType ? normalizedFyType === 6 : !!sendSettings.send_ai_emotionToggle,
                 historyCount: Number(sendSettings.send_ai_historyCount || 3),
                 tone: sendSettings.send_ai_tone || 'friendly',
                 theme: sendSettings.send_ai_theme || 'general',
@@ -297,8 +299,8 @@ async function syncGlobalConfig(targetId = null) {
                
             // 3. 映射到 globalAiTranslateConfig
             globalAiTranslateConfig = {
-                aiTranslationToggle: fyType === 5 ? 'ai' : 'google',
-                aiTranslationPreview: fyType === 2,
+                aiTranslationToggle: normalizedFyType === 5 ? 'ai' : 'google',
+                aiTranslationPreview: normalizedFyType === 2,
                 imageScreenshotToggle: false,
                 historyCountToggle: !!sendSettings.send_ai_historyCountToggle,
                 historyCount: Number(sendSettings.send_ai_historyCount || 3),
@@ -314,6 +316,7 @@ async function syncGlobalConfig(targetId = null) {
             // console.log(' -> globalAiTranslateConfig:', globalAiTranslateConfig);
 
             if (window._chat365_state) {
+                 window._chat365_state.syncedFyType = normalizedFyType;
                  window._chat365_state.imageScreenshotToggle = !!globalAiTranslateConfig.imageScreenshotToggle;
             }
 

@@ -4,6 +4,9 @@
 
 // 更新预览UI
 function updatePreviewUI(text, isLoading = false) {
+    const shouldKeepBottomPinned =
+        typeof window.isChatViewportNearBottom === 'function' &&
+        window.isChatViewportNearBottom(180);
     const footer = document.querySelector('footer');
     // 幂等性检查：如果内容没变、加载状态没变，且已经挂载到当前的 footer 上，则不重复渲染
     if (previewNode &&
@@ -208,10 +211,77 @@ function updatePreviewUI(text, isLoading = false) {
     if (typeof window.adjustToolbarsWrapperPosition === 'function') {
         window.adjustToolbarsWrapperPosition();
     }
+    if (shouldKeepBottomPinned && typeof window.scheduleScrollChatToBottomAggressive === 'function') {
+        window.scheduleScrollChatToBottomAggressive('preview-ui', {
+            category: 'layout',
+            delays: [120, 360, 720]
+        });
+    }
 }
 
 // 标志位：当程序内部调用 sendMsg() 时，跳过发送按钮的翻译拦截
 window._isSendingProgrammatically = window._isSendingProgrammatically || false;
+window._chat365_scrollBottomTimers = window._chat365_scrollBottomTimers || {};
+
+function clearScheduledScrollToBottom(category = 'default') {
+    const timerMap = window._chat365_scrollBottomTimers;
+    if (!timerMap || !Array.isArray(timerMap[category])) return;
+    timerMap[category].forEach(timerId => clearTimeout(timerId));
+    timerMap[category] = [];
+}
+
+function scheduleScrollChatToBottomAggressive(reason = 'unknown', options = {}) {
+    const category = options.category || 'default';
+    const delays = Array.isArray(options.delays) && options.delays.length
+        ? options.delays
+        : [80, 260, 520, 900, 1400];
+
+    clearScheduledScrollToBottom(category);
+    if (!Array.isArray(window._chat365_scrollBottomTimers[category])) {
+        window._chat365_scrollBottomTimers[category] = [];
+    }
+
+    delays.forEach(delay => {
+        const timerId = setTimeout(() => {
+            try {
+                console.log(`📜 [Scroll] 触发补偿滚动: ${reason} (+${delay}ms)`);
+                scrollChatToBottomAggressive();
+            } catch (error) {
+                console.error('❌ [Scroll] 补偿滚动失败:', error);
+            }
+        }, delay);
+        window._chat365_scrollBottomTimers[category].push(timerId);
+    });
+}
+
+function getChatScrollContainers() {
+    const mainEl = document.querySelector('#main');
+    if (!mainEl) return [];
+
+    return Array.from(mainEl.querySelectorAll('div'))
+        .filter(div => {
+            const style = window.getComputedStyle(div);
+            return (style.overflowY === 'auto' || style.overflowY === 'scroll')
+                && div.scrollHeight > div.clientHeight + 24;
+        })
+        .sort((a, b) => b.clientHeight - a.clientHeight);
+}
+
+function isChatViewportNearBottom(threshold = 160) {
+    const containers = getChatScrollContainers();
+    for (const container of containers) {
+        const distanceToBottom = container.scrollHeight - container.clientHeight - container.scrollTop;
+        if (distanceToBottom <= threshold) {
+            return true;
+        }
+    }
+
+    const scrollDownBtn = document.querySelector('[data-testid="chat-composer-scroll-to-bottom"]') ||
+        document.querySelector('span[data-icon="chevron-down"]')?.closest('button') ||
+        document.querySelector('span[data-icon="chevron-down"]')?.closest('[role="button"]');
+
+    return !scrollDownBtn;
+}
 
 function sendMsg(retryCount = 0) {
     let sendButton = document.querySelector('footer span[data-icon="wds-ic-send-filled"]')?.parentNode;
@@ -219,6 +289,10 @@ function sendMsg(retryCount = 0) {
         _isSendingProgrammatically = true;
         sendButton.click();
         _isSendingProgrammatically = false;
+        scheduleScrollChatToBottomAggressive('sendMsg', {
+            category: 'send',
+            delays: [80, 260, 520, 900, 1400, 2200, 3200]
+        });
         console.log('消息已发送');
     } else {
         if (retryCount < 10) {
@@ -2221,7 +2295,7 @@ function monitorMainNode() {
                 if (!window._isResizing) return;
                 const width = window._resizeStartWidth + (e.clientX - window._resizeStartX);
                 if (width < 200 || width > 900) return;
-                
+
                 // 直接更新 CSS 变量即可，所有相关样式自动同步
                 document.documentElement.style.setProperty('--whatsapp-sidebar-width', width + 'px');
             });
@@ -3713,7 +3787,7 @@ if (window.electronAPI && window.electronAPI.ipcRenderer) {
     });
 
     // 监听全局配置更新通知 (由主进程在保存配置后触发)
-    window.electronAPI.ipcRenderer.on('config-updated', (event, data) => {
+    window.electronAPI.ipcRenderer.on('translate-config-updated', (event, data) => {
         console.log('🔔 [Chat365] 收到全局配置更新通知:', data);
         syncGlobalConfig();
     });
@@ -3749,6 +3823,8 @@ if (typeof translateAndDisplayBelowSentMessage !== 'undefined') window.translate
 if (typeof getChatHistory !== 'undefined') window.getChatHistory = getChatHistory;
 if (typeof _scrollAggressiveTimer !== 'undefined') window._scrollAggressiveTimer = _scrollAggressiveTimer;
 if (typeof scrollChatToBottomAggressive !== 'undefined') window.scrollChatToBottomAggressive = scrollChatToBottomAggressive;
+if (typeof scheduleScrollChatToBottomAggressive !== 'undefined') window.scheduleScrollChatToBottomAggressive = scheduleScrollChatToBottomAggressive;
+if (typeof isChatViewportNearBottom !== 'undefined') window.isChatViewportNearBottom = isChatViewportNearBottom;
 if (typeof monitorMainNode !== 'undefined') window.monitorMainNode = monitorMainNode;
 if (typeof addTranslateButtonWithSelect !== 'undefined') window.addTranslateButtonWithSelect = addTranslateButtonWithSelect;
 if (typeof isGlobalObserverEnabled !== 'undefined') window.isGlobalObserverEnabled = isGlobalObserverEnabled;

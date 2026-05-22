@@ -368,6 +368,7 @@ const messageText = ref('');
 const ws = ref(null);
 const wsStatus = ref('disconnected');
 const heartbeatTimer = ref(null);
+let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -635,6 +636,7 @@ const persistTranslateSettingCache = (sessionId) => {
 
 // 业务方法
 const loadSessions = async () => {
+  if (!getToken()) return; // 账号已退出，不发起请求
   const res = await getLatestSessionList();
   sessions.value = res.data || [];
 };
@@ -1011,7 +1013,10 @@ const onWSMessage = async (msgData) => {
 };
 
 const initWebSocket = () => {
-  const url = `${import.meta.env.VITE_BASE_API.replace('http', 'ws')}/ws/boxIm/${getToken()}`;
+  const token = getToken();
+  if (!token) return; // 账号已退出，不建立连接
+  isExpectedClose = false;
+  const url = `${import.meta.env.VITE_BASE_API.replace('http', 'ws')}/ws/boxIm/${token}`;
   ws.value = new WebSocket(url);
   ws.value.onopen = () => {
     wsStatus.value = 'connected';
@@ -1027,11 +1032,15 @@ const initWebSocket = () => {
   ws.value.onclose = () => {
     wsStatus.value = 'disconnected';
     stopHeartbeat();
-    setTimeout(initWebSocket, 5000);
+    // 仅在非主动关闭且 Token 仍有效时才尝试重连
+    if (!isExpectedClose && getToken()) {
+      setTimeout(initWebSocket, 5000);
+    }
   };
 };
 
 const closeWebSocket = () => {
+  isExpectedClose = true; // 标记为主动关闭，阻止 onclose 触发重连
   stopHeartbeat();
   if (ws.value) ws.value.close();
 };
