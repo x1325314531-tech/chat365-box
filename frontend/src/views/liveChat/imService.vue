@@ -6,12 +6,13 @@
           v-for="item in plugins" 
           :key="item.id" 
           class="plugin-item"
-          :class="{ 'is-active': activePluginId === item.id }"
+          :class="{ 'is-active': activePluginId === item.id, }"
           @click="handleSelectPlugin(item)"
           :title="item.configName || item.name || '插件'"
+          
         >
           <el-badge :value="item.unreadCount" :max="99" :hidden="!item.unreadCount || item.unreadCount <= 0" class="plugin-badge">
-            <div class="plugin-avatar">{{ (item.configName || item.name || 'P').substring(0, 1).toUpperCase() }}</div>
+            <div class="plugin-avatar" :style="getThemeBg(item)">{{ (item.configName || item.name || 'P').substring(0, 1).toUpperCase() }}</div>
           </el-badge>
           <span class="plugin-name">{{ item.configName || item.name || '插件' }}</span>
         </div>
@@ -299,7 +300,9 @@
             ></textarea>
          
             <div v-if="translatingInput" class="translating-tip">
-              <i class="el-icon-loading"></i>
+              <el-icon class="translating-tip-icon is-loading" :size="20">
+                <Loading />
+              </el-icon>
               <span>翻译中...</span>
             </div>
           </div>
@@ -460,7 +463,15 @@ const filteredSessions = computed(() => {
 const waitCount = computed(() => {
   return sessions.value.filter(s => !s.user2Id).length;
 });
-
+const getThemeBg = (item) => {
+  if (!item?.configInfo) return {};
+  try {
+    const configInfo = JSON.parse(item.configInfo);
+    return configInfo?.themeColor ? { background: configInfo.themeColor } : {};
+  } catch (e) {
+    return {};
+  }
+};
 const getPluginUnreadTotal = (sessionList = []) => {
   return sessionList.reduce((total, session) => total + Number(session?.user2Unread || 0), 0);
 };
@@ -776,7 +787,7 @@ const handleSelectPlugin = async (item) => {
   activePluginId.value = item.id;
   fromType.value = item.fromType;
   fromId.value = item.id;
-  movePluginToFront(item.id);
+  // movePluginToFront(item.id);
   await loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
 };
 
@@ -2027,17 +2038,22 @@ onUnmounted(() => {
 
 .im-service-container .im-main .chat-footer .footer-input .translating-tip {
   position: absolute;
-  left: -3px;
-  top: 0px;
-  display: inline-flex;
+  inset: 0;
+  z-index: 9;
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  font-size: 12px;
-  color: #909399;
-  background: rgba(255, 255, 255, 0.9);
-  padding: 2px 8px;
-  border-radius: 12px;
+  font-size: 14px;
+  color: var(--primary);
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 8px;
   pointer-events: none;
+  backdrop-filter: blur(2px);
+}
+
+.im-service-container .im-main .chat-footer .footer-input .translating-tip .translating-tip-icon {
+  color: var(--primary);
 }
 
 .im-service-container .im-main .chat-footer .footer-input .input-lock-mask {
