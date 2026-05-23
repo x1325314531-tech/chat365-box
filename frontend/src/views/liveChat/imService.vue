@@ -8,13 +8,12 @@
           class="plugin-item"
           :class="{ 'is-active': activePluginId === item.id }"
           @click="handleSelectPlugin(item)"
-          :title="item.name"
+          :title="item.configName || item.name || '插件'"
         >
-          <div class="plugin-avatar">{{ item.configName
- ? item.configName
-.substring(0, 1).toUpperCase() : 'P' }}</div>
-          <span class="plugin-name">{{ item.configName
- || '插件' }}</span>
+          <el-badge :value="item.unreadCount" :max="99" :hidden="!item.unreadCount || item.unreadCount <= 0" class="plugin-badge">
+            <div class="plugin-avatar">{{ (item.configName || item.name || 'P').substring(0, 1).toUpperCase() }}</div>
+          </el-badge>
+          <span class="plugin-name">{{ item.configName || item.name || '插件' }}</span>
         </div>
       </div>
     </div>
@@ -462,6 +461,28 @@ const waitCount = computed(() => {
   return sessions.value.filter(s => !s.user2Id).length;
 });
 
+const getPluginUnreadTotal = (sessionList = []) => {
+  return sessionList.reduce((total, session) => total + Number(session?.user2Unread || 0), 0);
+};
+
+const movePluginToFront = (pluginId) => {
+  const pluginIndex = plugins.value.findIndex(item => String(item.id) === String(pluginId));
+  if (pluginIndex <= 0) return;
+  const [selectedPlugin] = plugins.value.splice(pluginIndex, 1);
+  plugins.value.unshift(selectedPlugin);
+};
+
+const syncPluginUnreadCount = (pluginId, unreadCount) => {
+  const targetPlugin = plugins.value.find(item => String(item.id) === String(pluginId));
+  if (!targetPlugin) return;
+  targetPlugin.unreadCount = Number(unreadCount || 0);
+};
+
+const syncActivePluginUnreadCount = () => {
+  if (!activePluginId.value) return;
+  syncPluginUnreadCount(activePluginId.value, getPluginUnreadTotal(sessions.value));
+};
+
 const contextMenuVisible = ref(false);
 const contextMenuPosition = reactive({ top: 0, left: 0 });
 const contextMenuMsg = ref(null);
@@ -724,26 +745,39 @@ const loadSessions = async (params = {}) => {
   if (!getToken()) return; // 账号已退出，不发起请求
   const res = await getLatestSessionList(params);
   sessions.value = res.data || [];
+  syncActivePluginUnreadCount();
 };
 
 const loadPlugins = async () => {
   if (!getToken()) return;
   try {
     const res = await getPluginList();
-    plugins.value = res.data || [];
-    fromType.value = res.data[0].fromType;
-    fromId.value = res.data[0].id;
-    activePluginId.value = res.data[0].id;
+    const pluginList = res.data || [];
+    plugins.value = pluginList;
+    if (!pluginList.length) {
+      activePluginId.value = null;
+      fromType.value = '';
+      fromId.value = '';
+      return null;
+    }
+    const initialPlugin = pluginList[0];
+    activePluginId.value = initialPlugin.id;
+    fromType.value = initialPlugin.fromType;
+    fromId.value = initialPlugin.id;
+    movePluginToFront(initialPlugin.id);
+    return initialPlugin;
   } catch (e) {
     console.error('获取插件列表失败:', e);
+    return null;
   }
 };
 
-const handleSelectPlugin = (item) => {
+const handleSelectPlugin = async (item) => {
   activePluginId.value = item.id;
   fromType.value = item.fromType;
   fromId.value = item.id;
-  loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
+  movePluginToFront(item.id);
+  await loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
 };
 
 const handleEditRemark = (session) => {
@@ -814,6 +848,7 @@ const handleSelectSession = async (session) => {
   if (session.user2Unread > 0) {
     await readSession(session.id).catch(() => {});
     session.user2Unread = 0;
+    syncActivePluginUnreadCount();
   }
 };
 
@@ -1113,6 +1148,7 @@ const onWSMessage = async (msgData) => {
     }
     const row = sessions.value.splice(sIndex, 1)[0];
     sessions.value.unshift(row);
+    syncActivePluginUnreadCount();
   } else {
     loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 })
   }
@@ -1297,9 +1333,13 @@ const formatMsgTime = (t) => {
 };
 
 // 生命周期
-onMounted(() => {
-  loadPlugins();
-  loadSessions();
+onMounted(async () => {
+  const initialPlugin = await loadPlugins();
+  if (initialPlugin) {
+    await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
+  } else {
+    sessions.value = [];
+  }
   initWebSocket();
   loadLanguageOptions();
   window.addEventListener('click', closeContextMenu);
@@ -1374,6 +1414,23 @@ onUnmounted(() => {
   width: 3px;
   background: var(--primary);
   border-radius: 0 2px 2px 0;
+}
+
+.plugin-badge {
+  position: relative;
+  display: inline-flex;
+}
+
+.plugin-badge :deep(.el-badge__content) {
+  top: 4px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid #f0f2f5;
+  transform: translate(50%, -50%) scale(0.9);
+  font-size: 11px;
+  line-height: 14px;
 }
 
 .plugin-avatar {
