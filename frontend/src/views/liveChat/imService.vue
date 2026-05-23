@@ -1,5 +1,23 @@
 <template>
   <div class="im-service-container">
+    <div class="plugin-slide">
+      <div class="plugin-list">
+        <div 
+          v-for="item in plugins" 
+          :key="item.id" 
+          class="plugin-item"
+          :class="{ 'is-active': activePluginId === item.id }"
+          @click="handleSelectPlugin(item)"
+          :title="item.name"
+        >
+          <div class="plugin-avatar">{{ item.configName
+ ? item.configName
+.substring(0, 1).toUpperCase() : 'P' }}</div>
+          <span class="plugin-name">{{ item.configName
+ || '插件' }}</span>
+        </div>
+      </div>
+    </div>
     <div class="im-sidebar">
       <div class="sidebar-header">
         <el-input v-model="keyword" placeholder="搜索客户ID..." :prefix-icon="Search"  size="large" clearable/>
@@ -25,6 +43,7 @@
           </el-badge>
           <div class="session-info">
             <div class="info-top">
+              <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
               <span class="nickname" :title="getSessionDisplayName(item)">{{ getSessionDisplayName(item) }}</span>
               <el-button type="text" class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
               <span class="time">{{ formatSessionTime(item) }}</span>
@@ -152,15 +171,18 @@
             v-for="msg in messages"
             :key="msg.id || msg.tempId"
             class="message-wrapper"
-            :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 }]"
+            :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 || msg.messageStatus == 2 }]"
+            @contextmenu.prevent="isSelf(msg) && msg.messageStatus != 2 && handleContextMenu($event, msg)"
           >
-            <div v-if="msg.messageType == 21" class="msg-system-text"><span>{{ msg.content }}</span></div>
+            <div v-if="msg.messageType == 21" class="msg-system-text">
+              <span>{{ msg.content }}</span>
+            </div>
 
             <template v-else>
               <div class="msg-avatar">{{ isSelf(msg) ? 'ME' : 'U' }}</div>
               <div class="msg-content-box">
                 <div class="msg-bubble">
-                  <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content">
+                  <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                     <template v-if="msg.translatedContent">
                       <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
                                             <div class="translated-text">
@@ -213,8 +235,9 @@
                 </div>
                 <div class="msg-meta">
                   {{ formatMsgTime(msg.createTime) }}
-                  <span class="msg-status" :class="msg.readList ? 'is-read' : 'is-unread'">
-                    {{ isSelf(msg) ? '发送' : '已读' }}
+                  <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || activeSession?.user1Id || '对方') }} 已撤回)</span>
+                  <span v-else class="msg-status" :class="msg.readList ? 'is-read' : 'is-unread'">
+                    {{ isSelf(msg) ? (msg.readList?'已读':'发送') : '已读' }} 
                     <svg class="status-icon" viewBox="0 0 1024 1024" width="12" height="12">
                       <path d="M512 0C229.23 0 0 229.23 0 512s229.23 512 512 512 512-229.23 512-512S794.77 0 512 0z m0 960C264.95 960 64 759.05 64 512S264.95 64 512 64s448 200.95 448 448-200.95 448-448 448z" fill="currentColor"></path>
                       <path d="M725.33 346.67L448 624 298.67 474.67 253.33 520l194.67 194.67 322.67-322.67z" fill="currentColor"></path>
@@ -300,6 +323,10 @@
         </div>
       </div>
     </div>
+    <ul v-show="contextMenuVisible" :style="{ left: contextMenuPosition.left + 'px', top: contextMenuPosition.top + 'px' }" class="custom-context-menu">
+      <li @click="handleRevoke">撤回</li>
+    </ul>
+
     <el-dialog
       title="翻译设置"
       v-model="translateDialogVisible"
@@ -352,22 +379,26 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from
 import { 
   getLatestSessionList, getMessageList, readSession, acceptSession, 
   getLanguageList, imTranslation, editRemark, allowUpload, 
-  disallowUpload, canUpload 
+  disallowUpload, canUpload, revokeMessage, getPluginList 
 } from '@/api/box/imService';
 import { getToken } from '@/utils/auth';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { Search, Refresh,Loading, Picture,FolderAdd } from '@element-plus/icons-vue'
-
+import { generateUUID } from '@/utils/utils'
 // 状态变量
 const keyword = ref('');
 const statusFilter = ref('all');
 const sessions = ref([]);
+const plugins = ref([]);
+const activePluginId = ref(null);
 const messages = ref([]);
 const activeSession = ref(null);
 const messageText = ref('');
 const ws = ref(null);
 const wsStatus = ref('disconnected');
 const heartbeatTimer = ref(null);
+const fromType = ref('');
+const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 
 // 获取用户信息 (兼容原有逻辑)
@@ -431,6 +462,56 @@ const waitCount = computed(() => {
   return sessions.value.filter(s => !s.user2Id).length;
 });
 
+const contextMenuVisible = ref(false);
+const contextMenuPosition = reactive({ top: 0, left: 0 });
+const contextMenuMsg = ref(null);
+
+const handleContextMenu = (e, msg) => {
+  if (!isSelf(msg)) return;
+  e.preventDefault();
+  contextMenuVisible.value = true;
+  contextMenuPosition.left = e.clientX;
+  contextMenuPosition.top = e.clientY;
+  contextMenuMsg.value = msg;
+};
+
+const closeContextMenu = () => {
+  contextMenuVisible.value = false;
+};
+
+const handleRevoke = async () => {
+  if (!contextMenuMsg.value || !contextMenuMsg.value.contextId) {
+    ElMessage.warning('消息暂不支持撤回');
+    return;
+  }
+  
+  ElMessageBox.confirm(
+    '撤回后，该消息将从所有人设备上删除 (注意，发送超过24小时的消息不可撤回)',
+    '是否确定撤回消息？',
+    {
+      confirmButtonText: '确定撤回',
+      cancelButtonText: '取消',
+      type: 'warning',
+      customClass: 'revoke-confirm-dialog',
+      confirmButtonClass: 'revoke-confirm-btn',
+      cancelButtonClass: 'revoke-cancel-btn'
+    }
+  ).then(async () => {
+    try {
+      await revokeMessage(contextMenuMsg.value.contextId);
+      ElMessage.success('撤回成功');
+      // 乐观更新
+      contextMenuMsg.value.messageStatus = 2;
+      idbUpsertMessage(activeSession.value.id, contextMenuMsg.value);
+      closeContextMenu();
+    } catch(e) {
+      ElMessage.error('撤回失败');
+    }
+  }).catch(() => {
+    closeContextMenu();
+  });
+};
+
 // IndexedDB 逻辑
 const openMsgDb = () => {
   return new Promise((resolve, reject) => {
@@ -479,7 +560,9 @@ const normalizeMessageForCache = (sessionId, msg) => {
     translatedContent: msg.translatedContent || '',
     messageType: msg.messageType,
     sendId: msg.sendId,
-    createTime: msg.createTime
+    createTime: msg.createTime,
+    contextId: msg.contextId || null,
+    messageStatus: msg.messageStatus || 0
   };
 };
 
@@ -541,7 +624,9 @@ const idbGetSessionMessages = async (sessionId) => {
               translatedContent: r.translatedContent,
               messageType: r.messageType,
               sendId: r.sendId,
-              createTime: r.createTime
+              createTime: r.createTime,
+              contextId: r.contextId,
+              messageStatus: r.messageStatus
             }))
         );
       };
@@ -635,10 +720,30 @@ const persistTranslateSettingCache = (sessionId) => {
 };
 
 // 业务方法
-const loadSessions = async () => {
+const loadSessions = async (params = {}) => {
   if (!getToken()) return; // 账号已退出，不发起请求
-  const res = await getLatestSessionList();
+  const res = await getLatestSessionList(params);
   sessions.value = res.data || [];
+};
+
+const loadPlugins = async () => {
+  if (!getToken()) return;
+  try {
+    const res = await getPluginList();
+    plugins.value = res.data || [];
+    fromType.value = res.data[0].fromType;
+    fromId.value = res.data[0].id;
+    activePluginId.value = res.data[0].id;
+  } catch (e) {
+    console.error('获取插件列表失败:', e);
+  }
+};
+
+const handleSelectPlugin = (item) => {
+  activePluginId.value = item.id;
+  fromType.value = item.fromType;
+  fromId.value = item.id;
+  loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
 };
 
 const handleEditRemark = (session) => {
@@ -890,11 +995,14 @@ const sendMsg = (content, type = '0', options = {}) => {
     ElMessage.warning('已关闭禁止发送含中文的消息');
     return;
   }
-
+  const uuid=  generateUUID()
+  let contextId = `${activeSession.value.id}-${uuid}`
   const payload = {
     content: content,
      messageType: String(type),
-    privateSessionId: activeSession.value.id
+     privateSessionId: activeSession.value.id,
+     contextId: contextId
+
   };
 
   if (ws.value && ws.value.readyState === WebSocket.OPEN) {
@@ -907,7 +1015,8 @@ const sendMsg = (content, type = '0', options = {}) => {
     translatedContent: options.translatedContent || '',
     messageType: type,
     sendId: currentUserId.value,
-    createTime: new Date().toLocaleString().replace(/\//g, '-')
+    createTime: new Date().toLocaleString().replace(/\//g, '-'),
+    contextId: contextId
   };
   console.log('temp', typeof type, temp);
   
@@ -976,6 +1085,22 @@ const onWSMessage = async (msgData) => {
   const incomingSid = String(msgData.messageSessionId || msgData.privateSessionId);
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
   const readId = String(msgData.data);
+  
+  if (msgData.action === 'REVOKE') {
+    const sid = incomingSid || activeSid;
+    const targetMsg = messages.value.find(m => 
+      (msgData.contextId && m.contextId === msgData.contextId) || 
+      (msgData.id && m.id === msgData.id) ||
+      (msgData.messageId && m.id === msgData.messageId) ||
+      (msgData.messageId && m.contextId === msgData.messageId)
+    );
+    if (targetMsg) {
+      targetMsg.messageStatus = 2;
+      idbUpsertMessage(sid, targetMsg);
+    }
+    return;
+  }
+
   const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
   
   if (sIndex !== -1) {
@@ -989,7 +1114,7 @@ const onWSMessage = async (msgData) => {
     const row = sessions.value.splice(sIndex, 1)[0];
     sessions.value.unshift(row);
   } else {
-    loadSessions();
+    loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 })
   }
 
   if (activeSid && incomingSid === activeSid) {
@@ -1173,12 +1298,15 @@ const formatMsgTime = (t) => {
 
 // 生命周期
 onMounted(() => {
+  loadPlugins();
   loadSessions();
   initWebSocket();
   loadLanguageOptions();
+  window.addEventListener('click', closeContextMenu);
 });
 
 onUnmounted(() => {
+  window.removeEventListener('click', closeContextMenu);
   closeWebSocket();
 });
 </script>
@@ -1198,6 +1326,99 @@ onUnmounted(() => {
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+}
+
+.plugin-slide {
+  width: 60px;
+  background: #f0f2f5;
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 16px;
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  align-items: center;
+}
+
+.plugin-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  padding: 8px 0;
+  width: 100%;
+  transition: all 0.2s;
+}
+
+.plugin-item:hover {
+  background: #e4e7ed;
+}
+
+.plugin-item.is-active {
+  background: #e4e7ed;
+  position: relative;
+}
+
+.plugin-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10%;
+  height: 80%;
+  width: 3px;
+  background: var(--primary);
+  border-radius: 0 2px 2px 0;
+}
+
+.plugin-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+
+.plugin-name {
+  font-size: 10px;
+  color: var(--text-main);
+  text-align: center;
+  max-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-context-menu {
+  position: fixed;
+  z-index: 9999;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
+  padding: 5px 0;
+  margin: 0;
+  list-style: none;
+}
+.custom-context-menu li {
+  padding: 8px 20px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #606266;
+}
+.custom-context-menu li:hover {
+  background: #ecf5ff;
+  color: #409eff;
 }
 
 /* 左侧边栏 */
@@ -1530,7 +1751,7 @@ onUnmounted(() => {
 }
 
 .im-service-container .im-main .message-container .message-wrapper.is-system {
-  justify-content: center;
+
 }
 
 .im-service-container .im-main .message-container .message-wrapper.is-system .msg-system-text span {
@@ -1584,6 +1805,17 @@ onUnmounted(() => {
 
 .im-service-container .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .translate-value {
   word-break: break-all;
+}
+
+.im-service-container .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content.is-revoked {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.revoke-text {
+  color: #999;
+  font-size: 12px;
+  margin-left: 6px;
 }
 
 .im-service-container .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .origin-text {

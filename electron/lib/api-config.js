@@ -21,10 +21,10 @@ function getApiBaseUrl() {
   if (env === 'pre') {
     return 'http://192.168.3.18:38080/box';
   }
-  
+
   // 默认生产环境或本地开发环境的 fallback
-  
-  return 'https://chat365.cc/api/box'
+
+  return 'http://192.168.3.18:38080/box'
 }
 
 module.exports = {
