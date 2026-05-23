@@ -294,8 +294,7 @@
       } catch (_) {}
     };
 
-    /** 路由 / 窗口尺寸类事件与左侧 tab 点击共用：先保证列表 observer，再双 rAF 后仅从库刷新摘要。 */
-    let scheduleLoadLocalPersonaSummariesOnUrlChange = () => {};
+ 
     let resizeReloadTimer = 0;//resize 连续触发时的防抖 timer，避免拖动窗口时频繁 IPC 
     
     /**
@@ -546,14 +545,20 @@
       },
       false,
     );
-    /** 地址栏 / 路由 / 窗口 resize：仅从数据库拉画像摘要并刷新左侧列表。
-     * 注意：Messenger 切会话多用 pushState/replaceState，不会触发 popstate；无 # 片段时也无 hashchange。
-     * FaceBook_3 在劫持 History 后会派发 `chat365-fb-route-change`，此处一并监听。 */
-    scheduleLoadLocalPersonaSummariesOnUrlChange = () => {
+    const showPersonaSummariesFromDbForDelay = (time=2000) => {
+      setTimeout(() => {
+        showPersonaSummariesFromDb();
+      }, time);
+    }
+    /** 地址栏 / 路由 / 窗口 resize：仅从数据库拉画像摘要并刷新左侧列表（路由由 FaceBook_0_EventRoute 派发）。 */
+    const showPersonaSummariesFromDb = () => {
+      console.log('[FaceBook_4_FriendList]url变化触发：D1');
       ensureListObserverBound();
-      window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {//requestAnimationFrame =「在浏览器下一帧绘制前执行回调」；你们这里连写两次，是为了路由切换后晚一点再读左侧列表，减少 DOM 还没就绪就取 appIds 的问题。
         window.requestAnimationFrame(() => {
+          //Messenger 切路由后，左侧列表 DOM 往往第一帧还没完全挂上，单层 rAF 有时 getContent_AllChatId() 仍为空；双层是常见写法，用来尽量等 FB 的 SPA 把列表 DOM 画稳再采集 ID。
           const appIds = typeof ctx.getContent_AllChatId === 'function' ? ctx.getContent_AllChatId() : [];
+          console.log('[FaceBook_4_FriendList]url变化触发：D2',appIds);
           loadFriendProfileByAppIds_UpdateUI_ViaDb(appIds).catch(() => {});
         });
       });
@@ -563,7 +568,7 @@
       if (resizeReloadTimer) window.clearTimeout(resizeReloadTimer);
       resizeReloadTimer = window.setTimeout(() => {
         resizeReloadTimer = 0;
-        scheduleLoadLocalPersonaSummariesOnUrlChange();
+        showPersonaSummariesFromDb();
       }, FB_PERSONA_DEBOUNCE_MS);
     };
     /** 任意 `[role="tablist"]` 内点击：不绑具体 DOM 节点（Messenger 会整段替换），用 document 捕获 + closest 判断。 */
@@ -578,16 +583,14 @@
             const t = ev.target;
             if (!t || typeof t.closest !== 'function') return;
             if (!t.closest('[role="tablist"]')) return;
-            scheduleLoadLocalPersonaSummariesOnUrlChange();
+            showPersonaSummariesFromDbForDelay(100);
           } catch (_) {}
         },
         true
       );
     };
     ensureDocumentTablistClickDelegate();
-    window.addEventListener('popstate', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
-    window.addEventListener('hashchange', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
-    window.addEventListener('chat365-fb-route-change', scheduleLoadLocalPersonaSummariesOnUrlChange, { passive: true });
+    ctx.addEventListenerOnRouteChange?.(showPersonaSummariesFromDbForDelay);
     window.addEventListener('resize', scheduleLoadLocalPersonaSummariesOnResize, { passive: true });/** 分屏、缩放 WebView 等导致列表重排时，与路由变化同样从库刷新昵称展示 */
     tryBindObserver();
   };

@@ -8,7 +8,7 @@
 
   let currentFyType = FT.NORMAL_PREVIEW;
 
-  /** 独立翻译配置 sessionKey，与 FaceBook_0_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
+  /** 独立翻译配置 sessionKey，与 FaceBook_1_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
   const buildFbTranslateSessionKey = () => {
     try {
       if (typeof ctx.buildFbTranslateSessionKey === 'function') {
@@ -1012,5 +1012,9 @@
   });
 
   bindTranslateDialogsOnRouteChange();
+  ctx.addEventListenerOnRouteChange?.(function(){
+    translateUi?.hideNormalAndAiPolishTranslate();
+    applyDefaultFyTypeFromPlatform();
+  });
 })();
 

@@ -1,22 +1,15 @@
 /**
- * (() => { ... })();先定义一个匿名函数 () => { ... } ；立刻执行它（最后的 ();）；是一个自执行函数，用于创建一个独立的作用域，避免全局污染。
- * 每个拆分文件自己是独立作用域，互不干扰；共享内容通过你现在的 window.__chat365_fb_ctx 显式传递。
- * 按序号顺序执行，如0-9顺序执行
+ * FaceBook 注入链第 1 步：DOM 工具、composer、sessionKey、壳层 URL 上报等（依赖 0_Bootstrap 的 ctx）。
+ * 注入顺序：FaceBook_0_Bootstrap → FaceBook_0_EventRoute → 本文件 → …
  */
 (() => {
   if (!window.electronAPI?.ipcRenderer) return;
-  if (window._state_fb_?.bootstrap) return;
-  (window._state_fb_ = window._state_fb_ || {}).bootstrap = true;
-  const ipc = window.electronAPI.ipcRenderer;
-  const ctx = (window.__chat365_fb_ctx = window.__chat365_fb_ctx || {});
-  ctx.ipc = ipc; 
-  ctx.PLATFORM = 'facebook';
-  ctx.getPlatform = () => String(ctx.PLATFORM).trim().toLowerCase();
-  ctx.invokeWithPlatform = (channel, payload) => {  /** 所有 ipc.invoke 统一附带 platform */
-    const data = payload && typeof payload === 'object' && !Array.isArray(payload) ? { ...payload } : {};
-    return ipc.invoke(channel, { ...data, platform: ctx.getPlatform() });
-  };
-  console.log('！！！！！！！！！！成功注入！！！！！');  
+  const ctx = window.__chat365_fb_ctx;
+  if (!ctx?.ipc) return;
+  if (window._state_fb_?.bootstrapPage) return;
+  (window._state_fb_ = window._state_fb_ || {}).bootstrapPage = true;
+  const ipc = ctx.ipc;
+
   //-----------------------------------------------通用：获取元素---------------------------------------------------//
   /** Messenger 会话页统一 DOM 入口：带 `[aria-hidden]` 的 main（属性存在即可，不限定取值）。 */
   const getElement_ChatMain = () => document.querySelector('[role="main"][aria-hidden]');
@@ -402,11 +395,11 @@
   const initCtrOnWebStartup = async () => {
     try {
       await ctx.invokeWithPlatform('controller.facebookCtr.initCtrOnWebStartup', {
-        source: 'electron/scripts/FaceBook/FaceBook_0_Bootstrap.js',
+        source: 'electron/scripts/FaceBook/FaceBook_1_Bootstrap.js',
         triggeredAt: Date.now(),
       });
     } catch (error) {
-      console.error('[FaceBook_0_Bootstrap] ensure translate config failed:', error);
+      console.error('[FaceBook_1_Bootstrap] ensure translate config failed:', error);
     }
   };
   initCtrOnWebStartup();
@@ -645,7 +638,6 @@
 
   /** 通知外壳：Messenger URL / 会话线程变化（翻译独立配置主键 `fb_${userId}_${chatId}` 与 drawerRightTranslateSetting 一致）。 */
   const emitFbMessengerUrlToShell = () => {
-    console.log('url变化触发：222222222222222222');
     try {
       const href = String(window.location?.href || '');
       const chatId = String(getContent_ChatId_CurrentChat() || '').trim();
@@ -668,9 +660,7 @@
       });
     } catch (_) {}
   };
-  window.addEventListener('popstate', emitFbMessengerUrlToShell);
-  window.addEventListener('hashchange', emitFbMessengerUrlToShell);
-  window.addEventListener('chat365-fb-route-change', emitFbMessengerUrlToShell);
+  ctx.addEventListenerOnRouteChange?.(emitFbMessengerUrlToShell);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => emitFbMessengerUrlToShell(), { once: true });
   } else {
