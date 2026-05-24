@@ -1,0 +1,433 @@
+/**
+ * X DM 发送侧翻译：接入 common_ui_translate.js，拦截 textarea Enter / 发送按钮点击。
+ */
+(() => {
+  const ctx = window.__chat365_x_ctx;
+  if (!ctx?.ipc) return;
+  if (window._state_x_?.sendTranslateBound) return;
+  (window._state_x_ = window._state_x_ || {}).sendTranslateBound = true;
+
+  const ipc = ctx.ipc;
+  const FT = window.Chat365FyType;
+  if (!FT || typeof window.createChat365TranslateSendUi !== 'function') return;
+
+  const normalizeFyType =
+    typeof window.Chat365NormalizeFyType === 'function'
+      ? window.Chat365NormalizeFyType
+      : (value) => {
+          const raw = Number(value);
+          return [0, 1, 2, 5, 6, 9].includes(raw) ? raw : 1;
+        };
+
+  let currentFyType = FT.NORMAL_PREVIEW;
+  let translateConfigNewCache = null;
+  let translateConfigNewCacheSessionKey = '';
+  let allowNativeSendOnce = false;
+  let isProcessingSend = false;
+
+  const getSessionKey = () => String(ctx.buildXTranslateSessionKey?.() || '').trim();
+  const optionalSessionKeyPayload = () => {
+    const sessionKey = getSessionKey();
+    return sessionKey ? { sessionKey } : {};
+  };
+  const getCurrentFyType = () => normalizeFyType(currentFyType);
+  const setFyType = (value) => {
+    currentFyType = normalizeFyType(value);
+  };
+
+  const containsChineseText = (text) => /[\u3400-\u9fff]/.test(String(text || ''));
+  const BLOCKED_MESSAGES = {
+    sourceChineseBlocked: '禁止发送中文！如要解除，请到右侧“翻译”设置中取消。',
+    translatedChineseBlocked: '翻译结果有中文，禁止发送！重新翻译或编辑再发送。如要解除，请到设置中取消。',
+  };
+
+  const showBlockedSendNotification = (messageKey) => {
+    notify(BLOCKED_MESSAGES[messageKey] || BLOCKED_MESSAGES.translatedChineseBlocked, 'is-warning');
+  };
+
+  const fetchTranslateConfigNew = async ({ force = false } = {}) => {
+    const sessionKey = getSessionKey();
+    if (!force && translateConfigNewCache && sessionKey === translateConfigNewCacheSessionKey) {
+      return translateConfigNewCache;
+    }
+    try {
+      const opts = { platform: ctx.getPlatform(), ...(sessionKey ? { sessionKey } : {}) };
+      const latest =
+        typeof window.electronAPI?.getTranslateConfigNew === 'function'
+          ? await window.electronAPI.getTranslateConfigNew(opts)
+          : await ctx.invokeWithPlatform('controller.translateConfigCtr.getTranslateConfigNew', opts);
+      translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
+      translateConfigNewCacheSessionKey = sessionKey;
+      return translateConfigNewCache;
+    } catch (_) {
+      translateConfigNewCache = null;
+      translateConfigNewCacheSessionKey = '';
+      return null;
+    }
+  };
+
+  const persistFyTypeToConfigNew = async (fyType) => {
+    const sessionKey = getSessionKey();
+    if (!sessionKey) return;
+    try {
+      const ret = await ipc.invoke('controller.translateConfigCtr.saveFyTypeByPlatform', {
+        platform: ctx.getPlatform(),
+        sessionKey,
+        fyType: Number(fyType),
+      });
+      if (ret?.success && ret.config && typeof ret.config === 'object') {
+        translateConfigNewCache = ret.config;
+        translateConfigNewCacheSessionKey = sessionKey;
+      }
+    } catch (_) {}
+  };
+
+  const hydrateFyTypeFromConfigNew = async () => {
+    const cfg = await fetchTranslateConfigNew({ force: true });
+    const saved = Number(cfg?.uiState?.fyType);
+    if ([FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(saved)) {
+      currentFyType = saved;
+    }
+    return currentFyType;
+  };
+
+  const switchFyTypeForDoSomething = (value) => {
+    const next = normalizeFyType(value);
+    const prev = getCurrentFyType();
+    currentFyType = next;
+    if (prev !== next) {
+      translateConfigNewCache = null;
+      translateConfigNewCacheSessionKey = '';
+      fetchTranslateConfigNew({ force: true }).catch(() => {});
+    }
+    persistFyTypeToConfigNew(next).catch(() => {});
+  };
+
+  const getAiPolishShowZh = () => !!(window._state_x_ && window._state_x_.aiRecommendShowZh);
+  const setAiPolishShowZh = (value) => {
+    (window._state_x_ = window._state_x_ || {}).aiRecommendShowZh = !!value;
+  };
+
+  const validateTranslatedTextBeforeSend = async (text) => {
+    const cfg = await fetchTranslateConfigNew();
+    if (cfg?.sendSettings?.send_blockChinese && containsChineseText(text)) {
+      showBlockedSendNotification('translatedChineseBlocked');
+      return false;
+    }
+    return true;
+  };
+
+  const fetchAiPolishZhOne = async (index, sharedFromLang) => {
+    const { options } = translateUi.getAiPolishTranslateState();
+    const text = options[index];
+    if (!text || !String(text).trim()) {
+      translateUi.setAiPolishZhLineState(index, { status: 'error', msg: '内容为空' });
+      translateUi.updateAiPolishZhRow(index);
+      return;
+    }
+    let fromLang = sharedFromLang;
+    if (fromLang == null || fromLang === '') {
+      const cfg = await fetchTranslateConfigNew();
+      fromLang = cfg?.sendSettings?.send_languageTarget || 'en';
+    }
+    try {
+      const res = await ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', {
+        content: String(text).trim(),
+        fromLang,
+        toLang: 'zh',
+        skipChineseBlock: true,
+        ...optionalSessionKeyPayload(),
+      });
+      const zhText = String(res?.data?.translatedContent || '').trim();
+      if (res?.success && zhText) {
+        translateUi.setAiPolishZhLineState(index, { status: 'ok', text: zhText });
+      } else {
+        translateUi.setAiPolishZhLineState(index, { status: 'error', msg: res?.msg || '翻译失败' });
+      }
+    } catch (error) {
+      translateUi.setAiPolishZhLineState(index, { status: 'error', msg: error?.message || '翻译异常' });
+    }
+    translateUi.updateAiPolishZhRow(index);
+  };
+
+  const syncAiPolishZhLines = async () => {
+    if (!getAiPolishShowZh()) return;
+    const { options } = translateUi.getAiPolishTranslateState();
+    if (!options.length) return;
+    const cfg = await fetchTranslateConfigNew();
+    const fromLang = cfg?.sendSettings?.send_languageTarget || 'en';
+    await Promise.all(options.map((_, index) => fetchAiPolishZhOne(index, fromLang)));
+  };
+
+  const sendAiPolishSelectedText = async (index) => {
+    if (Number.isFinite(Number(index))) translateUi.setAiPolishSelectedIndex(Number(index));
+    const selected = String(translateUi.getSelectedAiPolishText?.() || '').trim();
+    if (!selected) {
+      notify('AI 推荐为空，请重试', 'is-warning');
+      return;
+    }
+    if (!(await validateTranslatedTextBeforeSend(selected))) return;
+    await replaceComposerText(selected);
+    translateUi.hideAiPolishTranslateDialog();
+    nativeSend();
+  };
+
+  const translateUi = window.createChat365TranslateSendUi({
+    platform: 'X',
+    idPrefix: 'x',
+    themeColor: '#000000',
+    getCurrentFyType,
+    setFyType,
+    switchFyTypeForDoSomething,
+    getThreadComposer: ctx.getThreadComposer,
+    getComposerElement: ctx.getXComposerElement,
+    focusComposerCaretEnd: ctx.focusChatInputCaretEnd,
+    getAiPolishShowZh,
+    setAiPolishShowZh,
+    fetchAiPolishZhOne,
+    syncAiPolishZhLines,
+    onAiPolishSendClick: sendAiPolishSelectedText,
+    onGearClick: () => {
+      ipc.send('open-ai-drawer', {
+        source: 'X_2_MsgSendTranslate.gear',
+        platform: ctx.SHELL_PLATFORM || 'X',
+        target: 'send',
+        chatId: String(ctx.getContent_ChatId_CurrentChat?.() || '').trim(),
+        sessionKey: getSessionKey(),
+      });
+    },
+  });
+
+  const normalTranslate = (content, extra = {}) =>
+    ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', {
+      content,
+      fyType: getCurrentFyType(),
+      ...optionalSessionKeyPayload(),
+      ...extra,
+    });
+
+  const aiTranslateSimple = (content) =>
+    ctx.invokeWithPlatform('controller.facebookCtr.aiTranslateSimple', {
+      content,
+      ...optionalSessionKeyPayload(),
+    });
+
+  const aiTranslatePolishAndSuggest = (content) =>
+    ctx.invokeWithPlatform('controller.facebookCtr.aiTranslatePolishAndSuggest', {
+      content,
+      suggestionCount: 3,
+      fyType: FT.AI_POLISH,
+      history:
+        typeof ctx.getLatestConversationMessageTexts === 'function'
+          ? ctx.getLatestConversationMessageTexts(3, { filterPureEmoji: true, filterPureNumber: false })
+          : [],
+      ...optionalSessionKeyPayload(),
+    });
+
+  const notify = (message, type = 'is-warning') => {
+    try {
+      window.electronAPI?.showNotification?.({ message, type, duration: 1500 });
+    } catch (_) {}
+  };
+
+  const replaceComposerText = async (text) => {
+    const input = ctx.getXComposerElement?.();
+    const ok = await ctx.replaceXComposerText?.(input, text);
+    return ok !== false;
+  };
+
+  const nativeSend = () => {
+    const input = ctx.getXComposerElement?.();
+    if (!input) return;
+    allowNativeSendOnce = true;
+    const btn = ctx.getElement_ChatSendBtn?.();
+    if (btn) {
+      btn.click();
+      window.setTimeout(() => {
+        allowNativeSendOnce = false;
+      }, 300);
+      return;
+    }
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        keyCode: 13,
+        which: 13,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    window.setTimeout(() => {
+      allowNativeSendOnce = false;
+    }, 300);
+  };
+
+  const handleNoneMode = async (sourceText) => {
+    if (getCurrentFyType() !== FT.NONE_CHECK_CN) {
+      nativeSend();
+      return;
+    }
+    const cfg = await fetchTranslateConfigNew();
+    if (cfg?.sendSettings?.send_blockChinese && containsChineseText(sourceText)) {
+      notify('输入框含有中文，被禁止发送', 'is-danger');
+      return;
+    }
+    nativeSend();
+  };
+
+  const handleNormalDirect = async (sourceText) => {
+    const res = await normalTranslate(sourceText);
+    const translated = String(res?.data?.translatedContent || '').trim();
+    if (!res?.success || !translated) {
+      notify(res?.msg || '翻译失败', 'is-danger');
+      return;
+    }
+    if (!(await validateTranslatedTextBeforeSend(translated))) return;
+    await replaceComposerText(translated);
+    nativeSend();
+  };
+
+  const handleNormalPreview = async (sourceText) => {
+    const state = translateUi.getNormalTranslateState();
+    const previewSource = String(state.normalTranslateSource || '').trim();
+    const previewText = String(state.normalTranslateCurrentText || state.normalTranslateTranslation || '').trim();
+    if (previewSource && previewSource === sourceText && previewText) {
+      if (!(await validateTranslatedTextBeforeSend(previewText))) return;
+      await replaceComposerText(previewText);
+      translateUi.resetNormalTranslate();
+      nativeSend();
+      return;
+    }
+    const res = await normalTranslate(sourceText);
+    const translated = String(res?.data?.translatedContent || '').trim();
+    if (!res?.success || !translated) {
+      notify(res?.msg || '翻译失败', 'is-danger');
+      return;
+    }
+    translateUi.setNormalTranslateState(sourceText, translated, translated);
+    translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.());
+  };
+
+  const handleAiDirect = async (sourceText) => {
+    const res = await aiTranslateSimple(sourceText);
+    console.log('handleAiDirect res:', res);
+    const translated = String(res?.data?.content || res?.data?.translatedContent || res?.data?.translation || res?.data?.text || '').trim();
+
+    if (!res?.success || !translated) {
+      notify(res?.msg || 'AI 翻译失败', 'is-danger');
+      return;
+    }
+    if (!(await validateTranslatedTextBeforeSend(translated))) return;
+    await replaceComposerText(translated);
+    nativeSend();
+  };
+
+  const handleAiPolish = async (sourceText) => {
+    if (translateUi.hasActiveAiPolishTranslateDialog?.()) {
+      await sendAiPolishSelectedText();
+      return;
+    }
+    translateUi.resetNormalTranslate();
+    const res = await aiTranslatePolishAndSuggest(sourceText);
+    const aiContent = String(res?.data?.content || res?.data?.translatedContent || res?.data?.translation || res?.data?.text || '').trim();
+    const suggestions = Array.isArray(res?.data?.suggestions) ? res.data.suggestions : [];
+    const candidateList = [...suggestions, aiContent].filter((text) => typeof text === 'string' && text.trim());
+    console.log('handleAiPolish res:', res);
+    if (!res?.success || !candidateList.length) {
+      notify(res?.msg || 'AI 翻译失败', 'is-danger');
+      return;
+    }
+    translateUi.setAiPolishTranslateSource(sourceText);
+    translateUi.showAiPolishTranslateDialog(candidateList, ctx.getXComposerElement?.());
+  };
+
+  const processSend = async () => {
+    if (isProcessingSend) return;
+    const sourceText = String(ctx.getXComposerText?.() || '').trim();
+    if (!sourceText) return;
+    if (typeof ctx.shouldSkipTranslateContent === 'function' && ctx.shouldSkipTranslateContent(sourceText)) {
+      nativeSend();
+      return;
+    }
+    isProcessingSend = true;
+    try {
+      const mode = getCurrentFyType();
+      if (mode === FT.NONE || mode === FT.NONE_CHECK_CN) await handleNoneMode(sourceText);
+      else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
+      else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
+      else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
+      else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);
+    } finally {
+      isProcessingSend = false;
+    }
+  };
+
+  const onComposerKeyDown = (event) => {
+    const target = event.target;
+    if (!target || target !== ctx.getXComposerElement?.()) return;
+    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (allowNativeSendOnce) {
+      allowNativeSendOnce = false;
+      return;
+    }
+    const text = String(ctx.getXComposerText?.() || '').trim();
+    if (!text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    processSend().catch((err) => console.error('[X_2_MsgSendTranslate] processSend:', err));
+  };
+
+  const onDocumentClick = (event) => {
+    const btn = event.target?.closest?.('button[data-testid="dm-composer-send-button"], button[aria-label="Send"], button[aria-label="发送"]');
+    if (!btn) return;
+    if (allowNativeSendOnce) {
+      allowNativeSendOnce = false;
+      return;
+    }
+    const text = String(ctx.getXComposerText?.() || '').trim();
+    if (!text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    processSend().catch((err) => console.error('[X_2_MsgSendTranslate] click processSend:', err));
+  };
+
+  const bindSendHandlers = () => {
+    document.addEventListener('keydown', onComposerKeyDown, true);
+    document.addEventListener('click', onDocumentClick, true);
+    document.addEventListener('input', (event) => {
+      if (event.target !== ctx.getXComposerElement?.()) return;
+      const state = translateUi.getNormalTranslateState();
+      const source = String(state.normalTranslateSource || '').trim();
+      const now = String(ctx.getXComposerText?.() || '').trim();
+      if (source && now && now !== source) translateUi.resetNormalTranslate();
+    }, true);
+  };
+
+  ctx.showTypeSelector = () => translateUi.showTypeSelector();
+  ctx.applyDefaultFyTypeFromPlatform = async () => {
+    const fyType = await hydrateFyTypeFromConfigNew();
+    translateUi.setDefaultFyTypeUi(fyType);
+    return fyType;
+  };
+  ctx.hideNormalAndAiPolishTranslate = () => translateUi.hideNormalAndAiPolishTranslate();
+  ctx.resetNormalTranslate = () => translateUi.resetNormalTranslate();
+
+  ctx.addEventListenerOnRouteChange?.(() => {
+    translateUi.hideNormalAndAiPolishTranslate();
+    translateUi.positionTypeSelector();
+    ctx.applyDefaultFyTypeFromPlatform?.().catch(() => {});
+  });
+
+  try {
+    ipc.on('translate-config-updated', (_event, payload) => {
+      if (String(payload?.platform || '').trim().toLowerCase() !== ctx.getPlatform()) return;
+      if (payload?.type !== 'translateConfigNew') return;
+      translateConfigNewCache = null;
+      translateConfigNewCacheSessionKey = '';
+      ctx.applyDefaultFyTypeFromPlatform?.().catch(() => {});
+    });
+  } catch (_) {}
+
+  bindSendHandlers();
+})();
