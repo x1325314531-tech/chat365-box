@@ -356,7 +356,7 @@ const confirmClick = () => {
       if (
         formData.value.phone_number &&
         formData.value.nickname &&
-        (props.profilePlatform === 'WhatsApp' || props.profilePlatform === 'FaceBook')
+        (props.profilePlatform === 'WhatsApp' || props.profilePlatform === 'FaceBook' || props.profilePlatform === 'X')
       ) {
         const sexOption = sexOptions.value.find(item => item.dictValue === formData.value.gender);
         const sexLabel = sexOption ? sexOption.dictLabel : formData.value.gender;
