@@ -426,7 +426,7 @@ function setupSidebarResizeObserver() {
     window._chat365_sidebarResizeObserver = observer;
 }
 
-// 鏇存柊棰勮UI
+// 更新预览 UI
 function updatePreviewUI(text, isLoading = false) {
     if (shouldYieldToNativeWhatsAppUi()) {
         cleanupMonitorFooterEnhancements();
@@ -1631,7 +1631,7 @@ async function executeTranslationFlow(inputText) {
             if (shouldBlockChinese(finalInput, true)) {
                 console.warn('[Execute] 译文包含中文');
                 if (!_isPreviewEnabled) {
-                    // 鐩村彂妯″紡锛氱洿鎺ユ嫤鎴紝鎻愮ず鐢ㄦ埛
+                    // 直发模式：直接拦截，并提示用户
                     operationNode('remove', document.getElementById('editDivLoadingNode'));
                     window.electronAPI.showNotification({
                         message: '译文包含中文，已拦截发送',
@@ -1766,7 +1766,7 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
         const searchRange = Math.min(sentMessages.length, 5);
         let textSpan = null;
         let normTranslated = normalizeText(translatedText);
-        let searchKey = normTranslated.substring(0, 30); // 鎴彇鍓?0涓瓧绗︿綔涓烘瘮杈冧緷鎹?
+        let searchKey = normTranslated.substring(0, 30); // 截取前 30 个字符作为比对依据
 
         for (let i = 1; i <= searchRange; i++) {
             const msgNode = sentMessages[sentMessages.length - i];
@@ -1774,7 +1774,7 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
 
             if (!span) continue;
 
-            // 鎻愬彇绾枃鏈紝鎺掗櫎鏃堕棿鎴崇瓑瀛愯妭鐐逛互渚跨簿纭尮閰?
+            // 提取纯文本，排除时间戳等子节点以便精确匹配
             let clone = span.cloneNode(true);
             const timeNodes = clone.querySelectorAll('span, div[class*="time"], [class*="timestamp"]');
             timeNodes.forEach(node => node.remove());
@@ -1785,7 +1785,7 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
             // 匹配条件：只要 DOM 消息内容包含译文前缀，或整体译文包含 DOM 内容
             if (normContent.includes(searchKey) || normTranslated.includes(normContent)) {
                 textSpan = span;
-                break; // 鎵惧埌绂诲簳閮ㄦ渶杩戠殑鍖归厤椤癸紝璺冲嚭寰幆
+                break; // 找到离底部最近的匹配项，跳出循环
             }
         }
 
@@ -1799,14 +1799,14 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
             return;
         }
 
-        // 妫€鏌ユ槸鍚﹀凡缁忔坊鍔犺繃鍘熸枃閬垮厤閲嶅娓叉煋
+        // 检查是否已经添加过原文，避免重复渲染
         if (textSpan.querySelector('.original-text-result')) {
-            console.log('鈴?鍘熸枃宸插湪 DOM 涓樉绀猴紝璺宠繃');
+            console.log('⏰ 原文已在 DOM 中显示，跳过');
             return;
         }
 
         renderAdditionalTextBelow(textSpan, originalText, 'original-text-result');
-        console.log('鉁?鍘熸枃宸叉垚鍔熸樉绀哄湪 DOM:', originalText);
+        console.log('✅ 原文已成功显示在 DOM:', originalText);
 
     } catch (error) {
         console.error('[Translate] 添加原文失败:', error);
@@ -1814,15 +1814,15 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
 }
 
 /**
- * 缈昏瘧宸插彂閫佺殑娑堟伅骞跺湪娑堟伅涓嬫柟鏄剧ず璇戞枃
- * 鐢ㄤ簬鍦烘櫙: sendAutoTranslate: false 涓?sendAutoNotTranslate: true
- * @param {string} originalText - 鍘熷娑堟伅鏂囨湰
+ * 翻译已发送的消息，并在消息下方显示译文
+ * 用于场景：sendAutoTranslate: false 且 sendAutoNotTranslate: true
+ * @param {string} originalText - 原始消息文本
  */
 /**
- * 缈昏瘧宸插彂閫佺殑娑堟伅骞跺湪娑堟伅涓嬫柟鏄剧ず璇戞枃
- * 鐢ㄤ簬鍦烘櫙: sendAutoTranslate: false 涓?sendAutoNotTranslate: true
- * @param {string} originalText - 鍘熷娑堟伅鏂囨湰
- * @param {number} retryCount - 褰撳墠閲嶈瘯娆℃暟
+ * 翻译已发送的消息，并在消息下方显示译文
+ * 用于场景：sendAutoTranslate: false 且 sendAutoNotTranslate: true
+ * @param {string} originalText - 原始消息文本
+ * @param {number} retryCount - 当前重试次数
  */
 async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0) {
     let loadingNode = null;
@@ -1832,7 +1832,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
     try {
         console.log('[Attempt ' + (retryCount + 1) + '] 开始查找已发送的消息:', originalText.substring(0, 30));
 
-        // 1. 鏌ユ壘鍙戦€佺殑娑堟伅 (message-out 鏄彂閫佺殑娑堟伅)
+        // 1. 查找发送的消息（message-out 是发送消息）
         const sentMessages = Array.from(document.querySelectorAll('.message-out'));
         if (sentMessages.length === 0) {
             if (retryCount < MAX_RETRIES) {
@@ -1844,7 +1844,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             return;
         }
 
-        // 2. 鍊掑簭閬嶅巻鏈€鍚庡嚑鏉℃秷鎭鎵惧尮閰嶉」 (闃叉涔卞簭鎴栨秷鎭爢鍙?
+        // 2. 倒序遍历最后几条消息寻找匹配项，防止乱序或消息堆叠
         const searchRange = Math.min(sentMessages.length, 5);
         let matchedMessage = null;
         let normOriginal = normalizeText(originalText);
@@ -1877,7 +1877,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             return;
         }
 
-        // 3. 绔嬪嵆鍒涘缓骞舵樉绀虹炕璇戝浘鏍?(Before Translation)
+        // 3. 立即创建并显示翻译图标（Before Translation）
         // 妫€鏌ユ槸鍚﹀凡缁忓瓨鍦ㄥ浘鏍?
         let iconContainer = textSpan.querySelector('.translate-icon-btn');
         let translationNode = textSpan.querySelector('.translation-result'); // 棰勫厛鏌ユ壘寮曠敤
@@ -2167,16 +2167,16 @@ function scrollChatToBottomAggressive() {
         return false;
     }
 
-    // 寤惰繜 300ms 寮€濮嬶紙绛?WhatsApp 鍔犺浇鏂拌仈绯讳汉鐨勪細璇濋潰鏉匡級
+    // 延迟 300ms 开始，等待 WhatsApp 加载新联系人会话面板
     setTimeout(() => {
-        // 鍒涘缓涓€涓嚱鏁扮敤浜庡仠姝㈠己鍔涙粴鍔ㄩ€昏緫骞舵竻鐞嗙洃鍚櫒
+        // 创建一个函数，用于停止强制滚动逻辑并清理监听器
         const stopAggressive = () => {
             if (_scrollAggressiveTimer) {
                 console.log('[Scroll] 检测到用户交互，停止强制滚动定时器');
                 clearInterval(_scrollAggressiveTimer);
                 _scrollAggressiveTimer = null;
             }
-            // 绉婚櫎鎵€鏈夌浉鍏崇殑浜や簰鐩戝惉鍣?
+            // 移除所有相关的交互监听器
             const mainEl = document.querySelector('#main');
             if (mainEl) {
                 mainEl.removeEventListener('wheel', stopAggressive);
@@ -2185,7 +2185,7 @@ function scrollChatToBottomAggressive() {
             }
         };
 
-        // 缁戝畾鎵嬪姩浜や簰鐩戝惉鍣細鍙鐢ㄦ埛寮€濮嬫粦銆佺偣銆佹懜锛屽氨鍋滄帀缃簳琛屼负
+        // 绑定手动交互监听器：只要用户开始滚动、点击、触摸，就停止置底行为
         const mainEl = document.querySelector('#main');
         if (mainEl) {
             mainEl.addEventListener('wheel', stopAggressive, { passive: true });
@@ -2195,11 +2195,11 @@ function scrollChatToBottomAggressive() {
 
         doScroll();
 
-        // 姣?200ms 鍐嶅皾璇曚竴娆★紝鎸佺画 1.5 绉?
+        // 每 200ms 再尝试一次，持续 1.5 秒
         let elapsed = 0;
         _scrollAggressiveTimer = setInterval(() => {
             elapsed += 200;
-            // 濡傛灉宸茬粡琚閮ㄦ垨浜や簰娓呴櫎锛屽垯鐩存帴閫€鍑哄惊鐜?
+            // 如果已经被外部或交互清除，则直接退出循环
             if (!_scrollAggressiveTimer) return;
 
             doScroll();
@@ -2223,14 +2223,14 @@ function monitorMainNode() {
                     getLanguageList();
                     syncGlobalConfig(); // 初始同步
                     MediaInterceptor.init()
-                    // 銆愭€ц兘浼樺寲銆戝凡杩佺Щ鑷?IPC 浜嬩欢閫氱煡锛岀Щ闄?10s 杞瀹氭椂鍣?
-                    // setSafeInterval('syncGlobalConfig', syncGlobalConfig, 10000); // 姣?0绉掑悓姝ヤ竴娆?
+                    // 性能优化：已迁移至 IPC 事件通知，移除 10s 轮询定时器
+                    // setSafeInterval('syncGlobalConfig', syncGlobalConfig, 10000); // 每 10 秒同步一次
                     setSafeInterval('mainLoop', () => {
                         processMessageList();
                         processImageMessageList();
-                        processVoiceMessageList(); // 宸插寘鍚闊筹紝startVoiceMessageMonitor 涓嶅啀閲嶅
-                        // startMonitor 宸茶縼绉昏嚦 setupInputObserver 浜嬩欢椹卞姩锛岀Щ闄よ疆璇?
-                    }, 2000); // 銆愭€ц兘浼樺寲銆?00ms 鈫?2000ms锛屽ぇ骞呭噺灏?CPU 鍗犵敤
+                        processVoiceMessageList(); // 已包含语音，startVoiceMessageMonitor 不再重复
+                        // startMonitor 已迁移至 setupInputObserver 事件驱动，移除轮询
+                    }, 2000); // 性能优化：500ms -> 2000ms，大幅减少 CPU 占用
                     setupSidebarResizeObserver();
                     setupAiToolbarObserver(); // 銆愭€ц兘浼樺寲銆?s杞 鈫?MutationObserver 浜嬩欢椹卞姩锛岄浂绌鸿浆 CPU 鍗犵敤
                     setupInputObserver();     // 銆愭€ц兘浼樺寲銆?s杞 startMonitor 鈫?MutationObserver 绮惧噯鎰熺煡杈撳叆妗嗘寕杞?
@@ -2239,9 +2239,9 @@ function monitorMainNode() {
                     startVoiceMessageMonitor(); // 启动语音消息监听
                     // 登录成功后延迟读取 WhatsApp 联系人，等待 IndexedDB 同步完成
                     setTimeout(() => fetchWhatsAppContacts(), 5000);
-                    // 鍒濆鎷夊彇閲嶇矇淇℃伅鍙婅缃畾鏃舵洿鏂?
+                    // 初始拉取重粉信息并设置定时更新
                     setTimeout(() => fetchHeavyFansData(), 5000);
-                    setSafeInterval('fetchHeavyFansData', fetchHeavyFansData, 60000); // 1 鍒嗛挓鎷夊彇涓€娆￠噸绮夊悕鍗?
+                    setSafeInterval('fetchHeavyFansData', fetchHeavyFansData, 60000); // 1 分钟拉取一次重粉名单
                     // setInterval(() => {
                     //     monitorNewContactPanel();
                     //     monitorMyProfile(); // 鐩戞帶涓汉淇℃伅鎶撳彇鑷繁鍙风爜
@@ -2286,7 +2286,7 @@ function monitorMainNode() {
                                     chatId: refinedId
                                 });
                                 syncGlobalConfig();
-                                startMonitor(); // ID 淇鍚庡啀娆″皾璇曠粦瀹?
+                                startMonitor(); // ID 修正后再次尝试绑定
                                 scheduleInjectAiToolbarBurst(`联系人切换修正 chatId: ${refinedId}`);
                             }
                         }, 300);
@@ -2336,7 +2336,7 @@ function monitorMainNode() {
      * 鐩告瘮 5s 杞锛屽畬鍏ㄦ棤绌鸿浆 CPU 鍗犵敤锛屽搷搴斾篃鏇村嵆鏃讹紙姣绾э級銆?
      */
     function setupAiToolbarObserver() {
-        // 闃查噸锛氬彧鍏佽鎸傝浇涓€涓?Observer 瀹炰緥
+        // 防重：只允许挂载一个 Observer 实例
         if (window._chat365_aiToolbarObserver) return;
 
         const triggerInject = () => {
@@ -2347,7 +2347,7 @@ function monitorMainNode() {
 
         const main = document.getElementById('main');
         if (!main) {
-            // #main 杩樻湭娓叉煋锛堟瀬绔喎鍚姩鍦烘櫙锛夛紝鐢ㄤ竴娆℃€?Observer 绛夊畠鍑虹幇鍚庡啀閲嶈瘯
+            // #main 还未渲染（极端冷启动场景），用一次性 Observer 等它出现后再重试
             const waitForMain = new MutationObserver((_, obs) => {
                 if (document.getElementById('main')) {
                     obs.disconnect();
@@ -2367,7 +2367,7 @@ function monitorMainNode() {
             for (const mutation of mutations) {
                 if (mutation.type !== 'childList' || mutation.addedNodes.length === 0) continue;
 
-                // 鍒ゆ柇鏂板鑺傜偣涓槸鍚﹀寘鍚?footer锛屾垨鏂板鐨勫瓙鏍戦噷鏈?footer
+                // 判断新增节点中是否包含 footer，或新增子树里含有 footer
                 let footerFound = false;
                 for (const node of mutation.addedNodes) {
                     if (node.nodeType !== Node.ELEMENT_NODE) continue;
@@ -2389,7 +2389,7 @@ function monitorMainNode() {
             }
         });
 
-        // subtree:false + childList:true 鍙洃鍚?#main 涓€绾у瓙鑺傜偣锛屾€ц兘鏋佷匠
+        // subtree:false + childList:true 只监听 #main 一级子节点，性能更佳
         window._chat365_aiToolbarObserver.observe(main, { childList: true, subtree: false });
         console.log('[AI] AI 工具栏 MutationObserver 已启动（监听 #main 直接子节点）');
     }
@@ -2397,13 +2397,13 @@ function monitorMainNode() {
     /**
      * 以事件驱动替代 mainLoop 中的 startMonitor 轮询，绑定输入框监听器
      * 监听 #main 子树，一旦 WhatsApp 输入框被 React 挂载，立即调用 startMonitor()
-     * 鐩告瘮 2s 杞锛岄浂绌鸿浆锛屼笖鍝嶅簲鏇村嵆鏃讹紙姣绾э級銆?
+     * 相比 2s 轮询，零空转，且响应更即时（毫秒级）
      */
     function setupInputObserver() {
-        // 闃查噸锛氬彧鍏佽鎸傝浇涓€涓疄渚?
+        // 防重：只允许挂载一个实例
         if (window._chat365_inputObserver) return;
 
-        // 50ms 闃叉姈锛氬皢鍚屼竴甯у唴鐨勫娆?DOM 鍙樻洿鍚堝苟涓轰竴娆?startMonitor 璋冪敤
+        // 50ms 防抖：将同一帧内的多次 DOM 变化合并为一次 startMonitor 调用
         let _debounceTimer = null;
         const triggerMonitor = () => {
             clearTimeout(_debounceTimer);
@@ -2414,7 +2414,7 @@ function monitorMainNode() {
 
         const main = document.getElementById('main');
         if (!main) {
-            // #main 灏氭湭娓叉煋锛岀瓑寰呭悗閲嶈瘯
+            // #main 尚未渲染，等待后重试
             const waitForMain = new MutationObserver((_, obs) => {
                 if (document.getElementById('main')) {
                     obs.disconnect();
@@ -2425,7 +2425,7 @@ function monitorMainNode() {
             return;
         }
 
-        // 棣栨绔嬪嵆缁戝畾锛堣緭鍏ユ鍙兘宸插瓨鍦級
+        // 首次立即绑定，输入框可能已经存在
         triggerMonitor();
         scheduleInjectAiToolbarBurst('setupInputObserver 初始触发', [80, 220, 420]);
 
@@ -2435,7 +2435,7 @@ function monitorMainNode() {
                 if (mutation.type !== 'childList' || mutation.addedNodes.length === 0) continue;
                 for (const node of mutation.addedNodes) {
                     if (node.nodeType !== Node.ELEMENT_NODE) continue;
-                    // 鏂板鑺傜偣鏈韩灏辨槸杈撳叆妗嗭紝鎴栧叾瀛愭爲鍐呭寘鍚緭鍏ユ
+                    // 新增节点本身就是输入框，或其子树内包含输入框
                     const isInputBox =
                         node.matches?.('div[aria-owns="emoji-suggestion"][contenteditable="true"]') ||
                         node.querySelector?.('div[aria-owns="emoji-suggestion"][contenteditable="true"]');
@@ -2482,7 +2482,7 @@ function monitorMainNode() {
                 .message-in span[dir="rtl"]
             `);
             if (incomingMessages.length > 0) {
-                // console.log('馃摠 鎵弿鎺ユ敹娑堟伅锛屾壘鍒版暟閲?', incomingMessages.length);
+                // console.log('[Translate] 扫描接收消息，找到数量:', incomingMessages.length);
             }
 
             // 閲囩敤閫嗗簭閬嶅巻锛氱敱鏂板埌鏃т紭鍏堝鐞嗘渶鏂版秷鎭?
@@ -2549,7 +2549,7 @@ function monitorMainNode() {
             return;
         }
 
-        // 绔嬪嵆灏濊瘯浠庣紦瀛樿幏鍙?(涓嶈 Set 閿侀樆濉?
+        // 立即尝试从缓存获取，不被 Set 锁阻挡
         try {
             const fromLang = getTargetLanguage(); // 鑻辨枃
             const toLang = getLocalLanguage(); // 涓枃
