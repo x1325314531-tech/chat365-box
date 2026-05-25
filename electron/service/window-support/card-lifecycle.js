@@ -50,6 +50,11 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
   }
 
   const userAgent = generateRandomDesktopUA();
+  const existingCards = await app.sdb.select('cards', { platform, account_id: accountId });
+  const maxSortOrder = existingCards.reduce((max, card) => {
+    const n = Number(card.sort_order) || 0;
+    return n > max ? n : max;
+  }, 0);
   await app.sdb.insert('cards', {
     card_id: cardId,
     platform,
@@ -59,7 +64,8 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
     show_badge: 'false',
     card_name: name || '',
     session_id: sessionId || '',
-    account_id: accountId || ''
+    account_id: accountId || '',
+    sort_order: maxSortOrder + 1,
   });
   await app.sdb.insert('card_config', {
     card_id: cardId,

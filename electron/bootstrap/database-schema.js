@@ -16,6 +16,7 @@ const CHAT365_TABLES = {
       my_phone: 'TEXT',
       unread_count: 'INTEGER',
       account_id: 'TEXT',
+      sort_order: 'INTEGER',
     },
     constraints: []
   },

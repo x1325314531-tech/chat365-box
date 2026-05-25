@@ -158,7 +158,37 @@ class WindowService extends Service {
     }
     async getCards(args, event) {
         const { platform, accountId } = args;
-        return await app.sdb.select('cards', { platform: platform, account_id: accountId });
+        const rows = await app.sdb.select('cards', { platform: platform, account_id: accountId });
+        return rows.sort((a, b) => {
+            const ao = Number(a.sort_order) || 0;
+            const bo = Number(b.sort_order) || 0;
+            if (ao && bo) return ao - bo;
+            if (ao) return -1;
+            if (bo) return 1;
+            return 0;
+        });
+    }
+
+    async saveCardsOrder(args, event) {
+        const { platform, accountId, cardIds } = args;
+        if (!platform || !Array.isArray(cardIds) || cardIds.length === 0) {
+            return { status: false, message: '参数不能为空' };
+        }
+        try {
+            for (let i = 0; i < cardIds.length; i++) {
+                const cardId = cardIds[i];
+                if (!cardId) continue;
+                await app.sdb.update(
+                    'cards',
+                    { sort_order: i + 1 },
+                    { card_id: cardId, platform, account_id: accountId }
+                );
+            }
+            return { status: true, message: '排序已保存' };
+        } catch (error) {
+            Log.error('保存会话排序时出错:', error);
+            return { status: false, message: '保存排序失败' };
+        }
     }
 
     async saveCardConfig(args, event) {
