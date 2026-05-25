@@ -199,7 +199,7 @@ function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelec
 }
 
 function hasVisibleNativeMediaPreviewDom() {
-    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
+    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"], video[src^="blob:"],contenteditable="true"');
     if (mediaEditorCanvas instanceof HTMLElement && isVisibleChat365Element(mediaEditorCanvas)) {
         return true;
     }
@@ -335,7 +335,98 @@ function expandNativeMediaPreviewHost() {
     return;
 }
 
+function ensureNativeMediaPreviewGuardStyles() {
+    let styleEl = document.getElementById('chat365-native-media-preview-guard-style');
+    if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'chat365-native-media-preview-guard-style';
+        styleEl.textContent = `
+            html.chat365-native-media-active [data-chat365-hide-media-caption-input="true"] {
+                display: none !important;
+            }
+        `;
+        document.head.appendChild(styleEl);
+    }
+}
+
+function findNativeMediaPreviewSendButton() {
+    const candidates = Array.from(document.querySelectorAll('button, [role="button"]'));
+    return candidates.find((element) => {
+        if (!(element instanceof HTMLElement) || !isVisibleChat365Element(element)) return false;
+        if (element.closest('footer')) return false;
+        return !!element.querySelector?.('span[data-icon="wds-ic-send-filled"], span[data-icon="send"]');
+    }) || null;
+}
+
+function getNativeMediaPreviewCaptionInput() {
+    const caption = document.querySelector('div[data-testid="media-caption-input-container"]');
+    return caption instanceof HTMLElement ? caption : null;
+}
+
+function findNativeMediaPreviewCaptionTarget() {
+    const caption = getNativeMediaPreviewCaptionInput();
+    return caption instanceof HTMLElement ? caption : null;
+}
+
+function getNativeMediaPreviewCaptionText() {
+    const caption = getNativeMediaPreviewCaptionInput();
+    if (!(caption instanceof HTMLElement)) return '';
+
+    const rawText = (caption.innerText || caption.textContent || '')
+        .replace(/\u200b/g, '')
+        .trim();
+    const placeholder = String(
+        caption.getAttribute('aria-placeholder') ||
+        caption.getAttribute('data-placeholder') ||
+        ''
+    ).trim();
+
+    if (!rawText) return '';
+    if (placeholder && rawText === placeholder) return '';
+    return rawText;
+}
+
+function shouldBlockNativeMediaPreviewCaption(text) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText || !/[\u4e00-\u9fa5]/.test(cleanText)) return false;
+
+    const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+    const isAuto = !!globalConfig?.sendAutoTranslate || [1, 2, 5].includes(fyType);
+    const shouldBlockTranslation = !!globalConfig?.blockChineseTranslation;
+    const shouldBlockOriginal = !isAuto && !!globalConfig?.blockChineseMessage;
+    if (!shouldBlockTranslation && !shouldBlockOriginal) return false;
+
+    window.electronAPI.showNotification({
+        message: shouldBlockTranslation
+            ? '图片/视频说明包含中文，已拦截发送'
+            : '开启了禁用中文消息，图片/视频说明无法发送',
+        type: 'is-danger'
+    });
+    console.warn('[Preview] 原生媒体说明包含中文，已拦截发送:', cleanText);
+    return true;
+}
+
 function syncNativeMediaPreviewLayout() {
+    console.log('媒体预览');
+    
+    ensureNativeMediaPreviewGuardStyles();
+
+    document.querySelectorAll('[data-chat365-hide-media-caption-row="true"]').forEach((element) => {
+        element.removeAttribute('data-chat365-hide-media-caption-row');
+    });
+    document.querySelectorAll('[data-chat365-hide-media-caption-input="true"]').forEach((element) => {
+        element.removeAttribute('data-chat365-hide-media-caption-input');
+    });
+
+    if (isWhatsAppNativeMediaPreviewActive()) {
+        document.documentElement.classList.add('chat365-native-media-active');
+        const captionTarget = findNativeMediaPreviewCaptionTarget();
+        if (captionTarget instanceof HTMLElement) {
+            captionTarget.setAttribute('data-chat365-hide-media-caption-input', 'true');
+        }
+        return;
+    }
+
     document.documentElement.classList.remove('chat365-native-media-active');
 }
 
@@ -345,6 +436,16 @@ function setupNativeMediaPreviewLayoutGuard() {
     window.__chat365NativeMediaLayoutGuardVersion = layoutGuardVersion;
     window._chat365_nativeMediaLayoutGuard = false;
     syncNativeMediaPreviewLayout();
+      let syncNativeMediaPreviewLayoutDebounceTimer = null;
+    const observer = new MutationObserver(() => {
+       clearTimeout(syncNativeMediaPreviewLayoutDebounceTimer);
+        syncNativeMediaPreviewLayoutDebounceTimer = setTimeout(() => {
+        syncNativeMediaPreviewLayout();
+    }, 100);
+
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window._chat365_nativeMediaLayoutObserver = observer;
 }
 
 function hydrateFyTypeFromConfig() {
@@ -1892,7 +1993,47 @@ function setupNativeFooterUiGuards() {
     }
 }
 
+function setupNativeMediaPreviewSendBlocker() {
+    window._chat365_state = window._chat365_state || {};
+    if (window._chat365_state._nativeMediaPreviewSendBlockerBound) return;
+    window._chat365_state._nativeMediaPreviewSendBlockerBound = true;
+
+    document.addEventListener('click', (event) => {
+        if (!isWhatsAppNativeMediaPreviewActive()) return;
+
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+
+        const previewSendButton = findNativeMediaPreviewSendButton();
+        if (!(previewSendButton instanceof HTMLElement)) return;
+
+        const actionHost = target.closest('button, [role="button"], [aria-label], [data-icon], [title]');
+        if (!(actionHost instanceof Element)) return;
+
+        const isPreviewSendAction =
+            actionHost === previewSendButton ||
+            actionHost.contains(previewSendButton) ||
+            previewSendButton.contains(actionHost);
+        if (!isPreviewSendAction) return;
+
+        const captionText = getNativeMediaPreviewCaptionText();
+        if (!captionText) return;
+        if (!/[\u4e00-\u9fa5]/.test(captionText)) return;
+
+        window.electronAPI.showNotification({
+            message: '图片/视频说明包含中文，已拦截发送',
+            type: 'is-danger'
+        });
+        console.warn('[Preview] 原生媒体说明包含中文，已拦截发送:', captionText);
+
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+    }, true);
+}
+
 setupNativeFooterUiGuards();
+setupNativeMediaPreviewSendBlocker();
 setupNativeMediaPreviewLayoutGuard();
 
 /**
