@@ -4,13 +4,17 @@
 
 // ---------- 原生附件/媒体预览让路与中文排查日志（与 06 配合） ----------
 function shouldYieldToNativeWhatsAppUi(footer = document.querySelector('footer')) {
+    if (typeof window.tryResumeNativeFooterUi === 'function' && window.tryResumeNativeFooterUi()) {
+        return false;
+    }
+
     const nativePauseUntil = Math.max(
         Number(window._chat365_state?._nativeFooterUiSuspendedUntil || 0),
         Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0)
     );
     if (nativePauseUntil > Date.now()) {
-        if (typeof window.isWhatsAppStandardComposerFooter === 'function' &&
-            window.isWhatsAppStandardComposerFooter(footer)) {
+        if (typeof window.hasWhatsAppStandardComposerFooterStructure === 'function' &&
+            window.hasWhatsAppStandardComposerFooterStructure(footer)) {
             return false;
         }
         return true;

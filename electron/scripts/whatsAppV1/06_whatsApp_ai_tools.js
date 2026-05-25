@@ -195,18 +195,31 @@ function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelec
 
     const hasLeftAction = actionRects.some(rect => rect.right <= composerRect.left + 18);
     const hasRightAction = actionRects.some(rect => rect.left >= composerRect.right - 18);
-    return !!document.querySelector('div[data-testid="conversation-panel-wrapper"]') && hasLeftAction && hasRightAction;
+    return hasLeftAction && hasRightAction;
 }
 
 function hasVisibleNativeMediaPreviewDom() {
-    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"], video[src^="blob:"]');
-    if (mediaEditorCanvas instanceof HTMLElement && isVisibleChat365Element(mediaEditorCanvas)) {
+    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
+    if (mediaEditorCanvas instanceof HTMLElement &&
+        isVisibleChat365Element(mediaEditorCanvas) &&
+        !mediaEditorCanvas.closest('.message-in, .message-out, [data-testid="msg-container"]')) {
         return true;
     }
 
     const mediaViewerDialog = document.querySelector('div[data-animate-media-viewer="true"]');
     if (mediaViewerDialog instanceof HTMLElement && isVisibleChat365Element(mediaViewerDialog)) {
         return true;
+    }
+
+    const captionInput = document.querySelector('div[data-testid="media-caption-input-container"]');
+    if (captionInput instanceof HTMLElement && isVisibleChat365Element(captionInput)) {
+        return true;
+    }
+
+    // Sent GIF/image messages may keep blob media inside #main. Once the normal
+    // composer is visible, those nodes must not keep the preview flow suspended.
+    if (hasWhatsAppStandardComposerFooterStructure(document.querySelector('footer'))) {
+        return false;
     }
 
     return Array.from(document.querySelectorAll(
@@ -326,10 +339,12 @@ function tryResumeNativeFooterUi() {
 }
 
 window.cleanupChat365FooterEnhancements = cleanupChat365FooterEnhancements;
+window.hasWhatsAppStandardComposerFooterStructure = hasWhatsAppStandardComposerFooterStructure;
 window.isNativeFooterUiSuspended = isNativeFooterUiSuspended;
 window.markNativeFooterUiSuspended = markNativeFooterUiSuspended;
 window.isWhatsAppNativeMediaPreviewActive = isWhatsAppNativeMediaPreviewActive;
 window.isWhatsAppStandardComposerFooter = isWhatsAppStandardComposerFooter;
+window.scheduleTryResumeNativeFooterUi = scheduleTryResumeNativeFooterUi;
 window.tryResumeNativeFooterUi = tryResumeNativeFooterUi;
 
 function ensureNativeMediaPreviewLayoutStyles() {
@@ -2239,6 +2254,8 @@ function setupNativeMediaPreviewSendBlockerV2() {
             actionHost.contains(previewSendButton) ||
             previewSendButton.contains(actionHost);
         if (!isPreviewSendAction) return;
+
+        scheduleTryResumeNativeFooterUi('native media sent', [100, 220, 420, 700, 1000, 1500]);
 
         const captionText = getNativeMediaPreviewCaptionText();
         if (!captionText) return;
