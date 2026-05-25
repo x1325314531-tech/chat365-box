@@ -561,11 +561,10 @@ shouldBlockNativeMediaPreviewCaption = function (text) {
     const cleanText = String(text || '').trim();
     if (!cleanText || !/[\u4e00-\u9fa5]/.test(cleanText)) return false;
 
-    const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
-    const isAuto = !!globalConfig?.sendAutoTranslate || [1, 2, 5].includes(fyType);
-    const shouldBlockTranslation = !!globalConfig?.blockChineseTranslation;
-    const shouldBlockOriginal = !isAuto && !!globalConfig?.blockChineseMessage;
-    if (!shouldBlockTranslation && !shouldBlockOriginal) return false;
+    const shouldBlockChineseCaption =
+        !!globalConfig?.blockChineseMessage ||
+        !!globalConfig?.blockChineseTranslation;
+    if (!shouldBlockChineseCaption) return false;
 
     const retryDelays = [0, 80, 180, 320, 520];
     retryDelays.forEach((delay) => {
@@ -577,6 +576,35 @@ shouldBlockNativeMediaPreviewCaption = function (text) {
     console.warn('[Preview] 原生媒体说明包含中文，已拦截发送:', cleanText);
     return true;
 };
+
+function setupNativeMediaPreviewCaptionEnterBlocker() {
+    window._chat365_state = window._chat365_state || {};
+    if (window._chat365_state._nativeMediaPreviewCaptionEnterBound) return;
+    window._chat365_state._nativeMediaPreviewCaptionEnterBound = true;
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+
+        const captionInput = getNativeMediaPreviewCaptionInput();
+        if (!(captionInput instanceof HTMLElement) || !isVisibleChat365Element(captionInput)) return;
+
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        const target = event.target instanceof Node ? event.target : null;
+        const focused = document.activeElement;
+        const isCaptionEvent =
+            path.includes(captionInput) ||
+            (target && captionInput.contains(target)) ||
+            (focused instanceof Element && captionInput.contains(focused));
+        if (!isCaptionEvent) return;
+
+        const captionText = getNativeMediaPreviewCaptionText();
+        if (!captionText || !shouldBlockNativeMediaPreviewCaption(captionText)) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+    }, true);
+}
 
 function syncNativeMediaPreviewLayout() {
     console.log('媒体预览');
@@ -2270,6 +2298,7 @@ function setupNativeMediaPreviewSendBlockerV2() {
 
 setupNativeFooterUiGuards();
 setupNativeMediaPreviewSendBlockerV2();
+setupNativeMediaPreviewCaptionEnterBlocker();
 setupNativeMediaPreviewLayoutGuard();
 
 /**
