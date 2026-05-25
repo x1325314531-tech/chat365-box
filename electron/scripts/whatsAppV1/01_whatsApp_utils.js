@@ -102,7 +102,6 @@ function shouldBlockChinese(text, isTranslation = null) {
         ? isTranslation
         : isKnownGeneratedTranslationText(cleanText);
     let shouldBlock = false;
-
     if (translationMode) {
         shouldBlock = !!globalConfig?.blockChineseTranslation && hasChinese;
     } else {
@@ -111,13 +110,12 @@ function shouldBlockChinese(text, isTranslation = null) {
     }
 
     if (shouldBlock) {
-        console.warn(`🚫 [Block] 命中中文拦截: type=${translationMode ? '译文' : '原文'}, text="${cleanText}"`);
         window.electronAPI.showNotification({
             message: translationMode ? '翻译结果包含中文，已拦截发送' : '开启了禁用中文消息，无法发送',
             type: 'is-danger'
         });
     }
-    
+     
     return shouldBlock;
 }
 

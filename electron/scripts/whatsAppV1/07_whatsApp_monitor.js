@@ -33,7 +33,7 @@ function cleanupMonitorFooterEnhancements() {
         window.cleanupChat365FooterEnhancements();
         return;
     }
-    document.getElementById('chat365-toolbars-wrapper')?.remove();
+    // document.getElementById('chat365-toolbars-wrapper')?.remove();
     document.getElementById('chat365-pdr-panel')?.remove();
     document.getElementById('translationPreviewNode')?.remove();
     document.getElementById('imageLangSelectionContainer')?.remove();
@@ -130,7 +130,7 @@ function detectUploadIntentFromActionHost(actionHost) {
         actionHost?.querySelector?.('[data-icon]')?.getAttribute?.('data-icon') || ''
     ].join(' ').toLowerCase();
 
-    if (/(photo|photos|video|media|gallery|image|images|图片|照片|视频)/.test(actionText)) return 'photos_videos';
+    if (/(photo|photos|video|gif|media|gallery|image|images|图片|照片|视频|动图)/.test(actionText)) return 'photos_videos';
     if (/(document|documents|file|files|doc|pdf|文档|文件)/.test(actionText)) return 'documents';
     return 'unknown';
 }
@@ -327,7 +327,9 @@ function scheduleInjectAiToolbarBurst(reason = 'unknown', delays = [0, 80, 180, 
         if (shouldYield) return false;
         if (!footer || !composer || !currentChatId) return false;
          
-        if (typeof injectAiToolbar === 'function'&&  hasWrapper) {
+        // 工具栏可能在切换联系人或 React 重建 footer 后已经被移除，
+        // 这里必须允许在 wrapper 不存在时重新创建，而不是只更新已存在的节点。
+        if (typeof injectAiToolbar === 'function') {
             injectAiToolbar();
         }
 
