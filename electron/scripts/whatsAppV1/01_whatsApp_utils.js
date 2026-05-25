@@ -148,6 +148,11 @@ function cleanParagraph(text) {
 
 // 显示敏感词警告提示
 function showSensitiveWarning(message) {
+    const shouldSkipFooterWarning =
+        (typeof window.isNativeFooterUiSuspended === 'function' && window.isNativeFooterUiSuspended()) ||
+        (typeof window.isWhatsAppNativeMediaPreviewActive === 'function' && window.isWhatsAppNativeMediaPreviewActive());
+
+    if (shouldSkipFooterWarning) return;
     // 移除旧的警告（如果存在）
     const oldWarning = document.getElementById('sensitive-warning-node');
     if (oldWarning) {
