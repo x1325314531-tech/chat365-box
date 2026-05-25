@@ -116,7 +116,7 @@ class WindowController extends Controller {
         }
     }
 
-    async saveSessionOrder(args, event) {
+    async saveSessionOrder(args, event) {   
         const { platform, cardIds } = args;
         if (platform === undefined || platform === '') {
             return { status: false, message: '参数不能为空' };

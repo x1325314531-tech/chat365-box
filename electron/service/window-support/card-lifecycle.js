@@ -51,7 +51,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
 
   const userAgent = generateRandomDesktopUA();
   const existingCards = await app.sdb.select('cards', { platform, account_id: accountId });
-  const maxSortOrder = existingCards.reduce((max, card) => {
+  const maxSortOrder = existingCards.reduce((max, card) => {   
     const n = Number(card.sort_order) || 0;
     return n > max ? n : max;
   }, 0);

@@ -169,7 +169,7 @@ class WindowService extends Service {
         });
     }
 
-    async saveCardsOrder(args, event) {
+    async saveCardsOrder(args, event) {    
         const { platform, accountId, cardIds } = args;
         if (!platform || !Array.isArray(cardIds) || cardIds.length === 0) {
             return { status: false, message: '参数不能为空' };

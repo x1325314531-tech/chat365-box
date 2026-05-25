@@ -1279,7 +1279,7 @@ function placedLeft() {
   will-change: transform;
 }
 .conversation-card:hover {
-  background-color: rgba(255, 255, 255, 0.4);
+  background-color: rgba(255, 255, 255, 0.4);   
   border-radius: 12px;
 }
 .conversation-card.selected-card {
