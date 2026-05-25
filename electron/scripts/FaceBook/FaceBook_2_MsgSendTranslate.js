@@ -8,7 +8,7 @@
 
   let currentFyType = FT.NORMAL_PREVIEW;
 
-  /** 独立翻译配置 sessionKey，与 FaceBook_0_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
+  /** 独立翻译配置 sessionKey，与 FaceBook_1_Bootstrap `ctx.buildFbTranslateSessionKey` 同源（fb_${userId}_${chatId}） */
   const buildFbTranslateSessionKey = () => {
     try {
       if (typeof ctx.buildFbTranslateSessionKey === 'function') {
@@ -40,6 +40,19 @@
     typeof ctx.getElement_ChatInput === 'function'
       ? ctx.getElement_ChatInput.bind(ctx)
       : () => null;
+
+  const hasPendingFileUploadInComposer = () => {
+    const wrap =
+      typeof ctx.getElement_ChatInputWrap === 'function'
+        ? ctx.getElement_ChatInputWrap()
+        : getThreadComposer?.();
+    const fileInput = wrap?.querySelector?.('input[type="file"]');
+    const parent = fileInput?.parentElement;
+    if (!fileInput || !parent) return false;
+    return Array.from(parent.children || []).some(
+      (node) => node !== fileInput && node.matches?.('div[role="list"]')
+    );
+  };
 
   /** 聚焦 Messenger 输入框并将光标移到正文末尾（contenteditable）。 */
   const focusChatInputCaretEnd = () => {
@@ -662,7 +675,12 @@
     }
     const source = (getFacebookComposerText(sendBtnEl) || '').trim();
     if (!source) {
-      window._inner_show_dialog_tip_?.('（输入框为空，未发送）');
+      if (hasPendingFileUploadInComposer()) {
+        allowNativeComposerSendOnce = true;
+        sendBtnEl.click();
+        return;
+      }
+      window._inner_show_dialog_tip_?.('输入框为空，未发送');
       return;
     }
     // 纯数字或纯表情：不走翻译，直接发送。
@@ -1012,5 +1030,9 @@
   });
 
   bindTranslateDialogsOnRouteChange();
+  ctx.addEventListenerOnRouteChange?.(function(){
+    translateUi?.hideNormalAndAiPolishTranslate();
+    applyDefaultFyTypeFromPlatform();
+  });
 })();
 

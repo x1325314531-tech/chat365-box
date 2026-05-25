@@ -205,7 +205,7 @@
 
   window.addEventListener('resize', () => scheduleRender(false), { passive: true });
   window.addEventListener('scroll', () => scheduleRender(false), { passive: true });
-  window.addEventListener('chat365-fb-route-change', () => scheduleRender(false), { passive: true });
+  window.__chat365_fb_ctx?.addEventListenerOnRouteChange?.(() => scheduleRender(false));
 
   new MutationObserver((mutations) => {
     for (const m of mutations) {

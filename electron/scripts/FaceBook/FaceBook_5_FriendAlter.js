@@ -49,10 +49,7 @@
 
   // 浏览器路由或 SPA 派发自定义事件时触发调度，间接检测 URL 线程切换。
   const onRouteMaybe = () => scheduleEmit();
-  window.addEventListener('popstate', onRouteMaybe, { passive: true });
-  window.addEventListener('hashchange', onRouteMaybe, { passive: true });
-  window.addEventListener('pageshow', onRouteMaybe, { passive: true });
-  window.addEventListener('chat365-fb-route-change', onRouteMaybe, { passive: true });
+  ctx.addEventListenerOnRouteChange?.(onRouteMaybe);
 
   // 监听 href/class 等变化；同 URL 下切换会话或列表补全时，线程 ID 可能晚于路由出现，用 DOM 兜底触发同步。
   try {

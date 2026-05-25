@@ -251,9 +251,10 @@ class FacebookCtrController {
     }
     let apiData = [];
     try {
+      const platform = String(args.platform || 'FaceBook').trim() || 'FaceBook';
       const res = await request.post('/app/profiles/listProfiles', {
         appIds,
-        platform: 'FaceBook',
+        platform,
       });
       if (res && res.code === 200 && Array.isArray(res.data)) {
         apiData = res.data;

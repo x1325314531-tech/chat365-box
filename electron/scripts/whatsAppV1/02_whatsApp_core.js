@@ -347,7 +347,11 @@ async function syncGlobalConfig(targetId = null) {
         }
         
         // 核心修复：配置同步成功后，主动触发 AI 工具栏刷新，确保 UI 与全局设置同步
-        if (typeof injectAiToolbar === 'function') {
+        const shouldSkipFooterInjection =
+            (typeof window.isNativeFooterUiSuspended === 'function' && window.isNativeFooterUiSuspended()) ||
+            (typeof window.isWhatsAppNativeMediaPreviewActive === 'function' && window.isWhatsAppNativeMediaPreviewActive());
+
+        if (!shouldSkipFooterInjection && typeof injectAiToolbar === 'function') {
             injectAiToolbar();
         }
     } catch (e) {
