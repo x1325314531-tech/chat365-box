@@ -2595,54 +2595,54 @@ function monitorMainNode() {
             }
         } catch (error) {
             span.setAttribute('data-translate-status', 'failed');
-            console.error('鉂?娑堟伅缈昏瘧澶勭悊寮傚父:', error);
-            // 寮傚父鎯呭喌涓嬩篃灏濊瘯娣诲姞鎵嬪姩鍥炬爣
+            console.error('[Translate] 消息翻译处理异常:', error);
+            // 异常情况下也尝试添加手动翻译图标
             addManualTranslateIconToReceivedMessage(span, msg);
         } finally {
-            // 澶勭悊瀹屾垚鍚庝粠Set涓Щ闄?
+            // 处理完成后从 Set 中移除
             state.processingMessages.delete(msgKey);
         }
     }
 
     /**
-     * 鎭㈠鎺ユ敹娑堟伅鐨勫巻鍙叉樉绀?(鏍稿績锛氫粠缂撳瓨 IDB 鍖归厤)
-     * 鏃犺鎺ユ敹鑷姩缈昏瘧寮€鍏虫槸鍚﹀紑鍚紝鍙缂撳瓨涓湁锛屽氨搴旇鏄剧ず
-     * 濡傛灉缂撳瓨娌℃湁浣嗗紑鍚簡鑷姩缈昏瘧锛屽垯鍚庡彴寮傛琛ュ伩
+     * 恢复接收消息的历史显示（核心：从缓存 IDB 匹配）
+     * 无论接收自动翻译开关是否开启，只要缓存中有，就应该显示
+     * 如果缓存没有但开启了自动翻译，则后台异步补偿
      */
     async function restoreReceivedMessageHistory() {
         try {
-            // 鏌ユ壘鎺ユ敹娑堟伅 (鎵ц澶嶇敤妫€娴? 
-            // 鍏抽敭锛氶檺瀹氬湪 .copyable-text 鎴?.selectable-text 瀹瑰櫒鍐咃紝褰诲簳瑙勯伩鍏冩暟鎹?msg-meta)
+            // 查找接收消息（执行复用检测）
+            // 关键：限定在 .copyable-text 或 .selectable-text 容器内，彻底规避元数据 msg-meta
             const incomingMessages = document.querySelectorAll(`
                 .message-in .copyable-text span[dir],
                 .message-in .selectable-text span[dir]
             `);
             if (incomingMessages.length === 0) return;
 
-            const fromLang = globalConfig?.receiveSourceLang || getTargetLanguage(); // 瀵规柟璇█ (閫氬父鏄嫳鏂?
-            const toLang = globalConfig?.receiveTargetLang || getLocalLanguage();    // 姣嶈 (閫氬父鏄腑鏂?
+            const fromLang = globalConfig?.receiveSourceLang || getTargetLanguage(); // 对方语言（通常是英文）
+            const toLang = globalConfig?.receiveTargetLang || getLocalLanguage();    // 母语（通常是中文）
             const state = window._chat365_state;
 
             for (let i = incomingMessages.length - 1; i >= 0; i--) {
                 const span = incomingMessages[i];
 
-                // 鎺掗櫎鍏冩暟鎹拰寮曠敤娑堟伅
+                // 排除元数据和引用消息
                 if (span.closest('[data-testid="msg-meta"], .msg-meta, [data-testid*="quoted"], [class*="quoted"], .quoted-mention, [data-testid="msg-quoted"], [aria-label*="uoted"], [aria-label*="寮曠敤"], [aria-label*="Responder"], [role="button"]')) {
                     continue;
                 }
 
 
 
-                // 鑺傜偣澶嶇敤妫€鏌?
+                // 节点复用检查
                 checkAndResetReusedNode(span);
 
 
-                // 绠€鍖栬烦杩囬€昏緫锛氬彧瑕佸鐞嗚繃灏辫烦杩囷紝浣?failed 鐘舵€佸厑璁搁噸璇?
+                // 简化跳过逻辑：只要处理过就跳过，但 failed 状态允许重试
                 const existingStatus = span.getAttribute('data-translate-status');
                 if (existingStatus && existingStatus !== 'failed') {
                     continue;
                 }
-                // 閲嶈瘯 failed 鐘舵€侊細娓呯悊鏃х殑鎵嬪姩缈昏瘧鍥炬爣
+                // 重试 failed 状态：清理旧的手动翻译图标
                 if (existingStatus === 'failed') {
                     span.querySelectorAll('.translate-icon-btn').forEach(el => el.remove());
                     span.removeAttribute('data-translate-status');
@@ -2654,13 +2654,13 @@ function monitorMainNode() {
                     continue;
                 }
 
-                // 鏍囪宸茶繘鍏ュ鐞嗘祦绋嬶紝闃叉涓嬩竴娆℃壂鎻忛噸鍙?
+                // 标记已进入处理流程，防止下一次扫描重复触发
                 span.setAttribute('data-translate-status', 'processing');
 
-                // 1. 灏濊瘯浠庣紦瀛樿幏鍙?
+                // 1. 尝试从缓存获取
                 const translatedText = await getTranslationCache(msg, fromLang, toLang);
                 if (translatedText && normalizeText(translatedText) !== normalizeText(msg)) {
-                    // 浜屾闃查噸锛氭鏌ユ槸鍚﹀凡缁忓瓨鍦ㄧ炕璇戞潯 (閽堝鏋侀€熸粴鍔ㄦ垨 DOM 鏇存柊婊炲悗)
+                    // 二次防重：检查是否已经存在翻译条
                     if (span.querySelector('.translation-result')) {
                         span.setAttribute('data-translate-status', 'already-exists');
                         continue;
@@ -2669,27 +2669,27 @@ function monitorMainNode() {
                     renderAdditionalTextBelow(span, translatedText, 'translation-result');
                 }
 
-                // 2. 缂撳瓨鏈懡涓殑寮傛琛ュ伩閫昏緫 (浠呭湪寮€鍚嚜鍔ㄧ炕璇戞椂)
+                // 2. 缓存未命中的异步补偿逻辑（仅在开启自动翻译时）
                 else if (globalConfig?.receiveAutoTranslate) {
                     const msgKey = msg.substring(0, 100);
                     if (state.processingMessages.has(msgKey)) continue;
 
-                    // 寮傛璋冪敤缈昏瘧骞惰拷鍔?(涓嶉樆濉炲惊鐜?
+                    // 异步调用翻译并追补，不阻塞循环
                     (async () => {
                         state.processingMessages.add(msgKey);
                         try {
-                            console.log('鎺ユ敹鑷姩缈昏瘧', msg);
+                            console.log('[Translate] 接收自动翻译', msg);
 
                             const result = await translateTextAPI(msg, fromLang, toLang);
                             if (result && result.success && result.data) {
-                                // 鏌ラ噸澶嶏細API 褰掓潵鍚庡啀娆℃鏌ヨ妭鐐规槸鍚︿粛鍦ㄩ〉闈笂涓旀湭琚鐞?
+                                // API 返回后再次检查节点仍在页面上且未被处理
                                 if (span.isConnected && !span.querySelector('.translation-result')) {
                                     span.setAttribute('data-translate-status', 'translated-async');
                                     renderAdditionalTextBelow(span, result.data, 'translation-result');
                                     await saveTranslationCache(msg, result.data, fromLang, toLang);
                                 }
                             } else {
-                                // 缈昏瘧澶辫触涔熸爣璁颁负缁撴潫锛岀敱涓嬩竴娆″鐢ㄩ€昏緫閲嶇疆
+                                // 翻译失败也标记为结束，由下一次复用逻辑重置
                                 span.setAttribute('data-translate-status', 'failed');
                                 addManualTranslateIconToReceivedMessage(span, msg);
                             }
@@ -2698,7 +2698,7 @@ function monitorMainNode() {
                         }
                     })();
                 } else {
-                    // 鏃㈡棤缂撳瓨涔熸湭寮€鍚嚜鍔ㄧ炕璇?
+                    // 既无缓存也未开启自动翻译
                     span.setAttribute('data-translate-status', 'no-action');
                     if (!span.querySelector('.translate-icon-btn')) {
                         addManualTranslateIconToReceivedMessage(span, msg);
@@ -2706,7 +2706,7 @@ function monitorMainNode() {
                 }
             }
         } catch (error) {
-            console.error('鉂?鎭㈠鎺ユ敹娑堟伅鍘嗗彶寮傚父:', error);
+            console.error('[History] 恢复接收消息历史异常:', error);
         }
     }
 
@@ -2727,14 +2727,14 @@ function monitorMainNode() {
         const side = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
         if (!side) return;
 
-        // 鍙栧寘鍚?header + #side 鐨勫叕鍏辩埗瀹瑰櫒
+        // 取包含 header + #side 的公共父容器
         const wrapper = side.parentElement;
         if (!wrapper) return;
 
-        // 缁?wrapper 鍔犱笂鑷畾涔夌被鍚嶏紝浠ヤ究搴旂敤鎴戜滑鐨?CSS 鏍峰紡
+        // 给 wrapper 加上自定义类名，便于应用我们的 CSS 样式
         wrapper.classList.add('custom-whatsapp-sidebar');
 
-        // 1. 娉ㄥ叆/鏇存柊鑷畾涔?CSS 鏍峰紡锛堜娇鐢?CSS 鍙橀噺鎺у埗瀹藉害锛屽畬缇庡悓姝ユ娊灞夊強娑堥櫎澶氫綑鐩寸嚎锛?
+        // 1. 注入/更新自定义 CSS 样式，使用 CSS 变量控制宽度
         let styleEl = document.getElementById('custom-whatsapp-sidebar-style');
         if (!styleEl) {
             styleEl = document.createElement('style');
@@ -2752,13 +2752,13 @@ function monitorMainNode() {
                     border-right: 1px solid rgba(134,150,160,0.15) !important;
                     position: relative !important;
                 }
-                /* 鍔ㄦ€佹覆鏌撶殑宸︿晶鎶藉眽锛圖rawer锛夊強鍏剁鍏堝寘瑁呭鍣?*/
+                /* 动态渲染的左侧抽屉及其祖先包裹容器 */
                 .custom-whatsapp-sidebar > [data-testid="drawer-left"],
                 .custom-whatsapp-sidebar [data-testid="drawer-left"] {
                     width: var(--whatsapp-sidebar-width) !important;
                     max-width: var(--whatsapp-sidebar-width) !important;
                 }
-                /* 娓呴櫎鍙兘闄愬埗瀹藉害鐨?_aigw 瀹瑰櫒 max-width */
+                /* 清除可能限制宽度的 _aigw 容器 max-width */
                 ._aigw, [class*="_aigw"] {
                     max-width: none !important;
                 }
@@ -2766,12 +2766,12 @@ function monitorMainNode() {
             document.head.appendChild(styleEl);
         }
 
-        // 2. 鎸佷箙鍖栧簲鐢ㄥ搴︼細浠?localStorage 璇诲彇骞惰缃埌 CSS 鍙橀噺涓?
+        // 2. 持久化应用宽度：从 localStorage 读取并设置到 CSS 变量中
         const savedWidth = localStorage.getItem('whatsapp_side_width');
         const widthToApply = savedWidth || '450px';
         document.documentElement.style.setProperty('--whatsapp-sidebar-width', widthToApply);
 
-        // 寮哄埗鎵€鏈夊瓙鍏冪礌鍏呮弧鐖跺鍣?
+        // 强制所有子元素充满父容器
         const children = wrapper.children;
         for (let child of children) {
             child.style.setProperty('width', '100%', 'important');
@@ -2781,15 +2781,15 @@ function monitorMainNode() {
         side.style.setProperty('border-right', 'none', 'important');
 
         const iconId = 'side-resize-trigger-btn';
-        if (document.getElementById(iconId)) return; // 宸插瓨鍦?
+        if (document.getElementById(iconId)) return; // 已存在
 
-        // 3. 瀵绘壘澶撮儴鍜屼笁鐐硅彍鍗曟寜閽?
+        // 3. 查找头部和三点菜单按钮
         const header = wrapper.querySelector('header') || document.querySelector('header');
         if (!header) return;
 
         const menuBtn = header.querySelector('[data-testid="menu"]') ||
             header.querySelector('[data-icon="menu"]')?.closest('[role="button"]') ||
-            header.querySelector('button[aria-label*="鑿滃崟"]') ||
+            header.querySelector('button[aria-label*="菜单"]') ||
             header.querySelector('button[aria-label*="Menu"]');
 
         let iconsContainer = menuBtn?.parentElement;
@@ -2797,7 +2797,7 @@ function monitorMainNode() {
             iconsContainer = header.querySelector('span[data-icon]')?.closest('div')?.parentElement || header;
         }
 
-        // 寮鸿璁剧疆瀹瑰櫒涓烘按骞?flex 甯冨眬锛岀‘淇濆浘鏍囨按骞虫帓鍒?
+        // 强制设置容器为水平 flex 布局，确保图标水平排列
         if (iconsContainer && iconsContainer !== header) {
             iconsContainer.style.setProperty('display', 'flex', 'important');
             iconsContainer.style.setProperty('flex-direction', 'row', 'important');
@@ -2805,10 +2805,10 @@ function monitorMainNode() {
             iconsContainer.style.setProperty('justify-content', 'flex-end', 'important');
         }
 
-        // 4. 娉ㄥ叆鍥炬爣
+        // 4. 注入图标
         const iconBtn = document.createElement('div');
         iconBtn.id = iconId;
-        iconBtn.title = '鎷栧姩璋冩暣瀹藉害';
+        iconBtn.title = '拖动调整宽度';
         iconBtn.innerHTML = `
             <svg width="20" height="20" viewBox="0 0 24 24" fill="#54656f">
                 <rect x="11.25" y="4" width="1.5" height="16" rx="0.75" />
@@ -2838,21 +2838,21 @@ function monitorMainNode() {
             e.preventDefault(); e.stopPropagation();
             window._isResizing = true;
             window._resizeStartX = e.clientX;
-            // 浠?wrapper 鐨勫綋鍓嶅搴︿负璧风偣
+            // 以 wrapper 的当前宽度为起点
             window._resizeStartWidth = wrapper.offsetWidth;
             document.body.style.cursor = 'col-resize';
             document.body.style.userSelect = 'none';
             iconBtn.style.background = 'rgba(37, 211, 102, 0.15)';
         };
 
-        // 鎻掑湪涓夌偣鑿滃崟鍚庨潰锛屾垨鑰呭鍣ㄦ湯灏?
+        // 插在三点菜单后面，或者容器末尾
         if (menuBtn && menuBtn.nextSibling && menuBtn.parentElement === iconsContainer) {
             iconsContainer.insertBefore(iconBtn, menuBtn.nextSibling);
         } else {
             iconsContainer.appendChild(iconBtn);
         }
 
-        // 5. 鍏ㄥ眬鎷栧姩閫昏緫 (鍙粦瀹氫竴娆?
+        // 5. 全局拖动逻辑，只绑定一次
         if (!window._resizeEventsBound) {
             window._resizeEventsBound = true;
 
@@ -2861,7 +2861,7 @@ function monitorMainNode() {
                 const width = window._resizeStartWidth + (e.clientX - window._resizeStartX);
                 if (width < 200 || width > 900) return;
 
-                // 鐩存帴鏇存柊 CSS 鍙橀噺鍗冲彲锛屾墍鏈夌浉鍏虫牱寮忚嚜鍔ㄥ悓姝?
+                // 直接更新 CSS 变量即可，所有相关样式会自动同步
                 document.documentElement.style.setProperty('--whatsapp-sidebar-width', width + 'px');
             });
 
@@ -2872,7 +2872,7 @@ function monitorMainNode() {
                     document.body.style.userSelect = '';
                     const b = document.getElementById(iconId);
                     if (b) b.style.background = 'transparent';
-                    // 淇濆瓨褰撳墠鐨勫搴?
+                    // 保存当前宽度
                     const currentWidth = document.documentElement.style.getPropertyValue('--whatsapp-sidebar-width');
                     if (currentWidth) {
                         localStorage.setItem('whatsapp_side_width', currentWidth);
@@ -2884,9 +2884,9 @@ function monitorMainNode() {
     window.initSidebarResize = initSidebarResize;
 
     /**
-     * 涓烘帴鏀跺埌鐨勬秷鎭坊鍔犳墜鍔ㄧ炕璇戝浘鏍?
-     * @param {HTMLElement} span - 娑堟伅鏂囨湰 span
-     * @param {string} originalText - 鍘熷鏂囨湰
+     * 为接收到的消息添加手动翻译图标
+     * @param {HTMLElement} span - 消息文本 span
+     * @param {string} originalText - 原始文本
      */
     function addManualTranslateIconToReceivedMessage(span, originalText) {
         if (span.querySelector('.translate-icon-btn')) return;
@@ -2915,11 +2915,11 @@ function monitorMainNode() {
         iconContainer.onclick = async (e) => {
             e.stopPropagation();
 
-            // 鏃嬭浆鍔ㄧ敾
+            // 旋转动画
             iconContainer.style.transition = 'transform 0.5s ease';
             iconContainer.style.transform = 'rotate(360deg)';
 
-            // 鍔犺浇鎸囩ず鍣?
+            // 加载指示器
             let localLoadingNode = document.createElement('span');
             localLoadingNode.className = 'translation-loading';
             localLoadingNode.style.cssText = `
@@ -2933,7 +2933,7 @@ function monitorMainNode() {
                 gap: 6px;
             `;
             localLoadingNode.innerHTML = `
-                <span>缈昏瘧涓?/span>
+                <span>翻译中...</span>
                 <div style="display: flex; gap: 3px;">
                     <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite;"></div>
                     <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite 0.2s;"></div>
@@ -2941,7 +2941,7 @@ function monitorMainNode() {
                 </div>
             `;
 
-            // 纭繚鍔ㄧ敾鏍峰紡瀛樺湪
+            // 确保动画样式存在
             if (!document.getElementById('translation-loading-animation')) {
                 const style = document.createElement('style');
                 style.id = 'translation-loading-animation';
@@ -2984,7 +2984,7 @@ function monitorMainNode() {
                     await saveTranslationCache(originalText, res.data, fromLang, toLang);
                 }
             } catch (error) {
-                console.error('鉂?鎵嬪姩缈昏瘧澶辫触:', error);
+                console.error('[Translate] 手动翻译失败:', error);
             } finally {
                 if (localLoadingNode && localLoadingNode.parentNode) {
                     localLoadingNode.remove();
@@ -3005,7 +3005,7 @@ function monitorMainNode() {
     }
 }
 
-// 娣诲姞缈昏瘧鎸夐挳鍙婅瑷€閫夋嫨涓嬫媺妗?
+// 添加翻译按钮及语言选择下拉框
 function addTranslateButtonWithSelect() {
     let targetNode = document.querySelector('footer')?.firstChild?.firstChild?.firstChild?.firstChild?.firstChild;
     if (!targetNode) {
@@ -3013,10 +3013,10 @@ function addTranslateButtonWithSelect() {
         return;
     }
 
-    // 閬垮厤閲嶅娣诲姞
+    // 避免重复添加
     if (document.getElementById('fromImageLang')) return;
 
-    // 鍒涘缓瀹瑰櫒
+    // 创建容器
     const container = document.createElement('div');
     container.id = 'imageLangSelectionContainer';
     container.style.cssText = `
@@ -3027,21 +3027,21 @@ function addTranslateButtonWithSelect() {
        display:none;
     `;
 
-    // 鏉ユ簮璇█
-    const { wrapper: fromWrapper, select: fromSelect } = createStyledSelectFooter('fromImageLangSelect', '鏉ユ簮:', fromImageLang);
+    // 来源语言
+    const { wrapper: fromWrapper, select: fromSelect } = createStyledSelectFooter('fromImageLangSelect', '来源:', fromImageLang);
     fromSelect.id = 'fromImageLang';
     fromSelect.onchange = (e) => {
         fromImageLang = e.target.value;
         syncAllImageLangSelects('from', e.target.value);
     };
 
-    // 绠ご
+    // 箭头
     const arrow = document.createElement('span');
     arrow.textContent = '→';
     arrow.style.cssText = 'font-size: 12px; color: #8696a0; margin: 0 2px;';
 
-    // 鐩爣璇█
-    const { wrapper: targetWrapper, select: targetSelect } = createStyledSelectFooter('targetImageLangSelect', '鐩爣:', targetImageLang);
+    // 目标语言
+    const { wrapper: targetWrapper, select: targetSelect } = createStyledSelectFooter('targetImageLangSelect', '目标:', targetImageLang);
     targetSelect.id = 'targetImageLang';
     targetSelect.onchange = (e) => {
         targetImageLang = e.target.value;
@@ -3052,7 +3052,7 @@ function addTranslateButtonWithSelect() {
     container.appendChild(arrow);
     container.appendChild(targetWrapper);
 
-    // 杈呭姪鍑芥暟锛氬垱寤烘牱寮忎竴鑷寸殑涓嬫媺妗?
+    // 辅助函数：创建样式一致的下拉框
     function createStyledSelectFooter(className, labelText, defaultVal) {
         const wrapper = document.createElement('div');
         wrapper.style.cssText = 'display: flex; align-items: center; gap: 3px;';
@@ -3080,10 +3080,10 @@ function addTranslateButtonWithSelect() {
         return { wrapper, select };
     }
 
-    // 鎻掑叆鍒扮炕璇戞寜閽墠闈?(褰撳墠 targetNode 鏄?flex 瀹瑰櫒)
+    // 插入到翻译按钮前面，当前 targetNode 是 flex 容器
     targetNode.appendChild(container);
 
-    // 濉厖鏁版嵁
+    // 填充数据
     populateLanguageSelects();
 
     // 鍒涘缓鎸夐挳
@@ -3106,7 +3106,7 @@ function addTranslateButtonWithSelect() {
 
     button.addEventListener('click', function () {
         window.electronAPI.showNotification({
-            message: `褰撳墠鍥剧墖缈昏瘧璁剧疆: ${fromSelect.options[fromSelect.selectedIndex].text} 鈫?${targetSelect.options[targetSelect.selectedIndex].text}`,
+            message: `当前图片翻译设置: ${fromSelect.options[fromSelect.selectedIndex].text} -> ${targetSelect.options[targetSelect.selectedIndex].text}`,
             type: 'is-info'
         });
     });
@@ -3114,23 +3114,23 @@ function addTranslateButtonWithSelect() {
     targetNode.appendChild(button);
 }
 
-// 椤甸潰鍙鎬х洃鎺?
+// 页面可见性监听
 let isGlobalObserverEnabled = false;
 
 function checkPageVisibility() {
     if (document.visibilityState === 'visible') {
         isGlobalObserverEnabled = false;
-        console.log("椤甸潰澶勪簬鍓嶅彴");
+        console.log('页面处于前台');
     } else {
         isGlobalObserverEnabled = true;
-        console.log("椤甸潰澶勪簬鍚庡彴");
+        console.log('页面处于后台');
     }
 }
 
-// 鎭㈠鍙戦€佹秷鎭殑鍘嗗彶鏄剧ず (鏍稿績锛欼DB 鍖归厤 + API 鑷姩杩樺師/缈昏瘧琛ュ伩)
+// 恢复发送消息的历史显示（核心：IDB 匹配 + API 自动还原/翻译补偿）
 async function restoreSentMessageHistory() {
     try {
-        // 鏀硅繘閫夋嫨鍣細闄愬畾鍦ㄦ鏂囨枃鏈鍣ㄥ唴锛岄槻姝㈣璁ゆ椂闂存埑 span
+        // 改进选择器：限定在正文文本容器内，防止误认时间戳 span
         const sentMessages = document.querySelectorAll(`
             .message-out .copyable-text span[dir],
             .message-out .selectable-text span[dir]
@@ -3138,22 +3138,20 @@ async function restoreSentMessageHistory() {
 
 
 
-        // 閫嗗簭閬嶅巻锛氫紭鍏堝鐞嗘渶杩戝彂鍑虹殑娑堟伅
+        // 逆序遍历：优先处理最近发出的消息
         for (let i = sentMessages.length - 1; i >= 0; i--) {
             const span = sentMessages[i];
 
-            // 鎺掗櫎鍏冩暟鎹拰寮曠敤娑堟伅
+            // 排除元数据和引用消息
             if (span.closest('[data-testid="msg-meta"], .msg-meta, [data-testid*="quoted"], [class*="quoted"], .quoted-mention, [data-testid="msg-quoted"], [aria-label*="uoted"], [aria-label*="寮曠敤"], [aria-label*="Responder"], [role="button"]')) {
                 continue;
             }
 
-
-
-            // 1. 鑺傜偣澶嶇敤妫€鏌?
+            // 1. 节点复用检查
             checkAndResetReusedNode(span);
 
 
-            // 2. 宸插鐞嗘爣璁拌烦杩?
+            // 2. 已处理标记跳过
             if (span.hasAttribute('data-history-restored')) {
                 continue;
             }
@@ -3165,19 +3163,19 @@ async function restoreSentMessageHistory() {
             const msgText = normalizeText(clone.textContent);
             if (!msgText || msgText.length < 1) continue;
 
-            // 鏍囪宸插垵姝ュ鐞?
+            // 标记已初步处理
             span.setAttribute('data-history-restored', 'true');
 
-            const fromLang_Not = globalConfig?.receiveSourceLang || 'en'; //鑷姩缈昏瘧鍏抽棴鏉ユ簮璇煶涓嶆樉绀?鍙栨帴鏀舵秷鎭殑鏉ユ簮璇█ receiveSourceLang,鑷姩缈昏瘧鍏抽棴鏉ユ簮璇煶鏄剧ず sendAutoNotSourceLang
-            const toLang_Not = globalConfig?.receiveTargetLang || 'zh';  //鑷姩缈昏瘧鍏抽棴鐩爣璇煶涓嶆樉绀?鍙栨帴鏀舵秷鎭殑鐩爣璇█  receiveTargetLang, 鑷姩缈昏瘧鍏抽棴鐩爣璇煶鏄剧ず sendAutoNotTargetLang
+            // 自动翻译关闭场景下，来源/目标语言跟随接收消息配置
+            const fromLang_Not = globalConfig?.receiveSourceLang || 'en';
+            const toLang_Not = globalConfig?.receiveTargetLang || 'zh';
             const fromLang_Auto = globalConfig?.sendAutoSourceLang || 'zh';
             const toLang_Auto = globalConfig?.sendAutoTargetLang || 'en';
 
-            // --- 鍦烘櫙 A: 鏌ユ壘璇戞枃瀵瑰簲鐨勫師鏂?(閽堝 B 绔悓姝ュ彂閫佹秷鎭殑鍘熸枃杩樺師) ---
-            // 鐢ㄦ埛瑕佹眰锛氬彂閫佹秷鎭樉绀轰负 鈥滆瘧鏂?+ 鍘熸枃(涓嬫柟)鈥?
+            // 场景 A：查找“译文对应的原文”，用于还原同步发送消息的原文
             const originalRecord = await getSentMessage(msgText);
             if (originalRecord && originalRecord.originalText) {
-                // 濡傛灉褰撳墠涓讳綋鏄瘧鏂囷紝鎴戜滑闇€瑕佸湪涓嬫柟鏄剧ず鍘熸枃
+                // 如果当前主体是译文，则在下方显示原文
                 if (normalizeText(originalRecord.originalText) !== msgText) {
                     if (span.querySelector('.original-text-result')) {
                         span.setAttribute('data-history-restored', 'already-exists');
@@ -3189,14 +3187,14 @@ async function restoreSentMessageHistory() {
             }
 
 
-            // --- 鍦烘櫙 B: 鏌ユ壘鍘熸枃瀵瑰簲鐨勮瘧鏂?(閽堝鐗瑰畾閰嶇疆涓嬬殑琛ュ叏) ---
+            // 场景 B：查找“原文对应的译文”，用于特定配置下的补全
             let cachedTranslation = await getTranslationCache(msgText, fromLang_Not, toLang_Not);
             if (!cachedTranslation) {
                 cachedTranslation = await getTranslationCache(msgText, fromLang_Auto, toLang_Auto);
             }
 
             if (cachedTranslation && normalizeText(cachedTranslation) !== msgText) {
-                // 浜屾闃查噸
+                // 二次防重
                 if (span.querySelector('.translation-result')) {
                     span.setAttribute('data-history-restored', 'already-exists');
                     continue;
@@ -3206,14 +3204,14 @@ async function restoreSentMessageHistory() {
             }
 
 
-            // --- 鍦烘櫙 C: API 鑷姩琛ュ伩 ---
+            // 场景 C：API 自动补偿
             const state = window._chat365_state;
             if (state.processingSentMessages.has(msgText)) continue;
             state.processingSentMessages.add(msgText);
 
             if (globalConfig?.sendAutoTranslate) {
-                // 褰撳墠鏄瘧鏂囷紝鍙栧洖鍘熸枃鏄剧ず鍦ㄤ笅鏂?
-                console.log('褰撳墠鏄瘧鏂囷紝鍙栧洖鍘熸枃鏄剧ず鍦ㄤ笅鏂?globalConfig', globalConfig);
+                // 当前是译文，取回原文显示在下方
+                console.log('[History] 当前是译文，尝试恢复原文', globalConfig);
 
                 try {
                     const res = await translateTextAPI(msgText, globalConfig?.receiveSourceLang, globalConfig?.receiveTargetLang);
@@ -3222,12 +3220,12 @@ async function restoreSentMessageHistory() {
                         await saveSentMessage(msgText, res.data);
                     }
                 } catch (e) {
-                    console.warn('鉂?鍙戦€佸巻鍙插師鏂囪ˉ鍋垮け璐?', e);
+                    console.warn('[History] 发送历史原文补偿失败:', e);
                 } finally {
                     state.processingSentMessages.delete(msgText);
                 }
             } else if (globalConfig?.sendAutoNotTranslate) {
-                // 褰撳墠鏄師鏂囷紝琛ュ叏璇戞枃鏄剧ず鍦ㄤ笅鏂?
+                // 当前是原文，补全译文显示在下方
                 try {
                     const res = await translateTextAPI(msgText, fromLang_Not, toLang_Not);
                     if (res && res.success && res.data && normalizeText(res.data) !== msgText) {
@@ -3235,7 +3233,7 @@ async function restoreSentMessageHistory() {
                         await saveTranslationCache(msgText, res.data, fromLang_Not, toLang_Not);
                     }
                 } catch (e) {
-                    console.warn('鉂?鍙戦€佸巻鍙茶瘧鏂囪ˉ鍏ㄥけ璐?', e);
+                    console.warn('[History] 发送历史译文补全失败:', e);
                 } finally {
                     state.processingSentMessages.delete(msgText);
                 }
@@ -3244,33 +3242,31 @@ async function restoreSentMessageHistory() {
             }
         }
     } catch (error) {
-        console.error('鎭㈠鍙戦€佹秷鎭巻鍙插け璐?', error);
+        console.error('[History] 恢复发送消息历史失败:', error);
     }
 }
 
-// 鎭㈠鍙戦€佹秷鎭殑璇戞枃鏄剧ず锛堥拡瀵?sendAutoTranslate: false 鍦烘櫙锛?
-// 鎭㈠鍙戦€佹秷鎭殑璇戞枃鏄剧ず锛堥拡瀵?sendAutoTranslate: false 鍦烘櫙锛?
+// 恢复发送消息的译文显示，针对 sendAutoTranslate: false 场景
 async function restoreSentMessageTranslations() {
-    // 鍏佽濮嬬粓娣诲姞"閲嶆柊缈昏瘧"鐨勬墜鍔ㄧ炕璇戞寜閽紝浣嗗彧鏈夊湪寮€鍚€滃彂閫佹秷鎭樉绀鸿瘧鏂団€濇椂鎵嶈嚜鍔ㄦ仮澶嶇紦瀛樿瘧鏂?
-    // 绉婚櫎鍏ㄥ眬鐨?early return 闄愬埗
+    // 始终允许添加“重新翻译”按钮，但只有在开启“发送消息显示译文”时才自动恢复缓存译文
 
     try {
-        // 鏌ユ壘鎵€鏈夊彂閫佺殑娑堟伅 (鎵ц澶嶇敤妫€娴?
+        // 查找所有发送消息，并执行复用检测
         const sentMessages = document.querySelectorAll(`
             .message-out span[dir="ltr"], 
             .message-out span[dir="rtl"]
         `);
 
-        // 閫嗗簭閬嶅巻锛氱敱鏂板埌鏃?
+        // 逆序遍历：由新到旧
         for (let i = sentMessages.length - 1; i >= 0; i--) {
             const span = sentMessages[i];
 
-            // 鎺掗櫎寮曠敤娑堟伅鍖哄煙
+            // 排除引用消息区域
             if (span.closest('[data-testid="msg-meta"], .msg-meta, [data-testid*="quoted"], [class*="quoted"], .quoted-mention, [data-testid="msg-quoted"], [aria-label*="uoted"], [aria-label*="寮曠敤"], [aria-label*="Responder"], [role="button"]')) {
                 continue;
             }
 
-            // 鑺傜偣澶嶇敤妫€鏌?
+            // 节点复用检查
             checkAndResetReusedNode(span);
 
             if (span.hasAttribute('data-translation-icon-added') && span.querySelector('.translate-icon-btn')) {
@@ -3284,10 +3280,10 @@ async function restoreSentMessageTranslations() {
                 continue;
             }
 
-            // 鏍囪宸插垵姝ユ壂鎻忥紝涓嬫寰幆璺宠繃璇ヨ妭鐐?
+            // 标记已初步扫描，下次循环跳过该节点
             span.setAttribute('data-translation-icon-added', 'true');
 
-            // 1. 妫€鏌ュ苟娣诲姞缈昏瘧鍥炬爣 (濡傛灉涓嶅瓨鍦?
+            // 1. 检查并添加翻译图标（如果不存在）
             let iconContainer = span.querySelector('.translate-icon-btn');
             if (!iconContainer) {
                 iconContainer = document.createElement('span');
@@ -3311,15 +3307,15 @@ async function restoreSentMessageTranslations() {
                     <path d="M14 18h6"></path>
                 </svg>`;
 
-                // 瀹氫箟鐐瑰嚮浜嬩欢
+                // 定义点击事件
                 iconContainer.onclick = async (e) => {
                     e.stopPropagation();
 
-                    // 娣诲姞鏃嬭浆鍔ㄧ敾
+                    // 添加旋转动画
                     iconContainer.style.transition = 'transform 0.5s ease';
                     iconContainer.style.transform = 'rotate(360deg)';
 
-                    // 鍒涘缓骞舵樉绀哄姞杞界姸鎬佹寚绀哄櫒
+                    // 创建并显示加载状态指示器
                     let localLoadingNode = document.createElement('span');
                     localLoadingNode.className = 'translation-loading';
                     localLoadingNode.style.cssText = `
@@ -3333,7 +3329,7 @@ async function restoreSentMessageTranslations() {
                         gap: 6px;
                     `;
                     localLoadingNode.innerHTML = `
-                        <span>缈昏瘧涓?/span>
+                        <span>翻译中...</span>
                         <div style="display: flex; gap: 3px;">
                             <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite;"></div>
                             <div style="width: 4px; height: 4px; border-radius: 50%; background: #8696a0; animation: bounce 1.4s infinite 0.2s;"></div>
@@ -3341,7 +3337,7 @@ async function restoreSentMessageTranslations() {
                         </div>
                     `;
 
-                    // 纭繚鍔ㄧ敾鏍峰紡瀛樺湪
+                    // 确保动画样式存在
                     if (!document.getElementById('translation-loading-animation')) {
                         const style = document.createElement('style');
                         style.id = 'translation-loading-animation';
@@ -3356,16 +3352,16 @@ async function restoreSentMessageTranslations() {
 
                     span.appendChild(localLoadingNode);
 
-                    // 鑾峰彇褰撳墠璇█閰嶇疆
+                    // 获取当前语言配置
                     const currentFrom = globalConfig?.receiveSourceLang;
                     const currentTo = globalConfig?.receiveTargetLang || 'zh';
 
                     try {
-                        console.log('馃攧 鐢ㄦ埛鐐瑰嚮鍥炬爣锛屽紑濮嬮噸鏂扮炕璇?鎭㈠娑堟伅):', msgText.substring(0, 20));
+                        console.log('[Translate] 用户点击图标，开始重新翻译（恢复消息）:', msgText.substring(0, 20));
                         const res = await translateTextAPI(msgText, currentFrom, currentTo);
 
                         if (res && res.success) {
-                            // 鏌ユ壘鎴栧垱寤鸿瘧鏂囪妭鐐?
+                            // 查找或创建译文节点
                             let translationNode = span.querySelector('.translation-result');
                             if (!translationNode) {
                                 translationNode = document.createElement('span');
@@ -3385,34 +3381,34 @@ async function restoreSentMessageTranslations() {
 
                             translationNode.textContent = res.data;
 
-                            // 鍐嶆纭繚鍥炬爣鐣欏湪涓讳綋琛屾湯灏?(鑰屼笉鏄窡鍏ヨ瘧鏂囪妭鐐?
+                            // 再次确保图标留在主体行末尾，而不是跟进译文节点
                             const iconBtn = span.querySelector('.translate-icon-btn');
                             if (iconBtn) {
                                 span.appendChild(iconBtn);
                             }
 
-                            // 鏇存柊缂撳瓨 (浣跨敤褰掍竴鍖栨枃鏈?
+                            // 更新缓存，使用归一化文本
                             await saveTranslationCache(normalizeText(msgText), res.data, currentFrom, currentTo);
                             console.log('重新翻译成功并更新显示');
                         }
                     } catch (error) {
-                        console.error('鉂?閲嶆柊缈昏瘧澶辫触:', error);
+                        console.error('[Translate] 重新翻译失败:', error);
                     } finally {
-                        // 绉婚櫎璐熻浇鎸囩ず鍣?
+                        // 移除加载指示器
                         if (localLoadingNode && localLoadingNode.parentNode) {
                             localLoadingNode.remove();
                         }
                     }
 
-                    // 閲嶇疆鍔ㄧ敾
+                    // 重置动画
                     setTimeout(() => {
                         iconContainer.style.transition = 'none';
                         iconContainer.style.transform = 'rotate(0deg)';
                     }, 500);
                 };
 
-                // 濮嬬粓灏嗗浘鏍囪拷鍔犲埌 span 鐨勪富浣撳唴瀹规湯灏?(榛戣壊姝ｆ枃琛?
-                // 鍗充娇瀛樺湪璇戞枃鎴栧師鏂囩粨鏋滆妭鐐癸紝鍥炬爣涔熷簲鍦ㄧ涓€琛岀殑鏈熬
+                // 始终将图标追加到 span 的主体内容末尾
+                // 即使存在译文或原文结果节点，图标也应在第一行末尾
                 const brNode = span.querySelector('br');
                 if (brNode) {
                     span.insertBefore(iconContainer, brNode);
@@ -3421,17 +3417,17 @@ async function restoreSentMessageTranslations() {
                 }
             }
 
-            // 2. 妫€鏌ュ苟鎭㈠缂撳瓨鐨勮瘧鏂?(濡傛灉涓嶅瓨鍦?
-            // 寮€鍚?鍙戦€佹秷鎭樉绀鸿瘧鏂? (sendAutoNotTranslate) 鎴?"鑷姩缈昏瘧" (sendAutoTranslate) 鏃讹紝鑷姩鎭㈠鍜屾樉绀轰笅鏂圭殑鍏宠仈璇戞枃
+            // 2. 检查并恢复缓存译文（如果不存在）
+            // 开启“发送消息显示译文”或“自动翻译”时，自动恢复并显示下方关联译文
             if ((globalConfig?.sendAutoNotTranslate || globalConfig?.sendAutoTranslate) && !span.querySelector('.translation-result')) {
-                // 灏濊瘯浠庣紦瀛樿幏鍙?
+                // 尝试从缓存获取
                 const fromLang = globalConfig?.receiveSourceLang || 'en';
                 const toLang = globalConfig?.receiveTargetLang || 'en';
                 const normalizedMsgText = normalizeText(msgText);
 
                 let cachedTrans = await getTranslationCache(normalizedMsgText, fromLang, toLang);
 
-                // 濡傛灉绮剧‘鍖归厤娌℃壘鍒帮紝灏濊瘯鍙敤鍘熸枃鏌ユ壘
+                // 如果精确匹配没找到，尝试只用原文查找
                 if (!cachedTrans) {
                     if (normalizedMsgText.length > 1) {
                         const record = await getTranslationByOriginalText(normalizedMsgText);
@@ -3456,26 +3452,26 @@ async function restoreSentMessageTranslations() {
                     translationNode.textContent = cachedTrans;
 
                     span.setAttribute('data-translation-restored', 'true');
-                    console.log('馃攧 宸蹭粠缂撳瓨鎭㈠鍙戦€佹秷鎭瘧鏂?', msgText.substring(0, 20));
+                    console.log('[Translate] 已从缓存恢复发送消息译文:', msgText.substring(0, 20));
                 }
             }
         }
     } catch (e) {
-        console.error('鎭㈠鍙戦€佹秷鎭瘧鏂囧け璐?', e);
+        console.error('[History] 恢复发送消息译文失败:', e);
     }
 }
 
-// ==================== 鏂拌仈绯讳汉鍚屾鍔熻兘 ====================
+// ==================== 新联系人同步功能 ====================
 
 /**
- * 鐩戞帶鏂拌仈绯讳汉闈㈡澘骞舵嫤鎴繚瀛樻搷浣?
+ * 监听新联系人面板并拦截保存操作
  */
 async function monitorNewContactPanel() {
-    // 1. 闈㈡澘妫€娴嬶細骞挎拻缃戞娴?Header 鏂囨湰 (涓嶉檺鍒?h2)
+    // 1. 面板检测：广撒网检索 Header 文本，不限 h2
     const headers = document.querySelectorAll('header');
     let isNewContactPanel = false;
     for (const h of headers) {
-        if (h.textContent.includes('鏂拌仈绯讳汉') || h.textContent.includes('New contact')) {
+        if (h.textContent.includes('新联系人') || h.textContent.includes('New contact')) {
             isNewContactPanel = true;
             break;
         }
@@ -3483,44 +3479,44 @@ async function monitorNewContactPanel() {
 
     if (!isNewContactPanel) return;
 
-    // 2. 鎵惧埌纭鎸夐挳 (绾㈣壊鏂规鍐咃細鎷ユ湁 aria-label="淇濆瓨鑱旂郴浜? 鐨勬寜閽?
-    const saveBtn = document.querySelector('[aria-label="淇濆瓨鑱旂郴浜?]') ||
+    // 2. 找到确认按钮
+    const saveBtn = document.querySelector('[aria-label="保存联系人"]') ||
         document.querySelector('[aria-label="Save contact"]') ||
         document.querySelector('span[data-icon="checkmark"]')?.closest('[role="button"]');
 
     if (!saveBtn) return;
     if (saveBtn.hasAttribute('data-hook-inited')) return;
 
-    // 3. 鏍囪骞剁粦瀹?
+    // 3. 标记并绑定
     saveBtn.setAttribute('data-hook-inited', 'true');
-    console.log('馃幆 [New Contact] 鎴愬姛鎹曡幏鍒颁繚瀛樻寜閽?', saveBtn);
+    console.log('[New Contact] 成功捕获到保存按钮', saveBtn);
 
     saveBtn.addEventListener('click', async () => {
         console.log('[New Contact] 保存按钮被点击');
         try {
-            // 寤惰繜浠ョ‘淇濆唴瀹瑰悓姝ュ埌 DOM
+            // 延迟以确保内容同步到 DOM
             await new Promise(r => setTimeout(r, 200));
 
             const data = extractNewContactInfo();
             if (data) {
                 if (!data.myPhone) {
                     window.electronAPI.showNotification({
-                        message: '鈿狅笍 鏈幏鍙栧埌鎮ㄧ殑鎵嬫満鍙凤紝璇峰厛鐐瑰嚮宸︿笂瑙掑ご鍍忚繘鍏モ€滀釜浜轰俊鎭€濋〉闈互鍚屾璐﹀彿淇℃伅',
+                        message: '未获取到您的手机号，请先点击左上角头像进入“个人信息”页面以同步账号信息',
                         type: 'is-warning'
                     });
-                    console.warn('鈿狅笍 [New Contact] 鍚屾鍙栨秷锛氱己澶?myPhone');
+                    console.warn('[New Contact] 同步取消：缺少 myPhone');
                     return;
                 }
-                console.log('馃摛 [New Contact] 姝ｅ湪涓婃姤鏁版嵁:', data);
+                console.log('[New Contact] 正在上报数据:', data);
                 const res = await window.electronAPI.syncNewFan(data);
                 if (res && (res.code === 200 || res.success)) {
-                    console.log('鉁?[New Contact] 鍚屾鎴愬姛');
+                    console.log('[New Contact] 同步成功');
                 } else {
-                    console.warn('鈿狅笍 [New Contact] 鍚屾澶辫触:', res?.msg);
+                    console.warn('[New Contact] 同步失败:', res?.msg);
                 }
             }
         } catch (e) {
-            console.error('鉂?[New Contact] 鍚屾閫昏緫鍑洪敊:', e);
+            console.error('[New Contact] 同步逻辑出错:', e);
         }
     }, true);
 }
@@ -3528,15 +3524,15 @@ async function monitorNewContactPanel() {
 
 
 /**
- * 鐩戞帶骞舵姄鍙栬嚜宸辩殑鎵嬫満鍙?
+ * 监听并抓取自己的手机号
  */
 function monitorMyProfile() {
-    // Profile 闈㈡澘鐩戞帶
+    // Profile 面板监听
     const headers = document.querySelectorAll('header');
     let isProfile = false;
     for (const h of headers) {
-        // 澧炲姞涓枃鏀寔
-        if (h.textContent.includes('Profile') || h.textContent.includes('涓汉淇℃伅') || h.textContent.includes('涓汉璧勬枡')) {
+        // 增加中文支持
+        if (h.textContent.includes('Profile') || h.textContent.includes('个人信息') || h.textContent.includes('个人资料')) {
             isProfile = true;
             break;
         }
@@ -3547,8 +3543,8 @@ function monitorMyProfile() {
     for (let div of sections) {
         const text = div.textContent.trim();
 
-        // 1. 鎶撳彇鎵嬫満鍙?
-        if (text === '鐢佃瘽鍙风爜' || text === 'Phone number') {
+        // 1. 抓取手机号
+        if (text === '电话号码' || text === 'Phone number') {
             const phoneContainer = div.parentElement;
             if (phoneContainer) {
                 const phoneVal = phoneContainer.querySelector('span[dir="auto"]')?.textContent ||
@@ -3556,15 +3552,15 @@ function monitorMyProfile() {
                 const cleaned = phoneVal.replace(/[^\d+]/g, '');
                 if (cleaned.length > 5) {
                     if (localStorage.getItem('last_known_my_phone') !== cleaned) {
-                        console.log('馃摫 [Profile] 宸叉崟鑾疯嚜宸辩殑鍙风爜:', cleaned);
+                        console.log('[Profile] 已捕获自己的号码:', cleaned);
                         localStorage.setItem('last_known_my_phone', cleaned);
                     }
                 }
             }
         }
 
-        // 2. 鎶撳彇濮撳悕 (appName)
-        if (text === '濮撳悕' || text === 'Your name' || text === 'Name') {
+        // 2. 抓取姓名（appName）
+        if (text === '姓名' || text === 'Your name' || text === 'Name') {
             const nameContainer = div.parentElement;
             if (nameContainer) {
                 const nameVal = nameContainer.querySelector('span[dir="auto"]')?.textContent ||
@@ -3572,7 +3568,7 @@ function monitorMyProfile() {
                 if (nameVal && nameVal.trim()) {
                     const state = window._chat365_state;
                     if (state.appName !== nameVal.trim()) {
-                        console.log('馃懁 [Profile] 宸叉崟鑾疯嚜宸辩殑濮撳悕:', nameVal.trim());
+                        console.log('[Profile] 已捕获自己的姓名:', nameVal.trim());
                         state.appName = nameVal.trim();
                         localStorage.setItem('last_known_my_name', nameVal.trim());
                     }
@@ -3583,7 +3579,7 @@ function monitorMyProfile() {
 }
 
 /**
- * 浠庣晫闈腑鎻愬彇鏂拌仈绯讳汉淇℃伅
+ * 从界面中提取新联系人信息
  */
 function extractNewContactInfo() {
     let firstName = '';
@@ -3591,35 +3587,35 @@ function extractNewContactInfo() {
     let phoneNumber = '';
     let countryCode = '';
 
-    console.log('馃攳 [New Contact] 寮€濮嬫彁鍙栦俊鎭?..');
+    console.log('[New Contact] 开始提取信息...');
     const allDivs = document.querySelectorAll('div');
-    console.log(`馃攳 [New Contact] 鎵弿鍒?${allDivs.length} 涓?div 鍏冪礌`);
+    console.log(`[New Contact] 扫描到 ${allDivs.length} 个 div 元素`);
 
     allDivs.forEach(div => {
         const text = div.textContent.trim();
         const parent = div.parentElement;
         if (!parent) return;
 
-        // 璁板綍娼滃湪鐨?Label
-        if (['鍚嶅瓧', 'First name', '濮撴皬', 'Last name', '鐢佃瘽鍙风爜', 'Phone number'].includes(text)) {
-            console.log(`馃搷 [New Contact] 鎵惧埌 Label: "${text}", 娣卞害鎺㈡祴瀹瑰櫒:`, parent);
+        // 记录潜在 Label
+        if (['名字', 'First name', '姓氏', 'Last name', '电话号码', 'Phone number'].includes(text)) {
+            console.log(`[New Contact] 找到 Label: "${text}"，深度探测容器:`, parent);
         }
 
-        if (text === '鍚嶅瓧' || text === 'First name') {
+        if (text === '名字' || text === 'First name') {
             firstName = parent.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || '';
-        } else if (text === '濮撴皬' || text === 'Last name') {
+        } else if (text === '姓氏' || text === 'Last name') {
             lastName = parent.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent || '';
-        } else if (text === '鐢佃瘽鍙风爜' || text === 'Phone number') {
+        } else if (text === '电话号码' || text === 'Phone number') {
             phoneNumber = parent.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.nextElementSibling?.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.parentElement?.querySelector('div[contenteditable="true"]')?.textContent ||
                 parent.querySelector('input[type="tel"]')?.value || '';
-            console.log('馃摫 [New Contact] 瑙ｆ瀽鍒板師濮嬪彿鐮?', phoneNumber);
-        } else if (text === '鍥藉/鍦板尯' || text === 'Country/Region') {
+            console.log('[New Contact] 解析到原始号码:', phoneNumber);
+        } else if (text === '国家/地区' || text === 'Country/Region') {
             const match = parent.textContent.trim().match(/\+\d+/);
             if (match) {
                 countryCode = match[0];
@@ -3627,42 +3623,42 @@ function extractNewContactInfo() {
                 const nextMatch = parent.nextElementSibling?.textContent?.trim().match(/\+\d+/);
                 if (nextMatch) countryCode = nextMatch[0];
             }
-            console.log('馃實 [New Contact] 瑙ｆ瀽鍒板浗瀹剁爜:', countryCode);
+            console.log('[New Contact] 解析到国家码:', countryCode);
         }
     });
 
-    // 鍏滃簳绛栫暐 1: data-testid 寮哄姏瀹氫綅
+    // 兜底策略 1：通过 data-testid 强力定位
     if (!phoneNumber) {
         phoneNumber = document.querySelector('[data-testid="contact-input-phone"] div[contenteditable="true"]')?.textContent ||
             document.querySelector('[data-testid="contact-input-phone"] input')?.value || '';
-        if (phoneNumber) console.log('馃摫 [New Contact] 閫氳繃 data-testid 鍏滃簳鎹曡幏鍒板彿鐮?', phoneNumber);
+        if (phoneNumber) console.log('[New Contact] 通过 data-testid 兜底捕获到号码:', phoneNumber);
     }
 
     if (!firstName) {
         firstName = document.querySelector('[data-testid="contact-input-first-name"] div[contenteditable="true"]')?.textContent || '';
     }
 
-    // 鍏滃簳绛栫暐 2: 閬嶅巻鎵€鏈?contenteditable div 灏濊瘯鍖归厤 placeholder (濡傛灉鏈?
+    // 兜底策略 2：遍历所有 contenteditable div，尝试匹配 placeholder
     if (!phoneNumber) {
         const editables = document.querySelectorAll('div[contenteditable="true"]');
         editables.forEach(el => {
             const ariaLabel = el.getAttribute('aria-label') || '';
-            if (ariaLabel.includes('鐢佃瘽鍙风爜') || ariaLabel.includes('Phone number')) {
+            if (ariaLabel.includes('电话号码') || ariaLabel.includes('Phone number')) {
                 phoneNumber = el.textContent.trim();
-                console.log('馃摫 [New Contact] 閫氳繃 aria-label 鍏滃簳鎹曡幏鍒板彿鐮?', phoneNumber);
+                console.log('[New Contact] 通过 aria-label 兜底捕获到号码:', phoneNumber);
             }
         });
     }
 
-    // 娓呮礂鍙风爜
+    // 清洗号码
     phoneNumber = phoneNumber.replace(/\D/g, '');
     const myPhone = getMyPhone();
 
     if (!phoneNumber) {
-        console.warn('鈿狅笍 [New Contact] 鏈€缁堟棤娉曡В鏋愭湁鏁堢數璇濆彿鐮併€傚綋鍓嶆姄鍙栧€?', { firstName, lastName, phoneNumber, countryCode });
-        // 鏋佽嚧璋冭瘯锛氳緭鍑洪潰鏉垮唴鐨勬墍鏈夋枃瀛楀唴瀹?
+        console.warn('[New Contact] 最终无法解析有效电话号码。当前抓取值:', { firstName, lastName, phoneNumber, countryCode });
+        // 极致调试：输出面板内的所有文字内容
         const panel = document.querySelector('header')?.closest('div[role="region"]') || document.body;
-        console.log('馃挰 [New Contact] 闈㈡澘鍐呮墍鏈夋枃瀛楀揩鐓?', panel.innerText.substring(0, 500));
+        console.log('[New Contact] 面板内所有文字快照:', panel.innerText.substring(0, 500));
         return null;
     }
 
@@ -3674,33 +3670,33 @@ function extractNewContactInfo() {
         fullPhone: (countryCode.trim() + phoneNumber).replace(/\s/g, '').replace(/\+/g, ''),
         myPhone: myPhone
     };
-    console.log('鉁?[New Contact] 鎶撳彇缁撴灉璇︽儏:', result);
+    console.log('[New Contact] 抓取结果详情:', result);
     return result;
 }
 
-// ==================== WhatsApp IndexedDB 鑱旂郴浜鸿鍙?====================
+// ==================== WhatsApp IndexedDB 联系人读取 ====================
 
-let _contactsFetched = false; // 闃叉鍒濆閲嶅璇诲彇
+let _contactsFetched = false; // 防止初始化重复读取
 let _isSyncingFans = false;
 
 /**
- * 鐩戞帶 html 鏍囩鐨?lang 灞炴€у彉鍖?
+ * 监听 html 标签的 lang 属性变化
  */
 function initPageAttributeObserver() {
     try {
         const currentLang = document.documentElement.lang;
         const currentDir = document.documentElement.dir;
-        console.log(`馃攳 [Observer] 璇█鐩戞帶鍚姩锛屽綋鍓嶇姸鎬? lang="${currentLang}", dir="${currentDir}"`);
+        console.log(`[Observer] 语言监听启动，当前状态: lang="${currentLang}", dir="${currentDir}"`);
 
         const observer = new MutationObserver((mutations) => {
             mutations.forEach((mutation) => {
-                console.log(`馃敂 [Observer] 灞炴€у彉鏇存娴? ${mutation.attributeName}`, mutation);
+                console.log(`[Observer] 检测到属性变化: ${mutation.attributeName}`, mutation);
 
                 if (mutation.type === 'attributes') {
                     if (mutation.attributeName === 'lang' || mutation.attributeName === 'dir') {
                         const newLang = document.documentElement.lang;
                         const newDir = document.documentElement.dir;
-                        console.log(`馃寪 [Observer] 椤甸潰灞炴€у凡鏇存柊: lang="${newLang}", dir="${newDir}"`);
+                        console.log(`[Observer] 页面属性已更新: lang="${newLang}", dir="${newDir}"`);
                         if (typeof getLanguageList === 'function') getLanguageList();
                     }
                 }
@@ -3709,19 +3705,19 @@ function initPageAttributeObserver() {
 
         observer.observe(document.documentElement, {
             attributes: true,
-            attributeFilter: ['lang', 'dir'] // 鍚屾椂鐩戞帶 dir锛屽洜涓烘湁浜涚炕璇戜細褰卞搷甯冨眬鏂瑰悜
+            attributeFilter: ['lang', 'dir'] // 同时监听 dir，因为有些翻译会影响布局方向
         });
-        console.log('鉁?[Observer] 椤甸潰灞炴€х洃鎺у凡鎴愬姛缁戝畾鍒?html 鑺傜偣');
+        console.log('[Observer] 页面属性监听已成功绑定到 html 节点');
 
-        // 鏂板锛氭爣棰樼洃鎺э紝閫氳繃鏍囬鍙樺寲瀹炴椂瑙﹀彂閫氱煡
+        // 新增：标题监听，通过标题变化实时触发通知
         initTitleObserver();
     } catch (e) {
-        console.error('鉂?[Observer] 鍚姩璇█鐩戞帶澶辫触:', e);
+        console.error('[Observer] 启动语言监听失败:', e);
     }
 }
 
 /**
- * 鐩戞帶鏍囬鍙樺寲锛屽疄鐜版湭璇绘暟瀹炴椂閫氱煡
+ * 监听标题变化，实现未读数实时通知
  */
 function initTitleObserver() {
     const titleElement = document.querySelector('title');
@@ -3729,8 +3725,8 @@ function initTitleObserver() {
 
     const observer = new MutationObserver(() => {
         const count = getUnreadCount();
-        console.log('馃敂 [TitleObserver] 鏍囬鍙樻洿锛屾娴嬪埌鏈鏁?', count);
-        // 濡傛灉鏈夋湭璇绘垨鑰呮槸浠庢湁鍒版棤鐨勫彉鍖栵紝瑙﹀彂閫氱煡
+        console.log('[TitleObserver] 标题变化，检测到未读数:', count);
+        // 如果有未读，或者是从有到无的变化，触发通知
         notify();
     });
 
@@ -3739,7 +3735,7 @@ function initTitleObserver() {
 }
 
 /**
- * 鐩戞帶鍏ㄥ眬 DOM 鍙樺寲 (甯﹁妭娴佸鐞嗕互淇濊瘉鎬ц兘)
+ * 监听全局 DOM 变化，带节流处理以保证性能
  */
 function initGlobalDomObserver() {
     try {
@@ -3747,9 +3743,9 @@ function initGlobalDomObserver() {
             let hasSignificantChange = false;
 
             for (const mutation of mutations) {
-                // 妫€鏌ユ槸鍚︽湁鏂拌妭鐐瑰鍔?
+                // 检查是否有新增节点
                 if (mutation.addedNodes && mutation.addedNodes.length > 0) {
-                    // 杩囨护鎺夋垜浠嚜宸辨坊鍔犵殑 UI 鑺傜偣锛岄槻姝㈡棤闄愰€掑綊
+                    // 过滤掉我们自己添加的 UI 节点，防止无限递归
                     const isOurNode = Array.from(mutation.addedNodes).some(node => {
                         if (!(node instanceof HTMLElement)) return false;
                         return node.id === 'translationPreviewNode' ||
@@ -3768,46 +3764,46 @@ function initGlobalDomObserver() {
 
             if (hasSignificantChange) {
                 const addedNodesCount = mutations.reduce((sum, m) => sum + (m.addedNodes?.length || 0), 0);
-                console.log(`鈿?[Observer] 妫€娴嬪埌鏄捐憲 DOM 鍙樺寲 (鏂板鑺傜偣鏁? ${addedNodesCount})锛屾墽琛岃嚜鍔ㄦ壂鎻?..`);
+                console.log(`[Observer] 检测到显著 DOM 变化（新增节点数: ${addedNodesCount}），执行自动扫描...`);
 
-                // 璁板綍鏄捐憲鍙樺寲鐨勮缁嗘憳瑕?
+                // 记录显著变化的详细摘要
                 const sampleNodes = mutations.find(m => m.addedNodes?.length > 0)?.addedNodes;
                 if (sampleNodes && sampleNodes.length > 0) {
                     const nodeName = sampleNodes[0].nodeName || 'Unknown';
                     const className = (sampleNodes[0] instanceof HTMLElement) ? sampleNodes[0].className : '';
-                    console.log(`馃摑 [Observer] 鍙樺寲璁板綍鎽樿: 鑺傜偣绫诲瀷=${nodeName}, 绫诲悕=${className}`);
+                    console.log(`[Observer] 变化记录摘要: 节点类型=${nodeName}, 类名=${className}`);
                 }
 
-                // 瑙﹀彂鏍稿績涓氬姟閫昏緫
+                // 触发核心业务逻辑
                 if (typeof processMessageList === 'function') processMessageList();
                 if (typeof processImageMessageList === 'function') processImageMessageList();
                 if (typeof processVoiceMessageList === 'function') processVoiceMessageList();
 
-                // --- 鏍稿績淇锛氶噸鏂扮粦瀹氳緭鍏ユ鍙婃寜閽洃鍚櫒锛岄槻姝㈠垏鎹㈣仈绯讳汉鍚庣洃鍚涪澶?---
+                // 关键修复：重新绑定输入框及按钮监听器，防止切联系人后监听丢失
                 if (typeof startMonitor === 'function') startMonitor();
             }
-        }, 800); // 800ms 鑺傛祦锛屽钩琛＄伒鏁忓害涓庢€ц兘
+        }, 800); // 800ms 节流，平衡灵敏度与性能
 
         const observer = new MutationObserver(throttledHandler);
 
-        // 鐩戞帶 body 涓嬬殑鎵€鏈夊瓙鑺傜偣鍙婂瓙鏍?
+        // 监听 body 下的所有子节点及子树
         observer.observe(document.body, {
             childList: true,
             subtree: true
         });
-        console.log('鉁?[Observer] 鍏ㄥ眬 DOM 鐩戞帶宸插惎鍔?(鑷姩澶勭悊閫昏緫灏辩华)');
+        console.log('[Observer] 全局 DOM 监听已启动（自动处理逻辑就绪）');
     } catch (e) {
-        console.error('鉂?[Observer] 鍚姩鍏ㄥ眬 DOM 鐩戞帶澶辫触:', e);
+        console.error('[Observer] 启动全局 DOM 监听失败:', e);
     }
 }
 
 /**
- * 鍒濆鍖栫矇涓濊嚜鍔ㄥ悓姝ュ畾鏃跺櫒
+ * 初始化粉丝自动同步定时器
  */
 function initFansSyncTimer() {
     const state = window._chat365_state;
 
-    // 鍏堟竻闄ゆ棫瀹氭椂鍣?
+    // 先清除旧定时器
     if (state.fansSyncTimer) {
         clearInterval(state.fansSyncTimer);
         state.fansSyncTimer = null;
@@ -3815,11 +3811,11 @@ function initFansSyncTimer() {
 
     if (globalConfig?.autoRefresh) {
         const interval = (globalConfig.refreshInterval || 1) * 60 * 1000;
-        console.log(`鈴?[FansSync] 鍚姩鑷姩鍚屾瀹氭椂鍣紝闂撮殧: ${globalConfig.refreshInterval} 鍒嗛挓`);
+        console.log(`[FansSync] 启动自动同步定时器，间隔: ${globalConfig.refreshInterval} 分钟`);
 
         state.fansSyncTimer = setInterval(async () => {
-            console.log('鈴?[FansSync] 瑙﹀彂瀹氭椂鍚屾浠诲姟...');
-            await fetchWhatsAppContacts(true); // true 琛ㄧず鏄敱瀹氭椂鍣ㄨЕ鍙戠殑鑷姩鍚屾
+            console.log('[FansSync] 触发定时同步任务...');
+            await fetchWhatsAppContacts(true); // true 表示由定时器触发的自动同步
         }, interval);
     } else {
         console.log('[FansSync] 自动刷新已关闭，停止同步定时器');
@@ -3827,34 +3823,33 @@ function initFansSyncTimer() {
 }
 
 /**
- * 浠?WhatsApp Web 鐨?IndexedDB `model-storage` 鏁版嵁搴撲腑璇诲彇 `contact` 瀵硅薄瀛樺偍
- * 骞跺悓姝ュ埌鍚庣銆?
- * @param {boolean} isAutoSync 鏄惁涓鸿嚜鍔ㄥ悓姝ユā寮?
+ * 从 WhatsApp Web 的 IndexedDB `model-storage` 数据库中读取 `contact` 对象存储并同步到后端
+ * @param {boolean} isAutoSync 是否为自动同步模式
  */
 async function fetchWhatsAppContacts(isAutoSync = false) {
     const state = window._chat365_state;
     if (!isAutoSync && _contactsFetched) {
-        console.log('馃搰 [Contacts] 鍒濆鑱旂郴浜哄凡璇诲彇杩囷紝璺宠繃');
+        console.log('[Contacts] 初始联系人已读取过，跳过');
         return;
     }
 
     if (_isSyncingFans) {
-        console.log('馃搰 [Contacts] 鍚屾浠诲姟姝ｅ湪杩涜涓紝璺宠繃鏈瑙﹀彂');
+        console.log('[Contacts] 同步任务正在进行中，跳过本次触发');
         return;
     }
 
     _isSyncingFans = true;
-    console.log(`馃搰 [Contacts] 寮€濮嬭鍙?WhatsApp IndexedDB 鑱旂郴浜?.. (${isAutoSync ? '鑷姩鍚屾' : '鍒濆璇诲彇'})`);
+    console.log(`[Contacts] 开始读取 WhatsApp IndexedDB 联系人... (${isAutoSync ? '自动同步' : '初始读取'})`);
 
     try {
         const db = await new Promise((resolve, reject) => {
             const request = indexedDB.open('model-storage');
             request.onsuccess = (event) => resolve(event.target.result);
-            request.onerror = (event) => reject('鎵撳紑 model-storage 澶辫触: ' + event.target.errorCode);
+            request.onerror = (event) => reject('打开 model-storage 失败: ' + event.target.errorCode);
         });
 
         if (!db.objectStoreNames.contains('contact')) {
-            console.warn('馃搰 [Contacts] model-storage 涓笉瀛樺湪 contact 瀵硅薄瀛樺偍');
+            console.warn('[Contacts] model-storage 中不存在 contact 对象存储');
             db.close();
             _isSyncingFans = false;
             return;
@@ -3865,21 +3860,21 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             const store = transaction.objectStore('contact');
             const request = store.getAll();
             request.onsuccess = (event) => resolve(event.target.result || []);
-            request.onerror = (event) => reject('璇诲彇 contact 澶辫触: ' + event.target.error);
+            request.onerror = (event) => reject('读取 contact 失败: ' + event.target.error);
         });
 
         db.close();
 
         if (contactsRaw.length > 0) {
-            // 杩囨护骞惰浆鎹㈡暟鎹牸寮?
+            // 过滤并转换数据格式
             const nowStr = formatSyncDate(new Date());
             const fans = [];
             console.log('联系人列表', contactsRaw);
 
             contactsRaw.forEach(c => {
-                // 浠呭悓姝ユ湁鎵嬫満鍙蜂笖鏄仈绯讳汉鐨勯」 (鎴栬€呮湁鍚嶅瓧鐨?
+                // 仅同步有手机号且是联系人的项，或至少有名字的项
                 const phone = (c.phoneNumber || '').replace(/[^\d+]/g, '');
-                const name = c.name || c.pushname || c.verifiedName || 'WhatsApp鐢ㄦ埛';
+                const name = c.name || c.pushname || c.verifiedName || 'WhatsApp用户';
                 const rawContactId =
                     c.id?._serialized ||
                     c.id?.toString?.() ||
@@ -3903,16 +3898,16 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
                         chatIdentity: chatIdentity,
                         platform: 'WhatsAPP',
                         addTime: nowStr,
-                        source: '鑷姩鎵弿'
+                        source: '自动扫描'
                     });
 
-                    // 缂撳啿鍚嶇О鍒板彿鐮佺殑鏄犲皠锛屼緵閲嶇矇鎵撴爣绛夊姛鑳藉揩閫熷尮閰?
+                    // 缓存名称到号码的映射，供重粉打标等功能快速匹配
                     window._contactNameToPhoneMap = window._contactNameToPhoneMap || new Map();
                     window._contactNameToPhoneMap.set(name, phone.replace(/[^\d]/g, ''));
                 }
             });
             state.contactPersonList = fans
-            console.log(`馃搰 [Contacts] 鏈夋晥绮変笣鏁伴噺: ${fans.length} / 鎬昏: ${contactsRaw.length}`);
+            console.log(`[Contacts] 有效粉丝数量: ${fans.length} / 总计: ${contactsRaw.length}`);
 
             // 鑾峰彇褰撳墠璐︽埛淇℃伅
             const myPhone = getMyPhone();
