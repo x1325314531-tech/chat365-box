@@ -2,7 +2,7 @@
 
 // ==========================================================
 
-// ---------- 鍘熺敓闄勪欢/濯掍綋棰勮璁╄矾涓庝腑鏂囨帓鏌ユ棩蹇楋紙涓?06 閰嶅悎锛?----------
+// ---------- 原生附件/媒体预览让路与中文排查日志（与 06 配合） ----------
 function shouldYieldToNativeWhatsAppUi(footer = document.querySelector('footer')) {
     const nativePauseUntil = Math.max(
         Number(window._chat365_state?._nativeFooterUiSuspendedUntil || 0),
@@ -80,9 +80,9 @@ function isNativeUploadDebugActive() {
 function logNativeUploadDebug(label, extra = null) {
     if (!isNativeUploadDebugActive()) return;
     if (extra !== null) {
-        console.log(`[鍘熺敓涓婁紶鎺掓煡] ${label}`, extra);
+        console.log(`[原生上传排查] ${label}`, extra);
     } else {
-        console.log(`[鍘熺敓涓婁紶鎺掓煡] ${label}`);
+        console.log(`[原生上传排查] ${label}`);
     }
 }
 
@@ -130,8 +130,8 @@ function detectUploadIntentFromActionHost(actionHost) {
         actionHost?.querySelector?.('[data-icon]')?.getAttribute?.('data-icon') || ''
     ].join(' ').toLowerCase();
 
-    if (/(photo|photos|video|media|gallery|image|images|鍥剧墖|鐓х墖|瑙嗛)/.test(actionText)) return 'photos_videos';
-    if (/(document|documents|file|files|doc|pdf|鏂囨。|鏂囦欢)/.test(actionText)) return 'documents';
+    if (/(photo|photos|video|media|gallery|image|images|图片|照片|视频)/.test(actionText)) return 'photos_videos';
+    if (/(document|documents|file|files|doc|pdf|文档|文件)/.test(actionText)) return 'documents';
     return 'unknown';
 }
 
@@ -521,7 +521,7 @@ function updatePreviewUI(text, isLoading = false) {
         }
     }
 
-    // 鍏抽敭淇锛氱‘淇?previewNode 濮嬬粓鍦ㄥ綋鍓嶇殑 footer 涓?(闃叉浼氳瘽鍒囨崲瀵艰嚧鐨?DOM 涓㈠け)
+    // 关键修正：确保 previewNode 始终挂在当前 footer 上，避免会话切换导致 DOM 丢失
     if (footer && previewNode && previewNode.parentElement !== footer) {
         footer.style.position = 'relative';
         footer.appendChild(previewNode);
@@ -533,25 +533,25 @@ function updatePreviewUI(text, isLoading = false) {
         let headerHtml = `
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
                 <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 12px; font-weight: 600; color: #2ed36a;">缈昏瘧棰勮</span>
-                    <span style="font-size: 10px; color: #8696a0; margin-top: 4px;"> 鍙屽嚮璇戞枃鍖哄煙鍗冲彲杩涜淇敼锛屽湪娑堟伅杈撳叆妗嗘寜 Enter 鍙戦€佹渶缁堣瘧鏂?/span>
+                    <span style="font-size: 12px; font-weight: 600; color: #2ed36a;">翻译预览</span>
+                    <span style="font-size: 10px; color: #8696a0; margin-top: 4px;">双击译文区域即可进行修改，在消息输入框按 Enter 发送最终译文</span>
                     ${isLoading ? '<div class="preview-spinner"></div>' : ''}
                 </div>
                 ${!isLoading && text ? `
                     <div style="display: flex; gap: 4px;">
-                        <div class="preview-action-btn" id="previewRestoreBtn" title="鎭㈠鏂囨湰">
+                        <div class="preview-action-btn" id="previewRestoreBtn" title="恢复文本">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
                                 <path d="M3 3v5h5"></path>
                             </svg>
                         </div>
-                        <div class="preview-action-btn" id="previewCopyBtn" title="澶嶅埗鏂囨湰">
+                        <div class="preview-action-btn" id="previewCopyBtn" title="复制文本">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                             </svg>
                         </div>
-                        <div class="preview-action-btn" id="previewEditBtn" title="淇敼鏂囨湰">
+                        <div class="preview-action-btn" id="previewEditBtn" title="修改文本">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
@@ -564,13 +564,13 @@ function updatePreviewUI(text, isLoading = false) {
 
         let contentHtml = isLoading ?
             `<div style="color: #8696a0; font-style: italic;">...</div>` :
-            `<div id="previewTextContainer" style="color: #3b3c3e; line-height: 1.4; font-weight: 450; cursor: pointer; min-height: 20px; margin-left:120px" title="鍙屽嚮杩涜淇敼">${text}</div>`;
+            `<div id="previewTextContainer" style="color: #3b3c3e; line-height: 1.4; font-weight: 450; cursor: pointer; min-height: 20px; margin-left:120px" title="双击进行修改">${text}</div>`;
 
         previewNode.innerHTML = headerHtml + contentHtml;
         previewNode.style.display = 'flex';
 
         if (!isLoading && text) {
-            // 缁戝畾浜嬩欢
+            // 绑定事件
             const textContainer = previewNode.querySelector('#previewTextContainer');
             const restoreBtn = previewNode.querySelector('#previewRestoreBtn');
             const copyBtn = previewNode.querySelector('#previewCopyBtn');
@@ -585,7 +585,7 @@ function updatePreviewUI(text, isLoading = false) {
                 textContainer.style.outline = 'none';
                 textContainer.focus();
 
-                // 鑱氱劍鍙婂叏閫?
+                // 聚焦并全选
                 const range = document.createRange();
                 range.selectNodeContents(textContainer);
                 const selection = window.getSelection();
@@ -606,7 +606,7 @@ function updatePreviewUI(text, isLoading = false) {
                         e.stopImmediatePropagation();
                         currentPreviewText = textContainer.innerText;
                         textContainer.blur();
-                        // 缁撴潫缂栬緫锛屼絾涓嶇珛鍗冲彂閫侊紝璁╃敤鎴峰湪涓昏緭鍏ユ鍥炶溅纭
+                        // 结束编辑，但不立即发送，让用户在主输入框回车确认
                     }
                 };
             };
@@ -635,7 +635,7 @@ function updatePreviewUI(text, isLoading = false) {
         previewNode.classList.remove('preview-show');
     }
 
-    // 鏅鸿兘鍙屽悜楂樺害寰皟锛氶潰鏉挎樉绀烘垨闅愯棌鏃剁珛鍗冲井璋冨苟鎺掑伐鍏锋爮浣嶇疆
+    // 智能双向高度微调：面板显示或隐藏时立即微调并重排工具栏位置
     if (typeof window.adjustToolbarsWrapperPosition === 'function') {
         window.adjustToolbarsWrapperPosition();
     }
@@ -647,7 +647,7 @@ function updatePreviewUI(text, isLoading = false) {
     }
 }
 
-// 鏍囧織浣嶏細褰撶▼搴忓唴閮ㄨ皟鐢?sendMsg() 鏃讹紝璺宠繃鍙戦€佹寜閽殑缈昏瘧鎷︽埅
+// 标志位：当程序内部调用 sendMsg() 时，跳过发送按钮的翻译拦截
 window._isSendingProgrammatically = window._isSendingProgrammatically || false;
 window._chat365_scrollBottomTimers = window._chat365_scrollBottomTimers || {};
 
@@ -672,10 +672,10 @@ function scheduleScrollChatToBottomAggressive(reason = 'unknown', options = {}) 
     delays.forEach(delay => {
         const timerId = setTimeout(() => {
             try {
-                console.log(`馃摐 [Scroll] 瑙﹀彂琛ュ伩婊氬姩: ${reason} (+${delay}ms)`);
+                console.log(`[Scroll] 触发补偿滚动: ${reason} (+${delay}ms)`);
                 scrollChatToBottomAggressive();
             } catch (error) {
-                console.error('鉂?[Scroll] 琛ュ伩婊氬姩澶辫触:', error);
+                console.error('[Scroll] 补偿滚动失败:', error);
             }
         }, delay);
         window._chat365_scrollBottomTimers[category].push(timerId);
@@ -732,17 +732,17 @@ function sendMsg(retryCount = 0) {
     }
 }
 
-// 鏍囧織浣嶏細闃叉閲嶅瑙﹀彂棰勮纭
+// 标志位：防止重复触发预览确认
 window._isConfirmingPreview = window._isConfirmingPreview || false;
 
 function hasActiveTranslationPreview() {
     return !!(previewNode && previewNode.style.display === 'flex' && currentPreviewText && currentPreviewText.trim());
 }
 
-// 纭骞跺彂閫侀瑙堢殑鏈€缁堝唴瀹?
+// 确认并发送预览中的最终内容
 async function confirmPreviewAndSend() {
     if (_isConfirmingPreview || !currentPreviewText || !currentPreviewText.trim()) {
-        console.log('馃毇 [Confirm] 纭璺宠繃:', {
+        console.log('[Confirm] 确认发送跳过:', {
             isConfirming: _isConfirmingPreview,
             hasSource: !!lastPreviewedSource,
             hasCurrent: !!currentPreviewText
@@ -758,7 +758,7 @@ async function confirmPreviewAndSend() {
     const finalTranslated = latestPreviewText;
     const original = (lastPreviewedSource || '').trim();
 
-    // --- 鏂板锛氫腑鏂囨秷鎭嫤鎴€昏緫 ---
+    // --- 新增：中文消息拦截逻辑 ---
     if (original && shouldBlockChinese(original)) {
         console.warn('[Confirm] 原消息包含中文，拦截发送');
         window.electronAPI.showNotification({
@@ -770,7 +770,7 @@ async function confirmPreviewAndSend() {
 
     }
 
-    // 棰勮妯″紡鐩殑灏辨槸鍙戝鏂囷紝璇戞枃鍚腑鏂囨椂鏃犳潯浠舵嫤鎴?
+    // 预览模式的目标就是发外文，译文含中文时无条件拦截
     if (containsChinese(finalTranslated)) {
         console.warn('[Confirm] 译文包含中文，拦截发送');
         window.electronAPI.showNotification({
@@ -781,10 +781,10 @@ async function confirmPreviewAndSend() {
         return;
     }
 
-    console.log('馃殌 [Confirm] 寮€濮嬪彂閫佹渶缁堝唴瀹?', finalTranslated.substring(0, 30));
+    console.log('[Confirm] 开始发送最终内容:', finalTranslated.substring(0, 30));
 
     try {
-        // 1. 绔嬪嵆娓呴櫎棰勮 UI
+        // 1. 立即清除预览 UI
         updatePreviewUI(null);
         if ((globalConfig?.sendAutoTranslate && globalConfig?.translatePreview) || (globalAiTranslateConfig?.aiTranslationToggle == 'ai' && globalAiTranslateConfig?.aiTranslationPreview)) {
             const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
@@ -841,19 +841,19 @@ async function confirmPreviewAndSend() {
             }
             return;
         }
-        // 2. 妯℃嫙鍘熺敓閿洏杈撳叆鏈€缁堣瘧鏂?
+        // 2. 模拟原生键盘输入最终译文
         const result = await window.electronAPI.simulateTyping({
             text: finalTranslated,
             clearFirst: true
         });
 
         if (result && result.success) {
-            // 缁?WhatsApp/Lexical 涓€鐐圭偣澶勭悊 DOM 鐨勬椂闂?
+            // 给 WhatsApp/Lexical 一点处理 DOM 的时间
             setTimeout(() => {
                 sendMsg();
                 console.log('[Confirm] 最终内容已发送');
 
-                // 3. 寤惰繜娣诲姞鍘熸枃瀵圭収鏄剧ず锛堢瓑寰?DOM 娓叉煋鍑烘柊娑堟伅锛?
+                // 3. 延迟添加原文对照显示，等待 DOM 渲染出新消息
                 if (original) {
                     setTimeout(() => {
                         addOriginalTextToSentMessage(original, finalTranslated);
@@ -866,14 +866,14 @@ async function confirmPreviewAndSend() {
                 currentPreviewText = '';
             }, 150);
         } else {
-            console.error('鉂?[Confirm] 妯℃嫙杈撳叆澶辫触:', result?.error);
+            console.error('[Confirm] 模拟输入失败:', result?.error);
             window.electronAPI.showNotification({
                 message: '发送失败，请手动尝试',
                 type: 'is-danger'
             });
         }
     } catch (e) {
-        console.error('鉂?[Confirm] 寮傚父:', e);
+        console.error('[Confirm] 发送确认异常:', e);
     } finally {
         // 绋嶅井寤惰繜閲嶇疆閿侊紝闃叉鐢变簬杈撳叆浜嬩欢瀵艰嚧鐨勭珵鎬?
         setTimeout(() => { _isConfirmingPreview = false; }, 500);
@@ -887,7 +887,7 @@ function startMonitor() {
     }
     console.log('鉁?杩涘叆 startMonitor 鍑芥暟');
 
-    // 鑾峰彇鍙紪杈戠殑 div 娑堟伅杈撳叆妗嗗厓绱?
+    // 获取可编辑的 div 消息输入框元素
     let editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
 
     console.log('输入框元素:', editableDiv ? '找到' : '未找到');
@@ -913,8 +913,8 @@ function startMonitor() {
 
 // ================= 鍏ㄥ眬浜嬩欢浠ｇ悊 =================
 /**
- * 鏍稿績锛氫娇鐢ㄥ叏灞€鎹曡幏闃舵浠ｇ悊浜嬩欢锛屽交搴曞厤鐤?WhatsApp (React) 瀵?footer 鎴栬緭鍏ユ鐨勯噸寤恒€?
- * 鏃犺杈撳叆妗嗕綍鏃惰閿€姣侀噸閾革紝鐩戝惉姘歌繙鐢熸晥銆?
+ * 核心：使用全局捕获阶段代理事件，彻底免疫 WhatsApp(React) 对 footer 或输入框的重建
+ * 无论输入框何时被销毁重挂，监听都能持续生效
  */
 function setupGlobalInputDelegation() {
     if (window._chat365_globalDelegationSetup) return;
@@ -1345,28 +1345,28 @@ function renderAdditionalTextBelow(span, text, className = 'original-text-result
         }
     } catch (e) { }
 }
-// 鍒嗙浜嬩欢澶勭悊鍑芥暟锛屼究浜庣鐞?
+// 分离事件处理函数，便于管理
 function handleKeyDown(event) {
     if (event.key === 'Enter' && !event.ctrlKey && !event.shiftKey) {
-        console.log('馃幑 [handleKeyDown] 妫€娴嬪埌鍥炶溅鍙戦€?..', {
+        console.log('[handleKeyDown] 检测到回车发送...', {
             hasGlobalConfig: !!globalConfig,
             isAuto: globalConfig?.sendAutoTranslate,
             isAi: globalAiConfig?.aiReplyToggle
         });
-        // --- 1. 鑾峰彇骞舵牎楠屽熀纭€鍐呭 ---
+        // --- 1. 获取并校验基础内容 ---
         const inputText = getInputContent();
 
-        // 绾〃鎯呭垽鏂細濡傛灉杈撳叆妗嗛噷鏈?span (琛ㄦ儏) 涓旀枃瀛楀唴瀹逛负绌猴紝瑙嗕负绾〃鎯咃紝鐩存帴鏀捐
+        // 纯表情判断：如果输入框里只有 span(表情) 且文字内容为空，视为纯表情，直接放行
         const hasEmojiSpan = document.querySelector('footer div[contenteditable="true"]')?.querySelector('span');
         if (hasEmojiSpan && (!inputText || !inputText.trim())) {
-            console.log('馃榾 绾〃鎯呭彂閫侊紝鐩存帴鏀捐');
+            console.log('[handleKeyDown] 纯表情发送，直接放行');
             window._chat365_state.lastSendTime = Date.now();
             return;
         }
 
         if (!inputText || !inputText.trim()) return;
 
-        // 鏍稿績淇锛氱珛鍗冲悓姝ユ嫤鎴紝闃叉寮傛瀵艰嚧鍙戦€佷腑鏂?
+        // 核心修复：立即同步拦截，防止异步导致发送中断
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -1457,7 +1457,7 @@ function handleKeyDown(event) {
     }
 }
 
-// 鑾峰彇杈撳叆妗嗗唴瀹圭殑鍑芥暟
+// 获取输入框内容的函数
 function getInputContent() {
     let editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
     // 浼樺厛浣跨敤 innerText锛屽洜涓哄畠鑳芥洿濂藉湴澶勭悊鎹㈣鍧?(<div>/p/<br>) 杞崲涓烘枃瀛?
@@ -1467,7 +1467,7 @@ function getInputContent() {
 // 鏁忔劅璇嶆娴嬪嚱鏁?
 async function checkSensitiveContent(text) {
     try {
-        console.log('馃攳 寮€濮嬫晱鎰熻瘝鍙婄壒娈婂唴瀹规娴?', text);
+        console.log('[Check] 开始敏感词及特殊内容检测:', text);
         const tenantConfig = await initTenantConfig()
         // 浣跨敤 electronAPI 璋冪敤鍚庣鎺ュ彛
         const result = await window.electronAPI.checkSensitiveContent({ content: text, tenantConfig: tenantConfig });
@@ -1485,7 +1485,7 @@ async function checkSensitiveContent(text) {
         };
 
     } catch (error) {
-        console.error('鉂?鏁忔劅璇嶆娴嬪け璐?', error);
+        console.error('[Check] 敏感词检测失败:', error);
         // 妫€娴嬪け璐ユ椂锛屼负浜嗕笉褰卞搷姝ｅ父娌熼€氾紝鍏佽鍙戦€?
         return {
             isSensitive: false,
@@ -1499,7 +1499,7 @@ async function checkSensitiveContent(text) {
 // 鎵ц缈昏瘧娴佺▼
 async function executeTranslationFlow(inputText) {
     try {
-        console.log('馃攧 寮€濮嬬炕璇戞祦绋嬶紝鍘熸枃:', inputText);
+        console.log('[Translate] 开始翻译流程，原文:', inputText);
 
         // --- 鏂板锛氫腑鏂囨秷鎭嫤鎴€昏緫 ---
         if (shouldBlockChinese(inputText)) {
@@ -1523,13 +1523,13 @@ async function executeTranslationFlow(inputText) {
             return;
         }
 
-        // --- 缈昏瘧棰勮鍔犺浇鐘舵€?---
+        // --- 翻译预览加载状态 ---
         const _isPreviewEnabled = !!(globalConfig?.translatePreview || globalAiTranslateConfig?.aiTranslationPreview);
         if (_isPreviewEnabled) {
             updatePreviewUI('', true);
         }
 
-        // 鏄剧ず鏄剧ず鍔犺浇鐘舵€?(杈撳叆妗嗙骇鍒殑 loading)
+        // 显示输入框级别的 loading 状态
         const loadingNode = generateLoadingNode();
         loadingNode.id = 'editDivLoadingNode';
         operationNode('add', loadingNode, document.querySelector('footer div[contenteditable="true"]')?.parentNode?.parentNode);
@@ -1538,7 +1538,7 @@ async function executeTranslationFlow(inputText) {
 
         let result;
         if (fyType === 5) {
-            console.log('馃摑 璋冪敤 AI 缈昏瘧API (agentChatTranslate)...');
+            console.log('[Translate] 调用 AI 翻译 API (agentChatTranslate)...');
             // 1. 鑾峰彇 AI 缈昏瘧閰嶇疆
             const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
             const sessionId = formatSessionId(rawChatId);
@@ -1552,10 +1552,10 @@ async function executeTranslationFlow(inputText) {
                     });
                     if (sessionCfg && sessionCfg.IsIndependentConfig) {
                         configResData = sessionCfg;
-                        console.log('馃摑 [AI 缈昏瘧] 鍛戒腑鐙珛缈昏瘧閰嶇疆');
+                        console.log('[AI 翻译] 命中独立翻译配置');
                     }
                 } catch (e) {
-                    console.error('馃摑 [AI 缈昏瘧] 鑾峰彇鐙珛閰嶇疆澶辫触:', e);
+                    console.error('[AI 翻译] 获取独立配置失败:', e);
                 }
             }
 
@@ -1563,7 +1563,7 @@ async function executeTranslationFlow(inputText) {
                 configResData = await window.electronAPI.ipcRenderer.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
                     platform: 'whatsapp'
                 });
-                console.log('馃摑 [AI 缈昏瘧] 浣跨敤鍏ㄥ眬缈昏瘧閰嶇疆');
+                console.log('[AI 翻译] 使用全局翻译配置');
             }
 
             const sendSettings = configResData?.sendSettings || {};
@@ -1602,7 +1602,7 @@ async function executeTranslationFlow(inputText) {
                 history: history
             };
 
-            console.log('馃摑 AI 缈昏瘧璇锋眰鍙傛暟:', params);
+            console.log('[AI 翻译] 请求参数:', params);
 
             // 4. 璋冪敤涓昏繘绋嬫帴鍙?
             const translateRes = await window.electronAPI.ipcRenderer.invoke('agent-chat-translate', params);
@@ -1614,8 +1614,8 @@ async function executeTranslationFlow(inputText) {
             }
         } else {
             // 璋冪敤鏅€氱炕璇?API
-            console.log('馃摑 璋冪敤鏅€氱炕璇慉PI...');
-            console.log('馃摑璇█鏉ユ簮', globalConfig);
+            console.log('[Translate] 调用普通翻译 API...');
+            console.log('[Translate] 语言来源配置', globalConfig);
             result = await translateTextAPI(inputText, globalConfig?.sendAutoSourceLang, globalConfig?.sendAutoTargetLang);
         }
 
@@ -1629,7 +1629,7 @@ async function executeTranslationFlow(inputText) {
 
             // --- 缈昏瘧缁撴灉涓枃鎷︽埅閫昏緫 ---
             if (shouldBlockChinese(finalInput, true)) {
-                console.warn('馃毇 [Execute] 璇戞枃鍖呭惈涓枃');
+                console.warn('[Execute] 译文包含中文');
                 if (!_isPreviewEnabled) {
                     // 鐩村彂妯″紡锛氱洿鎺ユ嫤鎴紝鎻愮ず鐢ㄦ埛
                     operationNode('remove', document.getElementById('editDivLoadingNode'));
@@ -1661,9 +1661,9 @@ async function executeTranslationFlow(inputText) {
         // 绉婚櫎鍔犺浇鐘舵€?
         operationNode('remove', loadingNode);
 
-        // --- 鏍稿績缈昏瘧棰勮閫昏緫锛堝悓鏃跺吋瀹规櫘閫氱炕璇戝拰 AI 缈昏瘧鐨勯瑙堝紑鍏筹級---
+        // --- 核心翻译预览逻辑（同时兼容普通翻译和 AI 翻译的预览开关）---
         if (_isPreviewEnabled && result && result.success) {
-            console.log('馃憖 寮€鍚簡缈昏瘧棰勮锛屾樉绀鸿瘧鏂囧苟淇濈暀鍘熸枃');
+            console.log('[Preview] 已开启翻译预览，显示译文并保留原文');
             lastPreviewedTranslation = result.data;
             currentPreviewText = result.data;
             lastPreviewedSource = inputText;
@@ -1707,7 +1707,7 @@ async function executeTranslationFlow(inputText) {
             return;
         }
 
-        console.log('鈱笍 浣跨敤鍘熺敓閿洏妯℃嫙杈撳叆骞跺彂閫?..');
+        console.log('[Translate] 使用原生键盘模拟输入并发送...');
         const typResult = await window.electronAPI.simulateTyping({
             text: finalInput,
             clearFirst: true
@@ -1724,7 +1724,7 @@ async function executeTranslationFlow(inputText) {
             }, 200);
         }
     } catch (error) {
-        console.error('鉂?缈昏瘧杩囩▼鍑洪敊:', error);
+        console.error('[Translate] 翻译过程出错:', error);
         operationNode('remove', document.getElementById('editDivLoadingNode'));
         updatePreviewUI(null);
         sendMsg();
@@ -2114,9 +2114,9 @@ function getChatHistory(count = 3) {
 }
 
 /**
- * 寮哄姏婊氬姩鑱婂ぉ鍖哄煙鍒板簳閮?
- * 绛栫暐锛氫紭鍏堢偣鍑?WhatsApp 鍘熺敓鐨?婊氬姩鍒板簳閮?鎸夐挳锛屽叾娆?scrollIntoView 鏈€鍚庝竴鏉℃秷鎭?
- * 鍥犱负 WhatsApp 浣跨敤铏氭嫙婊氬姩鍒楄〃锛屾墜鍔ㄨ scrollTop 浼氳鍏跺唴閮ㄩ€昏緫瑕嗙洊
+ * 强力滚动聊天区域到底部
+ * 策略：优先点击 WhatsApp 原生“滚动到底部”按钮，其次 scrollIntoView 最后一条消息
+ * 因为 WhatsApp 使用虚拟滚动列表，手动设 scrollTop 会被其内部逻辑覆盖
  */
 let _scrollAggressiveTimer = null;
 function scrollChatToBottomAggressive() {
@@ -2128,7 +2128,7 @@ function scrollChatToBottomAggressive() {
     }
 
     function doScroll() {
-        // 绛栫暐1锛氱偣鍑?WhatsApp 鍘熺敓鐨?"婊氬姩鍒板簳閮? 鎸夐挳锛堟渶鍙潬锛?
+        // 策略1：点击 WhatsApp 原生“滚动到底部”按钮（最可靠）
         const scrollDownBtn = document.querySelector('[data-testid="chat-composer-scroll-to-bottom"]') ||
             document.querySelector('span[data-icon="chevron-down"]')?.closest('button') ||
             document.querySelector('span[data-icon="chevron-down"]')?.closest('[role="button"]') ||
@@ -2159,7 +2159,7 @@ function scrollChatToBottomAggressive() {
                 const style = window.getComputedStyle(div);
                 if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && div.scrollHeight > div.clientHeight + 50) {
                     div.scrollTop = div.scrollHeight;
-                    console.log('馃摐 [Scroll] 宸查€氳繃 scrollTop 鍏滃簳婊氬姩');
+                    console.log('[Scroll] 已通过 scrollTop 兜底滚动');
                     return true;
                 }
             }
@@ -2172,7 +2172,7 @@ function scrollChatToBottomAggressive() {
         // 鍒涘缓涓€涓嚱鏁扮敤浜庡仠姝㈠己鍔涙粴鍔ㄩ€昏緫骞舵竻鐞嗙洃鍚櫒
         const stopAggressive = () => {
             if (_scrollAggressiveTimer) {
-                console.log('馃洃 [Scroll] 妫€娴嬪埌鐢ㄦ埛浜や簰锛屽仠姝㈠己鍔涙粴鍔ㄥ畾鏃跺櫒');
+                console.log('[Scroll] 检测到用户交互，停止强制滚动定时器');
                 clearInterval(_scrollAggressiveTimer);
                 _scrollAggressiveTimer = null;
             }
@@ -2211,7 +2211,7 @@ function scrollChatToBottomAggressive() {
     }, 300);
 }
 
-// 鐩戞帶涓昏妭鐐?
+// 监听主节点
 function monitorMainNode() {
     const observer = new MutationObserver((mutationsList, observer) => {
         for (let mutation of mutationsList) {
@@ -2264,7 +2264,7 @@ function monitorMainNode() {
                         const rawChatId = getChatIdFromNode(targetNode) || getCurrentChatId();
                         const initialChatId = formatSessionId(rawChatId);
                         window._chat365_state.currentChatId = initialChatId;
-                        console.log('馃摤 [Session] 鍒囨崲鍒颁細璇?(绮惧噯鍚屾):', initialChatId);
+                        console.log('[Session] 切换到会话（精确同步）:', initialChatId);
 
                         window.electronAPI.ipcRenderer.send('chat-id-change', {
                             chatId: initialChatId
@@ -2278,7 +2278,7 @@ function monitorMainNode() {
                         setTimeout(() => {
                             const refinedId = formatSessionId(getCurrentChatId());
                             if (refinedId !== '' && refinedId !== initialChatId) {
-                                console.log('馃攧 [Session] 淇浼氳瘽 ID (Header 宸叉洿鏂?:', refinedId);
+                                console.log('[Session] 修正会话 ID（Header 已更新）:', refinedId);
                                 window._chat365_state.currentChatId = refinedId;
 
                                 // ID 淇鍚庯紝閲嶆柊鍙戦€侀€氱煡骞跺埛鏂伴厤缃?
@@ -2713,7 +2713,7 @@ function monitorMainNode() {
 
 
     // ==========================================================
-    // 渚ц竟鏍忔媺浼稿姛鑳?(杞寮忔敞鍏?- 鏇村吋瀹逛笖鍙潬)
+    // 侧边栏拉伸功能（监听式注入，更兼容也更可靠）
     // ==========================================================
     function initSidebarResize() {
         if (typeof window.isWhatsAppNativeMediaPreviewActive === 'function' &&
@@ -3089,8 +3089,8 @@ function addTranslateButtonWithSelect() {
     // 鍒涘缓鎸夐挳
     const button = document.createElement('button');
     button.id = 'footerTranslateButton';
-    button.innerHTML = `馃寪`;
-    button.title = '鍥剧墖缈昏瘧璁剧疆';
+    button.innerHTML = `🖼`;
+    button.title = '图片翻译设置';
     button.style.cssText = `
         background: none;
         border: none;
