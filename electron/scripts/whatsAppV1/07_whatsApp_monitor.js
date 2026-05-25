@@ -280,6 +280,152 @@ function teardownSidebarResizeUi(reason = '') {
 
 window.teardownSidebarResizeUi = teardownSidebarResizeUi;
 
+function disconnectInjectAiToolbarWatcher(reason = '') {
+    const state = window._chat365_state || {};
+    if (state._injectAiToolbarObserver) {
+        try {
+            state._injectAiToolbarObserver.disconnect();
+        } catch (_) { }
+        state._injectAiToolbarObserver = null;
+    }
+    if (state._injectAiToolbarObserverTimer) {
+        clearTimeout(state._injectAiToolbarObserverTimer);
+        state._injectAiToolbarObserverTimer = null;
+    }
+    if (reason) {
+        console.log('[AI] 停止监听工具栏补注入', { reason });
+    }
+}
+
+function scheduleInjectAiToolbarBurst(reason = 'unknown', delays = [0, 80, 180, 320, 520, 900, 1400]) {
+    window._chat365_state = window._chat365_state || {};
+    disconnectInjectAiToolbarWatcher(`重新建立监听: ${reason}`);
+
+    const logAndTryInject = (trigger = 'unknown') => {
+        const footer = document.querySelector('footer');
+        const composer = footer?.querySelector('div[contenteditable="true"]');
+        const wrapperEl = document.getElementById('chat365-toolbars-wrapper');
+        const currentChatId =
+            window._chat365_state?.currentChatId ||
+            (typeof getCurrentChatId === 'function' ? getCurrentChatId() : '');
+        const shouldYield = shouldYieldToNativeWhatsAppUi();
+        const hasWrapper = !!wrapperEl;
+
+        console.log('[AI] 联系人切换后补注入工具栏', {
+            reason,
+            trigger,
+            shouldYield,
+            hasFooter: !!footer,
+            footer: footer ? summarizeChat365Node(footer) : '未找到',
+            hasComposer: !!composer,
+            composer: composer ? summarizeChat365Node(composer) : '未找到',
+            hasWrapper,
+            wrapper: hasWrapper ? summarizeChat365Node(wrapperEl) : '未找到',
+            currentChatId: currentChatId || '未找到',
+        });
+
+        if (shouldYield) return false;
+        if (!footer || !composer || !currentChatId) return false;
+         
+        if (typeof injectAiToolbar === 'function'&&  hasWrapper) {
+            injectAiToolbar();
+        }
+
+        const injectedWrapper = document.getElementById('chat365-toolbars-wrapper');
+        if (injectedWrapper) {
+            disconnectInjectAiToolbarWatcher(`注入成功: ${reason}`);
+            return true;
+        }
+        return false;
+    };
+
+    logAndTryInject('immediate');
+
+    const observeTarget = document.getElementById('main') || document.body;
+    const observer = new MutationObserver(() => {
+        logAndTryInject('mutation');
+    });
+    observer.observe(observeTarget, { childList: true, subtree: true, attributes: true });
+    window._chat365_state._injectAiToolbarObserver = observer;
+
+    // window._chat365_state._injectAiToolbarObserverTimer = setTimeout(() => {
+    //     disconnectInjectAiToolbarWatcher(`监听超时: ${reason}`);
+    // }, 4000);
+}
+
+function setupSidebarResizeObserver() {
+    if (window._chat365_sidebarResizeObserver) return;
+
+    let debounceTimer = null;
+    const triggerResizeSync = (reason = 'unknown') => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+            try {
+                console.log('[Sidebar] 监听到布局变化，准备同步侧边栏宽度', { reason });
+                if (typeof window.initSidebarResize === 'function') {
+                    window.initSidebarResize();
+                } else {
+                    console.warn('[Sidebar] 同步侧边栏宽度跳过: initSidebarResize 尚未挂载到 window');
+                }
+            } catch (error) {
+                console.warn('[Sidebar] 同步侧边栏宽度失败:', reason, error);
+            }
+        }, 80);
+    };
+
+    triggerResizeSync('setupSidebarResizeObserver 初始触发');
+
+    const observer = new MutationObserver((mutations) => {
+        let shouldSync = false;
+        for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+                const target = mutation.target;
+                if (!(target instanceof Element)) continue;
+                if (
+                    target.id === 'side' ||
+                    target.id === 'main' ||
+                    target.tagName === 'HEADER' ||
+                    target.matches?.('[data-testid="side-panel"], [data-testid="drawer-left"]')
+                ) {
+                    shouldSync = true;
+                    break;
+                }
+            }
+
+            if (mutation.type === 'childList') {
+                const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
+                for (const node of nodes) {
+                    if (!(node instanceof Element)) continue;
+                    if (
+                        node.id === 'side' ||
+                        node.id === 'main' ||
+                        node.tagName === 'HEADER' ||
+                        node.querySelector?.('#side, #main, header, [data-testid="side-panel"], [data-testid="drawer-left"]') ||
+                        node.matches?.('#side, #main, header, [data-testid="side-panel"], [data-testid="drawer-left"]')
+                    ) {
+                        shouldSync = true;
+                        break;
+                    }
+                }
+                if (shouldSync) break;
+            }
+        }
+
+        if (shouldSync) {
+            triggerResizeSync('MutationObserver');
+        }
+    });
+
+    observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style', 'aria-hidden']
+    });
+
+    window._chat365_sidebarResizeObserver = observer;
+}
+
 // 鏇存柊棰勮UI
 function updatePreviewUI(text, isLoading = false) {
     if (shouldYieldToNativeWhatsAppUi()) {
@@ -2083,9 +2229,9 @@ function monitorMainNode() {
                         processMessageList();
                         processImageMessageList();
                         processVoiceMessageList(); // 宸插寘鍚闊筹紝startVoiceMessageMonitor 涓嶅啀閲嶅
-                        initSidebarResize();
                         // startMonitor 宸茶縼绉昏嚦 setupInputObserver 浜嬩欢椹卞姩锛岀Щ闄よ疆璇?
                     }, 2000); // 銆愭€ц兘浼樺寲銆?00ms 鈫?2000ms锛屽ぇ骞呭噺灏?CPU 鍗犵敤
+                    setupSidebarResizeObserver();
                     setupAiToolbarObserver(); // 銆愭€ц兘浼樺寲銆?s杞 鈫?MutationObserver 浜嬩欢椹卞姩锛岄浂绌鸿浆 CPU 鍗犵敤
                     setupInputObserver();     // 銆愭€ц兘浼樺寲銆?s杞 startMonitor 鈫?MutationObserver 绮惧噯鎰熺煡杈撳叆妗嗘寕杞?
                     setupGlobalInputDelegation(); // 鍚姩鍏ㄥ眬浜嬩欢浠ｇ悊 (閿洏/鐐瑰嚮)
@@ -2126,6 +2272,7 @@ function monitorMainNode() {
 
                         // 鍒囨崲鑱旂郴浜烘椂绔嬪嵆鍚屾缈昏瘧閰嶇疆 (浼犲叆鏄庣‘ ID 閬垮厤绔炴€?
                         syncGlobalConfig(rawChatId);
+                        scheduleInjectAiToolbarBurst(`联系人切换 aria-selected: ${initialChatId}`);
 
                         // 2. 寤惰繜 300ms 鍐嶆楠岃瘉 (姝ゆ椂 Header 澶撮儴閫氬父宸插姞杞藉畬鎴愶紝鍙幏鍙栨洿鍑嗙‘鐨勫彿鐮?
                         setTimeout(() => {
@@ -2140,6 +2287,7 @@ function monitorMainNode() {
                                 });
                                 syncGlobalConfig();
                                 startMonitor(); // ID 淇鍚庡啀娆″皾璇曠粦瀹?
+                                scheduleInjectAiToolbarBurst(`联系人切换修正 chatId: ${refinedId}`);
                             }
                         }, 300);
 
@@ -2154,6 +2302,7 @@ function monitorMainNode() {
                         if (typeof injectAiToolbar === 'function') {
                             injectAiToolbar();
                         }
+                        scheduleInjectAiToolbarBurst(`联系人切换立即补注入: ${initialChatId}`);
 
                         // 寮哄埗婊氬姩鍒板簳閮紙鐙珛浜?processMessageList 鐨勫紓姝ョ炕璇戝畬鎴愭椂鏈猴級
                         scrollChatToBottomAggressive();
@@ -2176,6 +2325,7 @@ function monitorMainNode() {
                 window.electronAPI.ipcRenderer.send('chat-id-change', {
                     chatId: initialChatId
                 });
+                scheduleInjectAiToolbarBurst(`手动点击当前联系人: ${initialChatId}`);
             }
         }, true);
     }
@@ -2210,6 +2360,7 @@ function monitorMainNode() {
 
         // 棣栨绔嬪嵆鎵ц涓€娆★紙椤甸潰宸插瓨鍦?footer 鐨勫満鏅級
         triggerInject();
+        scheduleInjectAiToolbarBurst('setupAiToolbarObserver 初始触发', [0, 120, 260]);
 
         // 鏍稿績锛氱洃鍚?#main 瀛愭爲锛屾崟鎹?footer 琚?React 鏂板鐨勭灛闂?
         window._chat365_aiToolbarObserver = new MutationObserver((mutations) => {
@@ -2231,6 +2382,7 @@ function monitorMainNode() {
                     if (!document.getElementById('chat365-toolbars-wrapper')) {
                         console.log('[AI] footer 节点已重建，触发工具栏注入');
                         triggerInject();
+                        scheduleInjectAiToolbarBurst('footer 节点已重建');
                     }
                     break;
                 }
@@ -2275,6 +2427,7 @@ function monitorMainNode() {
 
         // 棣栨绔嬪嵆缁戝畾锛堣緭鍏ユ鍙兘宸插瓨鍦級
         triggerMonitor();
+        scheduleInjectAiToolbarBurst('setupInputObserver 初始触发', [80, 220, 420]);
 
         // 鏍稿績锛氱洃鍚?#main 鏁存５瀛愭爲锛屾崟鎹?editableDiv 琚?React 鎸傝浇鐨勭灛闂?
         window._chat365_inputObserver = new MutationObserver((mutations) => {
@@ -2289,6 +2442,7 @@ function monitorMainNode() {
                     if (isInputBox) {
                         console.log('馃幆 [Monitor] 妫€娴嬪埌杈撳叆妗嗚妭鐐瑰嚭鐜帮紝瑙﹀彂 startMonitor()');
                         triggerMonitor();
+                        scheduleInjectAiToolbarBurst('检测到输入框节点出现');
                         break;
                     }
                 }
@@ -2727,6 +2881,7 @@ function monitorMainNode() {
             });
         }
     }
+    window.initSidebarResize = initSidebarResize;
 
     /**
      * 涓烘帴鏀跺埌鐨勬秷鎭坊鍔犳墜鍔ㄧ炕璇戝浘鏍?
@@ -3627,7 +3782,6 @@ function initGlobalDomObserver() {
                 if (typeof processMessageList === 'function') processMessageList();
                 if (typeof processImageMessageList === 'function') processImageMessageList();
                 if (typeof processVoiceMessageList === 'function') processVoiceMessageList();
-                if (typeof initSidebarResize === 'function') initSidebarResize();
 
                 // --- 鏍稿績淇锛氶噸鏂扮粦瀹氳緭鍏ユ鍙婃寜閽洃鍚櫒锛岄槻姝㈠垏鎹㈣仈绯讳汉鍚庣洃鍚涪澶?---
                 if (typeof startMonitor === 'function') startMonitor();

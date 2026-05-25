@@ -150,15 +150,24 @@ function isNativeFooterUiSuspended() {
     const now = Date.now();
     const flowUntil = Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0);
     const suspendedUntil = Number(window._chat365_state?._nativeFooterUiSuspendedUntil || 0);
+    const footer = document.querySelector('footer');
+    const hasStandardFooter = hasWhatsAppStandardComposerFooterStructure(footer);
+    const hasNativePreviewDom = hasVisibleNativeMediaPreviewDom();
 
-    if (flowUntil > now) {
+    if (flowUntil > now && hasNativePreviewDom) {
         return true;
+    }
+    if (flowUntil > now && hasStandardFooter && !hasNativePreviewDom) {
+        window._chat365_state._nativeMediaPreviewFlowUntil = 0;
     }
     if (suspendedUntil <= now) {
         return false;
     }
-    if (typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive()) {
+    if (hasNativePreviewDom) {
         return true;
+    }
+    if (hasStandardFooter && !hasNativePreviewDom) {
+        window._chat365_state._nativeFooterUiSuspendedUntil = 0;
     }
     if (typeof tryResumeNativeFooterUi === 'function' && tryResumeNativeFooterUi()) {
         return false;
@@ -187,6 +196,26 @@ function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelec
     const hasLeftAction = actionRects.some(rect => rect.right <= composerRect.left + 18);
     const hasRightAction = actionRects.some(rect => rect.left >= composerRect.right - 18);
     return !!document.querySelector('div[data-testid="conversation-panel-wrapper"]') && hasLeftAction && hasRightAction;
+}
+
+function hasVisibleNativeMediaPreviewDom() {
+    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
+    if (mediaEditorCanvas instanceof HTMLElement && isVisibleChat365Element(mediaEditorCanvas)) {
+        return true;
+    }
+
+    const mediaViewerDialog = document.querySelector('div[data-animate-media-viewer="true"]');
+    if (mediaViewerDialog instanceof HTMLElement && isVisibleChat365Element(mediaViewerDialog)) {
+        return true;
+    }
+
+    return Array.from(document.querySelectorAll(
+        '#main img[src^="blob:"], #main video[src^="blob:"], #main canvas'
+    )).some(element =>
+        element instanceof HTMLElement &&
+        isVisibleChat365Element(element) &&
+        !element.closest('.message-in, .message-out, #image-translate-container, #chat365-pdr-panel')
+    );
 }
 
 function scheduleTryResumeNativeFooterUi(reason = 'unknown', delays = [60, 140, 260, 420, 700]) {
@@ -246,27 +275,19 @@ function markNativeFooterUiSuspended(duration = 45000) {
 }
 
 function isWhatsAppNativeMediaPreviewActive() {
-    if (Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0) > Date.now()) {
+    const footer = document.querySelector('footer');
+    const hasStandardFooter = hasWhatsAppStandardComposerFooterStructure(footer);
+    const hasNativePreviewDom = hasVisibleNativeMediaPreviewDom();
+
+    if (Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0) > Date.now() && hasNativePreviewDom) {
         return true;
     }
-
-    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
-    if (mediaEditorCanvas instanceof HTMLElement && isVisibleChat365Element(mediaEditorCanvas)) {
-        return true;
+    if (hasStandardFooter && !hasNativePreviewDom) {
+        window._chat365_state = window._chat365_state || {};
+        window._chat365_state._nativeMediaPreviewFlowUntil = 0;
+        return false;
     }
-
-    const mediaViewerDialog = document.querySelector('div[data-animate-media-viewer="true"]');
-    if (mediaViewerDialog instanceof HTMLElement && isVisibleChat365Element(mediaViewerDialog)) {
-        return true;
-    }
-
-    return Array.from(document.querySelectorAll(
-        '#main img[src^="blob:"], #main video[src^="blob:"], #main canvas'
-    )).some(element =>
-        element instanceof HTMLElement &&
-        isVisibleChat365Element(element) &&
-        !element.closest('.message-in, .message-out, #image-translate-container, #chat365-pdr-panel')
-    );
+    return hasNativePreviewDom;
 }
 
 function isWhatsAppStandardComposerFooter(footer = document.querySelector('footer')) {
