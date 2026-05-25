@@ -996,7 +996,7 @@
         }, 500);//每次 DOM 变化不会立刻重跑，而是 setTimeout(500ms) 节流调度，减少抖动。
       };
       run();//首次先 run() 一次，把当前可见消息扫一遍。
-      if(false){ //通过doc监听，会一致执行，暂时不用了。后续可以删除
+      if(true){ //通过doc监听，会一致执行，暂时不用了。后续可以删除====>先打开，后续再优化！！！
           const observer = new MutationObserver((mutations) => { 
             let shouldRun = false;
             for (const mutation of mutations) {
@@ -1068,6 +1068,6 @@
   langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
 
   ctx.getLatestConversationMessageTexts = getLatestConversationMessageTexts;
-  ctx.setupMessageTranslationUi = setupMessageTranslationUi;
+  ctx.setupMessageTranslationUi = setupMessageTranslationUi;//===>后续再优化：MutationObserver！！！
 })();
 

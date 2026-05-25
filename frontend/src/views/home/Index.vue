@@ -110,9 +110,9 @@ const menuItems = ref([
   { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
   { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
   { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
-  { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
+//  { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
   // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
-
+  
   // { id: 'tikTok', name:'TikTop', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0}
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);

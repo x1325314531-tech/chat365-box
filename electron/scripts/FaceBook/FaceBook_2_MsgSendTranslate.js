@@ -41,6 +41,19 @@
       ? ctx.getElement_ChatInput.bind(ctx)
       : () => null;
 
+  const hasPendingFileUploadInComposer = () => {
+    const wrap =
+      typeof ctx.getElement_ChatInputWrap === 'function'
+        ? ctx.getElement_ChatInputWrap()
+        : getThreadComposer?.();
+    const fileInput = wrap?.querySelector?.('input[type="file"]');
+    const parent = fileInput?.parentElement;
+    if (!fileInput || !parent) return false;
+    return Array.from(parent.children || []).some(
+      (node) => node !== fileInput && node.matches?.('div[role="list"]')
+    );
+  };
+
   /** 聚焦 Messenger 输入框并将光标移到正文末尾（contenteditable）。 */
   const focusChatInputCaretEnd = () => {
     const input = getElement_ChatInput();
@@ -662,7 +675,12 @@
     }
     const source = (getFacebookComposerText(sendBtnEl) || '').trim();
     if (!source) {
-      window._inner_show_dialog_tip_?.('（输入框为空，未发送）');
+      if (hasPendingFileUploadInComposer()) {
+        allowNativeComposerSendOnce = true;
+        sendBtnEl.click();
+        return;
+      }
+      window._inner_show_dialog_tip_?.('输入框为空，未发送');
       return;
     }
     // 纯数字或纯表情：不走翻译，直接发送。

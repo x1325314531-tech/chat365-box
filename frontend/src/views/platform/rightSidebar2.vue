@@ -176,15 +176,15 @@ defineExpose({
             class="icon-wrapper messenger-icon-bg"
           >
             <svg
-              class="messenger-logo-svg"
-              viewBox="0 0 24 24"
+              class="messenger-logo-svg facebook-logo-svg"
+              viewBox="5.5 2 13.5 20"
               width="22"
               height="22"
               aria-hidden="true"
             >
               <path
                 fill="#ffffff"
-                d="M12 0C5.24 0 0 4.952 0 11.64c0 3.499 1.434 6.521 3.769 8.61a.96.96 0 0 1 .323.683l.065 2.135a.96.96 0 0 0 1.347.85l2.381-1.053a.96.96 0 0 1 .641-.046A13 13 0 0 0 12 23.28c6.76 0 12-4.952 12-11.64S18.76 0 12 0m6.806 7.44c.522-.03.971.567.63 1.094l-4.178 6.457a.707.707 0 0 1-.977.208l-3.87-2.504a.44.44 0 0 0-.49.007l-4.363 3.01c-.637.438-1.415-.317-.995-.966l4.179-6.457a.706.706 0 0 1 .977-.21l3.87 2.505c.15.097.344.094.491-.007l4.362-3.008a.7.7 0 0 1 .364-.13"
+                d="M13.397 20.997v-8.196h2.774l.421-3.228h-3.195V8.102c0-.926.259-1.56 1.612-1.56h1.683V3.502c-.291-.042-1.283-.125-2.444-.125-2.415 0-4.088 1.455-4.088 4.141v2.055H7.278v3.228h2.862v8.196h3.257z"
               />
             </svg>
           </div>
@@ -375,7 +375,7 @@ defineExpose({
   margin: -20px 0 0 -20px;
   box-sizing: border-box;
   border-radius: 50%;
-  border: 2px solid rgba(0, 132, 255, 0.5);
+  border: 2px solid rgba(24, 119, 242, 0.5);
   opacity: 0;
   transform: scale(1);
   pointer-events: none;
@@ -406,24 +406,28 @@ defineExpose({
 }
 
 .messenger-icon-bg {
-  background: #0084ff !important;
+  background: #1877f2 !important;
   color: white !important;
-  box-shadow: 0 4px 10px rgba(0, 132, 255, 0.2);
+  box-shadow: 0 4px 10px rgba(24, 119, 242, 0.2);
 }
 
 .messenger-item:hover .icon-wrapper {
   transform: translateY(-1px);
-  box-shadow: 0 6px 15px rgba(0, 132, 255, 0.3);
+  box-shadow: 0 6px 15px rgba(24, 119, 242, 0.3);
 }
 
 .messenger-item .label {
-  color: #0084ff;
+  color: #1877f2;
   font-weight: 500;
 }
 
 .messenger-logo-svg {
   display: block;
   pointer-events: none;
+}
+
+.facebook-logo-svg {
+  flex-shrink: 0;
 }
 
 .x-icon-bg {
