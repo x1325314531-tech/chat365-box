@@ -240,7 +240,7 @@ function copyFilesToComposerInput(fromInput, toInput) {
         toInput.files = dataTransfer.files;
         return true;
     } catch (error) {
-        console.warn('copyFilesToComposerInput 失败:', error);
+        console.warn('[Upload] copyFilesToComposerInput 失败:', error);
         return false;
     }
 }
@@ -721,13 +721,13 @@ function sendMsg(retryCount = 0) {
             category: 'send',
             delays: [80, 260, 520, 900, 1400, 2200, 3200]
         });
-        console.log('消息已发送');
+        console.log('[Confirm] 消息已发送');
     } else {
         if (retryCount < 10) {
-            console.log(`发送按钮当前尚不存在，延迟 100ms 重试 (${retryCount + 1}/10)...`);
+            console.log(`[Confirm] 发送按钮当前尚不存在，延迟 100ms 重试 (${retryCount + 1}/10)...`);
             setTimeout(() => sendMsg(retryCount + 1), 100);
         } else {
-            console.log('发送按钮最终未找到，放弃点击发送。');
+            console.log('[Confirm] 发送按钮最终未找到，放弃点击发送');
         }
     }
 }
@@ -890,10 +890,10 @@ function startMonitor() {
     // 获取可编辑的 div 消息输入框元素
     let editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
 
-    console.log('输入框元素:', editableDiv ? '找到' : '未找到');
+    console.log('[Monitor] 输入框元素:', editableDiv ? '找到' : '未找到');
 
     if (editableDiv) {
-        console.log('已找到输入框，检查状态恢复');
+        console.log('[Monitor] 已找到输入框，检查状态恢复');
 
         // 关键增强：如果是会话切换触发的重新监听，检测是否有之前产生的未发送预览需要恢复
         if (lastPreviewedTranslation && lastPreviewedSource) {
@@ -903,7 +903,7 @@ function startMonitor() {
                 if (previewNode && previewNode.style.display === 'flex' && currentPreviewText && currentPreviewText.trim()) {
                     return;
                 }
-                console.log('检测到内容匹配，尝试恢复翻译预览');
+                console.log('[Preview] 检测到内容匹配，尝试恢复翻译预览');
                 // 使用异步微任务调用，确保不会与当前执行流程冲突
                 setTimeout(() => updatePreviewUI(lastPreviewedTranslation), 100);
             }
@@ -1088,11 +1088,11 @@ function setupGlobalInputDelegation() {
 
         const now = Date.now();
         if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
-            console.log('⚡ [Anti-Shake] 点击太快,已拦截重复发送');
+            console.log('[Anti-Shake] 点击太快，已拦截重复发送');
             return;
         }
         if (window._chat365_state.isSending) {
-            console.log('⏳ [Submit Lock] 正在处理发送中，拦截重复点击');
+            console.log('[Submit Lock] 正在处理发送中，拦截重复点击');
             return;
         }
 
@@ -1113,7 +1113,7 @@ function setupGlobalInputDelegation() {
 
             const sensitiveCheck = await checkSensitiveContent(inputText);
             if (sensitiveCheck.isSensitive) {
-                console.warn('🚫 检测到敏感内容，阻止发送');
+                console.warn('[Check] 检测到敏感内容，阻止发送');
                 window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
                 showSensitiveWarning(sensitiveCheck.reason);
                 return releaseLock();
@@ -1122,17 +1122,17 @@ function setupGlobalInputDelegation() {
             const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
 
             if (fyType === 9) {
-                console.log('🖱️ 点击发送按钮 - 直接发送');
+                console.log('[Send] 点击发送按钮，直接发送');
                 sendMsg();
             } else if (fyType === 6) {
                 if (inputText !== lastPolishedText) {
-                    console.log('✨ AI 润色模式拦截 - 唤起 PDR 面板');
+                    console.log('[PDR] AI 润色模式拦截，唤起 PDR 面板');
                     showPdrPanel(inputText);
                 } else {
                     sendMsg();
                 }
             } else if (fyType === 1 || fyType === 5) {
-                console.log('🖱️ 点击发送按钮 - 自动翻译(直发)');
+                console.log('[Translate] 点击发送按钮，自动翻译（直发）');
                 if (hasActiveTranslationPreview()) {
                     await confirmPreviewAndSend();
                 } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
@@ -1141,7 +1141,7 @@ function setupGlobalInputDelegation() {
                     await executeTranslationFlow(inputText);
                 }
             } else if (fyType === 2) {
-                console.log('🖱️ 点击发送按钮 - 自动翻译(预览)');
+                console.log('[Translate] 点击发送按钮，自动翻译（预览）');
                 if (hasActiveTranslationPreview()) {
                     await confirmPreviewAndSend();
                 } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
@@ -1153,13 +1153,13 @@ function setupGlobalInputDelegation() {
                 sendMsg();
             }
         } catch (error) {
-            console.error('发送流程异常:', error);
+            console.error('[Send] 发送流程异常:', error);
         } finally {
             releaseLock();
         }
     }), true);
 
-    console.log('✅ 全局事件代理 (Input/Keydown/Click) 已启动');
+    console.log('[Monitor] 全局事件代理（Input/Keydown/Click）已启动');
 }
 
 // 处理输入变化，清除预览状态
@@ -1233,7 +1233,7 @@ function checkAndResetReusedNode(span) {
         span.querySelectorAll('.translation-result, .original-text-result, .translate-icon-btn, .translation-loading').forEach(el => el.remove());
         span.querySelectorAll('br').forEach(br => br.remove());
 
-        console.log('鈾伙笍 [Scroll] 鑺傜偣鍐呭鍙樺寲(澶嶇敤)锛岄噸缃姸鎬?', currentCleanText.substring(0, 30));
+        console.log('[Scroll] 节点内容发生复用变化，已重置状态:', currentCleanText.substring(0, 30));
     }
 
     // 鏇存柊鎸囩汗
@@ -1403,30 +1403,30 @@ function handleKeyDown(event) {
                 // 鏁忔劅璇嶆娴?
                 const sensitiveCheck = await checkSensitiveContent(inputText);
                 if (sensitiveCheck.isSensitive) {
-                    console.warn('检测到敏感内容，阻止发送');
+                    console.warn('[Check] 检测到敏感内容，阻止发送');
                     window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
                     showSensitiveWarning(sensitiveCheck.reason);
                     return releaseLock();
                 }
 
                 // 鍒ゆ柇妯″紡
-                console.log('获取全局翻译配置', globalConfig, globalAiConfig, globalAiTranslateConfig);
+                console.log('[Translate] 获取全局翻译配置', globalConfig, globalAiConfig, globalAiTranslateConfig);
 
                 // 鍒ゆ柇妯″紡
                 const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
 
                 if (fyType === 9) { // 涓嶇炕璇?
-                    console.log('直接发送');
+                    console.log('[Send] 直接发送');
                     sendMsg();
                 } else if (fyType === 6) { // AI 娑﹁壊
                     if (inputText !== lastPolishedText) {
-                        console.log('✅ AI 模式触发');
+                        console.log('[PDR] AI 模式触发');
                         showPdrPanel(inputText);
                     } else {
                         sendMsg();
                     }
                 } else if (fyType === 1 || fyType === 5) { // 鐩村彂
-                    console.log('🖱️ 自动翻译(直发)模式');
+                    console.log('[Translate] 自动翻译（直发）模式');
                     if (hasActiveTranslationPreview()) {
                         await confirmPreviewAndSend();
                     } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
@@ -1436,7 +1436,7 @@ function handleKeyDown(event) {
                         await executeTranslationFlow(inputText);
                     }
                 } else if (fyType === 2) { // 预览
-                    console.log('🖱️ 自动翻译(预览)模式');
+                    console.log('[Translate] 自动翻译（预览）模式');
                     if (hasActiveTranslationPreview()) {
                         await confirmPreviewAndSend();
                     } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
@@ -1449,7 +1449,7 @@ function handleKeyDown(event) {
                     sendMsg();
                 }
             } catch (error) {
-                console.error('发送流程异常:', error);
+                console.error('[Send] 发送流程异常:', error);
             } finally {
                 releaseLock();
             }
@@ -1471,7 +1471,7 @@ async function checkSensitiveContent(text) {
         const tenantConfig = await initTenantConfig()
         // 浣跨敤 electronAPI 璋冪敤鍚庣鎺ュ彛
         const result = await window.electronAPI.checkSensitiveContent({ content: text, tenantConfig: tenantConfig });
-        console.log('鍚庣楠岃瘉缁撴灉:', result);
+        console.log('[Check] 后端校验结果:', result);
 
         if (result && result.success && result.data) {
             // 鍚庣鐜板湪缁熶竴鍒ゆ柇骞跺湪 data.isSensitive 涓繑鍥炵粨鏋?
@@ -1514,7 +1514,7 @@ async function executeTranslationFlow(inputText) {
         // ===== 鏁忔劅璇嶆娴?=====
         const sensitiveCheck = await checkSensitiveContent(inputText);
         if (sensitiveCheck.isSensitive) {
-            console.warn('检测到敏感内容，阻止发送');
+            console.warn('[Check] 检测到敏感内容，阻止发送');
             window.electronAPI.showNotification({
                 message: `⚠️ ${sensitiveCheck.reason}`,
                 type: 'is-danger'
@@ -1619,7 +1619,7 @@ async function executeTranslationFlow(inputText) {
             result = await translateTextAPI(inputText, globalConfig?.sendAutoSourceLang, globalConfig?.sendAutoTargetLang);
         }
 
-        console.log('鉁?缈昏瘧缁撴灉:', result);
+        console.log('[Translate] 翻译结果:', result);
 
         let finalInput = inputText;
 
@@ -1645,7 +1645,7 @@ async function executeTranslationFlow(inputText) {
 
             await saveTranslationCache(inputText, finalInput, globalConfig?.sendAutoSourceLang, globalConfig?.sendAutoTargetLang);
         } else {
-            console.warn('⚠️ 翻译失败:', result?.msg);
+            console.warn('[Translate] 翻译失败:', result?.msg);
             window.electronAPI.showNotification({
                 message: `翻译失败: ${result?.msg || '服务异常'}，将无法发送译文`, 
                 type: 'is-danger'
@@ -1741,23 +1741,26 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
             const normalizedTranslated = normalizeText(translatedText);
             if (originalText.trim() !== translatedText.trim()) {
                 await saveSentMessage(normalizedTranslated, originalText);
-                console.log('📑 原文已预先保存到本地 (Key:', normalizedTranslated.substring(0, 20), '...):', originalText);
+                console.log('[History] 原文已预先保存到本地缓存:', {
+                    key: `${normalizedTranslated.substring(0, 20)}...`,
+                    originalText
+                });
             } else {
-                console.log('原文与译文一致，跳过显示与保存原文');
+                console.log('[Translate] 原文与译文一致，跳过显示与保存原文');
                 return;
             }
         }
 
-        console.log('[Attempt ' + (retryCount + 1) + '] 开始查找发出的消息:', translatedText.substring(0, 30));
+        console.log(`[Translate] [Attempt ${retryCount + 1}] 开始查找发出的消息:`, translatedText.substring(0, 30));
 
         // 查找发送的消息，message-out 是发送消息
         const sentMessages = Array.from(document.querySelectorAll('.message-out'));
         if (sentMessages.length === 0) {
             if (retryCount < MAX_RETRIES) {
-                console.log('⏰ 未找到发送消息节点，500ms 后重试...');
+                console.log('[Translate] 未找到发送消息节点，500ms 后重试...');
                 setTimeout(() => addOriginalTextToSentMessage(originalText, translatedText, retryCount + 1), 500);
             } else {
-                console.log('达到最大重试次数，放弃在 DOM 中添加原文节点（但已存入缓存）');
+                console.log('[Translate] 达到最大重试次数，放弃在 DOM 中添加原文节点（但已存入缓存）');
             }
             return;
         }
@@ -1791,22 +1794,22 @@ async function addOriginalTextToSentMessage(originalText, translatedText, retryC
 
         if (!textSpan) {
             if (retryCount < MAX_RETRIES) {
-                console.log('⚠️ 未找到内容匹配的发送消息元素，500ms 后重试...');
+                console.log('[Translate] 未找到内容匹配的发送消息元素，500ms 后重试...');
                 setTimeout(() => addOriginalTextToSentMessage(originalText, translatedText, retryCount + 1), 500);
             } else {
-                console.log('达到最大重试次数，放弃在 DOM 中添加原文节点（但已存入缓存）');
+                console.log('[Translate] 达到最大重试次数，放弃在 DOM 中添加原文节点（但已存入缓存）');
             }
             return;
         }
 
         // 检查是否已经添加过原文，避免重复渲染
         if (textSpan.querySelector('.original-text-result')) {
-            console.log('⏰ 原文已在 DOM 中显示，跳过');
+            console.log('[Translate] 原文已在 DOM 中显示，跳过');
             return;
         }
 
         renderAdditionalTextBelow(textSpan, originalText, 'original-text-result');
-        console.log('✅ 原文已成功显示在 DOM:', originalText);
+        console.log('[Translate] 原文已成功显示在 DOM:', originalText);
 
     } catch (error) {
         console.error('[Translate] 添加原文失败:', error);
@@ -1830,16 +1833,16 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
     const MAX_RETRIES = 3;
 
     try {
-        console.log('[Attempt ' + (retryCount + 1) + '] 开始查找已发送的消息:', originalText.substring(0, 30));
+        console.log(`[Translate] [Attempt ${retryCount + 1}] 开始查找已发送的消息:`, originalText.substring(0, 30));
 
         // 1. 查找发送的消息（message-out 是发送消息）
         const sentMessages = Array.from(document.querySelectorAll('.message-out'));
         if (sentMessages.length === 0) {
             if (retryCount < MAX_RETRIES) {
-                console.log('⏰ 未找到发送消息，可能是 DOM 尚未更新，500ms 后重试...');
+                console.log('[Translate] 未找到发送消息，可能是 DOM 尚未更新，500ms 后重试...');
                 setTimeout(() => translateAndDisplayBelowSentMessage(originalText, retryCount + 1), 500);
             } else {
-                console.log('❌ 达到最大重试次数，放弃查找');
+                console.log('[Translate] 达到最大重试次数，放弃查找');
             }
             return;
         }
@@ -1869,10 +1872,10 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
 
         if (!matchedMessage) {
             if (retryCount < MAX_RETRIES) {
-                console.log('鈴?灏氭湭鍦?DOM 涓壘鍒板唴瀹瑰尮閰嶇殑娑堟伅锛?00ms 鍚庨噸璇?..');
+                console.log('[Translate] 尚未在 DOM 中找到内容匹配的消息，500ms 后重试...');
                 setTimeout(() => translateAndDisplayBelowSentMessage(originalText, retryCount + 1), 500);
             } else {
-                console.log('⚠️ 最终未找到匹配的可翻译消息');
+                console.log('[Translate] 最终未找到匹配的可翻译消息');
             }
             return;
         }
@@ -1964,7 +1967,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
             const currentTo = globalConfig?.receiveTargetLang || 'zh';
 
             try {
-                console.log('🖱️ 用户点击图标，开始重新翻译:', originalText.substring(0, 20));
+                console.log('[Translate] 用户点击图标，开始重新翻译:', originalText.substring(0, 20));
                 const res = await translateTextAPI(originalText, currentFrom, currentTo);
 
                 if (res && res.success) {
@@ -1996,7 +1999,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
                     }
                     // 更新缓存，使用归一化文本
                     await saveTranslationCache(normalizeText(originalText), res.data, currentFrom, currentTo);
-                    console.log('重新翻译成功并更新显示');
+                    console.log('[Translate] 重新翻译成功并更新显示');
                 }
             } catch (error) {
                 console.error('[Translate] 重新翻译失败:', error);
@@ -2073,7 +2076,7 @@ async function translateAndDisplayBelowSentMessage(originalText, retryCount = 0)
 
         if (translatedText && normalizeText(translatedText) !== normalizeText(originalText)) {
             renderAdditionalTextBelow(textSpan, translatedText, 'translation-result');
-            console.log('译文已追加');
+            console.log('[Translate] 译文已追加');
         }
 
     } catch (error) {
@@ -2586,12 +2589,12 @@ function monitorMainNode() {
                 span.setAttribute('data-translate-status', isFromCache ? 'cached' : 'translated');
                 // 统一渲染译文，历史扫描命中缓存或自动异步补偿都走这里
                 renderAdditionalTextBelow(span, translatedText, 'translation-result');
-                console.log(isFromCache ? '缓存译文已显示' : '翻译结果已显示');
+                console.log(isFromCache ? '[Translate] 缓存译文已显示' : '[Translate] 翻译结果已显示');
             } else {
                 // 如果没有译文，例如开关关闭、缓存缺失或 API 失败，则添加手动翻译图标
                 span.setAttribute('data-translate-status', 'manual-available');
                 addManualTranslateIconToReceivedMessage(span, msg);
-                console.log('消息未自动翻译，已添加手动翻译图标');
+                console.log('[Translate] 消息未自动翻译，已添加手动翻译图标');
             }
         } catch (error) {
             span.setAttribute('data-translate-status', 'failed');
@@ -2722,7 +2725,7 @@ function monitorMainNode() {
             console.log('[原生上传排查] 原生媒体预览进行中，跳过侧边栏拉伸功能');
             return;
         }
-        console.log('侧边栏拉伸功能');
+        console.log('[Sidebar] 执行侧边栏拉伸逻辑');
 
         const side = document.querySelector('#side') || document.querySelector('[data-testid="side-panel"]');
         if (!side) return;
@@ -3009,7 +3012,7 @@ function monitorMainNode() {
 function addTranslateButtonWithSelect() {
     let targetNode = document.querySelector('footer')?.firstChild?.firstChild?.firstChild?.firstChild?.firstChild;
     if (!targetNode) {
-        console.error('未找到目标节点');
+        console.error('[Translate] 未找到目标节点');
         return;
     }
 
@@ -3120,10 +3123,10 @@ let isGlobalObserverEnabled = false;
 function checkPageVisibility() {
     if (document.visibilityState === 'visible') {
         isGlobalObserverEnabled = false;
-        console.log('页面处于前台');
+        console.log('[Visibility] 页面处于前台');
     } else {
         isGlobalObserverEnabled = true;
-        console.log('页面处于后台');
+        console.log('[Visibility] 页面处于后台');
     }
 }
 
@@ -3389,7 +3392,7 @@ async function restoreSentMessageTranslations() {
 
                             // 更新缓存，使用归一化文本
                             await saveTranslationCache(normalizeText(msgText), res.data, currentFrom, currentTo);
-                            console.log('重新翻译成功并更新显示');
+                            console.log('[Translate] 重新翻译成功并更新显示');
                         }
                     } catch (error) {
                         console.error('[Translate] 重新翻译失败:', error);
@@ -3869,7 +3872,7 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             // 过滤并转换数据格式
             const nowStr = formatSyncDate(new Date());
             const fans = [];
-            console.log('联系人列表', contactsRaw);
+            console.log('[Contacts] 联系人列表:', contactsRaw);
 
             contactsRaw.forEach(c => {
                 // 仅同步有手机号且是联系人的项，或至少有名字的项
@@ -3913,13 +3916,13 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
             const myPhone = getMyPhone();
             // 优先获取用户提到的 WALId 缓存
             const walId = localStorage.getItem('WALid');
-            console.log('WHATSPP', walId);
+            console.log('[Contacts] 当前 WhatsApp 账号标识:', walId);
 
             // 尝试通过 IPC 获取更完整的账户信息
             if (!state.appId || !state.appName || walId) {
                 try {
                     const sessionRes = await window.electronAPI.getSessions({ platform: 'WhatsApp' });
-                    console.log('sessionRes', sessionRes);
+                    console.log('[Contacts] 账号详情响应:', sessionRes);
 
                     if (sessionRes && sessionRes.data) {
 
@@ -3934,19 +3937,19 @@ async function fetchWhatsAppContacts(isAutoSync = false) {
                 }
             }
 
-            console.log(' fans', fans);
+            console.log('[Contacts] 粉丝列表:', fans);
 
             // 灵活匹配自己的账户信息，因为 fans 过滤掉了没有手机号的联系人
             let appName = null;
             if (walId) {
-                console.log(' myPhone', myPhone,);
+                console.log('[Contacts] 当前账号手机号:', myPhone);
                 const phoneFormat = myPhone.replace(/^\+/, "");
                 const baseId = walId.replace(/:.*/, "").replace(/@.*/, "");
-                console.log('phoneFormat', phoneFormat, fans.find(item => item.fansPhone === phoneFormat));
+                console.log('[Contacts] 格式化后的手机号:', phoneFormat, fans.find(item => item.fansPhone === phoneFormat));
 
                 appName = fans.find(item => item.fansPhone === phoneFormat)?.fansName
 
-                console.log(' appName', myPhone, baseId, 'appName:', appName);
+                console.log('[Contacts] 当前账号名称解析结果:', { myPhone, baseId, appName });
             }
 
             // 构造载荷，按用户示例格式
@@ -4017,7 +4020,7 @@ async function fetchHeavyFansData() {
                 }
             });
             window._heavyFansSet = newSet;
-            console.log('重粉数据已更新，共', window._heavyFansSet.size, '条');
+            console.log('[HeavyFans] 重粉数据已更新，共', window._heavyFansSet.size, '条');
             renderHeavyFansTags(); // 数据就绪后立即渲染
         }
     } catch (e) {
@@ -4298,7 +4301,7 @@ window.electronAPI.ipcRenderer.on('sync-ai-config', async (event, config) => {
                 if (reactProps.children.key) {
                     let userNum = reactProps.children.key;
                     window.electronAPI.showUserPortraitPanel({ platform: 'WhatsApp', phone_number: userNum });
-                    console.log('用户画像:', userNum);
+                    console.log('[Portrait] 用户画像:', userNum);
                 }
                 break;
             }
@@ -4311,11 +4314,11 @@ window.electronAPI.ipcRenderer.on('sync-ai-config', async (event, config) => {
 document.addEventListener("visibilitychange", checkPageVisibility);
 checkPageVisibility();
 
-console.log('WhatsApp翻译插件已加载完成');
+console.log('[Chat365] WhatsApp 翻译插件已加载完成');
 
-console.log('语音翻译功能已加载');
+console.log('[Chat365] 语音翻译功能已加载');
 
-console.log('语音翻译与新联系人监听功能已加载');
+console.log('[Chat365] 语音翻译与新联系人监听功能已加载');
 // initGlobalDomObserver();
 
 // ==================== 重粉标签拉取与渲染 ====================
@@ -4331,7 +4334,7 @@ setInterval(async () => {
             applyNicknameToDOM(record.phone, record.nickname, record.sex, record.occupation, record.tag);
         });
     } catch (e) {
-        console.error('Failed to apply cached nicknames', e);
+        console.error('[Chat365] 应用缓存昵称失败:', e);
     } finally {
         _nicknameRestoreRunning = false;
     }
