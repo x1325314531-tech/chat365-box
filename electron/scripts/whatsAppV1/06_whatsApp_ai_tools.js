@@ -133,7 +133,7 @@ function isVisibleChat365Element(element) {
 }
 
 function cleanupChat365FooterEnhancements() {
-    document.getElementById('chat365-toolbars-wrapper')?.remove();
+    // document.getElementById('chat365-toolbars-wrapper')?.remove();
     document.getElementById('chat365-pdr-panel')?.remove();
     document.getElementById('sensitive-warning-node')?.remove();
     document.getElementById('imageLangSelectionContainer')?.remove();
@@ -252,7 +252,7 @@ function markNativeFooterUiSuspended(duration = 45000) {
     );
 
     setTimeout(() => {
-        cleanupChat365FooterEnhancements();
+        // cleanupChat365FooterEnhancements();
         syncNativeMediaPreviewLayout();
     }, 0);
     clearTimeout(window._chat365_state._nativeFooterUiResumeTimer);
@@ -345,11 +345,7 @@ function ensureNativeMediaPreviewGuardStyles() {
     if (!styleEl) {
         styleEl = document.createElement('style');
         styleEl.id = 'chat365-native-media-preview-guard-style';
-        styleEl.textContent = `
-            html.chat365-native-media-active [data-chat365-hide-media-caption-input="true"] {
-                display: none !important;
-            }
-        `;
+        styleEl.textContent = '';
         document.head.appendChild(styleEl);
     }
 }
@@ -366,6 +362,20 @@ function findNativeMediaPreviewSendButton() {
 function getNativeMediaPreviewCaptionInput() {
     const caption = document.querySelector('div[data-testid="media-caption-input-container"]');
     return caption instanceof HTMLElement ? caption : null;
+}
+
+function getNativeMediaPreviewCaptionEditor() {
+    const caption = getNativeMediaPreviewCaptionInput();
+    if (!(caption instanceof HTMLElement)) return null;
+
+    const candidates = [
+        ...caption.querySelectorAll('div[data-testid="conversation-compose-box-input"][contenteditable="true"]'),
+        ...caption.querySelectorAll('div[contenteditable="true"][role="textbox"]'),
+        ...caption.querySelectorAll('div[contenteditable="true"]')
+    ].filter((node) => node instanceof HTMLElement && isVisibleChat365Element(node));
+
+    if (candidates.length) return candidates[0];
+    return caption.matches?.('[contenteditable="true"]') ? caption : null;
 }
 
 function findNativeMediaPreviewCaptionTarget() {
@@ -391,7 +401,148 @@ function getNativeMediaPreviewCaptionText() {
     return rawText;
 }
 
-function shouldBlockNativeMediaPreviewCaption(text) {
+async function clearMainFooterComposerDraft(reason = 'unknown') {
+    const editor =
+        document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]') ||
+        document.querySelector('footer div[contenteditable="true"][role="textbox"]') ||
+        document.querySelector('footer div[contenteditable="true"]');
+    if (!(editor instanceof HTMLElement) || !editor.isConnected) return false;
+
+    const resetEditorMarkup = () => {
+        const paragraph = document.createElement('p');
+        paragraph.setAttribute('dir', 'auto');
+        paragraph.appendChild(document.createElement('br'));
+        editor.replaceChildren(paragraph);
+    };
+
+    try {
+        if (typeof editor.focus === 'function') {
+            editor.focus({ preventScroll: true });
+        }
+    } catch (_) { }
+
+    try {
+        if (window.electronAPI?.simulateTyping) {
+            await window.electronAPI.simulateTyping({
+                text: '',
+                clearFirst: true
+            });
+        }
+    } catch (error) {
+        console.warn(`[Preview] simulateTyping 清空主草稿失败 (${reason})，继续走 DOM 兜底:`, error);
+    }
+
+    try {
+        const selection = window.getSelection?.();
+        if (selection) {
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+        document.execCommand('delete', false, null);
+    } catch (error) {
+        console.warn(`[Preview] 选区删除主草稿失败 (${reason})，降级为直接清空 DOM:`, error);
+    }
+
+    [editor, ...editor.querySelectorAll('[data-original-title], [data-lexical-text]')].forEach((node) => {
+        node.removeAttribute?.('data-original-title');
+        node.removeAttribute?.('data-lexical-text');
+    });
+    resetEditorMarkup();
+
+    editor.dispatchEvent(new InputEvent('beforeinput', {
+        bubbles: true,
+        inputType: 'deleteContentBackward',
+        data: null
+    }));
+    editor.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'deleteContentBackward',
+        data: null
+    }));
+    editor.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+}
+
+async function clearNativeMediaPreviewCaptionEditor(reason = 'unknown') {
+    const editor = getNativeMediaPreviewCaptionEditor();
+    if (!(editor instanceof HTMLElement) || !editor.isConnected) return false;
+
+    const stripLexicalAttrs = () => {
+        [editor, ...editor.querySelectorAll('[data-original-title], [data-lexical-text]')].forEach((node) => {
+            node.removeAttribute?.('data-original-title');
+            node.removeAttribute?.('data-lexical-text');
+        });
+    };
+
+    const resetEditorMarkup = () => {
+        const paragraph = document.createElement('p');
+        paragraph.setAttribute('dir', 'auto');
+        paragraph.appendChild(document.createElement('br'));
+        editor.replaceChildren(paragraph);
+    };
+
+    try {
+        if (typeof editor.focus === 'function') {
+            editor.focus({ preventScroll: true });
+        }
+    } catch (_) { }
+
+    try {
+        if (window.electronAPI?.simulateTyping) {
+            await window.electronAPI.simulateTyping({
+                text: '',
+                clearFirst: true
+            });
+        }
+    } catch (error) {
+        console.warn(`[Preview] simulateTyping 清空媒体说明失败 (${reason})，继续走 DOM 兜底:`, error);
+    }
+
+    try {
+        const selection = window.getSelection?.();
+        if (selection) {
+            const range = document.createRange();
+            range.selectNodeContents(editor);
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+        document.execCommand('delete', false, null);
+    } catch (error) {
+        console.warn(`[Preview] 选区删除媒体说明失败 (${reason})，降级为直接清空 DOM:`, error);
+    }
+
+    stripLexicalAttrs();
+    resetEditorMarkup();
+
+    editor.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Backspace',
+        bubbles: true
+    }));
+    editor.dispatchEvent(new KeyboardEvent('keyup', {
+        key: 'Backspace',
+        bubbles: true
+    }));
+    editor.dispatchEvent(new InputEvent('beforeinput', {
+        bubbles: true,
+        inputType: 'deleteContentBackward',
+        data: null
+    }));
+    editor.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'deleteContentBackward',
+        data: null
+    }));
+    editor.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+}
+
+
+
+shouldBlockNativeMediaPreviewCaption = function (text) {
+    console.log('全局配置翻译999999', globalConfig?.blockChineseTranslation);
+
     const cleanText = String(text || '').trim();
     if (!cleanText || !/[\u4e00-\u9fa5]/.test(cleanText)) return false;
 
@@ -401,20 +552,22 @@ function shouldBlockNativeMediaPreviewCaption(text) {
     const shouldBlockOriginal = !isAuto && !!globalConfig?.blockChineseMessage;
     if (!shouldBlockTranslation && !shouldBlockOriginal) return false;
 
-    window.electronAPI.showNotification({
-        message: shouldBlockTranslation
-            ? '图片/视频说明包含中文，已拦截发送'
-            : '开启了禁用中文消息，图片/视频说明无法发送',
-        type: 'is-danger'
+    const retryDelays = [0, 80, 180, 320, 520];
+    retryDelays.forEach((delay) => {
+        setTimeout(() => {
+            void clearNativeMediaPreviewCaptionEditor(`blocked-send-${delay}`);
+        }, delay);
     });
+
     console.warn('[Preview] 原生媒体说明包含中文，已拦截发送:', cleanText);
     return true;
-}
+};
 
 function syncNativeMediaPreviewLayout() {
     console.log('媒体预览');
     
     ensureNativeMediaPreviewGuardStyles();
+    window._chat365_state = window._chat365_state || {};
 
     document.querySelectorAll('[data-chat365-hide-media-caption-row="true"]').forEach((element) => {
         element.removeAttribute('data-chat365-hide-media-caption-row');
@@ -424,14 +577,19 @@ function syncNativeMediaPreviewLayout() {
     });
 
     if (isWhatsAppNativeMediaPreviewActive()) {
-        document.documentElement.classList.add('chat365-native-media-active');
-        const captionTarget = findNativeMediaPreviewCaptionTarget();
-        if (captionTarget instanceof HTMLElement) {
-            captionTarget.setAttribute('data-chat365-hide-media-caption-input', 'true');
+        if (!window._chat365_state._nativeMediaPreviewCaptionAutoCleared) {
+            window._chat365_state._nativeMediaPreviewCaptionAutoCleared = true;
+            [0, 100, 220, 360].forEach((delay) => {
+                setTimeout(() => {
+                    void clearNativeMediaPreviewCaptionEditor(`preview-open-${delay}`);
+                }, delay);
+            });
         }
+        document.documentElement.classList.remove('chat365-native-media-active');
         return;
     }
 
+    window._chat365_state._nativeMediaPreviewCaptionAutoCleared = false;
     document.documentElement.classList.remove('chat365-native-media-active');
 }
 
@@ -722,11 +880,11 @@ function syncPdrSpacerHeight() {
 function ensurePdrPanel() {
     const footer = document.querySelector('footer');
     if (!footer) {
-        cleanupChat365FooterEnhancements();
+        // cleanupChat365FooterEnhancements();
         return;
     }
     if (!isWhatsAppStandardComposerFooter(footer)) {
-        cleanupChat365FooterEnhancements();
+        // cleanupChat365FooterEnhancements();
         return;
     }
     if (pdrPanelNode && document.body.contains(pdrPanelNode)) return;
@@ -1140,12 +1298,12 @@ function injectAiToolbar() {
     if (!footer) {
         console.log('未找到 footer', '', footer);
         window.logNativeUploadDebug?.('injectAiToolbar 退出: 未找到 footer');
-        cleanupChat365FooterEnhancements();
+        // cleanupChat365FooterEnhancements();
         return;
     }
     if (!isWhatsAppStandardComposerFooter(footer)) {
         window.logNativeUploadDebug?.('injectAiToolbar 退出: 当前不是标准 composer footer，疑似原生媒体/附件流程');
-        cleanupChat365FooterEnhancements();
+        // cleanupChat365FooterEnhancements();
         return;
     }
     window.logNativeUploadDebug?.('injectAiToolbar 执行: 检测到标准 composer footer，准备注入工具栏');
@@ -1862,7 +2020,7 @@ function injectAiToolbar() {
         if (!wrapperEl) return;
         if (!isWhatsAppStandardComposerFooter()) {
             window.logNativeUploadDebug?.('adjustToolbarsWrapperPosition 退出: footer 已切出标准 composer');
-            cleanupChat365FooterEnhancements();
+            // cleanupChat365FooterEnhancements();
             return;
         }
 
@@ -1966,7 +2124,14 @@ function setupNativeFooterUiGuards() {
                 actionIcon
             ].join(' ').toLowerCase();
 
-            if (/(photo|photos|video|document|camera|audio|sticker|gif|emoji|attach|attachment|upload|clip|plus|smile|表情|图片|照片|视频|文档|附件)/.test(actionText)) {
+            // 在打开图片/视频/gif 选择器前，先把当前主草稿无感清空，
+            // 避免文件选中后旧草稿被带入原生媒体预览说明框。
+            if (/(photo|photos|video|gif|document|camera|audio|attach|attachment|upload|clip|plus|图片|照片|视频|动图|文档|附件)/.test(actionText)) {
+                [0, 40].forEach((delay) => {
+                    setTimeout(() => {
+                        void clearMainFooterComposerDraft(`upload-trigger-${delay}`);
+                    }, delay);
+                });
                 markNativeFooterUiSuspended(45000);
             }
         }, true);
@@ -1978,6 +2143,11 @@ function setupNativeFooterUiGuards() {
             const target = event.target;
             if (!(target instanceof HTMLInputElement) || target.type !== 'file') return;
             if (!target.files || target.files.length === 0) return;
+            [0, 40, 120].forEach((delay) => {
+                setTimeout(() => {
+                    void clearMainFooterComposerDraft(`file-selected-${delay}`);
+                }, delay);
+            });
             setTimeout(() => markNativeFooterUiSuspended(45000), 0);
         }, false);
     }
@@ -2032,9 +2202,9 @@ function setupNativeMediaPreviewSendBlocker() {
         if (!isPreviewSendAction) return;
 
         const captionText = getNativeMediaPreviewCaptionText();
+        
         if (!captionText) return;
         if (!/[\u4e00-\u9fa5]/.test(captionText)) return;
-
         window.electronAPI.showNotification({
             message: '图片/视频说明包含中文，已拦截发送',
             type: 'is-danger'
@@ -2047,8 +2217,42 @@ function setupNativeMediaPreviewSendBlocker() {
     }, true);
 }
 
+function setupNativeMediaPreviewSendBlockerV2() {
+    window._chat365_state = window._chat365_state || {};
+    if (window._chat365_state._nativeMediaPreviewSendBlockerBoundV2) return;
+    window._chat365_state._nativeMediaPreviewSendBlockerBoundV2 = true;
+
+    document.addEventListener('click', (event) => {
+        if (!isWhatsAppNativeMediaPreviewActive()) return;
+
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+
+        const previewSendButton = findNativeMediaPreviewSendButton();
+        if (!(previewSendButton instanceof HTMLElement)) return;
+
+        const actionHost = target.closest('button, [role="button"], [aria-label], [data-icon], [title]');
+        if (!(actionHost instanceof Element)) return;
+
+        const isPreviewSendAction =
+            actionHost === previewSendButton ||
+            actionHost.contains(previewSendButton) ||
+            previewSendButton.contains(actionHost);
+        if (!isPreviewSendAction) return;
+
+        const captionText = getNativeMediaPreviewCaptionText();
+        if (!captionText) return;
+        if (typeof shouldBlockNativeMediaPreviewCaption !== 'function') return;
+        if (!shouldBlockNativeMediaPreviewCaption(captionText)) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+    }, true);
+}
+
 setupNativeFooterUiGuards();
-setupNativeMediaPreviewSendBlocker();
+setupNativeMediaPreviewSendBlockerV2();
 setupNativeMediaPreviewLayoutGuard();
 
 /**
