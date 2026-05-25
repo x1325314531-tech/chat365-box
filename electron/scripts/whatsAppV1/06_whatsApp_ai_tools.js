@@ -126,6 +126,206 @@ function updateFyTypeUi() {
     });
 }
 
+function isVisibleChat365Element(element) {
+    if (!(element instanceof HTMLElement)) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+}
+
+function cleanupChat365FooterEnhancements() {
+    document.getElementById('chat365-toolbars-wrapper')?.remove();
+    document.getElementById('chat365-pdr-panel')?.remove();
+    document.getElementById('sensitive-warning-node')?.remove();
+    document.getElementById('imageLangSelectionContainer')?.remove();
+    document.getElementById('footerTranslateButton')?.remove();
+
+    const preview = document.getElementById('translationPreviewNode');
+    if (preview) {
+        preview.style.display = 'none';
+        preview.remove();
+    }
+}
+
+function isNativeFooterUiSuspended() {
+    const now = Date.now();
+    const flowUntil = Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0);
+    const suspendedUntil = Number(window._chat365_state?._nativeFooterUiSuspendedUntil || 0);
+
+    if (flowUntil > now) {
+        return true;
+    }
+    if (suspendedUntil <= now) {
+        return false;
+    }
+    if (typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive()) {
+        return true;
+    }
+    if (typeof tryResumeNativeFooterUi === 'function' && tryResumeNativeFooterUi()) {
+        return false;
+    }
+    return true;
+}
+
+function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelector('footer')) {
+    if (!(footer instanceof HTMLElement)) return false;
+
+    const composer =
+        footer.querySelector('div[aria-owns="emoji-suggestion"][contenteditable="true"]') ||
+        footer.querySelector('div[contenteditable="true"][role="textbox"]') ||
+        footer.querySelector('div[contenteditable="true"]');
+    if (!(composer instanceof HTMLElement)) return false;
+
+    const footerRect = footer.getBoundingClientRect();
+    const composerRect = composer.getBoundingClientRect();
+    if (!footerRect.width || !composerRect.width) return false;
+
+    const actionRects = Array.from(footer.querySelectorAll('button, [role="button"]'))
+        .filter(isVisibleChat365Element)
+        .map(element => element.getBoundingClientRect())
+        .filter(rect => rect.bottom >= footerRect.top && rect.top <= footerRect.bottom);
+
+    const hasLeftAction = actionRects.some(rect => rect.right <= composerRect.left + 18);
+    const hasRightAction = actionRects.some(rect => rect.left >= composerRect.right - 18);
+    return !!document.querySelector('div[data-testid="conversation-panel-wrapper"]') && hasLeftAction && hasRightAction;
+}
+
+function scheduleTryResumeNativeFooterUi(reason = 'unknown', delays = [60, 140, 260, 420, 700]) {
+    window._chat365_state = window._chat365_state || {};
+    clearTimeout(window._chat365_state._nativeFooterUiResumeBurstTimer);
+
+    const normalizedDelays = Array.isArray(delays) && delays.length ? delays : [60, 140, 260, 420, 700];
+    normalizedDelays.forEach(delay => {
+        setTimeout(() => {
+            try {
+                window.logNativeUploadDebug?.(`尝试快速恢复普通 footer: ${reason} (+${delay}ms)`);
+                if (typeof tryResumeNativeFooterUi === 'function') {
+                    tryResumeNativeFooterUi();
+                }
+            } catch (error) {
+                console.warn('快速恢复普通 footer 失败:', error);
+            }
+        }, delay);
+    });
+}
+
+function markNativeFooterUiSuspended(duration = 45000) {
+    window._chat365_state = window._chat365_state || {};
+    const until = Date.now() + duration;
+    window.logNativeUploadDebug?.(`进入原生附件/媒体保护窗口，暂停 footer 注入 ${duration}ms`);
+
+    window._chat365_state._nativeFooterUiSuspendedUntil = Math.max(
+        Number(window._chat365_state._nativeFooterUiSuspendedUntil || 0),
+        until
+    );
+    window._chat365_state._nativeMediaPreviewFlowUntil = Math.max(
+        Number(window._chat365_state._nativeMediaPreviewFlowUntil || 0),
+        until
+    );
+
+    setTimeout(() => {
+        cleanupChat365FooterEnhancements();
+        syncNativeMediaPreviewLayout();
+    }, 0);
+    clearTimeout(window._chat365_state._nativeFooterUiResumeTimer);
+    clearInterval(window._chat365_state._nativeFooterUiResumePoller);
+    scheduleTryResumeNativeFooterUi('进入原生媒体保护窗口后预热恢复检测');
+    window._chat365_state._nativeFooterUiResumePoller = setInterval(() => {
+        if (typeof tryResumeNativeFooterUi === 'function' && tryResumeNativeFooterUi()) {
+            clearInterval(window._chat365_state._nativeFooterUiResumePoller);
+            window._chat365_state._nativeFooterUiResumePoller = null;
+        }
+    }, 120);
+    window._chat365_state._nativeFooterUiResumeTimer = setTimeout(() => {
+        if (Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0) <= Date.now()) {
+            window._chat365_state._nativeMediaPreviewFlowUntil = 0;
+        }
+        clearInterval(window._chat365_state?._nativeFooterUiResumePoller);
+        window._chat365_state._nativeFooterUiResumePoller = null;
+        if (typeof injectAiToolbar === 'function') injectAiToolbar();
+    }, duration + 120);
+}
+
+function isWhatsAppNativeMediaPreviewActive() {
+    if (Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0) > Date.now()) {
+        return true;
+    }
+
+    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
+    if (mediaEditorCanvas instanceof HTMLElement && isVisibleChat365Element(mediaEditorCanvas)) {
+        return true;
+    }
+
+    const mediaViewerDialog = document.querySelector('div[data-animate-media-viewer="true"]');
+    if (mediaViewerDialog instanceof HTMLElement && isVisibleChat365Element(mediaViewerDialog)) {
+        return true;
+    }
+
+    return Array.from(document.querySelectorAll(
+        '#main img[src^="blob:"], #main video[src^="blob:"], #main canvas'
+    )).some(element =>
+        element instanceof HTMLElement &&
+        isVisibleChat365Element(element) &&
+        !element.closest('.message-in, .message-out, #image-translate-container, #chat365-pdr-panel')
+    );
+}
+
+function isWhatsAppStandardComposerFooter(footer = document.querySelector('footer')) {
+    if (isNativeFooterUiSuspended() || isWhatsAppNativeMediaPreviewActive()) return false;
+    return hasWhatsAppStandardComposerFooterStructure(footer);
+}
+
+function tryResumeNativeFooterUi() {
+    const footer = document.querySelector('footer');
+    if (!hasWhatsAppStandardComposerFooterStructure(footer)) return false;
+    if (isWhatsAppNativeMediaPreviewActive()) return false;
+
+    window._chat365_state = window._chat365_state || {};
+    const hadSuspendedState =
+        Number(window._chat365_state._nativeFooterUiSuspendedUntil || 0) > 0 ||
+        Number(window._chat365_state._nativeMediaPreviewFlowUntil || 0) > 0;
+
+    window._chat365_state._nativeFooterUiSuspendedUntil = 0;
+    window._chat365_state._nativeMediaPreviewFlowUntil = 0;
+    clearTimeout(window._chat365_state._nativeFooterUiResumeTimer);
+    clearInterval(window._chat365_state._nativeFooterUiResumePoller);
+    window._chat365_state._nativeFooterUiResumeTimer = null;
+    window._chat365_state._nativeFooterUiResumePoller = null;
+
+    if (hadSuspendedState) {
+        window.logNativeUploadDebug?.('检测到已回到标准 composer footer，立即恢复普通翻译直发按钮/工具栏');
+    }
+    document.documentElement.classList.remove('chat365-native-media-active');
+    if (typeof injectAiToolbar === 'function') injectAiToolbar();
+    return true;
+}
+
+window.cleanupChat365FooterEnhancements = cleanupChat365FooterEnhancements;
+window.isNativeFooterUiSuspended = isNativeFooterUiSuspended;
+window.markNativeFooterUiSuspended = markNativeFooterUiSuspended;
+window.isWhatsAppNativeMediaPreviewActive = isWhatsAppNativeMediaPreviewActive;
+window.isWhatsAppStandardComposerFooter = isWhatsAppStandardComposerFooter;
+window.tryResumeNativeFooterUi = tryResumeNativeFooterUi;
+
+function ensureNativeMediaPreviewLayoutStyles() {
+    return;
+}
+
+function expandNativeMediaPreviewHost() {
+    return;
+}
+
+function syncNativeMediaPreviewLayout() {
+    document.documentElement.classList.remove('chat365-native-media-active');
+}
+
+function setupNativeMediaPreviewLayoutGuard() {
+    const layoutGuardVersion = 'native-media-layout-disabled-v1';
+    if (window.__chat365NativeMediaLayoutGuardVersion === layoutGuardVersion) return;
+    window.__chat365NativeMediaLayoutGuardVersion = layoutGuardVersion;
+    window._chat365_nativeMediaLayoutGuard = false;
+    syncNativeMediaPreviewLayout();
+}
+
 function hydrateFyTypeFromConfig() {
     if (globalAiConfig?.aiReplyToggle) {
         currentFyType = 6;
@@ -394,7 +594,14 @@ function syncPdrSpacerHeight() {
 // 9. 新增的创建 PDR 弹窗 UI 树结构函数
 function ensurePdrPanel() {
     const footer = document.querySelector('footer');
-    if (!footer) return;
+    if (!footer) {
+        cleanupChat365FooterEnhancements();
+        return;
+    }
+    if (!isWhatsAppStandardComposerFooter(footer)) {
+        cleanupChat365FooterEnhancements();
+        return;
+    }
     if (pdrPanelNode && document.body.contains(pdrPanelNode)) return;
 
     pdrPanelNode = document.createElement('div');
@@ -799,14 +1006,24 @@ function sendPolishedMessage(text) {
  * 注入输入框上方的 AI 工具栏
  */
 function injectAiToolbar() {
+    window._chat365_state = window._chat365_state || {};
 
     const footer = document.querySelector('footer');
-    if (!footer) return;
+    if (!footer) {
+        window.logNativeUploadDebug?.('injectAiToolbar 退出: 未找到 footer');
+        cleanupChat365FooterEnhancements();
+        return;
+    }
+    if (!isWhatsAppStandardComposerFooter(footer)) {
+        window.logNativeUploadDebug?.('injectAiToolbar 退出: 当前不是标准 composer footer，疑似原生媒体/附件流程');
+        cleanupChat365FooterEnhancements();
+        return;
+    }
+    window.logNativeUploadDebug?.('injectAiToolbar 执行: 检测到标准 composer footer，准备注入工具栏');
 
     // 获取当前会话 ID
     const chatId = window._chat365_state.currentChatId || getCurrentChatId();
     if (!chatId) return;
-
     // 确保注入样式，即使 AI 工具栏未启用，翻译按钮组也需要样式
     if (!document.getElementById('ai-toolbar-style')) {
         const style = document.createElement('style');
@@ -1010,11 +1227,6 @@ function injectAiToolbar() {
         document.head.appendChild(style);
     }
 
-    // 注入到 footer 的直接父级，并确保父级是 relative
-    if (footer.parentElement && getComputedStyle(footer.parentElement).position === 'static') {
-        footer.parentElement.style.position = 'relative';
-    }
-
     const FY_GEAR_SVG =
         '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="pointer-events: none;"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.483.483 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87a.488.488 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>';
 
@@ -1023,6 +1235,8 @@ function injectAiToolbar() {
     if (!wrapper) {
         wrapper = document.createElement('div');
         wrapper.id = 'chat365-toolbars-wrapper';
+        footer.parentNode.insertBefore(wrapper, footer);
+    } else if (wrapper.parentNode !== footer.parentNode) {
         footer.parentNode.insertBefore(wrapper, footer);
     }
 
@@ -1035,7 +1249,7 @@ function injectAiToolbar() {
         wrapper.appendChild(fyGroup);
     }
 
-    const fyChanged = window._chat365_state.lastToolbarChatId !== chatId;
+    const fyChanged = window._chat365_state.lastFyToolbarChatId !== chatId;
     if (fyChanged || !fyGroup.innerHTML.trim()) {
         fyGroup.innerHTML = `
             <div id="chat365-fy-trigger" style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#555;width:100%;height:100%;">
@@ -1127,6 +1341,60 @@ function injectAiToolbar() {
     }
 
     // 全局点击监听，用于在点击外部时关闭翻译模式菜单
+    fyGroup.style.display = 'flex';
+    fyGroup.style.alignItems = 'center';
+    window._chat365_state.lastFyToolbarChatId = chatId;
+
+    const fyTriggerFallback = fyGroup.querySelector('#chat365-fy-trigger');
+    const fyMenuFallback = fyGroup.querySelector('#chat365-fy-menu');
+    const fyLabelFallback = fyGroup.querySelector('#chat365-fy-label');
+    if (fyLabelFallback && !fyLabelFallback.textContent?.trim()) {
+        fyLabelFallback.textContent = FY_OPTIONS.find(o => o.value === getFyType())?.label || '不翻译';
+    }
+
+    if (fyTriggerFallback && fyMenuFallback) {
+        fyTriggerFallback.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const isShown = fyMenuFallback.classList.contains('show');
+            document.querySelectorAll('.ai-custom-select.open, #chat365-fy-menu.show').forEach(el => {
+                if (el !== fyMenuFallback) el.classList.remove('open', 'show');
+            });
+            fyMenuFallback.classList.toggle('show', !isShown);
+            fyGroup.classList.toggle('open', !isShown);
+        };
+
+        fyMenuFallback.querySelectorAll('.chat365-fy-option').forEach(option => {
+            option.onclick = (e) => {
+                if (e.target.closest('.chat365-fy-gear-btn')) return;
+                e.stopPropagation();
+                const val = Number(option.getAttribute('data-value'));
+                setFyType(val);
+                if (typeof clearPdrPanelAfterSend === 'function') {
+                    clearPdrPanelAfterSend();
+                }
+                fyMenuFallback.classList.remove('show');
+                fyGroup.classList.remove('open');
+            };
+        });
+
+        fyMenuFallback.querySelectorAll('.chat365-fy-gear-btn').forEach(btn => {
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                window.electronAPI.ipcRenderer.send('open-ai-drawer', {
+                    source: 'whatsApp_ai_tools.gear',
+                    platform: 'WhatsApp',
+                    settingsTarget: {
+                        topTab: 'send',
+                    },
+                });
+                fyMenuFallback.classList.remove('show');
+                fyGroup.classList.remove('open');
+            };
+        });
+    }
+
     if (!window._chat365_state._fyMenuDocumentListenerBound) {
         window._chat365_state._fyMenuDocumentListenerBound = true;
         document.addEventListener('click', (e) => {
@@ -1144,6 +1412,7 @@ function injectAiToolbar() {
     if (!globalAiConfig?.aiReplyToggle) {
         const existing = document.getElementById('chat365-ai-toolbar');
         if (existing) existing.remove();
+        window._chat365_state.lastToolbarChatId = chatId;
         return;
     }
 
@@ -1221,10 +1490,11 @@ function injectAiToolbar() {
         }
 
         if (configArea) {
+            const hasConfigContent = configArea.children.length > 0 && configArea.textContent.trim() !== '';
             configArea.style.display = collapsed ? 'none' : 'flex';
             configArea.style.marginLeft = '0';
-            configArea.style.paddingLeft = '8px';
-            configArea.style.borderLeft = '1px solid #eee';
+            configArea.style.paddingLeft = hasConfigContent ? '8px' : '0';
+            configArea.style.borderLeft = hasConfigContent ? '1px solid #eee' : 'none';
         }
 
         if (moreBtn) {
@@ -1390,6 +1660,7 @@ function injectAiToolbar() {
 
     // 渲染初始配置区 (使用已有的或全局的)
     renderToolbarConfig(toolbar);
+    window._chat365_state.lastToolbarChatId = chatId;
 
     const moreBtn = toolbar.querySelector('#ai-btn-expand-more');
     if (moreBtn) {
@@ -1452,6 +1723,11 @@ function injectAiToolbar() {
         const wrapperEl = document.getElementById('chat365-toolbars-wrapper');
         const pdrPanel = document.getElementById('chat365-pdr-panel');
         if (!wrapperEl) return;
+        if (!isWhatsAppStandardComposerFooter()) {
+            window.logNativeUploadDebug?.('adjustToolbarsWrapperPosition 退出: footer 已切出标准 composer');
+            cleanupChat365FooterEnhancements();
+            return;
+        }
 
         const preview = document.getElementById('translationPreviewNode');
         const footer = document.querySelector('footer');
@@ -1520,9 +1796,83 @@ function injectAiToolbar() {
         console.log('👀 [AI] 已成功绑定 footer 高度监听器');
     }
 
-    // 首次运行或重新渲染时自适应调整一次
     adjustToolbarsWrapperPosition();
 }
+
+function setupNativeFooterUiGuards() {
+    window._chat365_state = window._chat365_state || {};
+    const guardVersion = 'native-footer-guards-v2';
+    if (window.__chat365NativeFooterGuardVersion === guardVersion) {
+        return;
+    }
+    window.__chat365NativeFooterGuardVersion = guardVersion;
+    window._chat365_state._nativeFooterUiGuardBound = false;
+    window._chat365_state._nativeFileInputGuardBound = false;
+    window._chat365_state._nativeFooterUiFastResumeBound = false;
+
+    if (!window._chat365_state._nativeFooterUiGuardBound) {
+        window._chat365_state._nativeFooterUiGuardBound = true;
+        document.addEventListener('pointerdown', (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (!target) return;
+            if (target.closest('#chat365-toolbars-wrapper, #chat365-pdr-panel, #translationPreviewNode')) return;
+
+            const actionHost = target.closest('button, [role="button"], [aria-label], [data-icon], label');
+            const actionIcon =
+                actionHost?.getAttribute?.('data-icon') ||
+                actionHost?.querySelector?.('[data-icon]')?.getAttribute?.('data-icon') ||
+                '';
+            const actionText = [
+                actionHost?.textContent || '',
+                actionHost?.getAttribute?.('aria-label') || '',
+                actionHost?.getAttribute?.('title') || '',
+                actionIcon
+            ].join(' ').toLowerCase();
+
+            if (/(photo|photos|video|document|camera|audio|sticker|gif|emoji|attach|attachment|upload|clip|plus|smile|表情|图片|照片|视频|文档|附件)/.test(actionText)) {
+                markNativeFooterUiSuspended(45000);
+            }
+        }, true);
+    }
+
+    if (!window._chat365_state._nativeFileInputGuardBound) {
+        window._chat365_state._nativeFileInputGuardBound = true;
+        document.addEventListener('change', (event) => {
+            const target = event.target;
+            if (!(target instanceof HTMLInputElement) || target.type !== 'file') return;
+            if (!target.files || target.files.length === 0) return;
+            setTimeout(() => markNativeFooterUiSuspended(45000), 0);
+        }, false);
+    }
+
+    if (!window._chat365_state._nativeFooterUiFastResumeBound) {
+        window._chat365_state._nativeFooterUiFastResumeBound = true;
+        document.addEventListener('click', (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (!target) return;
+
+            const actionHost = target.closest('button, [role="button"], [aria-label], [data-icon], [title]');
+            if (!actionHost) return;
+
+            const actionText = [
+                actionHost.textContent || '',
+                actionHost.getAttribute('aria-label') || '',
+                actionHost.getAttribute('title') || '',
+                actionHost.getAttribute('data-icon') || '',
+                actionHost.querySelector?.('[data-icon]')?.getAttribute?.('data-icon') || ''
+            ].join(' ').toLowerCase();
+
+            if (/(send|发送|close|关闭|cancel|取消|back|返回|done|完成)/.test(actionText) ||
+                actionHost.closest('div[data-testid="media-editor-canvas"]') ||
+                actionHost.closest('div[data-animate-media-viewer="true"]')) {
+                scheduleTryResumeNativeFooterUi(`原生媒体动作点击: ${actionText || 'unknown'}`);
+            }
+        }, true);
+    }
+}
+
+setupNativeFooterUiGuards();
+setupNativeMediaPreviewLayoutGuard();
 
 /**
  * 注入会话顶部的 AI 按钮
@@ -1689,6 +2039,7 @@ if (typeof renderAiSuggestionWithTranslation !== 'undefined') window.renderAiSug
 if (typeof replaceInputWithPdrSuggestion !== 'undefined') window.replaceInputWithPdrSuggestion = replaceInputWithPdrSuggestion;
 if (typeof sendPolishedMessage !== 'undefined') window.sendPolishedMessage = sendPolishedMessage;
 if (typeof injectAiToolbar !== 'undefined') window.injectAiToolbar = injectAiToolbar;
+
 if (typeof injectHeaderAiButton !== 'undefined') window.injectHeaderAiButton = injectHeaderAiButton;
 if (typeof injectHeaderAiButtonToContainer !== 'undefined') window.injectHeaderAiButtonToContainer = injectHeaderAiButtonToContainer;
 if (typeof translateTextAPI !== 'undefined') window.translateTextAPI = translateTextAPI;
