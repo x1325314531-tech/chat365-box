@@ -199,7 +199,7 @@ function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelec
 }
 
 function hasVisibleNativeMediaPreviewDom() {
-    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"], video[src^="blob:"],contenteditable="true"');
+    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"], video[src^="blob:"], div[contenteditable="true"]');
     if (mediaEditorCanvas instanceof HTMLElement && isVisibleChat365Element(mediaEditorCanvas)) {
         return true;
     }
