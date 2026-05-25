@@ -184,13 +184,21 @@ function processImageMessageList() {
         // 增加对 [data-testid="profile-photo"], [data-testid="chat-avatar"] 以及头像常见路径 /pp? 的排除
         const alt = img.getAttribute('alt') || '';
         const title = img.getAttribute('title') || '';
-        if (img.naturalWidth > 0 && img.naturalWidth < 33 || 
+        const src = img.currentSrc || img.src || '';
+        const isEmojiAsset = /\/emoji\//i.test(src) || /emoji\/v\//i.test(src);
+        const isEmojiMessageNode =
+            !!img.closest('[data-testid="selectable-text"]') ||
+            !!img.closest('.selectable-text') ||
+            !!img.closest('.copyable-text') ||
+            img.getAttribute('data-testid') === 'selectable-text';
+        if (isEmojiAsset ||
+            (isEmojiMessageNode && img.naturalWidth > 0 && img.naturalWidth <= 96 && img.naturalHeight > 0 && img.naturalHeight <= 96) ||
+            img.naturalWidth > 0 && img.naturalWidth < 33 || 
             img.closest('[data-testid="profile-photo"]') || 
             img.closest('[data-testid="chat-avatar"]') || 
             img.closest('[data-testid="attached-gif"]') || 
-            img.closest('.selectable-text') || 
-            img.src.includes('/pps?') ||
-            img.src.includes('/pp?') ||
+            src.includes('/pps?') ||
+            src.includes('/pp?') ||
             alt.includes('Profile photo') || alt.includes('头像') ||
             title.includes('Profile photo') || title.includes('头像') ||
             img.classList.contains('_amlt')) return;
@@ -257,10 +265,19 @@ function processImageMessageList() {
 function startMediaPreviewMonitor() {
     const observer = new MutationObserver(() => {
         const dialog = document.querySelector('div[data-animate-media-viewer="true"]');
-        // console.log('dialog', dialog);
+        if (typeof window.captureNativeUploadDomSnapshot === 'function' && dialog) {
+            window.captureNativeUploadDomSnapshot('媒体预览 observer 检测到 data-animate-media-viewer');
+        }
         
         if (dialog) {
             const previewImg = dialog.querySelector('img[src^="blob:"]');
+            if (typeof window.logNativeUploadDebug === 'function') {
+                window.logNativeUploadDebug('媒体预览 observer 命中', {
+                    dialogFound: true,
+                    previewImgFound: !!previewImg,
+                    naturalWidth: previewImg?.naturalWidth || 0
+                });
+            }
             if (previewImg && previewImg.naturalWidth > 100 && !document.querySelector('#image-translate-btn')) {
                 addTranslateButtonToPreview(previewImg, dialog );
             }
