@@ -2829,6 +2829,15 @@ function monitorMainNode() {
                     width: var(--whatsapp-sidebar-width) !important;
                     max-width: var(--whatsapp-sidebar-width) !important;
                 }
+                /*
+                 * WhatsApp keeps a logical start border on its middle drawer.
+                 * Once the sidebar is resized, that drawer can overlap #main
+                 * and leave a stray vertical rule inside the chat wallpaper.
+                 */
+                [data-testid="drawer-middle"] {
+                    border-inline-start-width: 0 !important;
+                    border-left-width: 0 !important;
+                }
                 /* 清除可能限制宽度的 _aigw 容器 max-width */
                 ._aigw, [class*="_aigw"] {
                     max-width: none !important;
