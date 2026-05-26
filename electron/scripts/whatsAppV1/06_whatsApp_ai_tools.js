@@ -41,14 +41,17 @@ const FY_GEAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="
 
 let currentFyType = 1;
 
+// 兼容旧配置值并约束翻译模式到受支持的枚举范围。
 const normalizeFyType = (value) => {
     const raw = Number(value);
     const normalized = raw === 3 ? 6 : raw === 4 ? 9 : raw;
     return [0, 1, 2, 5, 6, 9].includes(normalized) ? normalized : 1;
 };
 
+// 读取当前会话使用的翻译模式。
 const getFyType = () => normalizeFyType(currentFyType);
 
+// 切换翻译模式并同步更新本地 UI 与会话配置。
 const setFyType = (val) => {
     const next = normalizeFyType(val);
     currentFyType = next;
@@ -58,6 +61,7 @@ const setFyType = (val) => {
     updateFyTypeUi();
 };
 
+// 将当前会话的翻译模式持久化到主进程配置存储。
 async function persistFyTypeToConfig(type) {
     try {
         const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
@@ -93,6 +97,7 @@ async function persistFyTypeToConfig(type) {
     }
 }
 
+// 根据当前翻译模式刷新工具栏标签和下拉菜单状态。
 function updateFyTypeUi() {
     const currentVal = getFyType();
 
@@ -126,12 +131,14 @@ function updateFyTypeUi() {
     });
 }
 
+// 判断节点在页面中是否真实可见，用于过滤隐藏按钮和输入框。
 function isVisibleChat365Element(element) {
     if (!(element instanceof HTMLElement)) return false;
     const rect = element.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
 }
 
+// 清理 footer 附近由 Chat365 注入的增强节点，恢复原生布局。
 function cleanupChat365FooterEnhancements() {
     // document.getElementById('chat365-toolbars-wrapper')?.remove();
     document.getElementById('chat365-pdr-panel')?.remove();
@@ -146,6 +153,7 @@ function cleanupChat365FooterEnhancements() {
     }
 }
 
+// 原生媒体预览打开期间暂停自定义 footer 行为，预览关闭后允许立即恢复。
 function isNativeFooterUiSuspended() {
     const now = Date.now();
     const flowUntil = Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0);
@@ -175,6 +183,7 @@ function isNativeFooterUiSuspended() {
     return true;
 }
 
+// 判断页面是否已回到普通聊天输入区，用于结束媒体预览保护状态。
 function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelector('footer')) {
     if (!(footer instanceof HTMLElement)) return false;
 
@@ -198,6 +207,7 @@ function hasWhatsAppStandardComposerFooterStructure(footer = document.querySelec
     return hasLeftAction && hasRightAction;
 }
 
+// 只识别真正的媒体编辑预览，避免把已发送到聊天记录里的 GIF/图片误当成预览。
 function hasVisibleNativeMediaPreviewDom() {
     const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
     if (mediaEditorCanvas instanceof HTMLElement &&
@@ -216,8 +226,7 @@ function hasVisibleNativeMediaPreviewDom() {
         return true;
     }
 
-    // Sent GIF/image messages may keep blob media inside #main. Once the normal
-    // composer is visible, those nodes must not keep the preview flow suspended.
+    // 已发送的 GIF/图片可能仍以 blob 节点保留在 #main 内；普通输入区已恢复时不能继续挂起流程。
     if (hasWhatsAppStandardComposerFooterStructure(document.querySelector('footer'))) {
         return false;
     }
@@ -231,6 +240,7 @@ function hasVisibleNativeMediaPreviewDom() {
     );
 }
 
+// React 重建 footer 的时间不固定，按多个延迟点尝试恢复工具栏和输入拦截。
 function scheduleTryResumeNativeFooterUi(reason = 'unknown', delays = [60, 140, 260, 420, 700]) {
     window._chat365_state = window._chat365_state || {};
     clearTimeout(window._chat365_state._nativeFooterUiResumeBurstTimer);
@@ -250,6 +260,7 @@ function scheduleTryResumeNativeFooterUi(reason = 'unknown', delays = [60, 140, 
     });
 }
 
+// 用户进入附件/媒体流程时建立短期保护窗口，防止自定义 UI 干扰 WhatsApp 原生预览。
 function markNativeFooterUiSuspended(duration = 45000) {
     window._chat365_state = window._chat365_state || {};
     const until = Date.now() + duration;
@@ -290,6 +301,8 @@ function markNativeFooterUiSuspended(duration = 45000) {
     }, duration + 120);
 }
 
+// 判断当前是否处于原生媒体编辑页；普通 composer 重新出现时同步清理流程状态。
+// 预览 DOM 还存在时继续视为媒体模式，普通 composer 恢复后结束该状态。
 function isWhatsAppNativeMediaPreviewActive() {
     const footer = document.querySelector('footer');
     const hasStandardFooter = hasWhatsAppStandardComposerFooterStructure(footer);
@@ -306,11 +319,13 @@ function isWhatsAppNativeMediaPreviewActive() {
     return hasNativePreviewDom;
 }
 
+// 只有普通输入区存在且未处于媒体保护态时，才视为标准 footer。
 function isWhatsAppStandardComposerFooter(footer = document.querySelector('footer')) {
     if (isNativeFooterUiSuspended() || isWhatsAppNativeMediaPreviewActive()) return false;
     return hasWhatsAppStandardComposerFooterStructure(footer);
 }
 
+// 媒体预览关闭后，清空挂起标记并重新补注入聊天工具栏。
 function tryResumeNativeFooterUi() {
     const footer = document.querySelector('footer');
     if (!hasWhatsAppStandardComposerFooterStructure(footer)) return false;
@@ -347,14 +362,17 @@ window.isWhatsAppStandardComposerFooter = isWhatsAppStandardComposerFooter;
 window.scheduleTryResumeNativeFooterUi = scheduleTryResumeNativeFooterUi;
 window.tryResumeNativeFooterUi = tryResumeNativeFooterUi;
 
+// 预留的媒体预览布局样式入口，当前显式禁用。
 function ensureNativeMediaPreviewLayoutStyles() {
     return;
 }
 
+// 预留的媒体预览宿主扩展入口，当前不做处理。
 function expandNativeMediaPreviewHost() {
     return;
 }
 
+// 确保媒体预览保护样式节点存在，便于后续动态注入样式。
 function ensureNativeMediaPreviewGuardStyles() {
     let styleEl = document.getElementById('chat365-native-media-preview-guard-style');
     if (!styleEl) {
@@ -365,6 +383,7 @@ function ensureNativeMediaPreviewGuardStyles() {
     }
 }
 
+// 在媒体预览区域中定位真正的发送按钮。
 function findNativeMediaPreviewSendButton() {
     const candidates = Array.from(document.querySelectorAll('button, [role="button"]'));
     return candidates.find((element) => {
@@ -374,11 +393,13 @@ function findNativeMediaPreviewSendButton() {
     }) || null;
 }
 
+// 定位 WhatsApp 原生媒体说明输入区容器。
 function getNativeMediaPreviewCaptionInput() {
     const caption = document.querySelector('div[data-testid="media-caption-input-container"]');
     return caption instanceof HTMLElement ? caption : null;
 }
 
+// 说明框内部是动态生成的 contenteditable 编辑器，仅选取当前可见的真实输入节点。
 function getNativeMediaPreviewCaptionEditor() {
     const caption = getNativeMediaPreviewCaptionInput();
     if (!(caption instanceof HTMLElement)) return null;
@@ -393,11 +414,13 @@ function getNativeMediaPreviewCaptionEditor() {
     return caption.matches?.('[contenteditable="true"]') ? caption : null;
 }
 
+// 返回媒体说明输入区本体，供外层逻辑做 contains 判断。
 function findNativeMediaPreviewCaptionTarget() {
     const caption = getNativeMediaPreviewCaptionInput();
     return caption instanceof HTMLElement ? caption : null;
 }
 
+// 提取媒体说明输入框当前文本，并排除占位符干扰。
 function getNativeMediaPreviewCaptionText() {
     const caption = getNativeMediaPreviewCaptionInput();
     if (!(caption instanceof HTMLElement)) return '';
@@ -416,6 +439,7 @@ function getNativeMediaPreviewCaptionText() {
     return rawText;
 }
 
+// 进入媒体预览前先清主输入框草稿，避免 WhatsApp 自动将旧文本带入图片说明。
 async function clearMainFooterComposerDraft(reason = 'unknown') {
     const editor =
         document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]') ||
@@ -480,6 +504,7 @@ async function clearMainFooterComposerDraft(reason = 'unknown') {
     return true;
 }
 
+// 清空媒体说明框的 DOM 与编辑器事件状态，处理 WhatsApp/Lexical 的内容回填。
 async function clearNativeMediaPreviewCaptionEditor(reason = 'unknown') {
     const editor = getNativeMediaPreviewCaptionEditor();
     if (!(editor instanceof HTMLElement) || !editor.isConnected) return false;
@@ -555,6 +580,7 @@ async function clearNativeMediaPreviewCaptionEditor(reason = 'unknown') {
 
 
 
+// 图片/视频/GIF 说明中的中文使用同一套拦截入口，点击发送和按 Enter 均调用此处。
 shouldBlockNativeMediaPreviewCaption = function (text) {
     console.log('全局配置翻译999999', globalConfig?.blockChineseTranslation);
 
@@ -577,6 +603,7 @@ shouldBlockNativeMediaPreviewCaption = function (text) {
     return true;
 };
 
+// 媒体说明框是动态挂载节点，使用 document 捕获监听即可覆盖每次打开预览后的 Enter 发送。
 function setupNativeMediaPreviewCaptionEnterBlocker() {
     window._chat365_state = window._chat365_state || {};
     if (window._chat365_state._nativeMediaPreviewCaptionEnterBound) return;
@@ -606,6 +633,7 @@ function setupNativeMediaPreviewCaptionEnterBlocker() {
     }, true);
 }
 
+// 媒体预览打开时清除继承草稿；退出预览后重置本次自动清空标记。
 function syncNativeMediaPreviewLayout() {
     console.log('媒体预览');
     
@@ -636,6 +664,7 @@ function syncNativeMediaPreviewLayout() {
     document.documentElement.classList.remove('chat365-native-media-active');
 }
 
+// 监听预览 DOM 变化，在打开或关闭媒体预览时同步清理状态。
 function setupNativeMediaPreviewLayoutGuard() {
     const layoutGuardVersion = 'native-media-layout-disabled-v1';
     if (window.__chat365NativeMediaLayoutGuardVersion === layoutGuardVersion) return;
@@ -654,6 +683,7 @@ function setupNativeMediaPreviewLayoutGuard() {
     window._chat365_nativeMediaLayoutObserver = observer;
 }
 
+// 初始化当前会话的翻译模式，优先读取已同步的全局配置。
 function hydrateFyTypeFromConfig() {
     if (globalAiConfig?.aiReplyToggle) {
         currentFyType = 6;
@@ -674,6 +704,7 @@ function hydrateFyTypeFromConfig() {
 const walletAddressRegex = /\b0x[a-fA-F0-9]{40}\b/g;
 const tronAddressRegex = /\bT[a-zA-Z0-9]{33}\b/g;
 
+// 判断文本是否属于当前流程刚生成过的译文，避免重复处理。
 function isKnownGeneratedTranslationText(text) {
     const normalizedText = normalizeText(text || '');
     if (!normalizedText) return false;
@@ -692,6 +723,7 @@ function isKnownGeneratedTranslationText(text) {
 /**
  * 调用 AI 润色接口
  */
+// 调用主进程 AI 聊天接口，统一封装润色/改写/起草类请求。
 async function callAgentChatAPI(content, type = 'polish') {
     if (!globalAiConfig) {
         console.warn('⚠️ AI配置未加载，尝试重新同步...');
@@ -725,6 +757,7 @@ async function callAgentChatAPI(content, type = 'polish') {
 /**
  * 执行 AI 翻译流程
  */
+// 执行 AI 翻译并统一处理预览、拦截和错误提示。
 async function performAiTranslate(content) {
     if (!globalAiTranslateConfig) {
         console.error('❌ AI 翻译配置未就绪');
@@ -787,6 +820,7 @@ async function performAiTranslate(content) {
 /**
  * 将翻译结果应用到输入框
  */
+// 将 AI 翻译结果无感写回主输入框，供后续发送流程继续使用。
 function replaceInputWithAiTranslation(translatedText) {
     const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
     if (editableDiv) {
@@ -816,6 +850,7 @@ function replaceInputWithAiTranslation(translatedText) {
 /**
  * 唤起 AI 润色面板并传递文本
  */
+// 展示 PDR 面板并初始化当前原文上下文。
 function showPdrPanel(text) {
     if (!text || !text.trim()) return;
 
@@ -898,6 +933,7 @@ function showPdrPanel(text) {
     performAiPolish(text, true).catch(console.error);
 }
 // 8. 新增的本地布局自适应函数
+// 获取 PDR 面板下方用于撑开 footer 的占位节点。
 function getPdrSpacerNode() {
     const panelBody = document.querySelector('div[data-testid="conversation-panel-wrapper"]');
     console.log('聊天窗口节点', panelBody);
@@ -905,6 +941,7 @@ function getPdrSpacerNode() {
     return panelBody.querySelector('div.x1c4vz4f.x2lah0s.xdl72j9.x14yy4lh');
 }
 
+// 按当前 PDR 面板高度同步更新占位区域，避免遮挡输入框。
 function syncPdrSpacerHeight() {
     const spacer = getPdrSpacerNode();
     console.log('eeeeee', spacer);
@@ -920,6 +957,7 @@ function syncPdrSpacerHeight() {
 }
 
 // 9. 新增的创建 PDR 弹窗 UI 树结构函数
+// 确保 PDR 面板存在，并完成一次性的结构初始化。
 function ensurePdrPanel() {
     const footer = document.querySelector('footer');
     if (!footer) {
@@ -1023,6 +1061,7 @@ function ensurePdrPanel() {
 }
 
 // 10. 新增的渲染润色候选列表逻辑
+// 渲染 PDR 建议列表并维护当前选中态。
 function renderPdrSuggestionList(items) {
     if (!pdrPanelNode) return;
     const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
@@ -1085,6 +1124,7 @@ function renderPdrSuggestionList(items) {
 }
 
 // 11. 新增的发送成功后清理面板数据函数
+// 发送完成后清空 PDR 面板和相关运行时状态。
 function clearPdrPanelAfterSend() {
     pdrSuggestions = [];
     pdrSuggestionTranslations = [];
@@ -1101,6 +1141,7 @@ function clearPdrPanelAfterSend() {
 }
 
 // 12. 新增的将润色结果自动翻译回中文的接口调用逻辑
+// 为当前建议列表批量加载可选的中文翻译结果。
 async function loadSuggestionTranslations() {
     if (!Array.isArray(pdrSuggestions) || !pdrSuggestions.length) return;
     if (!Array.isArray(pdrSuggestionTranslations) || pdrSuggestionTranslations.length !== pdrSuggestions.length) {
@@ -1116,14 +1157,17 @@ async function loadSuggestionTranslations() {
         }
     }));
 }
+// 触发 AI 润色流程。
 async function performAiPolish(text, force = false) {
     await performAiGeneric('polish', text, force);
 }
 
+// 触发 AI 起草流程。
 async function performAiDraft(force = false) {
     await performAiGeneric('draft', '', force);
 }
 
+// 触发 AI 改写流程。
 async function performAiRewrite(text, force = false) {
     await performAiGeneric('rewrite', text, force);
 }
@@ -1131,6 +1175,7 @@ async function performAiRewrite(text, force = false) {
 /**
  * 通用的 AI 请求执行器
  */
+// 统一封装 PDR 三类 AI 能力的执行入口与 UI 状态切换。
 async function performAiGeneric(type, text, force = false) {
     if (!pdrPanelNode) return;
     const loadingUi = pdrPanelNode.querySelector('#pdr-loading-ui');
@@ -1208,6 +1253,7 @@ async function performAiGeneric(type, text, force = false) {
 /**
  * 辅助函数：根据开关状态渲染内容（含可能的翻译）
  */
+// 将建议文本渲染到容器中，并按配置决定是否附带中文翻译。
 async function renderContentWithOptionalTranslation(container, suggestion) {
     if (!isPdrTranslationEnabled) {
         renderAiSuggestionWithTranslation(container, suggestion, null);
@@ -1229,6 +1275,7 @@ async function renderContentWithOptionalTranslation(container, suggestion) {
 /**
  * 辅助函数：渲染带有翻译的建议内容
  */
+// 在建议卡片中同时渲染原文与译文版本。
 function renderAiSuggestionWithTranslation(container, original, translation) {
     if (!container) return;
 
@@ -1266,6 +1313,7 @@ function renderAiSuggestionWithTranslation(container, original, translation) {
     }
 }
 
+// 用选中的建议替换主输入框草稿内容。
 function replaceInputWithPdrSuggestion(suggestion) {
     const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
     if (editableDiv) {
@@ -1292,6 +1340,7 @@ function replaceInputWithPdrSuggestion(suggestion) {
 /**
  * 直接将润色后的文本作为消息发送
  */
+// 发送润色后的内容，并清理与本次润色相关的面板状态。
 function sendPolishedMessage(text) {
     // --- 增加中文消息拦截校验 ---
     if (shouldBlockChinese(text, true)) {
@@ -1333,6 +1382,7 @@ function sendPolishedMessage(text) {
 /**
  * 注入输入框上方的 AI 工具栏
  */
+// 注入底部 AI 工具栏，并绑定翻译模式与 AI 操作按钮。
 function injectAiToolbar() {
     window._chat365_state = window._chat365_state || {};
     console.log('注入输入框上方的 AI 工具栏footer');
@@ -2137,6 +2187,7 @@ function injectAiToolbar() {
     adjustToolbarsWrapperPosition();
 }
 
+// 监听附件入口、file input 与媒体操作，协调 footer 让路和快速恢复。
 function setupNativeFooterUiGuards() {
     window._chat365_state = window._chat365_state || {};
     const guardVersion = 'native-footer-guards-v2';
@@ -2221,6 +2272,7 @@ function setupNativeFooterUiGuards() {
     }
 }
 
+// 旧版媒体预览发送拦截器，保留作为兼容入口。
 function setupNativeMediaPreviewSendBlocker() {
     window._chat365_state = window._chat365_state || {};
     if (window._chat365_state._nativeMediaPreviewSendBlockerBound) return;
@@ -2260,11 +2312,13 @@ function setupNativeMediaPreviewSendBlocker() {
     }, true);
 }
 
+// 当前生效的媒体预览发送拦截器，统一接入中文说明校验逻辑。
 function setupNativeMediaPreviewSendBlockerV2() {
     window._chat365_state = window._chat365_state || {};
     if (window._chat365_state._nativeMediaPreviewSendBlockerBoundV2) return;
     window._chat365_state._nativeMediaPreviewSendBlockerBoundV2 = true;
 
+    // 拦截预览页发送按钮，保证鼠标点击发送与回车发送执行相同的中文检查。
     document.addEventListener('click', (event) => {
         if (!isWhatsAppNativeMediaPreviewActive()) return;
 
@@ -2304,6 +2358,7 @@ setupNativeMediaPreviewLayoutGuard();
 /**
  * 注入会话顶部的 AI 按钮
  */
+// 在会话头部注入 AI 快捷按钮，并根据开关决定是否展示。
 function injectHeaderAiButton() {
     if (!globalAiConfig?.aiReplyToggle) {
         const existing = document.getElementById('chat365-header-ai-btn');
@@ -2339,6 +2394,7 @@ function injectHeaderAiButton() {
 /**
  * 将 AI 按钮注入到指定的容器中
  */
+// 将头部 AI 按钮挂载到指定容器，并复用现有点击行为。
 function injectHeaderAiButtonToContainer(container) {
     if (container.querySelector('#chat365-header-ai-btn')) return;
 
@@ -2398,6 +2454,7 @@ function injectHeaderAiButtonToContainer(container) {
 }
 
 // 翻译API函数 - 直接调用主进程的翻译服务
+// 统一调用翻译接口，兼容普通翻译与 AI 翻译配置。
 async function translateTextAPI(text, fromLang, toLang) {
 
     // alert("-------------翻译内容："+text);
