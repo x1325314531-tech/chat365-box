@@ -1355,8 +1355,6 @@ function getPdrSpacerNode() {
 // 按当前 PDR 面板高度同步更新占位区域，避免遮挡输入框。
 function syncPdrSpacerHeight() {
     const spacer = getPdrSpacerNode();
-    console.log('eeeeee', spacer);
-
     if (!spacer) return;
     const isVisible = !!(pdrPanelNode && pdrPanelNode.style.display !== 'none');
     if (!isVisible) {
@@ -1796,11 +1794,8 @@ function sendPolishedMessage(text) {
 // 注入底部 AI 工具栏，并绑定翻译模式与 AI 操作按钮。
 function injectAiToolbar() {
     window._chat365_state = window._chat365_state || {};
-    console.log('注入输入框上方的 AI 工具栏footer');
-    
     const footer = document.querySelector('footer');
     if (!footer) {
-        console.log('未找到 footer', '', footer);
         window.logNativeUploadDebug?.('injectAiToolbar 退出: 未找到 footer');
         // cleanupChat365FooterEnhancements();
         return;
@@ -1814,7 +1809,6 @@ function injectAiToolbar() {
        console.log('进入footer', '', footer);
     // 获取当前会话 ID
     const chatId = window._chat365_state.currentChatId || getCurrentChatId();
-     console.log('进入footer chatId', '', chatId);
     if (!chatId) return;
     // 确保注入样式，即使 AI 工具栏未启用，翻译按钮组也需要样式
     if (!document.getElementById('ai-toolbar-style')) {
@@ -2018,25 +2012,20 @@ function injectAiToolbar() {
         `;
         document.head.appendChild(style);
     }
-    console.log('进入footer1', '', footer);
     const FY_GEAR_SVG =
         '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="pointer-events: none;"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.483.483 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87a.488.488 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>';
 
     // === 父级容器包装器：包含独立翻译按钮组和 AI 工具栏 ===
     let wrapper = document.getElementById('chat365-toolbars-wrapper');
     if (!wrapper) {
-        console.log('进入footer16', '', footer);
         wrapper = document.createElement('div');
         wrapper.id = 'chat365-toolbars-wrapper';
         footer.parentNode.insertBefore(wrapper, footer);
     } else if (wrapper.parentNode !== footer.parentNode) {
-        console.log('进入footer17', '', footer);
         footer.parentNode.insertBefore(wrapper, footer);
     } else {
-        console.log('进入footer18', '', footer);
         wrapper.style.display = 'flex';
     }
-    console.log('进入footer2', '', footer);
     // === 独立翻译按钮组：始终显示，不受 aiReplyToggle 开关影响 ===
     hydrateFyTypeFromConfig();
     let fyGroup = document.getElementById('chat365-fy-btn-group');
@@ -2048,7 +2037,6 @@ function injectAiToolbar() {
 
     const fyChanged = window._chat365_state.lastFyToolbarChatId !== chatId;
     if (fyChanged || !fyGroup.innerHTML.trim()) {
-        console.log('进入footer15', '', footer);
         fyGroup.innerHTML = `
             <div id="chat365-fy-trigger" style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#555;width:100%;height:100%;">
                 <span id="chat365-fy-label">${FY_OPTIONS.find(o => o.value === getFyType())?.label || '不翻译'}</span>
