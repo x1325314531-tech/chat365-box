@@ -116,6 +116,19 @@ class WindowController extends Controller {
         }
     }
 
+    async saveSessionOrder(args, event) {   
+        const { platform, cardIds } = args;
+        if (platform === undefined || platform === '') {
+            return { status: false, message: '参数不能为空' };
+        }
+        try {
+            return await getWindowService().saveCardsOrder(args);
+        } catch (error) {
+            Log.error('保存会话排序时出错:', error);
+            return { status: false, message: '保存会话排序时出现异常，请稍后重试' };
+        }
+    }
+
     async addConfigInfo(args, event) {
         const { card_id } = args;
 

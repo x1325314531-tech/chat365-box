@@ -55,6 +55,11 @@ const importPanelData = ref({})
 const openSidebar = ref(false)
 const conversationListRef = ref(null)
 const isPlacedTop = ref(false)
+const dragFromIndex = ref(null)
+const dragOverIndex = ref(null)
+const AVATAR_DRAG_THRESHOLD_PX = 8
+const avatarDrag = ref(createAvatarDragState())
+let suppressCardClickOnce = false
 const sessionGeoCache = ref({})
 
 /** 地理信息「刷新色」展示窗口：最近 1 小时内更新为 true（依赖 geo_updated_at 毫秒时间戳） */
@@ -160,7 +165,241 @@ const ipcApiRoute = {
   changeSidebarWidth: 'controller.window.changeSidebarWidth',
   changeSidebarLayout: 'controller.window.changeSidebarLayout',
   getSidebarState: 'controller.window.getSidebarState',
+  saveSessionOrder: 'controller.window.saveSessionOrder',
 };
+
+function sortSessionList(list) {
+  return [...list].sort((a, b) => {
+    const ao = Number(a.sort_order) || 0;
+    const bo = Number(b.sort_order) || 0;
+    if (ao && bo) return ao - bo;
+    if (ao) return -1;
+    if (bo) return 1;
+    return 0;
+  });
+}
+
+function reorderConversations(fromIndex, toIndex) {
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= conversations.length) return;
+  const [item] = conversations.splice(fromIndex, 1);
+  conversations.splice(toIndex, 0, item);
+  const sel = selectedCardIndex.value;
+  if (sel === fromIndex) {
+    selectedCardIndex.value = toIndex;
+  } else if (sel !== null && sel !== -1) {
+    if (fromIndex < sel && toIndex >= sel) selectedCardIndex.value = sel - 1;
+    else if (fromIndex > sel && toIndex <= sel) selectedCardIndex.value = sel + 1;
+  }
+}
+
+async function persistConversationOrder() {
+  const cardIds = conversations.map((c) => c.card_id || c.cardId).filter(Boolean);
+  if (!cardIds.length) return;
+  try {
+    await ipc.invoke(ipcApiRoute.saveSessionOrder, {
+      platform: props.title,
+      accountId,
+      cardIds,
+    });
+  } catch (error) {
+    console.error('保存会话排序失败:', error);
+  }
+}
+
+function createAvatarDragState(patch = {}) {
+  return {
+    active: false,
+    fromIndex: null,
+    startX: 0,
+    currentX: 0,
+    startY: 0,
+    currentY: 0,
+    startCardCenterX: 0,
+    startCardCenterY: 0,
+    cardWidth: 0,
+    cardHeight: 0,
+    moved: false,
+    ...patch,
+  };
+}
+
+function getDragAxis() {
+  return isPlacedTop.value ? 'x' : 'y';
+}
+
+function getDragCardSelector() {
+  return isPlacedTop.value ? '.horizontal-card' : '.conversation-card';
+}
+
+function getListGapSize() {
+  const listEl = conversationListRef.value;
+  if (!listEl) return 0;
+  const style = window.getComputedStyle(listEl);
+  const gap = getDragAxis() === 'x' ? style.columnGap : style.rowGap;
+  return parseFloat(gap) || 0;
+}
+
+function getCardFullSize(cardEl) {
+  if (!cardEl) return 0;
+  const style = window.getComputedStyle(cardEl);
+  if (getDragAxis() === 'x') {
+    return cardEl.offsetWidth + (parseFloat(style.marginRight) || 0) + getListGapSize();
+  }
+  return cardEl.offsetHeight + (parseFloat(style.marginBottom) || 0) + getListGapSize();
+}
+
+function getBaseCardCenter(cardEl) {
+  const listEl = conversationListRef.value;
+  if (!listEl || !cardEl) return 0;
+  const listRect = listEl.getBoundingClientRect();
+  if (getDragAxis() === 'x') {
+    return listRect.left + cardEl.offsetLeft - listEl.scrollLeft + cardEl.offsetWidth / 2;
+  }
+  return listRect.top + cardEl.offsetTop - listEl.scrollTop + cardEl.offsetHeight / 2;
+}
+
+function resolveDropIndexByDragCenter() {
+  const listEl = conversationListRef.value;
+  if (!listEl) return null;
+  const cards = listEl.querySelectorAll(getDragCardSelector());
+  if (!cards.length) return null;
+  const fromIndex = dragFromIndex.value;
+  const drag = avatarDrag.value;
+  if (fromIndex === null || !drag.moved) return null;
+  const axis = getDragAxis();
+  const startCenter = axis === 'x' ? drag.startCardCenterX : drag.startCardCenterY;
+  const currentCenter = startCenter + (axis === 'x' ? drag.currentX - drag.startX : drag.currentY - drag.startY);
+
+  if (currentCenter > startCenter) {
+    let targetIndex = null;
+    for (let i = fromIndex + 1; i < cards.length; i++) {
+      if (currentCenter > getBaseCardCenter(cards[i])) targetIndex = i;
+      else break;
+    }
+    return targetIndex;
+  }
+
+  if (currentCenter < startCenter) {
+    for (let i = 0; i < fromIndex; i++) {
+      if (currentCenter < getBaseCardCenter(cards[i])) return i;
+    }
+  }
+
+  return null;
+}
+
+function resetAvatarDragState() {
+  avatarDrag.value = createAvatarDragState();
+  dragFromIndex.value = null;
+  dragOverIndex.value = null;
+}
+
+function getDraggedCardSize() {
+  const listEl = conversationListRef.value;
+  const fromIndex = dragFromIndex.value;
+  if (!listEl || fromIndex === null) return 0;
+  const cardEl = listEl.querySelectorAll(getDragCardSelector())[fromIndex];
+  return getDragAxis() === 'x'
+    ? avatarDrag.value.cardWidth || getCardFullSize(cardEl)
+    : avatarDrag.value.cardHeight || getCardFullSize(cardEl);
+}
+
+function getCardDragStyle(index) {
+  const drag = avatarDrag.value;
+  if (!drag.moved || drag.fromIndex === null) return null;
+  const axis = getDragAxis();
+  if (drag.fromIndex === index) {
+    const translate = axis === 'x' ? drag.currentX - drag.startX : drag.currentY - drag.startY;
+    return {
+      transform: axis === 'x' ? `translateX(${translate}px)` : `translateY(${translate}px)`,
+    };
+  }
+  const targetIndex = dragOverIndex.value;
+  if (targetIndex === null || targetIndex === drag.fromIndex) return null;
+  const cardSize = getDraggedCardSize();
+  if (!cardSize) return null;
+  let translate = 0;
+  if (drag.fromIndex < targetIndex && index > drag.fromIndex && index <= targetIndex) {
+    translate = -cardSize;
+  } else if (drag.fromIndex > targetIndex && index >= targetIndex && index < drag.fromIndex) {
+    translate = cardSize;
+  }
+  if (!translate) return null;
+  return {
+    transform: axis === 'x' ? `translateX(${translate}px)` : `translateY(${translate}px)`,
+  };
+}
+
+function onAvatarPointerDown(e, index, card) {
+  if (card.loading) return;
+  e.preventDefault();
+  const cardEl = e.currentTarget.closest('.conversation-card, .horizontal-card');
+  avatarDrag.value = createAvatarDragState({
+    active: true,
+    fromIndex: index,
+    startX: e.clientX,
+    currentX: e.clientX,
+    startY: e.clientY,
+    currentY: e.clientY,
+    startCardCenterX: getBaseCardCenter(cardEl),
+    startCardCenterY: getBaseCardCenter(cardEl),
+    cardWidth: getCardFullSize(cardEl),
+    cardHeight: getCardFullSize(cardEl),
+  });
+  dragFromIndex.value = null;
+  dragOverIndex.value = null;
+  e.currentTarget.setPointerCapture(e.pointerId);
+}
+
+function onAvatarPointerMove(e, index) {
+  if (!avatarDrag.value.active || avatarDrag.value.fromIndex !== index) return;
+  e.preventDefault();
+  avatarDrag.value.currentX = e.clientX;
+  avatarDrag.value.currentY = e.clientY;
+  if (!avatarDrag.value.moved) {
+    const delta = getDragAxis() === 'x'
+      ? Math.abs(e.clientX - avatarDrag.value.startX)
+      : Math.abs(e.clientY - avatarDrag.value.startY);
+    if (delta < AVATAR_DRAG_THRESHOLD_PX) return;
+    avatarDrag.value.moved = true;
+    dragFromIndex.value = index;
+  }
+  const dropIndex = resolveDropIndexByDragCenter();
+  if (dropIndex !== null && dropIndex !== avatarDrag.value.fromIndex) {
+    dragOverIndex.value = dropIndex;
+  } else {
+    dragOverIndex.value = null;
+  }
+}
+
+function onAvatarPointerUp(e, index, card) {
+  if (!avatarDrag.value.active || avatarDrag.value.fromIndex !== index) return;
+  const fromIndex = avatarDrag.value.fromIndex;
+  const moved = avatarDrag.value.moved;
+  const toIndex = dragOverIndex.value;
+  resetAvatarDragState();
+  try {
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  } catch (_) {}
+
+  if (moved && toIndex !== null && toIndex !== fromIndex) {
+    reorderConversations(fromIndex, toIndex);
+    persistConversationOrder();
+    suppressCardClickOnce = true;
+    return;
+  }
+  if (!moved && !card.loading) {
+    selectCard(index, card);
+  }
+}
+
+function onCardClick(index, card) {
+  if (suppressCardClickOnce) {
+    suppressCardClickOnce = false;
+    return;
+  }
+  if (!card.loading) selectCard(index, card);
+}
 
 
 onMounted(async () => {
@@ -335,7 +574,7 @@ async function getAllSessions() {
         };
       });
      
-      conversations.splice(0, conversations.length, ...sessionList);
+      conversations.splice(0, conversations.length, ...sortSessionList(sessionList));
       setActiveStatus();
     }
   } catch (error) {
@@ -653,6 +892,7 @@ function sessionPlacedTop() {
         conversationListRef.value.scrollTop = 0;
       }
     });
+    persistConversationOrder();
   }
   isPlacedTop.value = true;
   ipc.invoke(ipcApiRoute.changeSidebarLayout, { isPlacedTop: true });
@@ -698,33 +938,49 @@ function placedLeft() {
       <div
           v-for="(card, index) in conversations"
           :key="card.card_id"
-          :class="{ 'selected-card': card.active_status === 'true', 'loading-card': card.loading, 'is-shrunk': openSidebar }"
+          :class="{
+            'selected-card': card.active_status === 'true',
+            'loading-card': card.loading,
+            'is-shrunk': openSidebar,
+            'drag-over': dragOverIndex === index && dragFromIndex !== null && dragFromIndex !== index,
+            'is-dragging': dragFromIndex === index,
+            'is-displaced': avatarDrag.moved && dragFromIndex !== null && dragFromIndex !== index && getCardDragStyle(index),
+          }"
+          :style="getCardDragStyle(index)"
           class="conversation-card"
           v-loading="card.loading ?? false"
-          @click="!card.loading && selectCard(index, card)"
+          @click="onCardClick(index, card)"
           @contextmenu="onCardContextMenu($event, card)"
       >
-        <div class="card-avatar-area">
+        <div
+          class="card-avatar-area"
+          @click.stop
+          @pointerdown="onAvatarPointerDown($event, index, card)"
+          @pointermove="onAvatarPointerMove($event, index)"
+          @pointerup="onAvatarPointerUp($event, index, card)"
+          @pointercancel="onAvatarPointerUp($event, index, card)"
+          @dragstart.prevent.stop
+        >
           <el-badge
               v-if="card.unread_count > 0 || card.show_badge === 'true'"
               :value="card.unread_count > 0 ? card.unread_count : ''"
               :is-dot="card.unread_count <= 0 && card.show_badge === 'true'"
               type="danger"
           >
-            <div class="avatar-wrapper">
-              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" />
+            <div class="avatar-wrapper" @dragstart.prevent.stop>
+              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" draggable="false" />
               <el-avatar v-else class="avatar">
-                 <img class="avatar-img" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
+                 <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
               </el-avatar>
               <span class="online-status" :class="{'online-status-online': card.online_status==='true'}"></span>
             </div>
           </el-badge>
           <!-- 当没有未读提醒时 -->
           <template v-else>
-            <div class="avatar-wrapper">
-              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" />
+            <div class="avatar-wrapper" @dragstart.prevent.stop>
+              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" draggable="false" />
               <el-avatar v-else class="avatar">
-                <img class="avatar-img" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
+                <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
               </el-avatar>
               <span class="online-status" :class="{'online-status-online': card.online_status==='true'}"></span>
             </div>
@@ -805,8 +1061,15 @@ function placedLeft() {
         v-for="(card, index) in conversations" 
         :key="card.card_id"
         class="horizontal-card"
-        :class="{ 'selected-card': card.active_status === 'true' }"
-        @click="!card.loading && selectCard(index, card)"
+        :class="{
+          'selected-card': card.active_status === 'true',
+          'loading-card': card.loading,
+          'drag-over': dragOverIndex === index && dragFromIndex !== null && dragFromIndex !== index,
+          'is-dragging': dragFromIndex === index,
+          'is-displaced': avatarDrag.moved && dragFromIndex !== null && dragFromIndex !== index && getCardDragStyle(index),
+        }"
+        :style="getCardDragStyle(index)"
+        @click="onCardClick(index, card)"
         @contextmenu="onCardContextMenu($event, card)"
       >
         <el-badge
@@ -815,20 +1078,36 @@ function placedLeft() {
           :is-dot="card.unread_count <= 0 && card.show_badge === 'true'"
           type="danger"
         >
-          <div class="avatar-wrapper-horiz">
-            <el-avatar v-if="card.avatar_url" :size="36" class="avatar-row" :src="card.avatar_url" />
+          <div
+            class="avatar-wrapper-horiz"
+            @click.stop
+            @pointerdown="onAvatarPointerDown($event, index, card)"
+            @pointermove="onAvatarPointerMove($event, index)"
+            @pointerup="onAvatarPointerUp($event, index, card)"
+            @pointercancel="onAvatarPointerUp($event, index, card)"
+            @dragstart.prevent.stop
+          >
+            <el-avatar v-if="card.avatar_url" :size="36" class="avatar-row" :src="card.avatar_url" draggable="false" />
             <el-avatar v-else  class="avatar-row" :size="36">
-               <img class="avatar-img" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
+               <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
             </el-avatar>
             <span class="online-status" :class="{'online-status-online': card.online_status==='true'}"></span>
           </div>
         </el-badge>
         <!-- 当没有未读提醒时 -->
         <template v-else>
-          <div class="avatar-wrapper-horiz">
-            <el-avatar v-if="card.avatar_url" class="avatar-row" :size="36" :src="card.avatar_url" />
+          <div
+            class="avatar-wrapper-horiz"
+            @click.stop
+            @pointerdown="onAvatarPointerDown($event, index, card)"
+            @pointermove="onAvatarPointerMove($event, index)"
+            @pointerup="onAvatarPointerUp($event, index, card)"
+            @pointercancel="onAvatarPointerUp($event, index, card)"
+            @dragstart.prevent.stop
+          >
+            <el-avatar v-if="card.avatar_url" class="avatar-row" :size="36" :src="card.avatar_url" draggable="false" />
             <el-avatar v-else class="avatar-row" :size="36">
-              <img class="avatar-img " :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
+              <img class="avatar-img " draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
             </el-avatar>
             <span class="online-status" :class="{'online-status-online': card.online_status === 'true'}"></span>
           </div>
@@ -983,8 +1262,24 @@ function placedLeft() {
 
   border-bottom: 1px solid #D3D9DF;
 }
+.conversation-card.drag-over {
+  border-top: 2px solid #2b91ff;
+}
+.conversation-card.is-displaced,
+.horizontal-card.is-displaced {
+  transition: transform 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.conversation-card.is-dragging,
+.horizontal-card.is-dragging {
+  opacity: 0.92;
+  z-index: 10;
+  box-shadow: 0 10px 24px rgba(43, 145, 255, 0.18);
+  transition: none;
+  pointer-events: none;
+  will-change: transform;
+}
 .conversation-card:hover {
-  background-color: rgba(255, 255, 255, 0.4);
+  background-color: rgba(255, 255, 255, 0.4);   
   border-radius: 12px;
 }
 .conversation-card.selected-card {
@@ -1011,6 +1306,13 @@ function placedLeft() {
   flex-direction: column;
   align-items: center;
   flex-shrink: 0;
+  border-radius: 8px;
+  cursor: move;
+  touch-action: none;
+}
+.conversation-card.is-dragging .card-avatar-area,
+.card-avatar-area:active {
+  cursor: move;
 }
 .card-content-area {
   margin-left: 12px;
@@ -1027,12 +1329,15 @@ function placedLeft() {
   border-radius: 50%;
   position: relative;
  background-color: transparent;
+  -webkit-user-drag: none;
 }
 .avatar-img { 
   width: 100%;
   height: 100%;
   border-radius: 50%;
   object-fit: cover;
+  -webkit-user-drag: none;
+  user-select: none;
 }
 .avatar-wrapper {
   position: relative;
@@ -1281,6 +1586,9 @@ function placedLeft() {
   transition: all 0.2s;
   width: 85px;
 }
+.horizontal-card.drag-over {
+  border-left-color: #2b91ff;
+}
 .horizontal-card.selected-card {
   /* border-color: #25d366; */
     background-color: #ffffff;
@@ -1290,9 +1598,16 @@ function placedLeft() {
 }
 .avatar-wrapper-horiz {
   position: relative;
+  cursor: move;
+  touch-action: none;
+}
+.horizontal-card.is-dragging .avatar-wrapper-horiz,
+.avatar-wrapper-horiz:active {
+  cursor: move;
 }
 .avatar-row { 
   background-color: transparent !important;
+  -webkit-user-drag: none;
 }
 :deep(.card-avatar-area .el-badge__content),
 :deep(.horizontal-card .el-badge__content) {
