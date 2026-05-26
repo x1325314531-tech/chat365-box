@@ -1121,6 +1121,11 @@ function setupGlobalInputDelegation() {
         if (_isSendingProgrammatically) return;
 
         const inputText = getInputContent();
+        if (isPureEmojiMessage(inputText)) {
+            console.log('[Send] 纯表情消息，跳过翻译并直接发送');
+            window._chat365_state.lastSendTime = Date.now();
+            return;
+        }
         if (!inputText || !inputText.trim()) return;
 
         e.preventDefault();
@@ -1399,10 +1404,8 @@ function handleKeyDown(event) {
         // --- 1. 获取并校验基础内容 ---
         const inputText = getInputContent();
 
-        // 纯表情判断：如果输入框里只有 span(表情) 且文字内容为空，视为纯表情，直接放行
-        const hasEmojiSpan = document.querySelector('footer div[contenteditable="true"]')?.querySelector('span');
-        if (hasEmojiSpan && (!inputText || !inputText.trim())) {
-            console.log('[handleKeyDown] 纯表情发送，直接放行');
+        if (isPureEmojiMessage(inputText)) {
+            console.log('[handleKeyDown] 纯表情消息，跳过翻译并直接发送');
             window._chat365_state.lastSendTime = Date.now();
             return;
         }
@@ -1508,6 +1511,23 @@ function getInputContent() {
     return editableDiv ? (editableDiv.innerText || editableDiv.textContent) : '';
 }
 
+// 判断当前草稿是否只有 Emoji；兼容原生 Unicode 表情和 WhatsApp 渲染为空文本的表情节点。
+function isPureEmojiMessage(text) {
+    const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+    const cleanText = String(text || '')
+        .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+        .trim();
+
+    if (!cleanText) {
+        return !!editableDiv?.querySelector('img[alt], img[data-plain-text], span');
+    }
+
+    const remainingText = cleanText
+        .replace(/\s/gu, '')
+        .replace(/(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0E|\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0E|\uFE0F|\p{Emoji_Modifier})?)*)/gu, '');
+    return remainingText.length === 0;
+}
+
 // 敏感词检测函数
 // 调用后端执行敏感词检测，并统一返回结果结构。
 async function checkSensitiveContent(text) {
@@ -1546,6 +1566,12 @@ async function checkSensitiveContent(text) {
 async function executeTranslationFlow(inputText) {
     try {
         console.log('[Translate] 开始翻译流程，原文:', inputText);
+
+        if (isPureEmojiMessage(inputText)) {
+            console.log('[Translate] 纯表情消息，跳过普通/预览/AI 翻译接口');
+            sendMsg();
+            return;
+        }
 
         // 新增：中文消息拦截逻辑
         if (shouldBlockChinese(inputText)) {
