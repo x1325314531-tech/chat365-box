@@ -2,277 +2,26 @@
 
 // ==========================================================
 
-// ---------- 原生附件/媒体预览让路与中文排查日志（与 06 配合） ----------
-// 原生媒体预览存在时让出普通输入区处理；普通 footer 回来后先尝试恢复自定义拦截。
+
+// 原生媒体预览让路实现由 09_whatsApp_nativeMediaPreview.js 接管。
 function shouldYieldToNativeWhatsAppUi(footer = document.querySelector('footer')) {
-    if (typeof window.tryResumeNativeFooterUi === 'function' && window.tryResumeNativeFooterUi()) {
-        return false;
-    }
-
-    const nativePauseUntil = Math.max(
-        Number(window._chat365_state?._nativeFooterUiSuspendedUntil || 0),
-        Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0)
-    );
-    if (nativePauseUntil > Date.now()) {
-        if (typeof window.hasWhatsAppStandardComposerFooterStructure === 'function' &&
-            window.hasWhatsAppStandardComposerFooterStructure(footer)) {
-            return false;
-        }
-        return true;
-    }
-
-    if (typeof window.isNativeFooterUiSuspended === 'function' && window.isNativeFooterUiSuspended()) {
-        return true;
-    }
-    if (typeof window.isWhatsAppNativeMediaPreviewActive === 'function' && window.isWhatsAppNativeMediaPreviewActive()) {
-        return true;
-    }
-    if (typeof window.isWhatsAppStandardComposerFooter === 'function') {
-        return !window.isWhatsAppStandardComposerFooter(footer);
+    if (typeof window.chat365ShouldYieldToNativeWhatsAppUi === 'function') {
+        return window.chat365ShouldYieldToNativeWhatsAppUi(footer);
     }
     return false;
 }
 
-// 兜底清理监控层插入的 footer 增强节点，避免与原生 UI 冲突。
 function cleanupMonitorFooterEnhancements() {
-    if (typeof window.cleanupChat365FooterEnhancements === 'function') {
-        window.cleanupChat365FooterEnhancements();
+    if (typeof window.chat365CleanupMonitorFooterEnhancements === 'function') {
+        window.chat365CleanupMonitorFooterEnhancements();
         return;
     }
-    // document.getElementById('chat365-toolbars-wrapper')?.remove();
     document.getElementById('chat365-pdr-panel')?.remove();
     document.getElementById('translationPreviewNode')?.remove();
     document.getElementById('imageLangSelectionContainer')?.remove();
     document.getElementById('footerTranslateButton')?.remove();
 }
 
-// 将节点关键信息压缩成可读对象，便于日志排查 DOM 状态。
-function summarizeChat365Node(node) {
-    if (!(node instanceof Element)) return String(node);
-    const rect = node.getBoundingClientRect?.() || { width: 0, height: 0, x: 0, y: 0 };
-    return {
-        tag: node.tagName,
-        id: node.id || '',
-        testid: node.getAttribute?.('data-testid') || '',
-        className: String(node.className || '').slice(0, 120),
-        x: Math.round(rect.x || 0),
-        y: Math.round(rect.y || 0),
-        w: Math.round(rect.width || 0),
-        h: Math.round(rect.height || 0)
-    };
-}
-
-// 输出 file input 的关键属性与父链，用于判断上传入口来源。
-function describeFileInput(input) {
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') return '非 file input';
-    let current = input;
-    const parentChain = [];
-    for (let depth = 0; current && depth < 5; depth++) {
-        parentChain.push(current.tagName?.toLowerCase?.() || 'unknown');
-        current = current.parentElement;
-    }
-    return {
-        accept: input.getAttribute('accept') || '',
-        multiple: !!input.multiple,
-        inFooter: !!input.closest('footer'),
-        inMain: !!input.closest('#main'),
-        inPaneSide: !!input.closest('#pane-side'),
-        parentChain
-    };
-}
-
-// 判断当前是否处于原生上传排查日志窗口内。
-function isNativeUploadDebugActive() {
-    return Number(window._chat365_state?._nativeUploadDebugUntil || 0) > Date.now();
-}
-
-// 在原生上传排查窗口内打印统一格式的调试日志。
-function logNativeUploadDebug(label, extra = null) {
-    if (!isNativeUploadDebugActive()) return;
-    if (extra !== null) {
-        console.log(`[原生上传排查] ${label}`, extra);
-    } else {
-        console.log(`[原生上传排查] ${label}`);
-    }
-}
-
-// 抓取一次与上传/媒体预览相关的 DOM 快照，方便定位问题。
-function captureNativeUploadDomSnapshot(reason) {
-    if (!isNativeUploadDebugActive()) return;
-    const mediaEditorCanvas = document.querySelector('div[data-testid="media-editor-canvas"]');
-    const mediaViewer = document.querySelector('div[data-animate-media-viewer="true"]');
-    const blobMedia = Array.from(document.querySelectorAll('#main img[src^="blob:"], #main video[src^="blob:"], #main canvas'));
-    const footer = document.querySelector('footer');
-    const composer = footer?.querySelector('div[contenteditable="true"]');
-
-    logNativeUploadDebug(`${reason} DOM快照`, {
-        mediaEditorCanvas: mediaEditorCanvas ? summarizeChat365Node(mediaEditorCanvas) : '未出现',
-        mediaViewer: mediaViewer ? summarizeChat365Node(mediaViewer) : '未出现',
-        blobMediaCount: blobMedia.length,
-        firstBlobMedia: blobMedia[0] ? summarizeChat365Node(blobMedia[0]) : '无',
-        footer: footer ? summarizeChat365Node(footer) : '未出现',
-        composer: composer ? summarizeChat365Node(composer) : '未出现',
-        toolbarsWrapper: !!document.getElementById('chat365-toolbars-wrapper'),
-        previewNode: !!document.getElementById('translationPreviewNode')
-    });
-}
-
-// 打开附件选择器后保存短时排查上下文，便于判断此次文件选择属于哪种上传入口。
-function beginNativeUploadDebug(source, fileInput = null) {
-    window._chat365_state = window._chat365_state || {};
-    window._chat365_state._nativeUploadDebugUntil = Date.now() + 12000;
-    const files = fileInput?.files ? Array.from(fileInput.files).map(file => ({
-        name: file.name,
-        type: file.type,
-        size: file.size
-    })) : [];
-    logNativeUploadDebug(`开始追踪: ${source}`, {
-        files,
-        fileInput: fileInput ? summarizeChat365Node(fileInput) : '无',
-        fileInputDetail: fileInput ? describeFileInput(fileInput) : '无'
-    });
-}
-
-// 根据附件菜单按钮文案和图标识别图片/视频/GIF 或文档上传意图。
-function detectUploadIntentFromActionHost(actionHost) {
-    const actionText = [
-        actionHost?.textContent || '',
-        actionHost?.getAttribute?.('aria-label') || '',
-        actionHost?.getAttribute?.('title') || '',
-        actionHost?.getAttribute?.('data-icon') || '',
-        actionHost?.querySelector?.('[data-icon]')?.getAttribute?.('data-icon') || ''
-    ].join(' ').toLowerCase();
-
-    if (/(photo|photos|video|gif|media|gallery|image|images|图片|照片|视频|动图)/.test(actionText)) return 'photos_videos';
-    if (/(document|documents|file|files|doc|pdf|文档|文件)/.test(actionText)) return 'documents';
-    return 'unknown';
-}
-
-// 根据 accept 属性判断 file input 更像图片视频上传还是文档上传。
-function detectUploadIntentFromFileInput(input) {
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') return 'unknown';
-    const accept = normalizeFileAccept(input);
-    if (accept.includes('image/*') && accept.includes('video/')) return 'photos_videos';
-    if (!accept.includes('image/*') && !accept.includes('video/')) return 'documents';
-    return 'unknown';
-}
-
-// 规范化 file input 的 accept 字符串，方便后续匹配。
-function normalizeFileAccept(input) {
-    return String(input?.getAttribute?.('accept') || '').toLowerCase().replace(/\s/g, '');
-}
-
-// 判断 file input 是否属于当前聊天输入区，而不是页面其他区域。
-function isChatComposerFileInput(input) {
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') return false;
-    return !!input.closest('footer, #main');
-}
-
-// 根据期望上传类型校验 file input 是否匹配。
-function doesFileInputMatchIntent(input, intent = 'unknown') {
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') return false;
-    const accept = normalizeFileAccept(input);
-    if (intent === 'photos_videos') {
-        return accept.includes('image/*') && accept.includes('video/') && input.multiple;
-    }
-    if (intent === 'documents') {
-        return !accept.includes('image/*') && !accept.includes('video/');
-    }
-    return true;
-}
-
-// 为候选 file input 评分，优先选择最像聊天输入区的那个节点。
-function scoreComposerFileInput(input, intent = 'unknown') {
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') return -1;
-    const accept = normalizeFileAccept(input);
-    let score = 0;
-    if (isChatComposerFileInput(input)) score += 100;
-    if (input.closest('footer')) score += 80;
-    if (input.closest('#main')) score += 40;
-    if (intent === 'photos_videos') {
-        if (accept.includes('image/*')) score += 50;
-        if (accept.includes('video/')) score += 60;
-        if (input.multiple) score += 40;
-    } else if (intent === 'documents') {
-        if (!accept.includes('image/*') && !accept.includes('video/')) score += 90;
-    }
-    if (input.closest('body') && !input.closest('#main') && !input.closest('footer')) score -= 40;
-    return score;
-}
-
-// 从页面中挑选当前最适合接管的聊天区 file input。
-function getPreferredComposerFileInput(intent = 'unknown') {
-    return Array.from(document.querySelectorAll('input[type="file"]'))
-        .filter((input) => doesFileInputMatchIntent(input, intent))
-        .sort((a, b) => scoreComposerFileInput(b, intent) - scoreComposerFileInput(a, intent))[0] || null;
-}
-
-// WhatsApp 可能创建多个隐藏 file input；记录本次动作对应的聊天输入区目标节点。
-function beginComposerUploadContext(source, trigger = null) {
-    window._chat365_state = window._chat365_state || {};
-    window._chat365_state._nativeUploadDebugUntil = Date.now() + 12000;
-    const intent = detectUploadIntentFromActionHost(trigger);
-    const preferredInput = getPreferredComposerFileInput(intent);
-    window._chat365_state._nativeComposerUploadContext = {
-        source,
-        intent,
-        expiresAt: Date.now() + 15000,
-        preferredInput
-    };
-    console.log('[原生上传排查] 建立聊天区原生上传上下文', {
-        source,
-        intent,
-        preferredInput: preferredInput ? summarizeChat365Node(preferredInput) : '未找到'
-    });
-    logNativeUploadDebug('建立聊天区原生上传上下文', {
-        source,
-        intent,
-        preferredInput: preferredInput ? summarizeChat365Node(preferredInput) : '未找到'
-    });
-}
-
-// 读取仍然有效的上传上下文，过期后自动清空。
-function getComposerUploadContext() {
-    const context = window._chat365_state?._nativeComposerUploadContext;
-    if (!context) return null;
-    if (Number(context.expiresAt || 0) <= Date.now()) {
-        window._chat365_state._nativeComposerUploadContext = null;
-        return null;
-    }
-    return context;
-}
-
-// 主动清除上传上下文，避免后续误判到旧的 file input。
-function clearComposerUploadContext(reason = '') {
-    if (reason) logNativeUploadDebug(`清除聊天区原生上传上下文: ${reason}`);
-    if (window._chat365_state) window._chat365_state._nativeComposerUploadContext = null;
-}
-
-// 判断 file input 是否是 body 级隐藏节点，通常需要转存文件到 composer input。
-function isBodyLevelHiddenFileInput(input) {
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') return false;
-    return !input.closest('footer') && !input.closest('#main');
-}
-
-// 将一个 file input 中已选择的文件复制到另一个 file input。
-function copyFilesToComposerInput(fromInput, toInput) {
-    if (!(fromInput instanceof HTMLInputElement) || !(toInput instanceof HTMLInputElement)) return false;
-    if (!fromInput.files || fromInput.files.length === 0) return false;
-    try {
-        const dataTransfer = new DataTransfer();
-        Array.from(fromInput.files).forEach((file) => dataTransfer.items.add(file));
-        toInput.files = dataTransfer.files;
-        return true;
-    } catch (error) {
-        console.warn('[Upload] copyFilesToComposerInput 失败:', error);
-        return false;
-    }
-}
-
-window.logNativeUploadDebug = logNativeUploadDebug;
-window.captureNativeUploadDomSnapshot = captureNativeUploadDomSnapshot;
-window.shouldYieldToNativeWhatsAppUi = shouldYieldToNativeWhatsAppUi;
-window.cleanupMonitorFooterEnhancements = cleanupMonitorFooterEnhancements;
 
 // 卸载侧边栏拉伸样式和按钮，恢复 WhatsApp 原始侧边栏布局。
 function teardownSidebarResizeUi(reason = '') {
@@ -954,24 +703,10 @@ function startMonitor() {
  * 核心：使用全局捕获阶段代理事件，彻底免疫 WhatsApp(React) 对 footer 或输入框的重建
  * 无论输入框何时被销毁重挂，监听都能持续生效
  */
-// 通过 document 级事件代理接管输入、发送、上传与原生 file input 变化。
+// 通过 document 级事件代理接管普通输入与发送事件。
 function setupGlobalInputDelegation() {
     if (window._chat365_globalDelegationSetup) return;
     window._chat365_globalDelegationSetup = true;
-
-    // 捕获上传入口动作，为后续 file input change 与媒体预览流程建立关联。
-    document.addEventListener('pointerdown', (e) => {
-        const target = e.target;
-        const actionHost = target?.closest?.('button, [role="button"], li, label, div');
-        if (!actionHost) return;
-        const detectedIntent = detectUploadIntentFromActionHost(actionHost);
-        if (detectedIntent === 'unknown') return;
-        beginComposerUploadContext('pointerdown', actionHost);
-        console.log('[原生上传排查] pointerdown 命中上传动作，准备建立上下文', {
-            detectedIntent,
-            actionText: (actionHost.textContent || '').trim()
-        });
-    }, true);
 
     // 1. 代理 keydown
     document.addEventListener('keydown', (e) => {
@@ -992,122 +727,7 @@ function setupGlobalInputDelegation() {
         }
     }, true);
 
-    // 文件选中后进入原生媒体保护窗口，暂时让出工具栏渲染和普通发送处理。
-    document.addEventListener('change', (e) => {
-        const input = e.target;
-        if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
-
-        const context = getComposerUploadContext();
-        const inferredIntent = detectUploadIntentFromFileInput(input);
-        const intent = context?.intent && context.intent !== 'unknown' ? context.intent : inferredIntent;
-        const preferredInput =
-            (context?.preferredInput instanceof HTMLInputElement &&
-                context.preferredInput.isConnected &&
-                doesFileInputMatchIntent(context.preferredInput, intent))
-                ? context.preferredInput
-                : getPreferredComposerFileInput(intent);
-
-        console.log('[原生上传排查] 命中的 file input 详细信息', {
-            context: context ? { source: context.source, intent: context.intent } : '无上下文',
-            inferredIntent,
-            input: summarizeChat365Node(input),
-            inputDetail: describeFileInput(input),
-            preferredInput: preferredInput ? summarizeChat365Node(preferredInput) : '未找到',
-            preferredInputDetail: preferredInput ? describeFileInput(preferredInput) : '未找到'
-        });
-        logNativeUploadDebug('命中的 file input 详细信息', {
-            context: context ? { source: context.source, intent: context.intent } : '无上下文',
-            inferredIntent,
-            input: summarizeChat365Node(input),
-            inputDetail: describeFileInput(input),
-            preferredInput: preferredInput ? summarizeChat365Node(preferredInput) : '未找到',
-            preferredInputDetail: preferredInput ? describeFileInput(preferredInput) : '未找到'
-        });
-
-        if (input.dataset.chat365Rerouted === 'true') {
-            delete input.dataset.chat365Rerouted;
-            logNativeUploadDebug('聊天区 file input 收到改道后的 change 事件', {
-                intent,
-                fileInput: summarizeChat365Node(input)
-            });
-            clearComposerUploadContext('改道成功，命中聊天区原生 input');
-        } else if (
-            context &&
-            preferredInput &&
-            preferredInput !== input &&
-            isBodyLevelHiddenFileInput(input) &&
-            doesFileInputMatchIntent(input, intent)
-        ) {
-            console.log('[原生上传排查] 拦截到 body 下隐藏 file input，准备改道到聊天区 file input', {
-                intent,
-                fromInput: summarizeChat365Node(input),
-                toInput: summarizeChat365Node(preferredInput)
-            });
-            logNativeUploadDebug('拦截到 body 下隐藏 file input，准备改道到聊天区 file input', {
-                intent,
-                fromInput: summarizeChat365Node(input),
-                toInput: summarizeChat365Node(preferredInput)
-            });
-            if (copyFilesToComposerInput(input, preferredInput)) {
-                preferredInput.dataset.chat365Rerouted = 'true';
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                preferredInput.dispatchEvent(new Event('change', { bubbles: true }));
-                return;
-            }
-        } else if (
-            !context &&
-            preferredInput &&
-            preferredInput !== input &&
-            isBodyLevelHiddenFileInput(input) &&
-            doesFileInputMatchIntent(input, intent)
-        ) {
-            console.log('[原生上传排查] 未拿到上下文，但命中 body 下隐藏 file input，按 accept 推断后改道', {
-                intent,
-                fromInput: summarizeChat365Node(input),
-                toInput: summarizeChat365Node(preferredInput)
-            });
-            logNativeUploadDebug('未拿到上下文，但命中 body 下隐藏 file input，按 accept 推断后改道', {
-                intent,
-                fromInput: summarizeChat365Node(input),
-                toInput: summarizeChat365Node(preferredInput)
-            });
-            if (copyFilesToComposerInput(input, preferredInput)) {
-                preferredInput.dataset.chat365Rerouted = 'true';
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                preferredInput.dispatchEvent(new Event('change', { bubbles: true }));
-                return;
-            }
-        } else if (preferredInput && input === preferredInput) {
-            console.log('[原生上传排查] 命中聊天区原生 file input，继续原生上传链路', {
-                intent,
-                fileInput: summarizeChat365Node(input)
-            });
-            logNativeUploadDebug('命中聊天区原生 file input，继续原生上传链路', {
-                intent,
-                fileInput: summarizeChat365Node(input)
-            });
-            clearComposerUploadContext('直接命中聊天区原生 input');
-        }
-
-        beginNativeUploadDebug('文件选择返回(change)', input);
-        teardownSidebarResizeUi('文件选择返回(change) 后为原生媒体预览让路');
-        captureNativeUploadDomSnapshot('文件选择返回(change) 立即');
-        if (typeof window.markNativeFooterUiSuspended === 'function') {
-            window.markNativeFooterUiSuspended(45000);
-            logNativeUploadDebug('文件选择后，已暂停 Chat365 footer 注入');
-        }
-        cleanupMonitorFooterEnhancements();
-        captureNativeUploadDomSnapshot('文件选择后清理注入UI');
-        [200, 800, 1500, 3000, 5000, 8000].forEach((delay) => {
-            setTimeout(() => captureNativeUploadDomSnapshot(`文件选择返回(change) +${delay}ms`), delay);
-        });
-    }, true);
-
-    // 3. 普通聊天发送按钮仍走敏感词、中文拦截与翻译流程；媒体预览发送由 06 单独处理。
+    // 3. 普通聊天发送按钮仍走敏感词、中文拦截与翻译流程；媒体预览发送由 09 单独处理。
     document.addEventListener('click', (async (e) => {
         if (shouldYieldToNativeWhatsAppUi()) return;
         const target = e.target;
