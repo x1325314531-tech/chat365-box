@@ -429,6 +429,55 @@ function updatePreviewUI(text, isLoading = false) {
 // 标志位：当程序内部调用 sendMsg() 时，跳过发送按钮的翻译拦截
 window._isSendingProgrammatically = window._isSendingProgrammatically || false;
 window._chat365_scrollBottomTimers = window._chat365_scrollBottomTimers || {};
+const COMPOSER_SEND_DEBOUNCE_MS = 1000;
+const COMPOSER_SEND_LOCK_TIMEOUT_MS = 15000;
+
+// 在原生发送点击完成前，只允许主输入框存在一次提交操作。
+function releaseComposerSendLock(reason = 'cancelled', delay = 0) {
+    const state = window._chat365_state || (window._chat365_state = {});
+    clearTimeout(state._composerSendUnlockTimer);
+    clearTimeout(state._composerSendLockTimeout);
+
+    if (delay > 0) {
+        state.isSending = true;
+        state._composerSendUnlockTimer = setTimeout(() => {
+            state.isSending = false;
+            state._composerSendUnlockTimer = null;
+            console.log('[Submit Lock] Send completed; composer unlocked:', reason);
+        }, delay);
+        return;
+    }
+
+    state.isSending = false;
+    console.log('[Submit Lock] Composer unlocked:', reason);
+}
+
+function tryAcquireComposerSendLock(source = 'unknown') {
+    const state = window._chat365_state || (window._chat365_state = {});
+    const now = Date.now();
+    if (state.isSending) {
+        console.log('[Submit Lock] Ignored repeated submission:', source);
+        return false;
+    }
+    if (state.lastSendTime && now - state.lastSendTime < COMPOSER_SEND_DEBOUNCE_MS) {
+        console.log('[Anti-Shake] Ignored rapid submission:', source);
+        return false;
+    }
+
+    state.lastSendTime = now;
+    state.isSending = true;
+    clearTimeout(state._composerSendLockTimeout);
+    state._composerSendLockTimeout = setTimeout(() => {
+        releaseComposerSendLock('timeout');
+    }, COMPOSER_SEND_LOCK_TIMEOUT_MS);
+    return true;
+}
+
+function completeComposerSend() {
+    const state = window._chat365_state || (window._chat365_state = {});
+    state.lastSendTime = Date.now();
+    releaseComposerSendLock('native-send', COMPOSER_SEND_DEBOUNCE_MS);
+}
 
 // 清除某个类别下尚未执行的滚动到底部调度任务。
 function clearScheduledScrollToBottom(category = 'default') {
@@ -501,6 +550,7 @@ function sendMsg(retryCount = 0) {
         _isSendingProgrammatically = true;
         sendButton.click();
         _isSendingProgrammatically = false;
+        completeComposerSend();
         scheduleScrollChatToBottomAggressive('sendMsg', {
             category: 'send',
             delays: [80, 260, 520, 900, 1400, 2200, 3200]
@@ -512,6 +562,7 @@ function sendMsg(retryCount = 0) {
             setTimeout(() => sendMsg(retryCount + 1), 100);
         } else {
             console.log('[Confirm] 发送按钮最终未找到，放弃点击发送');
+            releaseComposerSendLock('send-button-missing');
         }
     }
 }
@@ -533,7 +584,7 @@ async function confirmPreviewAndSend() {
             hasSource: !!lastPreviewedSource,
             hasCurrent: !!currentPreviewText
         });
-        return;
+        return false;
     }
 
     const previewTextContainer = document.getElementById('previewTextContainer');
@@ -552,7 +603,7 @@ async function confirmPreviewAndSend() {
             type: 'is-danger'
         });
         _isConfirmingPreview = false;
-        return;
+        return false;
 
     }
 
@@ -564,7 +615,7 @@ async function confirmPreviewAndSend() {
             type: 'is-danger'
         });
         _isConfirmingPreview = false;
-        return;
+        return false;
     }
 
     console.log('[Confirm] 开始发送最终内容:', finalTranslated.substring(0, 30));
@@ -625,7 +676,7 @@ async function confirmPreviewAndSend() {
                     }, 600);
                 }, 500);
             }
-            return;
+            return !!editableDiv;
         }
         // 2. 模拟原生键盘输入最终译文
         const result = await window.electronAPI.simulateTyping({
@@ -651,15 +702,18 @@ async function confirmPreviewAndSend() {
                 lastPreviewedSource = '';
                 currentPreviewText = '';
             }, 150);
+            return true;
         } else {
             console.error('[Confirm] 模拟输入失败:', result?.error);
             window.electronAPI.showNotification({
                 message: '发送失败，请手动尝试',
                 type: 'is-danger'
             });
+            return false;
         }
     } catch (e) {
         console.error('[Confirm] 发送确认异常:', e);
+        return false;
     } finally {
         // 稍微延迟重置锁，防止由于输入事件导致的竞争
         setTimeout(() => { _isConfirmingPreview = false; }, 500);
@@ -741,87 +795,72 @@ function setupGlobalInputDelegation() {
         if (_isSendingProgrammatically) return;
 
         const inputText = getInputContent();
-        if (isPureEmojiMessage(inputText)) {
-            console.log('[Send] 纯表情消息，跳过翻译并直接发送');
-            window._chat365_state.lastSendTime = Date.now();
-            return;
-        }
         if (!inputText || !inputText.trim()) return;
 
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
 
-        const now = Date.now();
-        if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
-            console.log('[Anti-Shake] 点击太快，已拦截重复发送');
-            return;
-        }
-        if (window._chat365_state.isSending) {
-            console.log('[Submit Lock] 正在处理发送中，拦截重复点击');
-            return;
-        }
-
-        window._chat365_state.lastSendTime = now;
-        window._chat365_state.isSending = true;
-
-        const unlockTimeout = setTimeout(() => {
-            window._chat365_state.isSending = false;
-        }, 15000);
-
-        const releaseLock = () => {
-            window._chat365_state.isSending = false;
-            clearTimeout(unlockTimeout);
-        };
+        if (!tryAcquireComposerSendLock('button')) return;
+        let waitsForNativeSend = false;
 
         try {
-            if (shouldBlockChinese(inputText)) return releaseLock();
+            if (isPureEmojiMessage(inputText)) {
+                console.log('[Send] 纯表情消息，跳过翻译并直接发送');
+                waitsForNativeSend = true;
+                sendMsg();
+                return;
+            }
+            if (shouldBlockChinese(inputText)) return;
 
             const sensitiveCheck = await checkSensitiveContent(inputText);
             if (sensitiveCheck.isSensitive) {
                 console.warn('[Check] 检测到敏感内容，阻止发送');
                 window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
                 showSensitiveWarning(sensitiveCheck.reason);
-                return releaseLock();
+                return;
             }
 
             const fyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
 
             if (fyType === 9) {
                 console.log('[Send] 点击发送按钮，直接发送');
+                waitsForNativeSend = true;
                 sendMsg();
             } else if (fyType === 6) {
                 if (inputText !== lastPolishedText) {
                     console.log('[PDR] AI 润色模式拦截，唤起 PDR 面板');
                     showPdrPanel(inputText);
                 } else {
+                    waitsForNativeSend = true;
                     sendMsg();
                 }
             } else if (fyType === 1 || fyType === 5) {
                 console.log('[Translate] 点击发送按钮，自动翻译（直发）');
                 if (hasActiveTranslationPreview()) {
-                    await confirmPreviewAndSend();
+                    waitsForNativeSend = await confirmPreviewAndSend();
                 } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
                     window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                 } else {
-                    await executeTranslationFlow(inputText);
+                    waitsForNativeSend = await executeTranslationFlow(inputText);
                 }
             } else if (fyType === 2) {
                 console.log('[Translate] 点击发送按钮，自动翻译（预览）');
                 if (hasActiveTranslationPreview()) {
-                    await confirmPreviewAndSend();
+                    waitsForNativeSend = await confirmPreviewAndSend();
                 } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
                     window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                 } else {
-                    await executeTranslationFlow(inputText);
+                    waitsForNativeSend = await executeTranslationFlow(inputText);
                 }
             } else {
+                waitsForNativeSend = true;
                 sendMsg();
             }
         } catch (error) {
             console.error('[Send] 发送流程异常:', error);
         } finally {
-            releaseLock();
+            if (!waitsForNativeSend) releaseComposerSendLock('button-flow-complete');
         }
     }), true);
 
@@ -1024,12 +1063,6 @@ function handleKeyDown(event) {
         // --- 1. 获取并校验基础内容 ---
         const inputText = getInputContent();
 
-        if (isPureEmojiMessage(inputText)) {
-            console.log('[handleKeyDown] 纯表情消息，跳过翻译并直接发送');
-            window._chat365_state.lastSendTime = Date.now();
-            return;
-        }
-
         if (!inputText || !inputText.trim()) return;
 
         // 核心修复：立即同步拦截，防止异步导致发送中断
@@ -1038,33 +1071,20 @@ function handleKeyDown(event) {
         event.stopImmediatePropagation();
 
         // --- 2. 发送防抖与防重复提交锁 (Anti-Shake & Submit Lock) ---
-        const now = Date.now();
-        if (window._chat365_state.lastSendTime && (now - window._chat365_state.lastSendTime < 1000)) {
-            console.log('[Anti-Shake] 回车太快,已拦截重复处理');
-            return;
-        }
-        if (window._chat365_state.isSending) {
-            console.log('[Submit Lock] 正在处理发送中，拦截重复回车');
-            return;
-        }
-
-        window._chat365_state.lastSendTime = now;
-        window._chat365_state.isSending = true;
-
-        const unlockTimeout = setTimeout(() => {
-            window._chat365_state.isSending = false;
-        }, 15000); // 15 秒兜底解锁
-
-        const releaseLock = () => {
-            window._chat365_state.isSending = false;
-            clearTimeout(unlockTimeout);
-        };
+        if (!tryAcquireComposerSendLock('enter')) return;
 
         // --- 3. 寮傛澶勭悊娴佺▼ ---
         (async () => {
+            let waitsForNativeSend = false;
             try {
+                if (isPureEmojiMessage(inputText)) {
+                    console.log('[handleKeyDown] 纯表情消息，跳过翻译并直接发送');
+                    waitsForNativeSend = true;
+                    sendMsg();
+                    return;
+                }
                 // 中文消息拦截，优先于其他模式处理
-                if (shouldBlockChinese(inputText)) return releaseLock();
+                if (shouldBlockChinese(inputText)) return;
 
                 // 敏感词检测
                 const sensitiveCheck = await checkSensitiveContent(inputText);
@@ -1072,7 +1092,7 @@ function handleKeyDown(event) {
                     console.warn('[Check] 检测到敏感内容，阻止发送');
                     window.electronAPI.showNotification({ message: `⚠️ ${sensitiveCheck.reason}`, type: 'is-danger' });
                     showSensitiveWarning(sensitiveCheck.reason);
-                    return releaseLock();
+                    return;
                 }
 
                 // 判断当前模式
@@ -1083,41 +1103,44 @@ function handleKeyDown(event) {
 
                 if (fyType === 9) { // 不翻译
                     console.log('[Send] 直接发送');
+                    waitsForNativeSend = true;
                     sendMsg();
                 } else if (fyType === 6) { // AI 娑﹁壊
                     if (inputText !== lastPolishedText) {
                         console.log('[PDR] AI 模式触发');
                         showPdrPanel(inputText);
                     } else {
+                        waitsForNativeSend = true;
                         sendMsg();
                     }
                 } else if (fyType === 1 || fyType === 5) { // 直发
                     console.log('[Translate] 自动翻译（直发）模式');
                     if (hasActiveTranslationPreview()) {
-                        await confirmPreviewAndSend();
+                        waitsForNativeSend = await confirmPreviewAndSend();
                     } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
                         // 上次译文已含中文并被拦截，这里不再重复调接口
                         window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                     } else {
-                        await executeTranslationFlow(inputText);
+                        waitsForNativeSend = await executeTranslationFlow(inputText);
                     }
                 } else if (fyType === 2) { // 预览
                     console.log('[Translate] 自动翻译（预览）模式');
                     if (hasActiveTranslationPreview()) {
-                        await confirmPreviewAndSend();
+                        waitsForNativeSend = await confirmPreviewAndSend();
                     } else if (lastPreviewedSource && lastPreviewedSource.trim() === inputText.trim() && shouldBlockChinese(lastGeneratedTranslationText, true)) {
                         // 上次译文已含中文并被拦截，这里不再重复调接口
                         window.electronAPI.showNotification({ message: '译文包含中文，已拦截发送', type: 'is-danger' });
                     } else {
-                        await executeTranslationFlow(inputText);
+                        waitsForNativeSend = await executeTranslationFlow(inputText);
                     }
                 } else {
+                    waitsForNativeSend = true;
                     sendMsg();
                 }
             } catch (error) {
                 console.error('[Send] 发送流程异常:', error);
             } finally {
-                releaseLock();
+                if (!waitsForNativeSend) releaseComposerSendLock('enter-flow-complete');
             }
         })();
     }
@@ -1190,7 +1213,7 @@ async function executeTranslationFlow(inputText) {
         if (isPureEmojiMessage(inputText)) {
             console.log('[Translate] 纯表情消息，跳过普通/预览/AI 翻译接口');
             sendMsg();
-            return;
+            return true;
         }
 
         // 新增：中文消息拦截逻辑
@@ -1200,7 +1223,7 @@ async function executeTranslationFlow(inputText) {
                 message: '开启了禁用中文消息，无法发送',
                 type: 'is-danger'
             });
-            return;
+            return false;
         }
 
         // ===== 敏感词检测 =====
@@ -1212,7 +1235,7 @@ async function executeTranslationFlow(inputText) {
                 type: 'is-danger'
             });
             showSensitiveWarning(sensitiveCheck.reason);
-            return;
+            return false;
         }
 
         // --- 翻译预览加载状态 ---
@@ -1329,7 +1352,7 @@ async function executeTranslationFlow(inputText) {
                         message: '译文包含中文，已拦截发送',
                         type: 'is-danger'
                     });
-                    return;
+                    return false;
                 }
                 // 预览模式：不提前返回，继续走到 updatePreviewUI 显示预览
                 // 让 confirmPreviewAndSend 在用户回车时统一拦截并弹通知
@@ -1347,7 +1370,7 @@ async function executeTranslationFlow(inputText) {
                 updatePreviewUI(null);
             }
             operationNode('remove', document.getElementById('editDivLoadingNode'));
-            return
+            return false;
         }
 
         // 移除加载状态
@@ -1360,7 +1383,7 @@ async function executeTranslationFlow(inputText) {
             currentPreviewText = result.data;
             lastPreviewedSource = inputText;
             updatePreviewUI(result.data);
-            return;
+            return false;
         }
 
         // 非预览模式或翻译失败时，彻底无感隐藏，避免文字闪烁
@@ -1396,7 +1419,7 @@ async function executeTranslationFlow(inputText) {
                     }, 300);
                 }
             }, 500);
-            return;
+            return true;
         }
 
         console.log('[Translate] 使用原生键盘模拟输入并发送...');
@@ -1414,12 +1437,15 @@ async function executeTranslationFlow(inputText) {
                     }, 500);
                 }
             }, 200);
+            return true;
         }
+        return false;
     } catch (error) {
         console.error('[Translate] 翻译过程出错:', error);
         operationNode('remove', document.getElementById('editDivLoadingNode'));
         updatePreviewUI(null);
         sendMsg();
+        return true;
     }
 }
 
@@ -3508,6 +3534,9 @@ console.log('[Chat365] 脚本末尾初始化执行完毕');
 if (typeof updatePreviewUI !== 'undefined') window.updatePreviewUI = updatePreviewUI;
 if (typeof _isSendingProgrammatically !== 'undefined') window._isSendingProgrammatically = _isSendingProgrammatically;
 if (typeof sendMsg !== 'undefined') window.sendMsg = sendMsg;
+if (typeof tryAcquireComposerSendLock !== 'undefined') window.tryAcquireComposerSendLock = tryAcquireComposerSendLock;
+if (typeof releaseComposerSendLock !== 'undefined') window.releaseComposerSendLock = releaseComposerSendLock;
+if (typeof completeComposerSend !== 'undefined') window.completeComposerSend = completeComposerSend;
 if (typeof _isConfirmingPreview !== 'undefined') window._isConfirmingPreview = _isConfirmingPreview;
 if (typeof confirmPreviewAndSend !== 'undefined') window.confirmPreviewAndSend = confirmPreviewAndSend;
 if (typeof startMonitor !== 'undefined') window.startMonitor = startMonitor;

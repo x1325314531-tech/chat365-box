@@ -810,6 +810,11 @@ function sendPolishedMessage(text) {
         return;
     }
 
+    if (typeof window.tryAcquireComposerSendLock === 'function' &&
+        !window.tryAcquireComposerSendLock('ai-polished-message')) {
+        return;
+    }
+
     const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
     if (editableDiv) {
         lastPolishedText = text; // 记录，避免被 handleSendButtonClick 再次拦截
@@ -825,6 +830,10 @@ function sendPolishedMessage(text) {
         }, 150)
         // 稍微延迟后点击发送
         setTimeout(() => {
+            if (typeof window.sendMsg === 'function') {
+                window.sendMsg();
+                return;
+            }
             const sendBtn = document.querySelector('footer span[data-icon="wds-ic-send-filled"]')?.closest('button') ||
                 document.querySelector('footer span[data-icon="send"]')?.closest('button');
             if (sendBtn) {
@@ -832,8 +841,13 @@ function sendPolishedMessage(text) {
                 _isSendingProgrammatically = true;
                 sendBtn.click();
                 setTimeout(() => { _isSendingProgrammatically = false; }, 1000);
+                window.completeComposerSend?.();
+            } else {
+                window.releaseComposerSendLock?.('ai-send-button-missing');
             }
         }, 500);
+    } else {
+        window.releaseComposerSendLock?.('ai-composer-missing');
     }
 }
 
