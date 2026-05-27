@@ -221,6 +221,11 @@ async function getCurrentCharUsage() {
     const res = await get('/app/tenantWallet/getCurrent')
     if (res.code === 200 && res.data) {
       charInfo.value = res.data
+      if(charInfo.value.totalChar - charInfo.value.usedChar <10000){ 
+       console.log('字符串不足');
+       
+        Notification.message({ message: '您的字符已不足10000，请及时充值！', type: 'warning' })
+      }
     }
   } catch (error) {
     console.error('获取字符使用情况失败:', error)
@@ -241,7 +246,7 @@ const updateTime = () => {
 
 const handleClearCache = async () => {
    try {
-     Notification.success(t('home.clearCacheSuccess'), 'Success')
+     Notification.message({ message: t('home.clearCacheSuccess'), type: 'success' })
    } catch(e) {}
 }
 

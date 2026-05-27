@@ -11,14 +11,14 @@ module.exports = (appInfo) => {
    */
   config.openDevTools = {
     // mode: 'undocked'
-    mode:'detach',
-   activate: true
+    mode: 'detach',
+    activate: true
   };
 
   /**
    * 应用程序顶部菜单
    */
-  config.openAppMenu =  true;
+  config.openAppMenu = true;
 
   /**
    * jobs
@@ -28,7 +28,7 @@ module.exports = (appInfo) => {
   };
 
   /** 开发环境主进程 HTTP 根地址，需与 frontend/vite 代理 target 保持一致 */
-  config.apiBaseUrl = 'https://chat365.cc/api/box';
+  config.apiBaseUrl = 'http://192.168.3.18:38080/box';
 
   return {
     ...config

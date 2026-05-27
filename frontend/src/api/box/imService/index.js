@@ -1,9 +1,18 @@
 import request from '@/utils/request'
 
-export function getLatestSessionList() {
+export function getLatestSessionList(params) {
   return request({
     url: '/app/im/chat/latest',
-    method: 'get'
+    method: 'get',
+    params
+  })
+}
+
+export function getPluginList(params) {
+  return request({
+    url: '/app/im/chat',
+    method: 'get',
+    params
   })
 }
 
@@ -76,9 +85,9 @@ export function canUpload(sessionId) {
   })
 }
 
-
-
-
-
-
-
+export function revokeMessage(messageId) {
+  return request({
+    url: `/app/im/chat/revoke/${messageId}`,
+    method: 'put'
+  })
+}
