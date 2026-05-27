@@ -9,7 +9,7 @@
   <div
     class="translate-config"
     v-loading="isLoading"
-    element-loading-text="加载中..."
+    element-loading-text="加载中..."   
   >
       <template v-if="showSessionKeyEmpty">
                 <div class="empty-state-wrapper empty-state-wrapper--page">
