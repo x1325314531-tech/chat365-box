@@ -1352,7 +1352,7 @@ function setupNativeMediaPreviewSendBlockerV2() {
     if (window._chat365_state._nativeMediaPreviewSendBlockerBoundV2) return;
     window._chat365_state._nativeMediaPreviewSendBlockerBoundV2 = true;
 
-    // 拦截预览页发送按钮，保证鼠标点击发送与回车发送执行相同的中文检查。
+    // 拦截预览页发送按钮，让鼠标点击和说明框回车复用同一套翻译后发送流程。
     document.addEventListener('click', (event) => {
         if (!isWhatsAppNativeMediaPreviewActive()) return;
 
@@ -1378,30 +1378,16 @@ function setupNativeMediaPreviewSendBlockerV2() {
             return;
         }
 
-        scheduleTryResumeNativeFooterUi('native media sent', [100, 220, 420, 700, 1000, 1500]);
-
-        const captionText = getNativeMediaPreviewCaptionText();
-        trackNativeMediaPreviewCaptionText(captionText);
-        if (isNativeMediaCaptionChineseBlockingEnabled() &&
-            getPendingNativeMediaChineseCaptionRecords().length) {
-            window.electronAPI?.showNotification?.({
-                message: '还有图片/视频/GIF 的说明输入框包含中文，请逐张处理后发送',
-                type: 'is-danger'
-            });
-            logPendingNativeMediaChineseCaptionRecords('批量媒体发送已拦截');
-
-            event.preventDefault();
-            event.stopPropagation();
-            event.stopImmediatePropagation();
+        if (!isNativeMediaCaptionChineseBlockingEnabled()) {
+            scheduleTryResumeNativeFooterUi('native media sent', [100, 220, 420, 700, 1000, 1500]);
             return;
         }
-        if (!captionText) return;
-        if (typeof shouldBlockNativeMediaPreviewCaption !== 'function') return;
-        if (!shouldBlockNativeMediaPreviewCaption(captionText)) return;
 
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+
+        void translateAndSendAllNativeMediaPreviewCaptions();
     }, true);
 }
 
