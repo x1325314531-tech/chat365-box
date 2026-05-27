@@ -295,7 +295,7 @@ onMounted(() => {
   loadUserInfo() // 加载用户信息
   updateTime() // 立即更新一次
   timer = setInterval(updateTime, 1000) // 每秒更新
-
+  getCurrentCharUsage()
   // 监听 WebSocket 的 message 响应
   on('message', (res) => {
     // 解析心跳包返回的具体数据格式
