@@ -9,14 +9,20 @@
           :class="{ 'is-active': activePluginId === item.id, }"
           @click="handleSelectPlugin(item)"
           :title="item.configName || item.name || '插件'"
-          
         >
-          <el-badge :value="item.unreadCount" :max="99" :hidden="!item.unreadCount || item.unreadCount <= 0" class="plugin-badge">
-            <div class="plugin-avatar" :style="getThemeBg(item)">{{ (item.configName || item.name || 'P').substring(0, 1).toUpperCase() }}</div>
-          </el-badge>
-          <span class="plugin-name">{{ item.configName || item.name || '插件' }}</span>
+          <div class="plugin-avatar">
+            <img :src="getPluginAvatar(item)" alt="" />
+            <span class="plugin-status" :class="{ 'is-online': isPluginOnline(item) }"></span>
+          </div>
+          <div class="plugin-meta">
+            <span class="plugin-name">{{ item.configName || item.name || '插件' }}</span>
+            <span class="plugin-phone">{{ getPluginPhone(item) }}</span>
+            <span class="plugin-platform">{{ getPluginPlatform(item) }}</span>
+          </div>
+          <!-- <MoreFilled class="plugin-more" /> -->
         </div>
       </div>
+      <div class="plugin-divider"></div>
     </div>
     <div class="im-sidebar">
       <div class="sidebar-header">
@@ -406,7 +412,9 @@ import {
 } from '@/api/box/imService';
 import { getToken } from '@/utils/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Search, Refresh,Loading, Picture,FolderAdd } from '@element-plus/icons-vue'
+import { Search, Refresh, Loading, Picture, FolderAdd, MoreFilled } from '@element-plus/icons-vue'
+import defaultAvatar from '@/assets/svgs/defaultAvatar.svg';
+import whatsappIcon from '@/assets/svgs/whatsapp.svg';
 import { generateUUID } from '@/utils/utils'
 // 状态变量
 const keyword = ref('');
@@ -495,15 +503,36 @@ const filteredSessions = computed(() => {
 const waitCount = computed(() => {
   return sessions.value.filter(s => !s.user2Id).length;
 });
-const getThemeBg = (item) => {
+
+const getPluginConfig = (item) => {
   if (!item?.configInfo) return {};
   try {
-    const configInfo = JSON.parse(item.configInfo);
-    return configInfo?.themeColor ? { background: configInfo.themeColor } : {};
+    return typeof item.configInfo === 'string' ? JSON.parse(item.configInfo) : item.configInfo;
   } catch (e) {
     return {};
   }
 };
+
+const getPluginPhone = (item) => {
+  const config = getPluginConfig(item);
+  return item.phone || item.phoneNumber || item.mobile || item.account ||
+    config.phone || config.phoneNumber || config.mobile || config.account || '--';
+};
+
+const getPluginPlatform = (item) => {
+  const config = getPluginConfig(item);
+  return item.platform || config.platform || 'TalkNow';
+};
+
+const isPluginOnline = (item) => {
+  const config = getPluginConfig(item);
+  const value = item.onlineStatus ?? item.online_status ?? item.online ??
+    config.onlineStatus ?? config.online_status ?? config.online;
+  return value === true || value === 1 || value === '1' || value === 'true' || value === 'online';
+};
+
+const getPluginAvatar = (item) => isPluginOnline(item) ? whatsappIcon : defaultAvatar;
+
 const getPluginUnreadTotal = (sessionList = []) => {
   return sessionList.reduce((total, session) => total + Number(session?.user2Unread || 0), 0);
 };
@@ -1567,92 +1596,140 @@ onUnmounted(() => {
 }
 
 .plugin-slide {
-  width: 60px;
-  background: #f0f2f5;
-  border-right: 1px solid var(--border-color);
+  flex: 0 0 268px;
+  width: 268px;
+  background: #f1f9fe;
+  border-right: 1px solid #d5e2eb;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding-top: 16px;
+  position: relative;
 }
 
 .plugin-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: 100%;
-  align-items: center;
+  gap: 8px;
+  padding: 17px 17px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
-
+.plugin-list::-webkit-scrollbar {
+  display: none;
+}
 .plugin-item {
+  position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
   cursor: pointer;
-  padding: 8px 0;
-  width: 100%;
-  transition: all 0.2s;
+  gap: 14px;
+  min-height: 87px;
+  padding: 13px 16px 13px 15px;
+  box-sizing: border-box;
+  transition: background-color 0.18s, box-shadow 0.18s;
+  border-bottom: 1px solid #D3D9DF;
+  margin-bottom: 8px;
 }
 
 .plugin-item:hover {
-  background: #e4e7ed;
+  box-shadow: 0 6px 12px rgba(20, 53, 77, 0.08);
+      background-color: rgba(255, 255, 255, 0.4);
+    border-radius: 12px;
 }
 
 .plugin-item.is-active {
-  background: #e4e7ed;
-  position: relative;
+      background-color: #ffffff;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    border: 1px solid transparent;
+    border-radius: 12px;
 }
 
 .plugin-item.is-active::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 10%;
-  height: 80%;
+  left: -17px;
+  top: 0;
+  height: 100%;
   width: 3px;
-  background: var(--primary);
-  border-radius: 0 2px 2px 0;
-}
-
-.plugin-badge {
-  position: relative;
-  display: inline-flex;
-}
-
-.plugin-badge :deep(.el-badge__content) {
-  top: 4px;
-  right: 2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border: 2px solid #f0f2f5;
-  transform: translate(50%, -50%) scale(0.9);
-  font-size: 11px;
-  line-height: 14px;
+  background: transparent;
 }
 
 .plugin-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: var(--primary);
-  color: #fff;
+  position: relative;
+  width: 41px;
+  height: 41px;
+  flex: 0 0 41px;
+}
+
+.plugin-avatar img {
+  display: block;
+  width: 41px;
+  height: 41px;
+}
+
+.plugin-status {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #c6cbd3;
+  box-sizing: content-box;
+}
+
+.plugin-status.is-online {
+  background: #29cf70;
+}
+
+.plugin-meta {
   display: flex;
-  align-items: center;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
   justify-content: center;
-  font-weight: bold;
-  font-size: 16px;
-  margin-bottom: 4px;
+  align-self: stretch;
+  padding-top: 1px;
 }
 
 .plugin-name {
-  font-size: 10px;
-  color: var(--text-main);
-  text-align: center;
-  max-width: 48px;
+  max-width: 115px;
+  margin-bottom: 7px;
+  color: #0088ff;
+  font-size: 14px;
+  line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+    text-align: left;
+}
+
+.plugin-phone,
+.plugin-platform {
+  color: #98a3af;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.plugin-platform {
+  color: #667085;
+}
+
+.plugin-more {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  align-self: flex-start;
+  margin-top: 10px;
+  color: #adc1d1;
+}
+
+.plugin-divider {
+  height: 1px;
+  margin: 7px 17px 0;
+  background: #d3dfe7;
 }
 
 .custom-context-menu {
