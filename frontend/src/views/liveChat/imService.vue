@@ -247,6 +247,27 @@
               </div>
             </template>
           </div>
+          <div v-if="typingPreview.visible" class="message-wrapper is-other typing-preview">
+            <div class="msg-avatar">U</div>
+            <div class="msg-content-box">
+              <div class="msg-bubble">
+                <div class="text-content">
+                  <div class="origin-text">{{ typingPreview.content }}</div>
+                  <div v-if="typingPreview.translatedContent" class="translated-text">
+                    <div class="translate-line">
+                      <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+                      <span class="translate-value">{{ typingPreview.translatedContent }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="typing-status">
+                <span>正在输入</span>
+                <span class="typing-dots"><i></i><i></i><i></i></span>
+                <span v-if="typingPreview.translating">翻译中...</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="chat-footer">
@@ -402,6 +423,7 @@ const heartbeatTimer = ref(null);
 const fromType = ref('');
 const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
+const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
 
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -430,6 +452,16 @@ const translatingInput = ref(false);
 const pendingOriginalText = ref('');
 const pendingTranslatedText = ref('');
 const uploadingImage = ref(false);
+const typingPreview = reactive({
+  sessionId: '',
+  content: '',
+  translatedContent: '',
+  visible: false,
+  translating: false
+});
+let typingHideTimer = null;
+let typingTranslateTimer = null;
+let typingTranslateVersion = 0;
 
 const pagination = reactive({
   pageNum: 1,
@@ -825,6 +857,7 @@ const scrollToBottom = () => {
 };
 
 const handleSelectSession = async (session) => {
+  clearTypingPreview();
   activeSession.value = session;
   resetPendingTranslation();
   loadTranslateSettingCache(session && session.id);
@@ -952,6 +985,92 @@ const translateText = async ({ text, targetLang, fromLang }) => {
   }
 };
 
+const clearTypingPreview = (sessionId = '') => {
+  if (sessionId && typingPreview.sessionId && String(sessionId) !== String(typingPreview.sessionId)) return;
+  if (typingHideTimer) clearTimeout(typingHideTimer);
+  if (typingTranslateTimer) clearTimeout(typingTranslateTimer);
+  typingTranslateVersion += 1;
+  typingPreview.sessionId = '';
+  typingPreview.content = '';
+  typingPreview.translatedContent = '';
+  typingPreview.visible = false;
+  typingPreview.translating = false;
+};
+
+const getActionSessionId = (msgData) => {
+  const actionData = msgData && typeof msgData.data === 'object' ? msgData.data : {};
+  return String(
+    msgData?.messageSessionId ||
+    msgData?.privateSessionId ||
+    msgData?.sessionId ||
+    actionData.messageSessionId ||
+    actionData.privateSessionId ||
+    actionData.sessionId ||
+    ''
+  );
+};
+
+const getInputtingContent = (msgData) => {
+  const actionData = msgData && msgData.data;
+  if (typeof actionData === 'string') return actionData;
+  if (actionData && typeof actionData === 'object') {
+    return actionData.content || actionData.text || actionData.message || actionData.inputtingContent ||
+      (typeof actionData.data === 'string' ? actionData.data : '');
+  }
+  return msgData?.content || msgData?.text || msgData?.message || msgData?.inputtingContent || '';
+};
+
+const translateTypingContent = async (content, version) => {
+  if (!translateSettingForm.translateToggle || !translateSettingForm.receiveTranslate) return '';
+  const fromLang = translateSettingForm.targetLanguage;
+  const targetLang = translateSettingForm.sourceLanguage;
+  if (!fromLang || !targetLang || fromLang === targetLang || await isOnlyEmoji(content)) return '';
+
+  try {
+    const res = await imTranslation({ text: content, targetLang, fromLang });
+    if (version !== typingTranslateVersion) return '';
+    return extractTranslatedText(res);
+  } catch (e) {
+    console.error('Inputting translation failed:', e);
+    return '';
+  }
+};
+
+const handleInputtingMessage = (msgData) => {
+  const activeSid = activeSession.value ? String(activeSession.value.id) : '';
+  if (!activeSid) return;
+
+  const actionSid = getActionSessionId(msgData);
+  if (actionSid && actionSid !== activeSid) return;
+
+  const content = String(getInputtingContent(msgData) || '').trim();
+  if (!content) {
+    clearTypingPreview(actionSid || activeSid);
+    return;
+  }
+
+  typingPreview.sessionId = actionSid || activeSid;
+  typingPreview.content = content;
+  typingPreview.translatedContent = '';
+  typingPreview.visible = true;
+  typingPreview.translating = false;
+
+  if (typingHideTimer) clearTimeout(typingHideTimer);
+  typingHideTimer = setTimeout(() => clearTypingPreview(typingPreview.sessionId), 5000);
+  nextTick(scrollToBottom);
+
+  if (typingTranslateTimer) clearTimeout(typingTranslateTimer);
+  const version = ++typingTranslateVersion;
+  typingTranslateTimer = setTimeout(async () => {
+    typingPreview.translating = true;
+    const translatedContent = await translateTypingContent(content, version);
+    if (version !== typingTranslateVersion || typingPreview.content !== content) return;
+    typingPreview.translatedContent = translatedContent;
+    typingPreview.translating = false;
+    nextTick(scrollToBottom);
+  }, 300);
+};
+
 const decorateIncomingMessage = async (msg) => {
   if (!isTextMessage(msg)) return msg;
   const sourceLang = translateSettingForm.sourceLanguage;
@@ -1043,6 +1162,7 @@ const sendMsg = (content, type = '0', options = {}) => {
   }
   const uuid=  generateUUID()
   let contextId = `${activeSession.value.id}-${uuid}`
+  pendingSentContextIds.push(contextId); // 入队：等待服务端回包后出队替换 temp 消息
   const payload = {
     content: content,
      messageType: String(type),
@@ -1127,60 +1247,125 @@ const stopHeartbeat = () => {
 };
 
 const onWSMessage = async (msgData) => {
-  if (!msgData || msgData.messageType == '-1') return;
-  const incomingSid = String(msgData.messageSessionId || msgData.privateSessionId);
+  console.log('接收消息-原始数据', msgData);
+  
+  // 1. 过滤空值与心跳等非对象类型（如格式 1 'pong'），严防误入普通消息渲染分支
+  if (!msgData || typeof msgData !== 'object' || msgData.messageType == '-1') return;
+
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
-  const readId = String(msgData.data);
-  
-  if (msgData.action === 'REVOKE') {
-    const sid = incomingSid || activeSid;
-    const targetMsg = messages.value.find(m => 
-      (msgData.contextId && m.contextId === msgData.contextId) || 
-      (msgData.id && m.id === msgData.id) ||
-      (msgData.messageId && m.id === msgData.messageId) ||
-      (msgData.messageId && m.contextId === msgData.messageId)
-    );
-    if (targetMsg) {
-      targetMsg.messageStatus = 2;
-      idbUpsertMessage(sid, targetMsg);
-    }
-    return;
-  }
+  const action = msgData.action;
 
-  const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
+  // 2. 兼容提取：不论是在最外层还是嵌套在 data 内层中，提取最精准的 incomingSid
+  const incomingSid = String(
+    msgData.messageSessionId || 
+    msgData.privateSessionId || 
+    (msgData.data && typeof msgData.data === 'object' ? (msgData.data.messageSessionId || msgData.data.privateSessionId) : '') ||
+    ''
+  );
   
-  if (sIndex !== -1) {
-    const target = sessions.value[sIndex];
-    target.lastContent = msgData.content;
-    target.lastTime = msgData.createTime;
-    target.lastMessageType = msgData.messageType;
-    if (incomingSid !== activeSid) {
-      target.user2Unread = (target.user2Unread || 0) + 1;
-    }
-    const row = sessions.value.splice(sIndex, 1)[0];
-    sessions.value.unshift(row);
-    syncActivePluginUnreadCount();
-  } else {
-    loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 })
-  }
+  // 对于已读事件，readId 是一个数字或字符串形式的会话 ID
+  const readId = String(msgData.data && typeof msgData.data !== 'object' ? msgData.data : '');
 
-  if (activeSid && incomingSid === activeSid) {
-    if (!messages.value.some(m => m.id === msgData.id && m.id != null)) {
-      const displayMsg = await decorateIncomingMessage(msgData);
-      displayMsg.readList = true;
-      messages.value.push(displayMsg);
-      await idbUpsertMessage(incomingSid, displayMsg);
-      nextTick(scrollToBottom);
-      readSession(incomingSid).catch(() => {});
-    }
-  }
-  if (activeSid && readId === activeSid && msgData.action === "READ_CLEAR") {
-    messages.value.forEach(m => {
-      if (isSelf(m) && !m.readList) {
-        m.readList = true;
+  switch (action) {
+    case 'INPUTTING':
+      // 正在输入（处理方法内部已实现对 data 的自动读取）
+      handleInputtingMessage(msgData);
+      break;
+
+    case 'READ_CLEAR':
+      // 客服已读
+      if (activeSid && readId === activeSid) {
+        messages.value.forEach(m => {
+          if (isSelf(m) && !m.readList) {
+            m.readList = true;
+          }
+        });
       }
-    });
-    return;
+      break;
+
+    case 'REVOKE': {
+      const sid = incomingSid || activeSid;
+      // 兼容最外层与内层 data 对象的 contextId, id, messageId 提取进行精准撤回
+      const targetMsg = messages.value.find(m => {
+        const msgId = msgData.id || msgData.messageId || (msgData.data && typeof msgData.data === 'object' ? (msgData.data.id || msgData.data.messageId) : null);
+        const msgContextId = msgData.contextId || (msgData.data && typeof msgData.data === 'object' ? msgData.data.contextId : null) || (typeof msgData.data === 'string' ? msgData.data : null);
+        
+        return (msgContextId && m.contextId === msgContextId) || 
+               (msgId && m.id === msgId) ||
+               (msgData.messageId && m.contextId === msgData.messageId);
+      });
+      if (targetMsg) {
+        targetMsg.messageStatus = 2;
+        idbUpsertMessage(sid, targetMsg);
+      }
+      break;
+    }
+
+    case 'VISITOR_ONLINE':
+    case 'SESSION_TAKEN':
+      // 进线 与 客服接线（重新加载会话列表）
+      await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      break;
+
+    case 'CHAT_MSG':
+    default: {
+      // 3. 核心解包：针对普通新消息，若是含有内层 data 对象，自动解包获取真实的消息主体
+      const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
+      
+      const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
+      
+      if (sIndex !== -1) {
+        const target = sessions.value[sIndex];
+        target.lastContent = realMsg.content;
+        target.lastTime = realMsg.createTime;
+        target.lastMessageType = realMsg.messageType;
+        if (incomingSid !== activeSid) {
+          target.user2Unread = (target.user2Unread || 0) + 1;
+        }
+        const row = sessions.value.splice(sIndex, 1)[0];
+        sessions.value.unshift(row);
+        syncActivePluginUnreadCount();
+      } else {
+        await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      }
+
+      if (activeSid && incomingSid === activeSid) {
+        clearTypingPreview(activeSid);
+
+        // ── 情形一：自己发的消息（服务端回包），从 FIFO 队列出队匹配 temp 消息 ──
+        if (isSelf(realMsg) && pendingSentContextIds.length > 0) {
+          const pendingCtx = pendingSentContextIds.shift(); // FIFO 出队
+          const displayMsg = await decorateIncomingMessage(realMsg);
+          displayMsg.readList = true;
+          // await 后再次查找，防止 splice 位置偏移
+          const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx);
+          if (reIdx !== -1) {
+            messages.value.splice(reIdx, 1, displayMsg); // 原地替换 temp
+          } else if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
+            // temp 已被别处清理，但消息未存在则补 push
+            messages.value.push(displayMsg);
+            nextTick(scrollToBottom);
+          }
+          await idbUpsertMessage(incomingSid, displayMsg);
+          break; // 跳出 switch，不再走接收消息逻辑
+        }
+
+        // ── 情形二：对方发来的真实新消息 ──
+        // 先检查（await 前），再 await，再二次检查（防止并发竞态双 push）
+        if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
+          const displayMsg = await decorateIncomingMessage(realMsg);
+          displayMsg.readList = true;
+          // await 后二次确认，防止两次 onmessage 同时通过第一次检查
+          if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
+            messages.value.push(displayMsg);
+            await idbUpsertMessage(incomingSid, displayMsg);
+            nextTick(scrollToBottom);
+            readSession(incomingSid).catch(() => {});
+          }
+        }
+      }
+      break;
+    }
   }
 };
 
@@ -1198,7 +1383,8 @@ const initWebSocket = () => {
   
     const fullRes = JSON.parse(e.data);
     if (fullRes.messageType == '-1') return;
-    console.log('eeeeee', e)
+    console.log('eeeeee',  e)
+    console.log('fullRes', fullRes)
     onWSMessage(fullRes.data || fullRes);
   };
   ws.value.onclose = () => {
@@ -1358,6 +1544,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('click', closeContextMenu);
+  clearTypingPreview();
   closeWebSocket();
 });
 </script>
@@ -1896,6 +2083,45 @@ onUnmounted(() => {
   border-top: 1px dashed rgba(0, 0, 0, 0.05);
   font-size: 13px;
   opacity: 0.85;
+}
+
+.im-service-container .im-main .message-container .typing-preview .msg-bubble {
+  border: 1px dashed #d9e7f7;
+}
+
+.im-service-container .im-main .message-container .typing-preview .typing-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.im-service-container .im-main .message-container .typing-preview .typing-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.im-service-container .im-main .message-container .typing-preview .typing-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: typing-pulse 1s infinite ease-in-out;
+}
+
+.im-service-container .im-main .message-container .typing-preview .typing-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.im-service-container .im-main .message-container .typing-preview .typing-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-pulse {
+  0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
 }
 
 .im-service-container .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .img-content {

@@ -63,7 +63,7 @@ const setFyType = (val) => {
 async function persistFyTypeToConfig(type) {
     try {
         const rawChatId = String(window._chat365_state?.currentChatId || getCurrentChatId() || '').trim();
-        const sessionId = formatSessionId(rawChatId);
+        const sessionId = formatSessionId(rawChatId); 
         const normalizedType = normalizeFyType(type);
 
         if (!sessionId) {
