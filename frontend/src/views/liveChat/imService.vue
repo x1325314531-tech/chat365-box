@@ -1,7 +1,27 @@
 <template>
   <div class="im-service-container">
     <div class="plugin-slide">
-      <div class="plugin-list">
+      <div class="plugin-slide-header">
+        <div>TalkNow</div>
+      <div class="plugin-refresh" @click="handleRefresh">
+        <svg 
+    xmlns="http://www.w3.org/2000/svg" 
+    viewBox="0 0 24 24" 
+    class="refresh-icon"
+    :class="['refresh-icon', { 'is-loading': loading }]"
+  >
+    <path 
+      fill="none" 
+      stroke="currentColor" 
+      stroke-linecap="round" 
+      stroke-linejoin="round" 
+      stroke-width="2" 
+      d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m4.5 4v-4h-4"
+    />
+  </svg> 
+      </div>
+    </div>
+      <div class="plugin-list" v-if="plugins.length>0">
         <div 
           v-for="item in plugins" 
           :key="item.id" 
@@ -12,7 +32,7 @@
         >
           <div class="plugin-avatar">
             <img :src="getPluginAvatar(item)" alt="" />
-            <span class="plugin-status" :class="{ 'is-online': isPluginOnline(item) }"></span>
+            <!-- <span class="plugin-status" :class="{ 'is-online': isPluginOnline(item) }"></span> -->
           </div>
           <div class="plugin-meta">
             <span class="plugin-name">{{ item.configName || item.name || '插件' }}</span>
@@ -22,7 +42,7 @@
           <!-- <MoreFilled class="plugin-more" /> -->
         </div>
       </div>
-      <div class="plugin-divider"></div>
+      <div class="plugin-empty" v-else> 暂无插件</div>
     </div>
     <div class="im-sidebar">
       <div class="sidebar-header">
@@ -65,8 +85,14 @@
               <div class="status-tag">
                 <span v-if="!item.user2Id" class="dot-wait">待接入</span>
                 <span v-else class="dot-active">服务中</span>
+             
               </div>
+        
             </div>
+              <div class="address-info">
+                <span class="label"> {{ getIpAddress(item, 'ipAddress') }} </span>
+                <span class="label"> {{ getIpAddress(item, 'address') }} </span>
+              </div>
           </div>
         </div>
          <div class="messages-empty" v-if="filteredSessions.length===0">暂无会话记录</div>
@@ -185,7 +211,7 @@
             </div>
 
             <template v-else>
-              <div class="msg-avatar">{{ isSelf(msg) ? 'ME' : 'U' }}</div>
+              <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle (msg)">{{ getMsgAvatarLabel(msg) }}</div>
               <div class="msg-content-box">
                 <div class="msg-bubble">
                   <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
@@ -408,7 +434,8 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from
 import { 
   getLatestSessionList, getMessageList, readSession, acceptSession, 
   getLanguageList, imTranslation, editRemark, allowUpload, 
-  disallowUpload, canUpload, revokeMessage, getPluginList 
+  disallowUpload, canUpload, revokeMessage, getPluginList,
+  getAccountProfilesByIds
 } from '@/api/box/imService';
 import { getToken } from '@/utils/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -503,7 +530,16 @@ const filteredSessions = computed(() => {
 const waitCount = computed(() => {
   return sessions.value.filter(s => !s.user2Id).length;
 });
+ const getIpAddress=(item,key) => { 
+  try {
+    const pluginProfiles = JSON.parse(item.pluginProfiles)
+    console.log('ITEM Ip', pluginProfiles);
+    return  pluginProfiles[key]  || ''
 
+  } catch (e) {
+    return  '';
+  }
+ };
 const getPluginConfig = (item) => {
   if (!item?.configInfo) return {};
   try {
@@ -531,7 +567,10 @@ const isPluginOnline = (item) => {
   return value === true || value === 1 || value === '1' || value === 'true' || value === 'online';
 };
 
-const getPluginAvatar = (item) => isPluginOnline(item) ? whatsappIcon : defaultAvatar;
+const getPluginAvatar = (item) => {
+   const config = getPluginConfig(item);
+   return  config.merchantLogo ||defaultAvatar
+} 
 
 const getPluginUnreadTotal = (sessionList = []) => {
   return sessionList.reduce((total, session) => total + Number(session?.user2Unread || 0), 0);
@@ -668,6 +707,96 @@ const getMessageMergeKey = (msg) => {
 const isTextMessage = (msg) => msg.messageType == 0 || !msg.messageType;
 const isSelf = (msg) => String(msg.sendId) === String(currentUserId.value);
 
+const senderNameMap = ref({});
+
+/** 会话接收方 ID：优先会话字段，否则取消息里的 recvId（与 WS 报文一致） */
+const getSessionRecvId = (msg) => {
+  const session = activeSession.value;
+  if (!session) return msg?.recvId ?? '';
+  return session.recvId ?? session.user1Id ?? msg?.recvId ?? '';
+};
+
+const needsSenderProfileLookup = (msg) => {
+  if (!msg || isSelf(msg) || !activeSession.value || !msg.sendId) return false;
+  const recvId = getSessionRecvId(msg);
+  if (!recvId) return true;
+  return String(msg.sendId) !== String(recvId);
+};
+
+const pickProfileName = (profile) =>
+  profile?.name || profile?.nickname || profile?.accountName || profile?.userName || '';
+
+const resolveSenderNames = async (list) => {
+  if (!Array.isArray(list) || !list.length) return;
+  const ids = [
+    ...new Set(
+      list
+        .filter(needsSenderProfileLookup)
+        .map((m) => String(m.sendId))
+        .filter((id) => id && !senderNameMap.value[id])
+    )
+  ];
+  if (!ids.length) return;
+  try {
+    const res = await getAccountProfilesByIds(ids);
+    console.log('res客户名称',res );
+    
+    const profiles = Array.isArray(res.data) ? res.data : (res.data?.records || []);
+    if (!profiles.length) return;
+    const next = { ...senderNameMap.value };
+    profiles.forEach((p) => {
+      const id = String(p.accountId ?? p.id ?? '');
+      const name = pickProfileName(p);
+      if (id && name) next[id] = name;
+    });
+    senderNameMap.value = next;
+  } catch (e) {
+    console.warn('查询发送者资料失败', e);
+  }
+};
+
+const getMsgAvatarLabel = (msg) => {
+  if (isSelf(msg)) return 'ME';
+  const sendId = String(msg.sendId || '');
+  const profileName = senderNameMap.value[sendId];
+  if (profileName) {
+    return profileName.length <= 2
+      ? profileName
+      : profileName.substring(0, 1).toUpperCase();
+  }
+  const recvId = getSessionRecvId(msg);
+  if (recvId && String(recvId) === sendId) {
+    // const label = activeSession.value.remark || activeSession.value.user1Id || 'U';
+    // return String(label).substring(0, 1).toUpperCase();
+  }
+  return 'U';
+};
+
+const getMsgAvatarTitle = (msg) => {
+  if (isSelf(msg)) return 'ME';
+  const sendId = String(msg.sendId || '');
+  const profileName = senderNameMap.value[sendId];
+  if (profileName) {
+    return profileName
+  }
+  const recvId = getSessionRecvId(msg);
+  if (recvId && String(recvId) === sendId) {
+    // const label = activeSession.value.remark || activeSession.value.user1Id || 'U';
+    // return String(label).substring(0, 1).toUpperCase();
+  }
+  return 'U';
+};
+
+const getMsgAvatarTheme = (msg) => {
+  if (isSelf(msg)) return 'ME';
+  const sendId = String(msg.sendId || '');
+  const profileName = senderNameMap.value[sendId];
+  if (profileName) {
+    return  'is-customer'  
+  }
+  return 'is-other';
+
+};
 const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
   const cachedMap = new Map();
   const cachedTranslatedMap = new Map();
@@ -895,6 +1024,7 @@ const handleSelectSession = async (session) => {
   const cached = await idbGetSessionMessages(session && session.id);
   if (cached && cached.length) {
     messages.value = cached;
+    resolveSenderNames(cached);
     nextTick(scrollToBottom);
   }
 
@@ -1013,7 +1143,10 @@ const translateText = async ({ text, targetLang, fromLang }) => {
     return '';
   }
 };
+const handleRefresh =() => { 
+  loadPlugins()
 
+}
 const clearTypingPreview = (sessionId = '') => {
   if (sessionId && typingPreview.sessionId && String(sessionId) !== String(typingPreview.sessionId)) return;
   if (typingHideTimer) clearTimeout(typingHideTimer);
@@ -1128,7 +1261,9 @@ const decorateIncomingMessage = async (msg) => {
 };
 
 const decorateMessagesForDisplay = async (list) => {
-  return Promise.all(list.map(item => decorateIncomingMessage(item)));
+  const decorated = await Promise.all(list.map(item => decorateIncomingMessage(item)));
+  await resolveSenderNames(decorated);
+  return decorated;
 };
 
 let previewTimer = null;
@@ -1365,7 +1500,7 @@ const onWSMessage = async (msgData) => {
         if (isSelf(realMsg) && pendingSentContextIds.length > 0) {
           const pendingCtx = pendingSentContextIds.shift(); // FIFO 出队
           const displayMsg = await decorateIncomingMessage(realMsg);
-          displayMsg.readList = true;
+          // displayMsg.readList = true;
           // await 后再次查找，防止 splice 位置偏移
           const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx);
           if (reIdx !== -1) {
@@ -1387,6 +1522,7 @@ const onWSMessage = async (msgData) => {
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
           if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
             messages.value.push(displayMsg);
+            await resolveSenderNames([displayMsg]);
             await idbUpsertMessage(incomingSid, displayMsg);
             nextTick(scrollToBottom);
             readSession(incomingSid).catch(() => {});
@@ -1604,7 +1740,20 @@ onUnmounted(() => {
   flex-direction: column;
   position: relative;
 }
-
+.plugin-slide-header { 
+  display: flex;
+justify-content: space-between;
+align-items: center;
+padding: 17px 17px 0;
+border-bottom: 1px solid #D3D9DF;
+margin-bottom: 8px;
+font-size: 14px;
+font-weight: 600;
+color: #333;
+line-height: 16px;
+white-space: nowrap;
+text-align: left;
+}
 .plugin-list {
   display: flex;
   flex-direction: column;
@@ -1615,6 +1764,16 @@ onUnmounted(() => {
 }
 .plugin-list::-webkit-scrollbar {
   display: none;
+}
+.plugin-empty{
+   display: flex;
+   align-items: center;
+   justify-content: center;
+   color: #909399;
+   font-size: 14px;
+   line-height: 16px;
+   white-space: nowrap;
+   height: 100%;
 }
 .plugin-item {
   position: relative;
@@ -1664,6 +1823,7 @@ onUnmounted(() => {
   display: block;
   width: 41px;
   height: 41px;
+  border-radius: 50%;
 }
 
 .plugin-status {
@@ -1866,7 +2026,15 @@ onUnmounted(() => {
   align-items: center;
   margin-top: 4px;
 }
-
+.address-info { 
+  display: flex;
+  flex-direction: column;
+  align-items: baseline;
+}
+.address-info .label { 
+font-size: 12px;
+color:#909399;
+}
 .im-service-container .im-sidebar .im-session-list .session-item .session-info .info-bottom .last-msg {
   font-size: 12px;
   color: var(--text-sub);
@@ -2080,6 +2248,9 @@ onUnmounted(() => {
 
 .im-service-container .im-main .message-container .message-wrapper.is-other .msg-avatar {
   background: #909399;
+}
+ .is-customer  {
+  background: #67c23a !important;
 }
 
 .im-service-container .im-main .message-container .message-wrapper.is-system {
@@ -2485,7 +2656,34 @@ onUnmounted(() => {
 .footer-tools.is-loading {
   animation: rotating 2s linear infinite;
 }
+.plugin-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  width: 32px;  /* 根据你的布局调整宽高 */
+  height: 32px;
+  border-radius: 4px;
+  transition: background-color 0.2s ease;
+}
 
+/* 鼠标悬停变色 */
+.plugin-refresh:hover {
+  background-color: rgba(0, 0, 0, 0.05); 
+}
+
+/* 图标大小与颜色控制 */
+.refresh-icon {
+  width: 16px;
+  height: 16px;
+  color: #666; /* 图标颜色，默认跟随文本或自定义 */
+  transition: transform 0.3s ease;
+}
+
+/* 鼠标悬停时图标微动感 */
+.plugin-refresh:hover .refresh-icon {
+  transform: rotate(30deg);
+}
 @keyframes rotating {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

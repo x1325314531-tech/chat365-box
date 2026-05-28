@@ -333,6 +333,37 @@ function showPdrPanel(text) {
     const originNode = pdrPanelNode.querySelector('#pdr-origin-text');
     if (originNode) originNode.textContent = text;
 
+    const isNativeMedia = typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive();
+    if (isNativeMedia) {
+        const caption = typeof getNativeMediaPreviewCaptionInput === 'function' ? getNativeMediaPreviewCaptionInput() : null;
+        if (caption) {
+            const captionRect = caption.getBoundingClientRect();
+            pdrPanelNode.style.position = 'fixed';
+            pdrPanelNode.style.bottom = 'auto';
+            pdrPanelNode.style.right = 'auto';
+            
+            const panelWidth = 420;
+            const panelHeight = 320;
+            
+            let left = captionRect.right - panelWidth;
+            if (left < 10) left = 10;
+            
+            let top = captionRect.top - panelHeight - 10;
+            if (top < 10) top = 10;
+            
+            pdrPanelNode.style.left = `${left}px`;
+            pdrPanelNode.style.top = `${top}px`;
+            pdrPanelNode.style.zIndex = '2147483645';
+        }
+    } else {
+        pdrPanelNode.style.position = 'absolute';
+        pdrPanelNode.style.bottom = '64px';
+        pdrPanelNode.style.right = '16px';
+        pdrPanelNode.style.left = 'auto';
+        pdrPanelNode.style.top = 'auto';
+        pdrPanelNode.style.zIndex = '1200';
+    }
+
     const transNode = pdrPanelNode.querySelector('#pdr-origin-translation-text');
     if (transNode) {
         transNode.style.display = 'block';
@@ -417,16 +448,25 @@ function syncPdrSpacerHeight() {
 // 9. 新增的创建 PDR 弹窗 UI 树结构函数
 // 确保 PDR 面板存在，并完成一次性的结构初始化。
 function ensurePdrPanel() {
+    const isNativeMedia = typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive();
     const footer = document.querySelector('footer');
-    if (!footer) {
-        // cleanupChat365FooterEnhancements();
+    
+    if (!isNativeMedia && (!footer || !isWhatsAppStandardComposerFooter(footer))) {
         return;
     }
-    if (!isWhatsAppStandardComposerFooter(footer)) {
-        // cleanupChat365FooterEnhancements();
+
+    if (pdrPanelNode && pdrPanelNode.parentNode) {
+        if (isNativeMedia) {
+            if (pdrPanelNode.parentNode !== document.body) {
+                document.body.appendChild(pdrPanelNode);
+            }
+        } else {
+            if (pdrPanelNode.parentNode !== footer.parentNode) {
+                footer.parentNode.appendChild(pdrPanelNode);
+            }
+        }
         return;
     }
-    if (pdrPanelNode && document.body.contains(pdrPanelNode)) return;
 
     pdrPanelNode = document.createElement('div');
     pdrPanelNode.id = 'chat365-pdr-panel';
@@ -485,9 +525,13 @@ function ensurePdrPanel() {
         </div>
         <div id="pdr-suggestions-list" style="padding:8px 10px;overflow:auto;max-height:190px;"></div>
     `;
-    const host = footer.parentElement || footer;
-    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
-    host.appendChild(pdrPanelNode);
+    if (isNativeMedia) {
+        document.body.appendChild(pdrPanelNode);
+    } else {
+        const host = footer.parentElement || footer;
+        if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+        host.appendChild(pdrPanelNode);
+    }
 
     const closeBtn = pdrPanelNode.querySelector('#pdr-close-btn');
     if (closeBtn) closeBtn.onclick = () => {
@@ -773,7 +817,11 @@ function renderAiSuggestionWithTranslation(container, original, translation) {
 
 // 用选中的建议替换主输入框草稿内容。
 function replaceInputWithPdrSuggestion(suggestion) {
-    const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+    const isNativeMedia = typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive();
+    const editableDiv = isNativeMedia 
+        ? (typeof getNativeMediaPreviewCaptionEditor === 'function' ? getNativeMediaPreviewCaptionEditor() : null)
+        : document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+        
     if (editableDiv) {
         lastPolishedText = suggestion; // 核心：记录最后一次润色文本
         editableDiv.focus();
@@ -815,7 +863,11 @@ function sendPolishedMessage(text) {
         return;
     }
 
-    const editableDiv = document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+    const isNativeMedia = typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive();
+    const editableDiv = isNativeMedia 
+        ? (typeof getNativeMediaPreviewCaptionEditor === 'function' ? getNativeMediaPreviewCaptionEditor() : null)
+        : document.querySelector('footer div[aria-owns="emoji-suggestion"][contenteditable="true"]');
+        
     if (editableDiv) {
         lastPolishedText = text; // 记录，避免被 handleSendButtonClick 再次拦截
         editableDiv.focus();
@@ -830,6 +882,11 @@ function sendPolishedMessage(text) {
         }, 150)
         // 稍微延迟后点击发送
         setTimeout(() => {
+            if (isNativeMedia) {
+                const sendBtn = typeof findNativeMediaPreviewSendButton === 'function' ? findNativeMediaPreviewSendButton() : null;
+                if (sendBtn) sendBtn.click();
+                return;
+            }
             if (typeof window.sendMsg === 'function') {
                 window.sendMsg();
                 return;
@@ -855,23 +912,27 @@ function sendPolishedMessage(text) {
  * 注入输入框上方的 AI 工具栏
  */
 // 注入底部 AI 工具栏，并绑定翻译模式与 AI 操作按钮。
-function injectAiToolbar() {
+function injectAiToolbar(options = {}) {
     window._chat365_state = window._chat365_state || {};
+    const nativeMediaPreviewMode = !!options.nativeMediaPreview;
     const footer = document.querySelector('footer');
-    if (!footer) {
+    if (!nativeMediaPreviewMode && !footer) {
         window.logNativeUploadDebug?.('injectAiToolbar 退出: 未找到 footer');
         // cleanupChat365FooterEnhancements();
         return;
     }
-    if (!isWhatsAppStandardComposerFooter(footer)) {
+    if (!nativeMediaPreviewMode && !isWhatsAppStandardComposerFooter(footer)) {
         window.logNativeUploadDebug?.('injectAiToolbar 退出: 当前不是标准 composer footer，疑似原生媒体/附件流程');
         // cleanupChat365FooterEnhancements();
         return;
     }
-    window.logNativeUploadDebug?.('injectAiToolbar 执行: 检测到标准 composer footer，准备注入工具栏');
+    window.logNativeUploadDebug?.(nativeMediaPreviewMode
+        ? 'injectAiToolbar 执行: 媒体预览中显示翻译模式工具栏'
+        : 'injectAiToolbar 执行: 检测到标准 composer footer，准备注入工具栏');
        console.log('进入footer', '', footer);
     // 获取当前会话 ID
-    const chatId = window._chat365_state.currentChatId || getCurrentChatId();
+    const chatId = window._chat365_state.currentChatId || getCurrentChatId() ||
+        (nativeMediaPreviewMode ? 'native-media-preview' : '');
     if (!chatId) return;
     // 确保注入样式，即使 AI 工具栏未启用，翻译按钮组也需要样式
     if (!document.getElementById('ai-toolbar-style')) {
@@ -888,10 +949,17 @@ function injectAiToolbar() {
                 gap: 8px;
                 align-items: flex-end; /* 与底部对齐，防止高度折叠导致对齐错乱 */
                 pointer-events: none; /* 让包装容器点击穿透，只拦截子元素点击 */
-                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
             }
             #chat365-toolbars-wrapper > * {
                 pointer-events: auto; /* 让子元素可以被鼠标点击 */
+            }
+            #chat365-toolbars-wrapper.chat365-native-media-toolbar {
+                position: fixed;
+                bottom: auto;
+                z-index: 2147483645;
+            }
+            #chat365-toolbars-wrapper.chat365-native-media-toolbar #chat365-ai-toolbar {
+                display: none !important;
             }
             #chat365-ai-toolbar {
                 display: none;
@@ -904,7 +972,7 @@ function injectAiToolbar() {
                 border-radius: 26px;
                 align-items: center;
                 box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
-                transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+                transition: background 0.3s, border-color 0.3s, opacity 0.3s, box-shadow 0.3s;
             }
             #chat365-fy-btn-group {
                 position: relative; /* 设为 relative，以便在上方定位绝对定位的下拉菜单 */
@@ -920,7 +988,7 @@ function injectAiToolbar() {
                 box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
                 cursor: pointer;
                 user-select: none;
-                transition: all 0.2s;
+                transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
                 height: 32px;
                 box-sizing: border-box;
             }
@@ -940,7 +1008,7 @@ function injectAiToolbar() {
                 font-weight: 600;
                 color: #555;
                 cursor: pointer;
-                transition: all 0.2s;
+                transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.2s, box-shadow 0.2s;
             }
             .ai-toolbar-btn:hover {
                 background: #f0fff4;
@@ -1057,7 +1125,7 @@ function injectAiToolbar() {
                 color: #1c1e21;
                 white-space: nowrap;
                 font-weight: 500;
-                transition: all 0.2s;
+                transition: background 0.2s, color 0.2s;
             }
             .chat365-fy-option:hover {
                 background: #f0f2f5;
@@ -1080,14 +1148,29 @@ function injectAiToolbar() {
 
     // === 父级容器包装器：包含独立翻译按钮组和 AI 工具栏 ===
     let wrapper = document.getElementById('chat365-toolbars-wrapper');
+    const wrapperParent = nativeMediaPreviewMode ? document.body : footer.parentNode;
     if (!wrapper) {
         wrapper = document.createElement('div');
         wrapper.id = 'chat365-toolbars-wrapper';
-        footer.parentNode.insertBefore(wrapper, footer);
-    } else if (wrapper.parentNode !== footer.parentNode) {
-        footer.parentNode.insertBefore(wrapper, footer);
-    } else {
-        wrapper.style.display = 'flex';
+        if (nativeMediaPreviewMode) {
+            wrapperParent.appendChild(wrapper);
+        } else {
+            wrapperParent.insertBefore(wrapper, footer);
+        }
+    } else if (wrapper.parentNode !== wrapperParent) {
+        if (nativeMediaPreviewMode) {
+            wrapperParent.appendChild(wrapper);
+        } else {
+            wrapperParent.insertBefore(wrapper, footer);
+        }
+    }
+    wrapper.style.display = 'flex';
+    wrapper.classList.toggle('chat365-native-media-toolbar', nativeMediaPreviewMode);
+    if (!nativeMediaPreviewMode) {
+        wrapper.removeAttribute('data-chat365-native-media-toolbar');
+        ['position', 'top', 'left', 'right', 'bottom', 'z-index'].forEach((property) => {
+            wrapper.style.removeProperty(property);
+        });
     }
     // === 独立翻译按钮组：始终显示，不受 aiReplyToggle 开关影响 ===
     hydrateFyTypeFromConfig();
@@ -1257,6 +1340,11 @@ function injectAiToolbar() {
                 }
             }
         }, true);
+    }
+
+    // 媒体预览仅需要翻译模式选项，避免主输入框 AI 操作误作用到媒体说明。
+    if (nativeMediaPreviewMode) {
+        return;
     }
 
     if (!globalAiConfig?.aiReplyToggle) {

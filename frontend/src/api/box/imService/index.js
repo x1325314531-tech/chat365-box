@@ -91,3 +91,18 @@ export function revokeMessage(messageId) {
     method: 'put'
   })
 }
+
+/** 按账号 ID 批量查询资料（路径参数逗号分隔） */
+export function getAccountProfilesByIds(accountIds) {
+  const ids = (Array.isArray(accountIds) ? accountIds : [accountIds])
+    .filter((id) => id != null && id !== '')
+    .map(String);
+  const unique = [...new Set(ids)];
+  if (!unique.length) {
+    return Promise.resolve({ data: [] });
+  }
+  return request({
+    url: `/app/accountProfiles/listbyIds/${unique.join(',')}`,
+    method: 'get'
+  });
+}
