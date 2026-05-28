@@ -110,6 +110,7 @@
    * @param {(value:number) => void} config.setFyType 仅更新平台侧当前 fyType（内存赋值）
    * @param {(value:number) => void} config.switchFyTypeForDoSomething 用户切换模式后由平台处理（更新当前模式、刷新配置、持久化等）
    * @param {() => HTMLElement|null} config.getThreadComposer 模式切换条定位锚点
+   * @param {number} [config.typeSelectorBottomOffset] 切换器 bottom 额外偏移（px，正值上移）
    * @param {() => HTMLElement|null} [config.getComposerElement]
    * @param {() => void} [config.focusComposerCaretEnd]
    * @param {(nextValue:number) => Promise<number>|number} [config.onBeforeFyTypeChange] 权限校验，可改返回值
@@ -121,7 +122,11 @@
    * @param {(v:boolean) => void} [config.setAiPolishShowZh]
    * @param {(index:number) => Promise<void>} [config.fetchAiPolishZhOne]
    * @param {() => Promise<void>} [config.syncAiPolishZhLines]
-   * @param {() => void} [config.onAiPolishPanelLayoutChange] 面板高度变化时通知平台（如消息列表底留白）
+   * @param {() => void} [config.onTranslatePanelsLayoutChange] 翻译预览/润色面板布局变化（如消息列表底留白）
+   * @param {() => void} [config.onAiPolishPanelLayoutChange] 同 onTranslatePanelsLayoutChange（兼容旧平台，与前者一并触发）
+   * @param {() => Promise<void>|void} [config.onNormalPreviewSendClick] 预览弹窗右侧按钮回调（通常等价双按 Enter）
+   * @param {string|(() => string)} [config.onNormalPreviewSendLabel] 预览弹窗右侧按钮文案（返回空串则隐藏按钮）
+   * @param {string|(() => string)} [config.onAiPolishSendLabel] AI 润色项按钮文案（默认「发送」）
    * @param {string} [config.retryBtnClass]
    * @param {string} [config.retryBtnSvg]
    */
@@ -141,6 +146,7 @@
     const setFyTypeFromPlatform = typeof config?.setFyType === 'function' ? config.setFyType : () => {};
     const switchFyTypeForDoSomething = typeof config?.switchFyTypeForDoSomething === 'function' ? config.switchFyTypeForDoSomething : () => {};
     const getThreadComposer = config.getThreadComposer;
+    const typeSelectorBottomOffset = Number(config?.typeSelectorBottomOffset) || 0;
     const getComposerElement =
       typeof config?.getComposerElement === 'function' ? config.getComposerElement : () => null;
     const focusComposerCaretEnd =
@@ -161,8 +167,37 @@
       typeof config?.fetchAiPolishZhOne === 'function' ? config.fetchAiPolishZhOne : async () => {};
     const syncAiPolishZhLines =
       typeof config?.syncAiPolishZhLines === 'function' ? config.syncAiPolishZhLines : async () => {};
+    const onTranslatePanelsLayoutChange =
+      typeof config?.onTranslatePanelsLayoutChange === 'function'
+        ? config.onTranslatePanelsLayoutChange
+        : () => {};
     const onAiPolishPanelLayoutChange =
       typeof config?.onAiPolishPanelLayoutChange === 'function' ? config.onAiPolishPanelLayoutChange : () => {};
+    const onNormalPreviewSendClick =
+      typeof config?.onNormalPreviewSendClick === 'function' ? config.onNormalPreviewSendClick : null;
+    const resolveNormalPreviewSendLabel = () => {
+      try {
+        const raw =
+          typeof config?.onNormalPreviewSendLabel === 'function'
+            ? config.onNormalPreviewSendLabel()
+            : config?.onNormalPreviewSendLabel;
+        if (raw == null) return '发送';
+        return String(raw).trim();
+      } catch (_) {
+        return '发送';
+      }
+    };
+    const resolveAiPolishSendLabel = () => {
+      try {
+        const raw =
+          typeof config?.onAiPolishSendLabel === 'function'
+            ? config.onAiPolishSendLabel()
+            : config?.onAiPolishSendLabel;
+        return String(raw || '发送').trim() || '发送';
+      } catch (_) {
+        return '发送';
+      }
+    };
     const retryBtnClass = config?.retryBtnClass || '__chat365_translate_retry_btn__';
     const retryBtnSvg = config?.retryBtnSvg || DEFAULT_RETRY_SVG;
 
@@ -230,7 +265,7 @@
       const rect = anchor.getBoundingClientRect();
       const width = 105;
       const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-      const bottom = Math.max(10, window.innerHeight - rect.top);
+      const bottom = Math.max(10, window.innerHeight - rect.top + typeSelectorBottomOffset);
       typeSelectorRoot.style.display = 'block';
       typeSelectorRoot.style.position = 'fixed';
       typeSelectorRoot.style.left = `${left + 5}px`;
@@ -297,7 +332,7 @@
         const onUp = () => {
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
-          if (panelEl === aiPolishTranslateNode) onAiPolishPanelLayoutChange();
+          if (panelEl === aiPolishTranslateNode || panelEl === normalTranslateNode) scheduleTranslatePanelsLayoutSync();
         };
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', onUp);
@@ -311,6 +346,7 @@
         const composer = getComposerElement();
         placeNormalTranslateNearComposer(composer);
         placeAiPolishNearComposer(composer);
+        scheduleTranslatePanelsLayoutSync();
       };
       window.addEventListener('resize', reposition, { passive: true });
       window.addEventListener('scroll', reposition, { passive: true });
@@ -331,15 +367,22 @@
       if (!text) {
         normalTranslateNode.style.display = 'none';
         normalTranslateNode.innerHTML = '';
+        scheduleTranslatePanelsLayoutSync();
         return;
       }
       uiLog('showNormalTranslateDialog', { len: String(text).length });
       placeNormalTranslateNearComposer(resolvedComposer || getComposerElement());
       const safeText = escapeTranslateHtml(text);
-      normalTranslateNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:1;min-width:0;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:700;color:${themeColor};">翻译预览</span><span style="font-size:10px;color:#65676b;font-weight:400;line-height:1.2;margin-left:5px;">双击修改；双按Enter发送</span></span><div data-preview-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:12px;flex-shrink:0;"><button type="button" data-preview-edit style="border:none;background:transparent;color:${themeColor};cursor:pointer;font-size:12px;font-weight:600;padding:0;">编辑</button><button type="button" data-preview-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="border:1px solid rgba(24,119,242,.45);background:rgba(24,119,242,.1);border-radius:10px;padding:9px 10px;"><div data-preview-text style="color:#1c1e21;line-height:1.45;font-size:13px;font-weight:500;cursor:pointer;min-height:20px;word-break:break-word;" title="双击进行修改">${safeText}</div></div>`;
+      const previewSendLabel = resolveNormalPreviewSendLabel();
+      const previewSendBtnHtml = onNormalPreviewSendClick && previewSendLabel
+        ? `<button type="button" data-preview-send style="border:none;background:transparent;color:${themeColor};cursor:pointer;font-size:12px;font-weight:600;padding:0 2px;">${escapeTranslateHtml(previewSendLabel)}</button>`
+        : '';
+      normalTranslateNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:1;min-width:0;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:700;color:${themeColor};">翻译预览</span><span style="font-size:10px;color:#65676b;font-weight:400;line-height:1.2;margin-left:5px;">双击修改；双按Enter发送</span></span><div data-preview-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:8px;flex-shrink:0;"><button type="button" data-preview-edit style="border:none;background:transparent;color:${themeColor};cursor:pointer;font-size:12px;font-weight:600;padding:0;">编辑</button>${previewSendBtnHtml}<button type="button" data-preview-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="border:1px solid rgba(24,119,242,.45);background:rgba(24,119,242,.1);border-radius:10px;padding:9px 10px;"><div data-preview-text style="color:#1c1e21;line-height:1.45;font-size:13px;font-weight:500;cursor:pointer;min-height:20px;word-break:break-word;" title="双击进行修改">${safeText}</div></div>`;
       normalTranslateNode.style.display = 'block';
+      scheduleTranslatePanelsLayoutSync();
       const textEl = normalTranslateNode.querySelector('[data-preview-text]');
       const editBtn = normalTranslateNode.querySelector('[data-preview-edit]');
+      const sendBtn = normalTranslateNode.querySelector('[data-preview-send]');
       const closeBtn = normalTranslateNode.querySelector('[data-preview-close]');
       if (closeBtn) {
         closeBtn.onclick = (ev) => {
@@ -394,6 +437,15 @@
           startEdit();
         };
       }
+      if (sendBtn) {
+        sendBtn.onclick = async (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          if (typeof onNormalPreviewSendClick === 'function') {
+            await onNormalPreviewSendClick();
+          }
+        };
+      }
     };
 
     const resetNormalTranslate = () => {
@@ -415,7 +467,7 @@
         clearTimeout(aiPolishRowSelectTimer);
         aiPolishRowSelectTimer = null;
       }
-      onAiPolishPanelLayoutChange();
+      scheduleTranslatePanelsLayoutSync();
     };
 
     const hideNormalAndAiPolishTranslate = () => {
@@ -428,6 +480,7 @@
           clearTimeout(aiPolishSendWatchdog);
           aiPolishSendWatchdog = null;
         }
+        scheduleTranslatePanelsLayoutSync();
       } catch (_) {}
     };
 
@@ -510,13 +563,17 @@
       bindAiPolishZhRetryHandlers();
     };
 
-    const scheduleAiPanelLayoutSync = () => {
-      const run = () => onAiPolishPanelLayoutChange();
+    const scheduleTranslatePanelsLayoutSync = () => {
+      const run = () => {
+        onTranslatePanelsLayoutChange();
+        onAiPolishPanelLayoutChange();
+      };
       requestAnimationFrame(() => requestAnimationFrame(run));
       window.setTimeout(run, 60);
       window.setTimeout(run, 280);
       window.setTimeout(run, 600);
     };
+    const scheduleAiPanelLayoutSync = scheduleTranslatePanelsLayoutSync;
 
     const bindAiPolishMainTextHandlers = () => {
       if (!aiPolishTranslateNode) return;
@@ -601,12 +658,13 @@
       const zhOn = getAiPolishShowZh();
       const toggleTrackBg = zhOn ? themeColor : '#ccc';
       const toggleKnobX = zhOn ? 'translateX(16px)' : 'translateX(0)';
+      const aiSendLabel = escapeTranslateHtml(resolveAiPolishSendLabel());
       const list = aiPolishOptions
         .map((text, index) => {
           const active = index === aiPolishSelectedIndex;
           const title = index === aiPolishOptions.length - 1 ? '默认' : `建议${index + 1}`;
           const safeMain = escapeTranslateHtml(text);
-          return `<div data-ai-item="${index}" style="display:flex;flex-direction:row;align-items:center;gap:10px;border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><div style="font-size:11px;color:${active ? themeColor : '#65676b'};font-weight:600;">${title}</div><div data-ai-main-text="${index}" style="font-size:13px;word-break:break-word;cursor:pointer;min-height:20px;color:#1c1e21;line-height:1.45;font-weight:500;" title="双击修改译文">${safeMain}</div>${buildZhRowHtml(index)}</div><button type="button" data-ai-send="${index}" style="flex-shrink:0;align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-height:45px;padding:6px 14px;border:1px solid rgba(24,119,242,.4);background:${active ? themeColor : '#fff'};color:${active ? '#fff' : themeColor};border-radius:8px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;box-sizing:border-box;">发送</button></div>`;
+          return `<div data-ai-item="${index}" style="display:flex;flex-direction:row;align-items:center;gap:10px;border:1px solid ${active ? 'rgba(24,119,242,.45)' : 'rgba(0,0,0,.08)'};background:${active ? 'rgba(24,119,242,.1)' : '#fff'};color:#1c1e21;border-radius:10px;padding:8px 9px;line-height:1.45;cursor:pointer;transition:all .14s ease;"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><div style="font-size:11px;color:${active ? themeColor : '#65676b'};font-weight:600;">${title}</div><div data-ai-main-text="${index}" style="font-size:13px;word-break:break-word;cursor:pointer;min-height:20px;color:#1c1e21;line-height:1.45;font-weight:500;" title="双击修改译文">${safeMain}</div>${buildZhRowHtml(index)}</div><button type="button" data-ai-send="${index}" style="flex-shrink:0;align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:36px;max-height:45px;padding:6px 14px;border:1px solid rgba(24,119,242,.4);background:${active ? themeColor : '#fff'};color:${active ? '#fff' : themeColor};border-radius:8px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;box-sizing:border-box;">${aiSendLabel}</button></div>`;
         })
         .join('');
       aiPolishTranslateNode.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="flex-shrink:1;min-width:0;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:700;color:${themeColor};">AI翻译润色</span><span style="font-size:10px;color:#65676b;font-weight:400;line-height:1.2;">双击修改译文；双按Enter发送</span></span><div data-ai-drag-handle tabindex="-1" style="flex:1;min-height:26px;align-self:stretch;cursor:move;user-select:none;-webkit-user-select:none;border-radius:4px;" title="拖动面板"></div><div style="display:flex;align-items:center;gap:20px;flex-shrink:0;"><button type="button" data-ai-zh-toggle aria-pressed="${zhOn}" style="display:flex;align-items:center;gap:8px;border:none;background:transparent;cursor:pointer;padding:0;"><span style="font-size:11px;color:#65676b;white-space:nowrap;">显示中文</span><span aria-hidden="true" style="width:36px;height:20px;border-radius:10px;background:${toggleTrackBg};position:relative;transition:background .2s;"><span style="position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s;transform:${toggleKnobX};box-shadow:0 1px 2px rgba(0,0,0,.2);"></span></span></button><button type="button" data-ai-close style="border:none;background:transparent;color:#65676b;cursor:pointer;font-size:16px;line-height:16px;padding:0 2px;">×</button></div></div><div style="display:flex;flex-direction:column;gap:8px;max-height:min(58vh,460px);overflow:auto;">${list}</div>`;

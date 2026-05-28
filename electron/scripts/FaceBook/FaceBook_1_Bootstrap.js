@@ -373,7 +373,7 @@
 
   //-----------------------------------------------通用：内容判断---------------------------------------------------//
   /** 通用判断：去空白后是否纯数字。 */
-  const isPureNumberText = (text) => /^\d+$/.test(String(text || '').trim());
+  const isPureNumberText = (text) => /^\d[\d\s]*$/.test(cleanText(text));
   /** 通用判断：去空白后是否纯表情。 */
   const isPureEmojiText = (text) => {
     const compact = String(text || '').trim().replace(/\s+/g, '');
@@ -381,6 +381,12 @@
     const pureEmojiPattern = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*)+$/u;
     return pureEmojiPattern.test(compact);
   };
+  const cleanText = (value) =>
+    String(value || '')
+      .replace(/\u200b/g, '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\r\n/g, '\n')
+      .trim();
   /** 通用判断：该文本是否应跳过翻译（纯数字或纯表情）。 */
   const shouldSkipTranslateContent = (text) => {
     const trimmed = String(text || '').trim();
