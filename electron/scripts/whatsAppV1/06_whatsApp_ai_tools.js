@@ -320,11 +320,6 @@ function showPdrPanel(text) {
     const rawChatId = getCurrentChatId();
     const sessionId = formatSessionId(rawChatId);
 
-    // window.electronAPI.ipcRenderer.send('open-ai-drawer', {
-    //     text: text,
-    //     originalText: text,
-    //     chatId: sessionId || 'default'
-    // }); 
     console.log('✅ [AI Polish] 准备唤起网页润色面板, 原文:', text.substring(0, 30));
     currentPdrOriginalText = text;
     ensurePdrPanel();
@@ -332,6 +327,21 @@ function showPdrPanel(text) {
     pdrPanelNode.style.display = 'flex';
     const originNode = pdrPanelNode.querySelector('#pdr-origin-text');
     if (originNode) originNode.textContent = text;
+
+    const activeFyType = typeof window.getFyType === 'function' ? window.getFyType() : 1;
+    const titleNode = pdrPanelNode.querySelector('div > span');
+    const zhToggleLabel = pdrPanelNode.querySelector('label');
+    const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
+
+    if (activeFyType === 2) {
+        if (titleNode) titleNode.textContent = '翻译确认';
+        if (zhToggleLabel) zhToggleLabel.style.display = 'none';
+        if (listNode) listNode.style.display = 'none';
+    } else {
+        if (titleNode) titleNode.textContent = 'AI润色推荐';
+        if (zhToggleLabel) zhToggleLabel.style.display = 'flex';
+        if (listNode) listNode.style.display = 'block';
+    }
 
     const isNativeMedia = typeof isWhatsAppNativeMediaPreviewActive === 'function' && isWhatsAppNativeMediaPreviewActive();
     if (isNativeMedia) {
@@ -343,7 +353,7 @@ function showPdrPanel(text) {
             pdrPanelNode.style.right = 'auto';
             
             const panelWidth = 420;
-            const panelHeight = 320;
+            const panelHeight = activeFyType === 2 ? 140 : 320;
             
             let left = captionRect.right - panelWidth;
             if (left < 10) left = 10;
@@ -386,26 +396,66 @@ function showPdrPanel(text) {
                     transNode.innerHTML = `
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
                         <div style="flex:1;">
-                            ${transIcon}<span>${safeText}</span>
+                            ${transIcon}<span class="pdr-trans-text" title="双击修改" style="cursor: pointer; display: inline-block; width: 100%; min-height: 16px;">${safeText}</span>
                         </div>
                         <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-                            <button class="pdr-origin-add-btn" title="应用到输入框" onmouseover="this.style.background='#f3f4f6';this.style.transform='translateY(-1px)';" onmouseout="this.style.background='#fff';this.style.transform='none';" style="display:none;align-items:center;gap:4px;border:1px solid #e5e7eb;background:#fff;color:#4b5563;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 1px 2px rgba(0,0,0,0.05);">
+                            <button class="pdr-origin-add-btn" title="应用到输入框" style="display:flex;align-items:center;gap:4px;border:1px solid #e5e7eb;background:#fff;color:#4b5563;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 1px 2px rgba(0,0,0,0.05);">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>应用
                             </button>
-                            <button class="pdr-origin-send-btn" title="直接发送" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 4px 8px rgba(34, 197, 94, 0.3)';" onmouseout="this.style.transform='none';this.style.boxShadow='0 2px 4px rgba(34, 197, 94, 0.2)';" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);">
+                            <button class="pdr-origin-send-btn" title="确认发送" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>发送
                             </button>
                         </div>
                     </div>
                 `;
                     transNode.style.maxHeight = 'none'; // 移除高度限制，确保按钮完整显示
+                    
+                    const transTextEl = transNode.querySelector('.pdr-trans-text');
+                    if (transTextEl) {
+                        const startEditTrans = () => {
+                            transTextEl.contentEditable = 'true';
+                            transTextEl.style.background = '#f9fafb';
+                            transTextEl.style.outline = '1px solid #22c55e';
+                            transTextEl.focus();
+                        };
+                        transTextEl.ondblclick = startEditTrans;
+                        transTextEl.onblur = () => {
+                            transTextEl.contentEditable = 'false';
+                            transTextEl.style.background = 'transparent';
+                            transTextEl.style.outline = 'none';
+                            const updatedText = (transTextEl.innerText || '').trim();
+                            res.data = updatedText;
+                        };
+                    }
+
                     const addBtn = transNode.querySelector('.pdr-origin-add-btn');
                     const sendBtn = transNode.querySelector('.pdr-origin-send-btn');
-                    if (addBtn) addBtn.onclick = () => replaceInputWithPdrSuggestion(res.data);
-                    if (sendBtn) sendBtn.onclick = () => {
-                        sendPolishedMessage(res.data);
-                        setTimeout(() => clearPdrPanelAfterSend(), 700);
-                    };
+                    
+                    if (addBtn) {
+                        addBtn.onmouseover = () => {
+                            addBtn.style.background = '#f3f4f6';
+                            addBtn.style.transform = 'translateY(-1px)';
+                        };
+                        addBtn.onmouseout = () => {
+                            addBtn.style.background = '#fff';
+                            addBtn.style.transform = 'none';
+                        };
+                        addBtn.onclick = () => replaceInputWithPdrSuggestion(res.data);
+                    }
+                    if (sendBtn) {
+                        sendBtn.onmouseover = () => {
+                            sendBtn.style.transform = 'translateY(-1px)';
+                            sendBtn.style.boxShadow = '0 4px 8px rgba(34, 197, 94, 0.3)';
+                        };
+                        sendBtn.onmouseout = () => {
+                            sendBtn.style.transform = 'none';
+                            sendBtn.style.boxShadow = '0 2px 4px rgba(34, 197, 94, 0.2)';
+                        };
+                        sendBtn.onclick = () => {
+                            sendPolishedMessage(res.data);
+                            setTimeout(() => clearPdrPanelAfterSend(), 700);
+                        };
+                    }
                 } else {
                     transNode.innerHTML = transIcon + '<span>翻译失败</span>';
                 }
@@ -418,10 +468,13 @@ function showPdrPanel(text) {
         }
     }
 
-    const listNode = pdrPanelNode.querySelector('#pdr-suggestions-list');
-    if (listNode) listNode.innerHTML = '<div style="padding: 20px 8px; font-size: 13px; color: #6b7280; display: flex; align-items: center; justify-content: center; gap: 8px;"><style>@keyframes pdr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: pdr-spin 1s linear infinite; transform-origin: center;"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>加载建议中...</div>';
-    syncPdrSpacerHeight();
-    performAiPolish(text, true).catch(console.error);
+    if (activeFyType === 6) {
+        if (listNode) listNode.innerHTML = '<div style="padding: 20px 8px; font-size: 13px; color: #6b7280; display: flex; align-items: center; justify-content: center; gap: 8px;"><style>@keyframes pdr-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: pdr-spin 1s linear infinite; transform-origin: center;"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>加载建议中...</div>';
+        syncPdrSpacerHeight();
+        performAiPolish(text, true).catch(console.error);
+    } else {
+        syncPdrSpacerHeight();
+    }
 }
 // 8. 新增的本地布局自适应函数
 // 获取 PDR 面板下方用于撑开 footer 的占位节点。
@@ -578,7 +631,7 @@ function renderPdrSuggestionList(items) {
                 <span style="font-size:12px;color:#10b981;font-weight:600;">建议 ${idx + 1}</span>
                 <div style="display:flex;gap:6px;">
                     <button class="pdr-add-btn" data-index="${idx}" style="display:none; border:1px solid #d1d5db;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;">+</button>
-                    <button class="pdr-send-btn" data-index="${idx}" title="直接发送" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 4px 8px rgba(34, 197, 94, 0.3)';" onmouseout="this.style.transform='none';this.style.boxShadow='0 2px 4px rgba(34, 197, 94, 0.2)';" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>发送</button>
+                    <button class="pdr-send-btn" data-index="${idx}" title="直接发送" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>发送</button>
                 </div>
             </div>
             <div class="pdr-suggest-text" data-index="${idx}" style="font-size:12px;color:#111827;line-height:1.4;white-space:pre-wrap;">${item}</div>
@@ -615,6 +668,14 @@ function renderPdrSuggestionList(items) {
     });
 
     listNode.querySelectorAll('.pdr-send-btn').forEach(btn => {
+        btn.onmouseover = () => {
+            btn.style.transform = 'translateY(-1px)';
+            btn.style.boxShadow = '0 4px 8px rgba(34, 197, 94, 0.3)';
+        };
+        btn.onmouseout = () => {
+            btn.style.transform = 'none';
+            btn.style.boxShadow = '0 2px 4px rgba(34, 197, 94, 0.2)';
+        };
         btn.onclick = () => {
             const i = Number(btn.getAttribute('data-index'));
             sendPolishedMessage(pdrSuggestions[i] || '');

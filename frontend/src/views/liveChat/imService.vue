@@ -2,23 +2,20 @@
   <div class="im-service-container">
     <div class="plugin-slide">
       <div class="plugin-slide-header">
-        <div>TalkNow</div>
+        <div class="plusin-title">TalkNow</div>
       <div class="plugin-refresh" @click="handleRefresh">
         <svg 
-    xmlns="http://www.w3.org/2000/svg" 
-    viewBox="0 0 24 24" 
-    class="refresh-icon"
-    :class="['refresh-icon', { 'is-loading': loading }]"
-  >
-    <path 
-      fill="none" 
-      stroke="currentColor" 
-      stroke-linecap="round" 
-      stroke-linejoin="round" 
-      stroke-width="2" 
-      d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m4.5 4v-4h-4"
-    />
-  </svg> 
+          xmlns="http://www.w3.org/2000/svg" 
+          viewBox="0 0 24 24" 
+          :class="['refresh-icon', { 'is-loading': loading }]"
+          fill="none" 
+          stroke="currentColor" 
+          stroke-linecap="round" 
+          stroke-linejoin="round" 
+          stroke-width="2"
+        >
+          <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg> 
       </div>
     </div>
       <div class="plugin-list" v-if="plugins.length>0">
@@ -979,6 +976,7 @@ const handleSelectPlugin = async (item) => {
   fromId.value = item.id;
   // movePluginToFront(item.id);
   await loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
+  handleSelectSession(sessions.value[0]);
 };
 
 const handleEditRemark = (session) => {
@@ -1144,7 +1142,7 @@ const translateText = async ({ text, targetLang, fromLang }) => {
   }
 };
 const handleRefresh =() => { 
-  loadPlugins()
+    loadPlugins()
 
 }
 const clearTypingPreview = (sessionId = '') => {
@@ -1753,6 +1751,11 @@ color: #333;
 line-height: 16px;
 white-space: nowrap;
 text-align: left;
+}
+.plusin-title {
+    font-size: 16px;
+    color: #00b66f;
+    font-weight: 500;
 }
 .plugin-list {
   display: flex;

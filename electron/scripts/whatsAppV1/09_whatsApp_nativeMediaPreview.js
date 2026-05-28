@@ -562,8 +562,22 @@ function trackNativeMediaPreviewCaptionText(text, options = {}) {
 
 // 返回仍然包含中文的媒体说明；任意一项未处理完毕都不得批量发送。
 function getPendingNativeMediaChineseCaptionRecords() {
-    return Array.from(getNativeMediaPreviewCaptionConfirmState().itemRecords.entries())
-        .filter(([, record]) => record.hasChinese);
+    const state = getNativeMediaPreviewCaptionConfirmState();
+    const thumbnailKeys = getNativeMediaPreviewThumbnailHosts()
+        .map((host) => getNativeMediaPreviewThumbnailKey(host))
+        .filter(Boolean);
+
+    // 如果有真实的缩略图列表，清理掉可能残留的 initial 项
+    if (thumbnailKeys.length > 0 && state.itemRecords.has('media-item-initial')) {
+        state.itemRecords.delete('media-item-initial');
+    }
+
+    return Array.from(state.itemRecords.entries())
+        .filter(([key, record]) => {
+            // 忽略已经不存在于当前缩略图列表中的陈旧 key
+            if (thumbnailKeys.length > 0 && !thumbnailKeys.includes(key)) return false;
+            return record.hasChinese;
+        });
 }
 
 // 拦截发送时输出仍未处理的媒体说明，便于核对多图状态是否正确归属。
@@ -825,6 +839,182 @@ async function translateCurrentNativeMediaPreviewCaption(itemKey, fyType) {
     return { success: true, transformed: true };
 }
 
+// 获取当前处于选中状态的缩略图索引
+function getActiveThumbnailIndex(hosts) {
+    return hosts.findIndex(host => {
+        if (host.getAttribute('aria-selected') === 'true') return true;
+        if (host.querySelector('[aria-selected="true"]')) return true;
+        return false;
+    });
+}
+
+// 检查当前缩略图媒体项是否需要处理翻译/润色（空字符、纯表情、纯数字不用翻译）
+function isMediaCaptionNeedsTranslation(text) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return false;
+    // 如果不含中文，则不需要处理翻译
+    const hasChinese = /[\u4e00-\u9fa5]/.test(cleanText);
+    return hasChinese;
+}
+
+// 逐图交互式处理切换核心逻辑
+async function processNextMediaItem() {
+    const state = getNativeMediaPreviewCaptionConfirmState();
+    const fyType = getNativeMediaPreviewFyType();
+    const hosts = getNativeMediaPreviewThumbnailHosts();
+    
+    if (hosts.length === 0) {
+        // 单图情况
+        const currentKey = getNativeMediaPreviewActiveItemKey();
+        const currentText = getNativeMediaPreviewCaptionText();
+        const record = state.itemRecords.get(currentKey) || {};
+        
+        // 判定单图是否已经搞定
+        const needsTrans = isMediaCaptionNeedsTranslation(currentText);
+        if (!needsTrans || record.confirmed) {
+            console.log('[Preview] 单图已确认，准备发送');
+            const sendButton = findNativeMediaPreviewSendButton();
+            if (sendButton instanceof HTMLElement) {
+                state.allowNextNativeSend = true;
+                sendButton.click();
+            }
+        } else {
+            console.log('[Preview] 单图需要处理，唤起面板');
+            showPdrPanel(currentText);
+        }
+        return;
+    }
+    
+    // 多图情况
+    // 1. 扫描当前 active 的那张图是否已确认
+    const currentKey = getNativeMediaPreviewActiveItemKey();
+    const currentText = getNativeMediaPreviewCaptionText();
+    const currentRecord = state.itemRecords.get(currentKey) || {};
+    
+    // 如果当前大图需要翻译，但又没有 confirmed，说明还没处理过当前大图
+    const currentNeedsTrans = isMediaCaptionNeedsTranslation(currentText);
+    if (currentNeedsTrans && !currentRecord.confirmed) {
+        showPdrPanel(currentText);
+        return;
+    }
+    
+    // 2. 寻找下一个未 confirmed 的缩略图
+    const activeIndex = getActiveThumbnailIndex(hosts);
+    let nextHostIndex = -1;
+    
+    // 按当前选中项往后找
+    for (let i = activeIndex + 1; i < hosts.length; i++) {
+        const key = getNativeMediaPreviewThumbnailKey(hosts[i]);
+        const record = state.itemRecords.get(key) || {};
+        if (!record.confirmed) {
+            nextHostIndex = i;
+            break;
+        }
+    }
+    // 如果往后没找到，回绕到前面找
+    if (nextHostIndex === -1) {
+        for (let i = 0; i < activeIndex; i++) {
+            const key = getNativeMediaPreviewThumbnailKey(hosts[i]);
+            const record = state.itemRecords.get(key) || {};
+            if (!record.confirmed) {
+                nextHostIndex = i;
+                break;
+            }
+        }
+    }
+    
+    if (nextHostIndex !== -1) {
+        // 找到了下一个需要检查的缩略图
+        const nextHost = hosts[nextHostIndex];
+        const nextKey = getNativeMediaPreviewThumbnailKey(nextHost);
+        
+        console.log(`[Preview] 切换到缩略图 ${nextHostIndex + 1}/${hosts.length}: ${nextKey}`);
+        
+        // 自动点击切换
+        const clickableThumbnail =
+            nextHost.querySelector('[role="button"][aria-posinset], [role="button"][aria-selected]') ||
+            nextHost.querySelector('img, video, canvas') ||
+            nextHost;
+        clickableThumbnail.click();
+        
+        // 更新 state.activeItemKey 为该项
+        state.activeItemKey = nextKey;
+        
+        // 等待 DOM 更新
+        await waitForNativeMediaPreviewUpdate(220);
+        
+        // 读取切换后的说明文本
+        const nextText = getNativeMediaPreviewCaptionText();
+        const nextNeedsTrans = isMediaCaptionNeedsTranslation(nextText);
+        
+        if (nextNeedsTrans) {
+            console.log(`[Preview] 切换后发现有中文，唤起 PDR 面板: "${nextText.substring(0, 20)}"`);
+            showPdrPanel(nextText);
+        } else {
+            console.log(`[Preview] 切换后无需翻译，标记 confirmed 并查找下一个`);
+            state.itemRecords.set(nextKey, {
+                text: nextText,
+                hasChinese: false,
+                translated: false,
+                confirmed: true
+            });
+            // 递归检查
+            await processNextMediaItem();
+        }
+    } else {
+        // 没有未 confirmed 的图片了！
+        // 最终校验一遍是否有遗漏的中文（兜底）
+        const pending = getPendingNativeMediaChineseCaptionRecords();
+        if (pending.length && isNativeMediaCaptionChineseBlockingEnabled()) {
+            console.warn('[Preview] 最终校验发现仍有未处理的中文说明，拦截发送');
+            window.electronAPI?.showNotification?.({
+                message: '仍有媒体说明包含中文，请重试',
+                type: 'is-danger'
+            });
+            return;
+        }
+        
+        console.log('[Preview] 所有媒体说明确认完成，触发整批发送！');
+        const sendButton = findNativeMediaPreviewSendButton();
+        if (sendButton instanceof HTMLElement) {
+            state.allowNextNativeSend = true;
+            sendButton.click();
+        }
+    }
+}
+
+// 处理媒体预览确认模式（预览模式 2 或 润色模式 6）
+async function handleMediaPreviewConfirmMode() {
+    const state = getNativeMediaPreviewCaptionConfirmState();
+    const fyType = getNativeMediaPreviewFyType();
+    const currentText = getNativeMediaPreviewCaptionText();
+    const currentKey = getNativeMediaPreviewActiveItemKey();
+    
+    console.log(`[Preview] 进入媒体预览确认模式处理, 项: ${currentKey}, 文本: "${currentText}"`);
+
+    // 1. 判断是否需要翻译
+    const needsTrans = isMediaCaptionNeedsTranslation(currentText);
+    
+    // 2. 检查当前项是否已经确认（刚才从 PDR 面板发送回填，或者已经记录）
+    const isPolished = (typeof lastPolishedText !== 'undefined' && lastPolishedText !== null && lastPolishedText === currentText);
+    const alreadyConfirmed = !!state.itemRecords.get(currentKey)?.confirmed;
+    
+    if (!needsTrans || isPolished || alreadyConfirmed) {
+        state.itemRecords.set(currentKey, {
+            text: currentText,
+            hasChinese: /[\u4e00-\u9fa5]/.test(currentText),
+            translated: needsTrans,
+            confirmed: true
+        });
+        
+        // 自动检查下一张图并切换
+        await processNextMediaItem();
+    } else {
+        // 弹出翻译确认/AI润色面板
+        showPdrPanel(currentText);
+    }
+}
+
 // 依当前模式处理所有媒体说明；直发模式处理后发送，预览/润色模式等待二次确认。
 async function translateAndSendAllNativeMediaPreviewCaptions() {
     const state = getNativeMediaPreviewCaptionConfirmState();
@@ -832,6 +1022,11 @@ async function translateAndSendAllNativeMediaPreviewCaptions() {
 
     const fyType = getNativeMediaPreviewFyType();
     const confirmMode = isNativeMediaPreviewConfirmMode(fyType);
+
+    if (confirmMode) {
+        await handleMediaPreviewConfirmMode();
+        return true;
+    }
 
     trackNativeMediaPreviewCaptionText(getNativeMediaPreviewCaptionText());
     if (confirmMode && state.pendingConfirm &&
@@ -1078,6 +1273,12 @@ function setupNativeMediaPreviewCaptionEnterBlocker() {
         trackNativeMediaPreviewCaptionText(captionText);
 
         const confirmState = getNativeMediaPreviewCaptionConfirmState();
+        const activeKey = getNativeMediaPreviewActiveItemKey();
+        const record = confirmState.itemRecords.get(activeKey);
+        if (record) {
+            record.confirmed = false;
+        }
+
         if (confirmState.pendingConfirm && confirmState.translatedText.trim() !== captionText.trim()) {
             confirmState.pendingConfirm = false;
             confirmState.pendingConfirmItemKey = '';
@@ -1106,14 +1307,6 @@ function setupNativeMediaPreviewCaptionEnterBlocker() {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-
-        if (fyType === 6) {
-            const text = getNativeMediaPreviewCaptionText();
-            if (text.trim() && typeof window.showPdrPanel === 'function') {
-                window.showPdrPanel(text);
-            }
-            return;
-        }
 
         await translateAndSendAllNativeMediaPreviewCaptions();
     }, true);
@@ -1158,18 +1351,25 @@ function syncNativeMediaPreviewLayout() {
 
 // 监听预览 DOM 变化，在打开或关闭媒体预览时同步清理状态。
 function setupNativeMediaPreviewLayoutGuard() {
-    const layoutGuardVersion = 'native-media-layout-disabled-v1';
+    const layoutGuardVersion = 'native-media-layout-v2';
     if (window.__chat365NativeMediaLayoutGuardVersion === layoutGuardVersion) return;
     window.__chat365NativeMediaLayoutGuardVersion = layoutGuardVersion;
     window._chat365_nativeMediaLayoutGuard = false;
     syncNativeMediaPreviewLayout();
-      let syncNativeMediaPreviewLayoutDebounceTimer = null;
-    const observer = new MutationObserver(() => {
-       clearTimeout(syncNativeMediaPreviewLayoutDebounceTimer);
-        syncNativeMediaPreviewLayoutDebounceTimer = setTimeout(() => {
-        syncNativeMediaPreviewLayout();
-    }, 100);
 
+    // 只在预览激活状态发生真实切换时才调用，防止每次 DOM 微变都触发重复注入
+    let lastNativePreviewState = isWhatsAppNativeMediaPreviewActive();
+    let syncDebounceTimer = null;
+
+    const observer = new MutationObserver(() => {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = setTimeout(() => {
+            const currentState = isWhatsAppNativeMediaPreviewActive();
+            if (currentState !== lastNativePreviewState) {
+                lastNativePreviewState = currentState;
+                syncNativeMediaPreviewLayout();
+            }
+        }, 120);
     });
     observer.observe(document.body, { childList: true, subtree: true });
     window._chat365_nativeMediaLayoutObserver = observer;
