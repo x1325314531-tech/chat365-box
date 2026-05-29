@@ -1,7 +1,7 @@
 {
   "productName": "Chat365",
   "appId": "fusion.fluent.com",
-  "copyright": "© 202$4 fluent Technology Co., Ltd.",
+  "copyright": "© 2025 Chat365 Technology Co., Ltd.",
   "directories": {
     "output": "out"
   },
@@ -19,7 +19,7 @@
   "extraResources": {
     "from": "build/extraResources/",
     "to": "extraResources"
-  },
+  },    
   "nsis": {
     "oneClick": false,
     "allowElevation": true,
