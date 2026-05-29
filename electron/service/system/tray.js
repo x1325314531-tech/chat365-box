@@ -1,7 +1,6 @@
 'use strict';
 
 const { Tray, Menu, app } = require('electron');
-const { spawn } = require('child_process');
 const path = require('path');
 const Ps = require('ee-core/ps');
 const { logger: Log } = require('ee-core/log');
@@ -9,6 +8,12 @@ const { logger: Log } = require('ee-core/log');
 const { Service } = require('../../lib/framework');
 const { resolveMainWindow } = require('../../lib/main-window');
 const electronExtra = require('../../lib/electron-extra');
+const {
+  MIN_USER_ID,
+  MAX_USER_ID,
+  getInstanceUserId,
+  launchOrFocusInstance,
+} = require('../../lib/instance-profile');
 const { getSystemFeatureConfig } = require('./config');
 
 class TrayService extends Service {
@@ -32,34 +37,35 @@ class TrayService extends Service {
     }
 
     const iconPath = path.join(Ps.getBaseDir(), cfg.icon || '/public/images/chat365-tray.png');
-    const appName = app.getName();
-    const appVersion = app.getVersion();
+    const currentUserId = getInstanceUserId();
 
-    const launchInstance = (userId) => {
-      const exePath = app.getPath('exe');
-      const args = [`--user-id=${userId}`];
-      if (!app.isPackaged) {
-        args.unshift(app.getAppPath());
-      }
-      Log.info(`启动新实例: ${exePath} ${args.join(' ')}`);
-      spawn(exePath, args, {
-        detached: true,
-        stdio: 'ignore'
-      }).unref();
-    };
+    const userMenuItems = [];
+    for (let userId = MIN_USER_ID; userId <= MAX_USER_ID; userId += 1) {
+      userMenuItems.push({
+        label: `用户 ${userId}`,
+        type: 'radio',
+        checked: userId === currentUserId,
+        click: function () {
+          if (userId === currentUserId) {
+            if (mainWindow.isMinimized()) {
+              mainWindow.restore();
+            }
+            mainWindow.show();
+            mainWindow.focus();
+            return;
+          }
+          launchOrFocusInstance(userId).then((result) => {
+            Log.info(`[system:tray] launch user ${userId}: ${result.action}`);
+          }).catch((err) => {
+            Log.error(`[system:tray] launch user ${userId} failed:`, err);
+          });
+        },
+      });
+    }
 
     const trayMenuTemplate = [
-      {
-        label: `${appName} ${appVersion}`,
-        enabled: false
-      },
+      ...userMenuItems,
       { type: 'separator' },
-      {
-        label: '显示',
-        click: function () {
-          mainWindow.show();
-        }
-      },
       {
         label: '退出',
         click: function () {
@@ -86,14 +92,16 @@ class TrayService extends Service {
     }
 
     this.tray = new Tray(iconPath);
-    this.tray.setToolTip(cfg.title || 'Chat365');
+    this.tray.setToolTip(`${cfg.title || 'Chat365'} - 用户 ${currentUserId}`);
     const contextMenu = Menu.buildFromTemplate(trayMenuTemplate);
     this.tray.setContextMenu(contextMenu);
     this.tray.on('double-click', () => {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
       mainWindow.show();
+      mainWindow.focus();
     });
-
-    void launchInstance;
   }
 }
 

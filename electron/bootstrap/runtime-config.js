@@ -1,5 +1,7 @@
 'use strict';
 
+const { getInstanceUserId } = require('../lib/instance-profile');
+
 function initializeRuntimeConfigs({
   app,
   getConfigJsonStorage,
@@ -41,6 +43,8 @@ function setupMainWindowBehavior({ app, getConfig, getMainWindow }) {
 
   const mainWin = getMainWindow();
   if (mainWin) {
+    const baseTitle = winOpt.title || 'Chat365';
+    mainWin.setTitle(`${baseTitle} - 用户 ${getInstanceUserId()}`);
     mainWin.on('maximize', () => {
       mainWin.webContents.send('window-maximize-change', { isMaximized: true });
     });

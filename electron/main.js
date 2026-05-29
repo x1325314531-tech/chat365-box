@@ -1,3 +1,5 @@
+require('./lib/instance-profile').bootstrap();
+
 const { ElectronEgg } = require('ee-core');
 const { Lifecycle } = require('./lifecycle');
 const { preload } = require('./preload');

@@ -106,6 +106,7 @@ watch(
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
+  padding: 10px 0;
 }
 
 .panel-title-wrap {

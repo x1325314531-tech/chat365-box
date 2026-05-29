@@ -9,6 +9,13 @@ const Database = require('./utils/DatabaseUtils');
 const { getConfigJsonStorage } = require('./lib/config-json-storage');
 const { getWindowService, getUserService } = require('./lib/runtime');
 const {
+  getInstanceUserId,
+  handleDuplicateStartup,
+  startInstanceIpcServer,
+  stopInstanceIpcServer,
+} = require('./lib/instance-profile');
+const { resolveMainWindow } = require('./lib/main-window');
+const {
   DEFAULT_TRANSLATE_CONFIG,
   DEFAULT_AI_CONFIG,
   DEFAULT_AI_TRANSLATE_CONFIG,
@@ -20,6 +27,7 @@ const { initializeRuntimeConfigs, setupMainWindowBehavior } = require('./bootstr
 const { registerWindowReadyIpc } = require('./bootstrap/register-window-ready-ipc');
 class Chat365App {
   constructor() {
+    this.pendingInstanceShow = false;
     app.sdb = new Database();
     app.viewsMap = new Map();
     app.platforms = DEFAULT_PLATFORMS;
@@ -43,15 +51,13 @@ class Chat365App {
    * core app have been loaded
    */
   async ready () {
-    // do some things
-   
-
   }
   /**
    * electron app ready
    */
   async electronAppReady () {
-    Log.info('Chat365 electronAppReady STARTing...');
+    Log.info(`Chat365 electronAppReady STARTing... user ${getInstanceUserId()}`);
+    startInstanceIpcServer(() => this.showMainWindowFromInstanceSignal());
     registerElectronAppIpc({
       Log,
       app,
@@ -72,6 +78,9 @@ class Chat365App {
    */
   async windowReady () {
     console.log('--- windowReady START ---');
+    if (this.pendingInstanceShow) {
+      this.showMainWindowFromInstanceSignal();
+    }
     initializeRuntimeConfigs({
       app,
       getConfigJsonStorage,
@@ -114,8 +123,21 @@ class Chat365App {
    * before app close
    */
   async beforeClose () {
-    // do some things
+    stopInstanceIpcServer();
+  }
 
+  showMainWindowFromInstanceSignal() {
+    const mainWindow = resolveMainWindow() || getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      this.pendingInstanceShow = true;
+      return;
+    }
+    this.pendingInstanceShow = false;
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
   }
 
 
@@ -124,6 +146,18 @@ Chat365App.toString = () => '[class Chat365App]';
 
 /** 延迟到首个生命周期钩子再实例化，确保 EE_* 已由 ElectronEgg 注入（否则 SqliteStorage/getDataDir 失败） */
 let _chat365 = null;
+let _duplicateInstance = null;
+
+async function ensureNotDuplicate() {
+  if (_duplicateInstance === null) {
+    _duplicateInstance = await handleDuplicateStartup();
+    if (_duplicateInstance) {
+      Log.info(`[instance] user ${getInstanceUserId()} already running, exiting duplicate process`);
+    }
+  }
+  return _duplicateInstance;
+}
+
 function getChat365() {
   if (!_chat365) {
     _chat365 = new Chat365App();
@@ -132,8 +166,20 @@ function getChat365() {
 }
 
 module.exports = {
-  ready: (...args) => getChat365().ready(...args),
-  electronAppReady: (...args) => getChat365().electronAppReady(...args),
-  windowReady: (...args) => getChat365().windowReady(...args),
-  beforeClose: (...args) => getChat365().beforeClose(...args),
+  ready: async (...args) => {
+    if (await ensureNotDuplicate()) return;
+    return getChat365().ready(...args);
+  },
+  electronAppReady: async (...args) => {
+    if (await ensureNotDuplicate()) return;
+    return getChat365().electronAppReady(...args);
+  },
+  windowReady: async (...args) => {
+    if (await ensureNotDuplicate()) return;
+    return getChat365().windowReady(...args);
+  },
+  beforeClose: async (...args) => {
+    if (await ensureNotDuplicate()) return;
+    return getChat365().beforeClose(...args);
+  },
 };

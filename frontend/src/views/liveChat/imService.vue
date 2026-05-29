@@ -1,6 +1,6 @@
 <template>
   <div class="im-service-layout">
-    <div class="im-service-main">
+    <div class="im-service-main" :style="{ order: 0 }">
       <div class="im-service-container" :class="{ 'is-placed-top': isPluginListPlacedTop }">
         <PluginList 
           :plugins="plugins" 
@@ -22,9 +22,12 @@
       </div>
     </div>
 
+    <!-- 全屏/最大化时 order:1 → 在 sidebar 左边 -->
+    <!-- 非全屏/非最大化时 order:3 → 在 sidebar 右边 -->
     <div
       v-if="translationDrawerVisible"
-      class="translation-drawer-container"
+      class="translation-drawer-container ai-polish-drawer-auto"
+      :style="{ order: isMaximized ? 1 : 3 }"
     >
       <drawerRightTranslateSetting
         :key="`${currentTranslateCardId}-${currentTranslateSessionKey}-${translateDrawerNonce}`"
@@ -37,7 +40,7 @@
       />
     </div>
 
-    <div class="sidebar-div">
+    <div class="sidebar-div" :style="{ order: 2 }">
       <RightSidebar
         ref="rightSidebarRef"
         platform="talknow"
@@ -99,7 +102,10 @@ const fromType = ref('');
 const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
-
+// 窗口最大化状态追踪
+const isMaximized = ref(false);
+const RIGHT_SIDEBAR_WIDTH = 70;
+const DRAWER_WIDTH = 330;
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const currentUserId = ref(userInfo.accountId || '114');
@@ -1664,6 +1670,18 @@ const formatMsgTime = (t) => {
 
 // 生命周期
 onMounted(async () => {
+    // 初始查询窗口最大化状态
+    try {
+    const status = await ipc.invoke('controller.window.getWindowStatus');
+    isMaximized.value = !!status?.isMaximized;
+  } catch (e) {
+    console.warn('failed to get initial window status:', e);
+  }
+
+  // 监听窗口最大化/还原事件
+  ipc.on('window-maximize-change', (event, data) => {
+    isMaximized.value = !!data?.isMaximized;
+  });
   const initialPlugin = await loadPlugins();
   if (initialPlugin) {
     await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
@@ -1677,7 +1695,21 @@ onMounted(async () => {
   ipc.on('config-updated', onTranslateConfigUpdated);
 });
 
+watch(translationDrawerVisible, (visible) => {
+  const reservedWidth = visible
+    ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
+    : RIGHT_SIDEBAR_WIDTH;
+
+  ipc.invoke('controller.window.setRightOverlayWidth', {
+    width: reservedWidth,
+  }).catch((error) => {
+    console.error('sync right overlay width failed:', error);
+  });
+}, { immediate: true });
+
 onUnmounted(() => {
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: RIGHT_SIDEBAR_WIDTH }).catch(() => {});
+  ipc.removeAllListeners('window-maximize-change');
   window.removeEventListener('click', closeContextMenu);
   ipc.removeListener('translate-config-updated', onTranslateConfigUpdated);
   ipc.removeListener('config-updated', onTranslateConfigUpdated);
@@ -1734,6 +1766,8 @@ provide('imContext', imContext);
   background-color: #f8f9fa;
   border-left: 1px solid #e0e0e0;
   flex-shrink: 0;
+  position: relative;
+  z-index: 3;
 }
 
 .translation-drawer-container {
@@ -1743,6 +1777,26 @@ provide('imContext', imContext);
   background: #fff;
   border-left: 1px solid #eee;
   overflow: hidden;
+  position: relative;
+  z-index: 2;
+}
+
+.ai-polish-drawer-auto {
+  overflow-y: auto;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar-thumb {
+  background: #c1cdd1;
+  border-radius: 10px;
+}
+
+.ai-polish-drawer-auto::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.03);
+  border-radius: 10px;
 }
 
 .im-service-container {
