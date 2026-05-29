@@ -83,7 +83,7 @@ import xIcon from '@/assets/svgs/x.svg';
 import telegramKIcon from '@/assets/svgs/telegramK.svg';
 import tiktokIcon from '@/assets/svgs/tiktok.svg';
 import browserIcon from '@/assets/svgs/platform.svg';
-import liveChatIcon from  '@/assets/svgs/liveChat.svg'
+import talkNowIcon from  '@/assets/svgs/talknow.svg'
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -106,7 +106,7 @@ const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Bro
 // 菜单项配置
 const menuItems = ref([
   { id: 'home',name:'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
-  {id:'liveChat', name:'TalkNow', icon:liveChatIcon, path:'/home/livechat', unreadCount:0},
+  {id:'liveChat', name:'TalkNow', icon:talkNowIcon, path:'/home/livechat', unreadCount:0},
   { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
   { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
   { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},

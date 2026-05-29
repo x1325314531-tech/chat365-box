@@ -396,12 +396,12 @@ function showPdrPanel(text) {
                     transNode.innerHTML = `
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
                         <div style="flex:1;">
-                            ${transIcon}<span class="pdr-trans-text" title="双击修改" style="cursor: pointer; display: inline-block; width: 100%; min-height: 16px;">${safeText}</span>
+                            ${transIcon}<span class="pdr-trans-text" title="双击修改" style="cursor: pointer; display: inline-block; width: 100%; min-height: 16px; font-size:16px">${safeText}</span>
                         </div>
                         <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-                            <button class="pdr-origin-add-btn" title="应用到输入框" style="display:flex;align-items:center;gap:4px;border:1px solid #e5e7eb;background:#fff;color:#4b5563;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 1px 2px rgba(0,0,0,0.05);">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>应用
-                            </button>
+                             <button class="pdr-origin-add-btn" title="应用到输入框" style="display:flex;align-items:center;gap:4px;border:1px solid #e5e7eb;background:#fff;color:#4b5563;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 1px 2px rgba(0,0,0,0.05);">
+                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>应用
+                             </button>
                             <button class="pdr-origin-send-btn" title="确认发送" style="display:flex;align-items:center;gap:4px;border:none;background:linear-gradient(135deg, #22c55e, #16a34a);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:11px;font-weight:600;transition:all 0.2s;box-shadow:0 2px 4px rgba(34, 197, 94, 0.2);">
                                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>发送
                             </button>

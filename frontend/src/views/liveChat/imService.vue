@@ -432,7 +432,7 @@ import {
   getLatestSessionList, getMessageList, readSession, acceptSession, 
   getLanguageList, imTranslation, editRemark, allowUpload, 
   disallowUpload, canUpload, revokeMessage, getPluginList,
-  getAccountProfilesByIds
+  getAccountProfilesByIds, aiAgentChatTranslate
 } from '@/api/box/imService';
 import { getToken } from '@/utils/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -441,6 +441,7 @@ import defaultAvatar from '@/assets/svgs/defaultAvatar.svg';
 import whatsappIcon from '@/assets/svgs/whatsapp.svg';
 import { generateUUID } from '@/utils/utils'
 // 状态变量
+const loading =ref(false)
 const keyword = ref('');
 const statusFilter = ref('all');
 const sessions = ref([]);
@@ -733,9 +734,17 @@ const resolveSenderNames = async (list) => {
         .filter((id) => id && !senderNameMap.value[id])
     )
   ];
-  if (!ids.length) return;
+  console.log('ids',ids);
+  const multipartServiceId = activeSession.value.multipartServiceId;
+  const serviceIdArr = multipartServiceId?.includes(',') ? multipartServiceId.split(',').filter(Boolean):[multipartServiceId].filter(Boolean);
+  // 2. 过滤出存在于 serviceIdArr 中的元素
+  let matchedIds = ids.filter(id => serviceIdArr.includes(id));
+  
+  if (!matchedIds.length) return;
   try {
-    const res = await getAccountProfilesByIds(ids);
+    console.log('DDDD', activeSession.value );
+    
+    const res = await getAccountProfilesByIds(matchedIds);
     console.log('res客户名称',res );
     
     const profiles = Array.isArray(res.data) ? res.data : (res.data?.records || []);
@@ -1013,6 +1022,7 @@ const scrollToBottom = () => {
 };
 
 const handleSelectSession = async (session) => {
+  if(!session) return
   clearTypingPreview();
   activeSession.value = session;
   resetPendingTranslation();
@@ -1121,7 +1131,7 @@ const extractTranslatedText = (res) => {
   const data = res && res.data;
   if (!data) return '';
   if (typeof data === 'string') return data;
-  return data.translatedText || data.translation || data.result || data.text || '';
+  return data.translatedText || data.translation ||data.translatedContent || data.result || data.text || '';
 };
 
 const translateText = async ({ text, targetLang, fromLang }) => {
@@ -1187,7 +1197,29 @@ const translateTypingContent = async (content, version) => {
   if (!fromLang || !targetLang || fromLang === targetLang || await isOnlyEmoji(content)) return '';
 
   try {
-    const res = await imTranslation({ text: content, targetLang, fromLang });
+    const history=[];
+    // if(messages.value.length){ 
+    //   history = messages.value.map(item=>{
+    //     return {
+    //       role:item.type==='user'?'user':'assistant',
+    //       content:item.content
+    //     }
+    //   })
+    // }
+
+const data= {
+      content: content,
+      targetLanguage: targetLang || 'en',
+      validationLevel: 'rules',
+      englishDialect: 'british',
+      modelName: 'Gemini',
+      history: []
+    };
+   console.log('AI翻译参数', data);
+   
+    const res = await aiAgentChatTranslate(data);
+    console.log('AI翻译结果', res);
+   
     if (version !== typingTranslateVersion) return '';
     return extractTranslatedText(res);
   } catch (e) {
