@@ -1,433 +1,62 @@
 <template>
-  <div class="im-service-container">
-    <div class="plugin-slide">
-      <div class="plugin-slide-header">
-        <div class="plusin-title">TalkNow</div>
-      <div class="plugin-refresh" @click="handleRefresh">
-        <svg 
-          xmlns="http://www.w3.org/2000/svg" 
-          viewBox="0 0 24 24" 
-          :class="['refresh-icon', { 'is-loading': loading }]"
-          fill="none" 
-          stroke="currentColor" 
-          stroke-linecap="round" 
-          stroke-linejoin="round" 
-          stroke-width="2"
-        >
-          <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg> 
-      </div>
-    </div>
-      <div class="plugin-list" v-if="plugins.length>0">
-        <div 
-          v-for="item in plugins" 
-          :key="item.id" 
-          class="plugin-item"
-          :class="{ 'is-active': activePluginId === item.id, }"
-          @click="handleSelectPlugin(item)"
-          :title="item.configName || item.name || '插件'"
-        >
-          <div class="plugin-avatar">
-            <img :src="getPluginAvatar(item)" alt="" />
-            <!-- <span class="plugin-status" :class="{ 'is-online': isPluginOnline(item) }"></span> -->
-          </div>
-          <div class="plugin-meta">
-            <span class="plugin-name">{{ item.configName || item.name || '插件' }}</span>
-            <span class="plugin-phone">{{ getPluginPhone(item) }}</span>
-            <span class="plugin-platform">{{ getPluginPlatform(item) }}</span>
-          </div>
-          <!-- <MoreFilled class="plugin-more" /> -->
-        </div>
-      </div>
-      <div class="plugin-empty" v-else> 暂无插件</div>
-    </div>
-    <div class="im-sidebar">
-      <div class="sidebar-header">
-        <el-input v-model="keyword" placeholder="搜索客户ID..." :prefix-icon="Search"  size="large" clearable/>
-        <div class="filter-tabs">
-          <el-radio-group v-model="statusFilter" size="mini">
-            <el-radio-button label="all">全部</el-radio-button>
-            <el-radio-button label="wait">待接入 ({{ waitCount }})</el-radio-button>
-            <el-radio-button label="active">已接入</el-radio-button>
-          </el-radio-group>
-        </div>
-      </div>
-
-      <div class="im-session-list">
-        <div
-          v-for="item in filteredSessions"
-          :key="item.id"
-          class="session-item"
-          :class="{ 'is-active': activeSession && activeSession.id === item.id }"
-          @click="handleSelectSession(item)"
-        >
-          <el-badge :value="item.user2Unread" :hidden="!item.user2Unread || item.user2Unread <= 0" class="avatar-badge">
-            <div class="avatar">{{ item.user1Id.substring(0, 1).toUpperCase() }}</div>
-          </el-badge>
-          <div class="session-info">
-            <div class="info-top">
-              <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
-              <span class="nickname" :title="getSessionDisplayName(item)">{{ getSessionDisplayName(item) }}</span>
-              <el-button type="text" class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
-              <span class="time">{{ formatSessionTime(item) }}</span>
-            </div>
-            <div class="info-bottom">
-              <span class="last-msg">
-                <template v-if="item.lastMessageType == 1">[图片]</template>
-                <template v-else-if="item.lastMessageType == 2">[文件]</template>
-                <template v-else-if="item.lastMessageType == 3">[语音]</template>
-                <template v-else-if="item.lastMessageType == 4">[视频]</template>
-                <template v-else>{{ item.lastContent || '[新会话]' }}</template>
-              </span>
-              <div class="status-tag">
-                <span v-if="!item.user2Id" class="dot-wait">待接入</span>
-                <span v-else class="dot-active">服务中</span>
-             
-              </div>
-        
-            </div>
-              <div class="address-info">
-                <span class="label"> {{ getIpAddress(item, 'ipAddress') }} </span>
-                <span class="label"> {{ getIpAddress(item, 'address') }} </span>
-              </div>
-          </div>
-        </div>
-         <div class="messages-empty" v-if="filteredSessions.length===0">暂无会话记录</div>
-      </div>
-    </div>
-
-    <div class="im-main">
-      <template v-if="activeSession">
-        <div class="chat-header">
-          <div class="header-user">
-            <span class="title">正在与 {{activeSession.remark ? activeSession.remark:activeSession.user1Id }} 对话</span>
-            <span v-if="activeSession.user2Id" class="sub-title">已接线</span>
-            <span v-else class="sub-title wait">等待接线...</span>
-          </div>
-          <div class="header-ops">
-               <div class="header-file">
-                <div class="file-switch">
-                <el-switch v-model="fileSwitch" class="ml-2" @change="handlenfileSwitch" style="--el-switch-on-color: #13ce66; --el-switch-off-color: #ff4949"/> 
-                </div>
-            <div class="file-refresh">
-              <el-button :icon="Refresh" class="custom-refresh-btn"  circle  @click="handlenfileSwitchRefresh(activeSession)"></el-button>
-            </div>
-          </div>
-            <div class="tools-translate">
-              <a href="javascript:;" class="translate-toggle" :class="translateSettingForm.translateToggle  ? 'translate-close':'translate-open'" @click="handleTranslateToggle">
-                <i class="iconfont " :class="translateSettingForm.translateToggle  ? 'icon-close':'icon-open'"></i>
-                <span>翻译</span>
-              </a>
-              <el-popover
-                placement="bottom-end"
-                width="340"
-                trigger="click"
-                popper-class="translate-popover"
-              >
-                <div class="popover-content">
-                  <el-form :model="translateSettingForm" label-position="left" label-width="80px" size="large"> 
-                    <el-form-item label="对方语言">
-                      <el-select v-model="translateSettingForm.targetLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
-                        <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
-                      </el-select>
-                    </el-form-item>
-                    <el-form-item label="我方语言">
-                      <el-select v-model="translateSettingForm.sourceLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
-                        <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
-                      </el-select>
-                    </el-form-item>
-                    
-                    <div class="divider"></div>
-                    
-                    <div class="setting-item">
-                      <div class="item-info">
-                        <div class="label">发送翻译</div>
-                        <div class="sub-label">将发送的消息翻译成对方语言</div>
-                      </div>
-                      <el-switch v-model="translateSettingForm.sendTranslate"  @change="saveTranslateConfig" />
-                    </div>
-                    
-                    <div class="preview-checkbox">
-                      <el-checkbox v-model="translateSettingForm.translatePreview"  @change="saveTranslateConfig">翻译预览</el-checkbox>
-                    </div>
-
-                    <div class="setting-item">
-                      <div class="item-info">
-                        <div class="label">接收翻译</div>
-                        <div class="sub-label">将接收的消息翻译成我方语言</div>
-                      </div>
-                      <el-switch v-model="translateSettingForm.receiveTranslate"  @change="saveTranslateConfig" />
-                    </div>
-                    
-                    <div class="divider"></div>
-                       <div class="setting-item">
-                      <div class="item-info">
-                        <div class="label">关闭发送含中文的消息</div>
-                        <div class="sub-label">关闭后禁止发送中文消息，禁止发送</div>
-                      </div>
-                      <el-switch v-model="translateSettingForm.sendMessageWithChinese"  @change="saveTranslateConfig" />
-                    </div>
-                    <!-- <div class="popover-footer">
-                      <span class="label">翻译线路</span>
-                      <span class="value">Google (SaleSmartly)</span>
-                    </div> -->
-                  </el-form>
-                </div>
-              <template #reference>
-                <div class="translate-setting">
-                  <i class="iconfont icon-setting"></i>
-                </div>
-              </template>
-              </el-popover>
-            </div>
-            <el-button v-if="!activeSession.user2Id" type="primary" size="mini" round @click="handleAccept">接入会话
-            </el-button>
-            <el-button :icon="Refresh" size="mini" circle @click="handleSelectSession(activeSession)"
-            ></el-button>
-         
-          </div>
-          
-        </div>
-
-        <div ref="messageList" class="message-container" @scroll="handleScroll">
-          <div v-if="pagination.loading" class="history-loading-status">
-            <i class="el-icon-loading"></i> 正在加载历史记录...
-          </div>
-          <div v-if="!pagination.hasMore && messages.length > 0" class="history-none-status">
-            已显示全部历史记录 
-          </div>
-          <div
-            v-for="msg in messages"
-            :key="msg.id || msg.tempId"
-            class="message-wrapper"
-            :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 || msg.messageStatus == 2 }]"
-            @contextmenu.prevent="isSelf(msg) && msg.messageStatus != 2 && handleContextMenu($event, msg)"
-          >
-            <div v-if="msg.messageType == 21" class="msg-system-text">
-              <span>{{ msg.content }}</span>
-            </div>
-
-            <template v-else>
-              <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle (msg)">{{ getMsgAvatarLabel(msg) }}</div>
-              <div class="msg-content-box">
-                <div class="msg-bubble">
-                  <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
-                    <template v-if="msg.translatedContent">
-                      <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
-                                            <div class="translated-text">
-                        <template v-if="isSelf(msg)">
-                          <div class="translate-line">
-                            <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z"/><path d="M9 15L11 9L13 15"/><path d="M9.5 13H12.5"/></svg>
-                            <span class="translate-value">{{ msg.content }}</span>
-                          </div>
-                        </template>
-                        <template v-else>
-                          <div class="translate-line">
-                            <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
-                            <span class="translate-value">{{ msg.translatedContent }}</span>
-                          </div>
-                        </template>
-                      </div>
-                    </template>
-                    <template v-else>
-                      {{ msg.content }}
-                    </template>
-                  </div>
-
-                  <el-image
-                    v-else-if="msg.messageType == '1'"
-                    :src="msg.content"
-                    :preview-src-list="[msg.content]"
-                    class="img-content"
-                    fit="cover"
-                  >
-                  <template #error>
-                    <div class="image-slot"><i class="el-icon-picture"></i></div>
-                  </template>
-                  </el-image>
-
-                  <div v-else-if="msg.messageType == '2'" class="file-content">
-                    <div class="file-info">
-                      <i class="el-icon-document"></i>
-                      <span class="file-name">{{ msg.content.split('/').pop() }}</span>
-                    </div>
-                    <el-link :href="msg.content" target="_blank" type="primary" :underline="false">下载文件</el-link>
-                  </div>
-
-                  <div v-else-if="msg.messageType == '3'" class="audio-content">
-                    <audio :src="msg.content" controls style="height: 30px; max-width: 200px;"/>
-                  </div>
-
-                  <div v-else-if="msg.messageType == '4'" class="video-content">
-                    <video :src="msg.content" controls style="max-width: 300px; border-radius: 4px;"/>
-                  </div>
-                </div>
-                <div class="msg-meta">
-                  {{ formatMsgTime(msg.createTime) }}
-                  <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || activeSession?.user1Id || '对方') }} 已撤回)</span>
-                  <span v-else class="msg-status" :class="msg.readList ? 'is-read' : 'is-unread'">
-                    {{ isSelf(msg) ? (msg.readList?'已读':'发送') : '已读' }} 
-                    <svg class="status-icon" viewBox="0 0 1024 1024" width="12" height="12">
-                      <path d="M512 0C229.23 0 0 229.23 0 512s229.23 512 512 512 512-229.23 512-512S794.77 0 512 0z m0 960C264.95 960 64 759.05 64 512S264.95 64 512 64s448 200.95 448 448-200.95 448-448 448z" fill="currentColor"></path>
-                      <path d="M725.33 346.67L448 624 298.67 474.67 253.33 520l194.67 194.67 322.67-322.67z" fill="currentColor"></path>
-                    </svg>
-                  </span>
-                </div>
-              </div>
-            </template>
-          </div>
-          <div v-if="typingPreview.visible" class="message-wrapper is-other typing-preview">
-            <div class="msg-avatar">U</div>
-            <div class="msg-content-box">
-              <div class="msg-bubble">
-                <div class="text-content">
-                  <div class="origin-text">{{ typingPreview.content }}</div>
-                  <div v-if="typingPreview.translatedContent" class="translated-text">
-                    <div class="translate-line">
-                      <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
-                      <span class="translate-value">{{ typingPreview.translatedContent }}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="typing-status">
-                <span>正在输入</span>
-                <span class="typing-dots"><i></i><i></i><i></i></span>
-                <span v-if="typingPreview.translating">翻译中...</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="chat-footer">
-          <div class="footer-preview">
-               <div v-if="translateSettingForm.translatePreview && previewTranslatedText" class="translate-preview-box" @dblclick="handlePreviewDblClick">
-              <span class="preview-label">翻译预览：</span>
-              <span v-if="!isEditingPreview" class="preview-text" style="cursor: text;">{{ previewTranslatedText }}</span>
-              <div class="preview-input" v-else >
-                <el-input 
-                ref="previewInput" 
-                type="textarea" 
-                autosize 
-                v-model="previewTranslatedText" 
-                @blur="isEditingPreview = false" 
-                @keydown.enter.prevent="sendFromPreview" 
-                size="mini"
-                placeholder="在此编辑译文，按回车直接发送"
-              ></el-input>
-              </div>
-             
-            </div>
-          </div>
-          <div class="footer-body">
-          <div class="footer-tools">
-            <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
-                       :before-upload="() => handleUploadStart('1')"
-                       :on-success="res=>handleUploadSuccess(res,'1')"
-                       :on-error="() => handleUploadError('1')"
-                       :disabled="uploadingImage"
-                       name="file"
-                       accept="image/png, image/jpeg, image/gif, image/jpg"
-            >
-              <el-icon :class="{ 'is-loading': uploadingImage }" :title="uploadingImage ? '图片上传中...' : '图片'":size="20"
->
-    <component :is="uploadingImage ? Loading : Picture" />
-  </el-icon>
-            </el-upload>
-            <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
-                       :on-success="(res) => handleUploadSuccess(res, '2')" name="file"
-            >
-             <el-icon title="文件" :size="20" class="folder-icon">
-            <FolderAdd />
-            </el-icon>
-            </el-upload>
-          </div>
-          <div class="footer-input">
-            <div v-if="!activeSession.user2Id" class="input-lock-mask">
-              <el-button type="success" round size="large" @click="handleAccept">立即接线以发送消息</el-button>
-            </div>
-            <textarea v-model="messageText" placeholder="请输入消息内容..." @input="handleMessageInputChange" @keydown.enter.prevent="sendTextMessage"
-            ></textarea>
-         
-            <div v-if="translatingInput" class="translating-tip">
-              <el-icon class="translating-tip-icon is-loading" :size="20">
-                <Loading />
-              </el-icon>
-              <span>翻译中...</span>
-            </div>
-          </div>
-          <div class="footer-bottom">
-            <span class="status-indicator" :class="wsStatus">{{
-                wsStatus === 'connected' ? '服务已连接' : '重连中...'
-              }}</span>
-            <el-button type="primary" size="large" :disabled="translatingInput || !messageText.trim()" @click="sendTextMessage">发送
-              (Enter)
-            </el-button>
-          </div>
-          </div>
-        </div>
-      </template>
-
-      <div v-else class="chat-empty">
-        <div class="empty-holder">
-          <i class="el-icon-chat-line-round"></i>
-          <p>请选择左侧会话接入服务</p>
-        </div>
-      </div>
-    </div>
-    <ul v-show="contextMenuVisible" :style="{ left: contextMenuPosition.left + 'px', top: contextMenuPosition.top + 'px' }" class="custom-context-menu">
-      <li @click="handleRevoke">撤回</li>
-    </ul>
-
-    <el-dialog
-      title="翻译设置"
-      v-model="translateDialogVisible"
-      width="400px"
-      append-to-body
-    >
-      <el-form :model="translateSettingForm" label-width="100px" size="small">
-        <el-form-item label="对方语言">
-          <el-select v-model="translateSettingForm.targetLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
-            <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="我方语言">
-          <el-select v-model="translateSettingForm.sourceLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
-            <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="translateDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleConfirmTranslateSetting">确定</el-button>
-      </template>
-    </el-dialog>
-
-
-    <el-dialog title="修改备注" v-model="remarkDialogVisible" width="420px" append-to-body>
-      <el-form :model="remarkForm" label-width="70px">
-        <el-form-item label="备注">
-          <el-input
-            v-model="remarkForm.remark"
-            maxlength="50"
-            show-word-limit
-            clearable
-            placeholder="请输入备注"
+  <div class="im-service-layout">
+    <div class="im-service-main">
+      <div class="im-service-container" :class="{ 'is-placed-top': isPluginListPlacedTop }">
+        <PluginList 
+          :plugins="plugins" 
+          :activePluginId="activePluginId" 
+          :loading="loading" 
+          @refresh="handleRefresh" 
+          @select-plugin="handleSelectPlugin"
+          @layout-change="handlePluginLayoutChange"
+        />
+        <div class="im-service-body">
+          <SessionList 
+            :sessions="sessions" 
+            :activeSession="activeSession" 
+            @select-session="handleSelectSession" 
+            @edit-remark="handleEditRemark" 
           />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="remarkDialogVisible = false">取 消</el-button>
-          <el-button type="primary" :loading="remarkSaving" @click="submitRemark">确 定</el-button>
+          <ChatWindow />
         </div>
-      </template>
-    </el-dialog>
+      </div>
+    </div>
+
+    <div
+      v-if="translationDrawerVisible"
+      class="translation-drawer-container"
+    >
+      <drawerRightTranslateSetting
+        :key="`${currentTranslateCardId}-${currentTranslateSessionKey}-${translateDrawerNonce}`"
+        platform="talknow"
+        :card-id="currentTranslateCardId"
+        :session-key="currentTranslateSessionKey"
+        :target="drawerTranslateSettingTarget"
+        independent-session-key-error-description="请先选择一个会话"
+        @close="translationDrawerVisible = false"
+      />
+    </div>
+
+    <div class="sidebar-div">
+      <RightSidebar
+        ref="rightSidebarRef"
+        platform="talknow"
+        :translation-visible="translationDrawerVisible"
+        :conversation-id="currentTranslateSessionKey"
+        :chat-id="currentTranslateCardId"
+        @open-drawer="handleOpenDrawer"
+      />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
+import { provide, reactive, ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
+import PluginList from './components/PluginList.vue';
+import SessionList from './components/SessionList.vue';
+import ChatWindow from './components/ChatWindow.vue';
+import RightSidebar from './components/rightSidebar.vue';
+import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import { 
   getLatestSessionList, getMessageList, readSession, acceptSession, 
   getLanguageList, imTranslation, editRemark, allowUpload, 
@@ -439,7 +68,20 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Search, Refresh, Loading, Picture, FolderAdd, MoreFilled } from '@element-plus/icons-vue'
 import defaultAvatar from '@/assets/svgs/defaultAvatar.svg';
 import whatsappIcon from '@/assets/svgs/whatsapp.svg';
-import { generateUUID } from '@/utils/utils'
+import { generateUUID } from '@/utils/utils';
+import { ipc } from '@/utils/ipcRenderer';
+import {
+  Chat365FyType,
+  normalizeFyType,
+  fetchTranslateConfigNew,
+  fetchFyTypeByPlatform,
+  saveFyTypeByPlatform,
+  invokeNormalTranslate,
+  invokeAiTranslateSimple,
+  invokeAiTranslatePolishAndSuggest,
+  syncLegacyFormFromConfig,
+  applyFyTypeToLegacyForm,
+} from './utils/talknowTranslateConfig';
 // 状态变量
 const loading =ref(false)
 const keyword = ref('');
@@ -476,7 +118,8 @@ const translateSettingForm = reactive({
   sendTranslate: true,
   receiveTranslate: true,
   translatePreview: false,
-  sendMessageWithChinese:true,
+  sendMessageWithChinese: true,
+  fyType: 1,
 });
 
 const isEditingPreview = ref(false);
@@ -511,9 +154,38 @@ const remarkForm = reactive({
 });
 const fileSwitch = ref(false);
 
+const translationDrawerVisible = ref(false);
+const drawerTranslateSettingTarget = ref('send');
+const translateDrawerNonce = ref(0);
+const rightSidebarRef = ref(null);
+const isPluginListPlacedTop = ref(false);
+const translateConfigNew = ref(null);
+const normalPreviewVisible = ref(false);
+const normalPreviewText = ref('');
+const aiPolishVisible = ref(false);
+const aiPolishOptions = ref([]);
+const aiPolishSelectedIndex = ref(0);
+const aiPolishShowZh = ref(false);
+const aiPolishZhLines = ref([]);
+
+const currentTranslateCardId = computed(() => String(activePluginId.value || ''));
+const currentTranslateSessionKey = computed(() => {
+  if (!activeSession.value?.id || !activePluginId.value) return '';
+  return `talknow_${activePluginId.value}_${activeSession.value.id}`;
+});
+
+const handleOpenDrawer = (id) => {
+  if (id !== 'translation') return;
+  const nextVisible = !translationDrawerVisible.value;
+  if (nextVisible) {
+    translateDrawerNonce.value += 1;
+    drawerTranslateSettingTarget.value = 'send';
+  }
+  translationDrawerVisible.value = nextVisible;
+};
+
 // Template Refs
-const messageList = ref(null);
-const previewInput = ref(null);
+
 
 // 计算属性
 const filteredSessions = computed(() => {
@@ -913,6 +585,240 @@ const idbReplaceSessionMessages = async (sessionId, msgs) => {
   } catch (e) { /* ignore */ }
 };
 
+const deriveFyTypeFromLegacySettings = (settings = {}) => {
+  if (settings.fyType != null) return normalizeFyType(settings.fyType);
+  if (!settings.translateToggle || !settings.sendTranslate) return Chat365FyType.NONE_CHECK_CN;
+  if (settings.translatePreview) return Chat365FyType.NORMAL_PREVIEW;
+  return Chat365FyType.NORMAL_DIRECT;
+};
+
+const resetTranslatePanels = () => {
+  normalPreviewVisible.value = false;
+  normalPreviewText.value = '';
+  previewTranslatedText.value = '';
+  aiPolishVisible.value = false;
+  aiPolishOptions.value = [];
+  aiPolishSelectedIndex.value = 0;
+  aiPolishShowZh.value = false;
+  aiPolishZhLines.value = [];
+};
+
+const getSendBlockChinese = () => {
+  const cfg = translateConfigNew.value;
+  if (cfg?.sendSettings && cfg.sendSettings.send_blockChinese != null) {
+    return cfg.sendSettings.send_blockChinese === true;
+  }
+  return !translateSettingForm.sendMessageWithChinese;
+};
+
+const validateTranslatedBeforeSend = (text) => {
+  if (getSendBlockChinese() && hasChinese(text)) {
+    ElMessage.warning('翻译结果有中文，禁止发送！请到翻译设置中取消「禁止发送中文」。');
+    return false;
+  }
+  return true;
+};
+
+const buildTalknowHistory = (limit = 3) => {
+  const uid = String(currentUserId.value || '');
+  return messages.value
+    .filter((m) => m.messageType == 0 || !m.messageType)
+    .slice(-limit)
+    .map((m) => ({
+      type: String(m.sendId) === uid ? 'assistant' : 'user',
+      content: String(m.content || '').trim(),
+    }))
+    .filter((item) => item.content);
+};
+
+const reloadTalknowTranslateConfig = async () => {
+  const sessionKey = currentTranslateSessionKey.value;
+  try {
+    const fyRes = await fetchFyTypeByPlatform(sessionKey);
+    if (fyRes?.success && fyRes.fyType != null) {
+      applyFyTypeToLegacyForm(translateSettingForm, fyRes.fyType);
+    }
+    const cfg = await fetchTranslateConfigNew(sessionKey);
+    if (cfg && typeof cfg === 'object') {
+      translateConfigNew.value = cfg;
+      syncLegacyFormFromConfig(translateSettingForm, cfg);
+      applyFyTypeToLegacyForm(translateSettingForm, translateSettingForm.fyType);
+    }
+  } catch (error) {
+    console.error('reloadTalknowTranslateConfig failed:', error);
+  }
+};
+
+const openTranslationDrawer = (target = 'send') => {
+  drawerTranslateSettingTarget.value = target === 'receive' ? 'receive' : 'send';
+  translateDrawerNonce.value += 1;
+  translationDrawerVisible.value = true;
+};
+
+const handleFyTypeChange = async (fyType) => {
+  const nextType = normalizeFyType(fyType);
+  applyFyTypeToLegacyForm(translateSettingForm, nextType);
+  resetPendingTranslation();
+  resetTranslatePanels();
+
+  const sessionKey = currentTranslateSessionKey.value;
+  if (sessionKey) {
+    try {
+      const saveRes = await saveFyTypeByPlatform(sessionKey, nextType);
+      if (saveRes?.config) {
+        translateConfigNew.value = saveRes.config;
+        syncLegacyFormFromConfig(translateSettingForm, saveRes.config);
+      } else {
+        await reloadTalknowTranslateConfig();
+      }
+    } catch (error) {
+      console.error('saveFyTypeByPlatform failed:', error);
+    }
+  }
+  saveTranslateConfig();
+  void refreshTranslatePanelsForInput();
+};
+
+const handleFyTypeGearClick = (mode) => {
+  openTranslationDrawer(mode === Chat365FyType.NONE_CHECK_CN ? 'receive' : 'send');
+};
+
+const fetchAiPolishZhOne = async (index) => {
+  const sessionKey = currentTranslateSessionKey.value;
+  const text = String(aiPolishOptions.value[index] || '').trim();
+  if (!text || !sessionKey) return;
+  const lines = [...aiPolishZhLines.value];
+  lines[index] = { status: 'loading' };
+  aiPolishZhLines.value = lines;
+  try {
+    const zh = await invokeNormalTranslate({
+      sessionKey,
+      content: text,
+      fyType: Chat365FyType.AI_POLISH,
+      scene: 'receive',
+    });
+    const next = [...aiPolishZhLines.value];
+    next[index] = zh ? { status: 'ok', text: zh } : { status: 'error', msg: '翻译失败' };
+    aiPolishZhLines.value = next;
+  } catch (error) {
+    const next = [...aiPolishZhLines.value];
+    next[index] = { status: 'error', msg: error?.message || '翻译失败' };
+    aiPolishZhLines.value = next;
+  }
+};
+
+const syncAiPolishZhLines = async () => {
+  if (!aiPolishShowZh.value || !aiPolishOptions.value.length) return;
+  aiPolishZhLines.value = aiPolishOptions.value.map(() => ({ status: 'loading' }));
+  await Promise.all(aiPolishOptions.value.map((_, index) => fetchAiPolishZhOne(index)));
+};
+
+const refreshTranslatePanelsForInput = async () => {
+  const content = (messageText.value || '').trim();
+  const fyType = normalizeFyType(translateSettingForm.fyType);
+  const sessionKey = currentTranslateSessionKey.value;
+
+  if (!content || !sessionKey || fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
+    resetTranslatePanels();
+    return;
+  }
+
+  if (fyType === Chat365FyType.NORMAL_PREVIEW) {
+    aiPolishVisible.value = false;
+    translatingInput.value = true;
+    try {
+      const translated = await invokeNormalTranslate({
+        sessionKey,
+        content,
+        fyType,
+      });
+      normalPreviewText.value = translated;
+      previewTranslatedText.value = translated;
+      normalPreviewVisible.value = !!translated;
+    } catch (error) {
+      ElMessage.warning(error?.message || '翻译失败');
+      normalPreviewVisible.value = false;
+    } finally {
+      translatingInput.value = false;
+    }
+    return;
+  }
+
+  if (fyType === Chat365FyType.AI_POLISH) {
+    normalPreviewVisible.value = false;
+    translatingInput.value = true;
+    try {
+      const options = await invokeAiTranslatePolishAndSuggest({
+        sessionKey,
+        content,
+        history: buildTalknowHistory(3),
+        suggestionCount: 3,
+      });
+      aiPolishOptions.value = options;
+      aiPolishSelectedIndex.value = Math.max(0, options.length - 1);
+      aiPolishVisible.value = options.length > 0;
+      if (aiPolishShowZh.value) {
+        void syncAiPolishZhLines();
+      }
+    } catch (error) {
+      ElMessage.warning(error?.message || 'AI润色失败');
+      aiPolishVisible.value = false;
+    } finally {
+      translatingInput.value = false;
+    }
+  }
+};
+
+const sendTranslatedText = (translatedText, originalText = '') => {
+  const text = String(translatedText || '').trim();
+  if (!text || !validateTranslatedBeforeSend(text)) return;
+  const origin = String(originalText || messageText.value || '').trim();
+  sendMsg(text, '0', {
+    originalContent: origin || text,
+    translatedContent: text,
+  });
+  messageText.value = '';
+  resetPendingTranslation();
+  resetTranslatePanels();
+};
+
+const sendFromNormalPreviewPanel = () => {
+  sendTranslatedText(normalPreviewText.value, messageText.value);
+};
+
+const sendFromAiPolishPanel = (index) => {
+  const idx = Number.isFinite(Number(index)) ? Number(index) : aiPolishSelectedIndex.value;
+  const text = String(aiPolishOptions.value[idx] || '').trim();
+  sendTranslatedText(text, messageText.value);
+};
+
+const handleAiPolishShowZhChange = async (next) => {
+  aiPolishShowZh.value = !!next;
+  if (aiPolishShowZh.value) {
+    await syncAiPolishZhLines();
+  } else {
+    aiPolishZhLines.value = [];
+  }
+};
+
+const closeNormalPreviewPanel = () => {
+  normalPreviewVisible.value = false;
+  normalPreviewText.value = '';
+};
+
+const closeAiPolishPanel = () => {
+  aiPolishVisible.value = false;
+  aiPolishOptions.value = [];
+};
+
+const retryAiPolishZhLine = (index) => {
+  void fetchAiPolishZhOne(Number(index));
+};
+
+const onTranslateConfigUpdated = () => {
+  void reloadTalknowTranslateConfig();
+};
+
 // 翻译设置逻辑
 const getTranslateSettingCacheKey = (sessionId) => `imService:translateSetting:${String(sessionId || '')}`;
 
@@ -921,18 +827,12 @@ const loadTranslateSettingCache = (sessionId) => {
   try {
     const raw = localStorage.getItem(getTranslateSettingCacheKey(sessionId));
     if (!raw) {
-      Object.assign(translateSettingForm, {
-        sourceLanguage: 'zh',
-        targetLanguage: 'en',
-        translateToggle: true,
-        sendTranslate: true,
-        receiveTranslate: true,
-        translatePreview: false
-      });
+      applyFyTypeToLegacyForm(translateSettingForm, Chat365FyType.NORMAL_DIRECT);
       return;
     }
     const parsed = JSON.parse(raw) || {};
     Object.assign(translateSettingForm, parsed);
+    applyFyTypeToLegacyForm(translateSettingForm, deriveFyTypeFromLegacySettings(parsed));
   } catch (e) {
     console.error('加载翻译配置失败:', e);
   }
@@ -1017,7 +917,7 @@ const submitRemark = async () => {
 };
 
 const scrollToBottom = () => {
-  const el = messageList.value;
+  const el = domRefs.messageList?.value;
   if (el) el.scrollTop = el.scrollHeight;
 };
 
@@ -1025,6 +925,11 @@ const handleSelectSession = async (session) => {
   if(!session) return
   clearTypingPreview();
   activeSession.value = session;
+  resetTranslatePanels();
+  await reloadTalknowTranslateConfig();
+  nextTick(() => {
+    rightSidebarRef.value?.initConfig?.();
+  });
   resetPendingTranslation();
   loadTranslateSettingCache(session && session.id);
   handlenfileSwitchRefresh(session);
@@ -1134,12 +1039,21 @@ const extractTranslatedText = (res) => {
   return data.translatedText || data.translation ||data.translatedContent || data.result || data.text || '';
 };
 
-const translateText = async ({ text, targetLang, fromLang }) => {
+const translateText = async ({ text, targetLang, fromLang, useAi = false }) => {
   if (!text) return '';
   if (targetLang === fromLang) return text;
   if (await isOnlyEmoji(text)) return text;
   try {
-    const res = await imTranslation({ text, targetLang, fromLang });
+    const res = useAi
+      ? await aiAgentChatTranslate({
+          content: text,
+          targetLanguage: targetLang || 'en',
+          validationLevel: 'rules',
+          englishDialect: 'british',
+          modelName: 'Gemini',
+          history: [],
+        })
+      : await imTranslation({ text, targetLang, fromLang });
     const translated = extractTranslatedText(res);
     if (!translated) {
       ElMessage.warning('翻译结果为空，请重试');
@@ -1151,10 +1065,14 @@ const translateText = async ({ text, targetLang, fromLang }) => {
     return '';
   }
 };
+
 const handleRefresh =() => { 
     loadPlugins()
-
 }
+
+const handlePluginLayoutChange = (placedTop) => {
+  isPluginListPlacedTop.value = !!placedTop;
+};
 const clearTypingPreview = (sessionId = '') => {
   if (sessionId && typingPreview.sessionId && String(sessionId) !== String(typingPreview.sessionId)) return;
   if (typingHideTimer) clearTimeout(typingHideTimer);
@@ -1267,15 +1185,20 @@ const decorateIncomingMessage = async (msg) => {
   if (!isTextMessage(msg)) return msg;
   const sourceLang = translateSettingForm.sourceLanguage;
   const targetLang = translateSettingForm.targetLanguage;
-  
+   console.log('wwwww新的翻译配置', translateConfigNew.value);
+   const receiveSettings = translateConfigNew.value.receiveSettings;
+   const sendSettings = translateConfigNew.value.sendSettings;
+
+   
   if (!translateSettingForm.translateToggle || !translateSettingForm.receiveTranslate) return msg;
   if (!sourceLang || !targetLang || sourceLang === targetLang || msg.translatedContent) return msg;
 
   if (isSelf(msg)) {
     const originalContent = await translateText({
       text: msg.content,
-      targetLang: sourceLang,
-      fromLang: targetLang
+      targetLang: receiveSettings.rec_LanguageTarget,
+      fromLang: receiveSettings.rec_LanguageSource ||'auto'
+
     });
     if (!originalContent) return msg;
     return { ...msg, content: originalContent, translatedContent: msg.content };
@@ -1283,8 +1206,8 @@ const decorateIncomingMessage = async (msg) => {
 
   const translatedContent = await translateText({
     text: msg.content,
-    targetLang: sourceLang,
-    fromLang: targetLang
+    targetLang: receiveSettings.rec_LanguageTarget,
+    fromLang: receiveSettings.rec_LanguageSource ||'auto'
   });
   if (!translatedContent) return msg;
   return { ...msg, translatedContent };
@@ -1302,24 +1225,22 @@ const handleMessageInputChange = () => {
   if (pendingTranslatedText.value && current !== pendingTranslatedText.value.trim()) {
     resetPendingTranslation();
   }
-  
-  if (translateSettingForm.translatePreview && current) {
-    if (previewTimer) clearTimeout(previewTimer);
-    previewTimer = setTimeout(async () => {
-      if (!messageText.value.trim()) {
-        previewTranslatedText.value = '';
-        return;
-      }
-      const translated = await translateText({
-        text: messageText.value.trim(),
-        targetLang: translateSettingForm.targetLanguage,
-        fromLang: translateSettingForm.sourceLanguage
-      });
-      previewTranslatedText.value = translated;
-    }, 800);
-  } else {
-    previewTranslatedText.value = '';
+
+  const fyType = normalizeFyType(translateSettingForm.fyType);
+  if (!current) {
+    resetTranslatePanels();
+    return;
   }
+
+  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_POLISH) {
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      void refreshTranslatePanelsForInput();
+    }, 800);
+    return;
+  }
+
+  resetTranslatePanels();
 };
 
 const resetPendingTranslation = () => {
@@ -1331,8 +1252,8 @@ const resetPendingTranslation = () => {
 const handlePreviewDblClick = () => {
   isEditingPreview.value = true;
   nextTick(() => {
-    if (previewInput.value) {
-      previewInput.value.focus();
+    if (domRefs.previewInput?.value) {
+      domRefs.previewInput?.value.focus();
     }
   });
 };
@@ -1349,9 +1270,8 @@ const updateSidebarLastMsg = (content, type) => {
 const sendMsg = (content, type = '0', options = {}) => {
   if (!content || !activeSession.value) return;
 
-  // 拦截中文消息
-  if (type === '0' && !translateSettingForm.sendMessageWithChinese && hasChinese(content)) {
-    ElMessage.warning('已关闭禁止发送含中文的消息');
+  if (type === '0' && getSendBlockChinese() && hasChinese(content)) {
+    ElMessage.warning('禁止发送中文，请到翻译设置调整');
     return;
   }
   const uuid=  generateUUID()
@@ -1601,64 +1521,82 @@ const closeWebSocket = () => {
 const sendTextMessage = async () => {
   if (translatingInput.value) return;
   if (!messageText.value.trim()) return;
-  
-  if (!translateSettingForm.translateToggle || !translateSettingForm.sendTranslate) {
-    sendMsg(messageText.value.trim(), '0');
-    return;
-  }
 
-  if (!translateSettingForm.sourceLanguage || !translateSettingForm.targetLanguage) {
-    ElMessage.warning('请先在翻译设置中选择来源语言和目标语言');
-    return;
-  }
+  const fyType = normalizeFyType(translateSettingForm.fyType);
+  const content = messageText.value.trim();
+  const sessionKey = currentTranslateSessionKey.value;
 
-  if (translateSettingForm.translatePreview) {
-    let translatedText = (previewTranslatedText.value || '').trim();
-    const originalText = messageText.value.trim();
-    
-    if (!translatedText) {
-      translatingInput.value = true;
-      translatedText = await translateText({
-        text: originalText,
-        targetLang: translateSettingForm.targetLanguage,
-        fromLang: translateSettingForm.sourceLanguage
-      });
-      translatingInput.value = false;
+  if (fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
+    if (fyType === Chat365FyType.NONE_CHECK_CN && getSendBlockChinese() && hasChinese(content)) {
+      ElMessage.warning('禁止发送中文，请到翻译设置调整');
+      return;
     }
-    
+    sendMsg(content, '0');
+    messageText.value = '';
+    resetTranslatePanels();
+    return;
+  }
+
+  if (fyType === Chat365FyType.NORMAL_PREVIEW) {
+    if (normalPreviewText.value.trim()) {
+      sendFromNormalPreviewPanel();
+      return;
+    }
+    await refreshTranslatePanelsForInput();
+    if (normalPreviewText.value.trim()) {
+      sendFromNormalPreviewPanel();
+    }
+    return;
+  }
+
+  if (fyType === Chat365FyType.AI_POLISH) {
+    if (aiPolishOptions.value.length) {
+      sendFromAiPolishPanel(aiPolishSelectedIndex.value);
+      return;
+    }
+    await refreshTranslatePanelsForInput();
+    if (aiPolishOptions.value.length) {
+      sendFromAiPolishPanel(aiPolishSelectedIndex.value);
+    }
+    return;
+  }
+
+  if (!sessionKey) {
+    ElMessage.warning('请先选择会话');
+    return;
+  }
+
+  translatingInput.value = true;
+  try {
+    const originalText = content;
+    let translatedText = '';
+    if (fyType === Chat365FyType.AI_DIRECT) {
+      translatedText = await invokeAiTranslateSimple({
+        sessionKey,
+        content: originalText,
+        history: buildTalknowHistory(3),
+      });
+    } else {
+      translatedText = await invokeNormalTranslate({
+        sessionKey,
+        content: originalText,
+        fyType,
+      });
+    }
     if (!translatedText) return;
-    
+    if (!validateTranslatedBeforeSend(translatedText)) return;
     sendMsg(translatedText, '0', {
       originalContent: originalText,
-      translatedContent: translatedText
+      translatedContent: translatedText,
     });
-    
-    previewTranslatedText.value = '';
-    return;
+    messageText.value = '';
+    resetPendingTranslation();
+    resetTranslatePanels();
+  } catch (error) {
+    ElMessage.warning(error?.message || '翻译失败');
+  } finally {
+    translatingInput.value = false;
   }
-
-  if (pendingTranslatedText.value && messageText.value.trim() === pendingTranslatedText.value.trim()) {
-    const translatedText = pendingTranslatedText.value.trim();
-    const originalText = pendingOriginalText.value.trim();
-    sendMsg(translatedText, '0', {
-      originalContent: originalText || translatedText,
-      translatedContent: translatedText
-    });
-    return;
-  }
-  translatingInput.value = true;
-  const originalText = messageText.value.trim();
-  const translatedText = await translateText({
-    text: originalText,
-    targetLang: translateSettingForm.targetLanguage,
-    fromLang: translateSettingForm.sourceLanguage
-  });
-  translatingInput.value = false;
-  if (!translatedText) return;
-  pendingOriginalText.value = originalText;
-  pendingTranslatedText.value = translatedText;
-  messageText.value = translatedText;
-  ElMessage.success('已翻译，回车可发送译文');
 };
 
 const loadHistoryMessages = async () => {
@@ -1666,7 +1604,7 @@ const loadHistoryMessages = async () => {
   
   pagination.loading = true;
   const nextPage = pagination.pageNum + 1;
-  const el = messageList.value;
+  const el = domRefs.messageList?.value;
   const oldScrollHeight = el.scrollHeight;
 
   try {
@@ -1735,15 +1673,78 @@ onMounted(async () => {
   initWebSocket();
   loadLanguageOptions();
   window.addEventListener('click', closeContextMenu);
+  ipc.on('translate-config-updated', onTranslateConfigUpdated);
+  ipc.on('config-updated', onTranslateConfigUpdated);
 });
 
 onUnmounted(() => {
   window.removeEventListener('click', closeContextMenu);
+  ipc.removeListener('translate-config-updated', onTranslateConfigUpdated);
+  ipc.removeListener('config-updated', onTranslateConfigUpdated);
   clearTypingPreview();
   closeWebSocket();
 });
+
+const domRefs = {};
+const imContext = {
+  state: reactive({
+    activeSession, fileSwitch, translateSettingForm, languageOptions,
+    messages, pagination, userInfo, typingPreview, previewTranslatedText,
+    isEditingPreview, uploadingImage, messageText, translatingInput,
+    wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
+    remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers,
+    normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
+    aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines
+  }),
+  methods: {
+    handlenfileSwitch, handlenfileSwitchRefresh, handleTranslateToggle,
+    saveTranslateConfig, handleAccept, handleSelectSession, handleScroll,
+    handleContextMenu, isSelf, getMsgAvatarTheme, getMsgAvatarTitle,
+    getMsgAvatarLabel, formatMsgTime, handlePreviewDblClick, sendFromPreview,
+    handleUploadStart, handleUploadSuccess, handleUploadError,
+    handleMessageInputChange, sendTextMessage, handleRevoke,
+    handleConfirmTranslateSetting, submitRemark,
+    handleFyTypeChange, handleFyTypeGearClick, openTranslationDrawer,
+    sendFromNormalPreviewPanel, sendFromAiPolishPanel,
+    closeNormalPreviewPanel, closeAiPolishPanel,
+    retryAiPolishZhLine, handleAiPolishShowZhChange, reloadTalknowTranslateConfig
+  },
+  domRefs
+};
+provide('imContext', imContext);
 </script>
 <style scoped>
+.im-service-layout {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+.im-service-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sidebar-div {
+  width: 70px;
+  height: 100%;
+  background-color: #f8f9fa;
+  border-left: 1px solid #e0e0e0;
+  flex-shrink: 0;
+}
+
+.translation-drawer-container {
+  width: 330px;
+  height: 100%;
+  flex-shrink: 0;
+  background: #fff;
+  border-left: 1px solid #eee;
+  overflow: hidden;
+}
+
 .im-service-container {
   --sidebar-bg: #ffffff;
   --chat-bg: #f5f7fa;
@@ -1761,170 +1762,19 @@ onUnmounted(() => {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
 }
 
-.plugin-slide {
-  flex: 0 0 268px;
-  width: 268px;
-  background: #f1f9fe;
-  border-right: 1px solid #d5e2eb;
-  display: flex;
+.im-service-container.is-placed-top {
   flex-direction: column;
-  position: relative;
-}
-.plugin-slide-header { 
-  display: flex;
-justify-content: space-between;
-align-items: center;
-padding: 17px 17px 0;
-border-bottom: 1px solid #D3D9DF;
-margin-bottom: 8px;
-font-size: 14px;
-font-weight: 600;
-color: #333;
-line-height: 16px;
-white-space: nowrap;
-text-align: left;
-}
-.plusin-title {
-    font-size: 16px;
-    color: #00b66f;
-    font-weight: 500;
-}
-.plugin-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 17px 17px 0;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-.plugin-list::-webkit-scrollbar {
-  display: none;
-}
-.plugin-empty{
-   display: flex;
-   align-items: center;
-   justify-content: center;
-   color: #909399;
-   font-size: 14px;
-   line-height: 16px;
-   white-space: nowrap;
-   height: 100%;
-}
-.plugin-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  gap: 14px;
-  min-height: 87px;
-  padding: 13px 16px 13px 15px;
-  box-sizing: border-box;
-  transition: background-color 0.18s, box-shadow 0.18s;
-  border-bottom: 1px solid #D3D9DF;
-  margin-bottom: 8px;
 }
 
-.plugin-item:hover {
-  box-shadow: 0 6px 12px rgba(20, 53, 77, 0.08);
-      background-color: rgba(255, 255, 255, 0.4);
-    border-radius: 12px;
+.im-service-body {
+  display: contents;
 }
 
-.plugin-item.is-active {
-      background-color: #ffffff;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-    border: 1px solid transparent;
-    border-radius: 12px;
-}
-
-.plugin-item.is-active::before {
-  content: '';
-  position: absolute;
-  left: -17px;
-  top: 0;
-  height: 100%;
-  width: 3px;
-  background: transparent;
-}
-
-.plugin-avatar {
-  position: relative;
-  width: 41px;
-  height: 41px;
-  flex: 0 0 41px;
-}
-
-.plugin-avatar img {
-  display: block;
-  width: 41px;
-  height: 41px;
-  border-radius: 50%;
-}
-
-.plugin-status {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 12px;
-  height: 12px;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  background: #c6cbd3;
-  box-sizing: content-box;
-}
-
-.plugin-status.is-online {
-  background: #29cf70;
-}
-
-.plugin-meta {
+.im-service-container.is-placed-top .im-service-body {
   display: flex;
   flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  justify-content: center;
-  align-self: stretch;
-  padding-top: 1px;
-}
-
-.plugin-name {
-  max-width: 115px;
-  margin-bottom: 7px;
-  color: #0088ff;
-  font-size: 14px;
-  line-height: 16px;
+  min-height: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-    text-align: left;
-}
-
-.plugin-phone,
-.plugin-platform {
-  color: #98a3af;
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.plugin-platform {
-  color: #667085;
-}
-
-.plugin-more {
-  width: 17px;
-  height: 17px;
-  flex: 0 0 17px;
-  align-self: flex-start;
-  margin-top: 10px;
-  color: #adc1d1;
-}
-
-.plugin-divider {
-  height: 1px;
-  margin: 7px 17px 0;
-  background: #d3dfe7;
 }
 
 .custom-context-menu {

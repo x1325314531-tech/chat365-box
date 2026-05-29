@@ -8,6 +8,34 @@
 
     let contactsFetched = false;
     let isSyncingFans = false;
+    let heavyFansFetchInFlight = false;
+    let lastHeavyFansFetchAt = 0;
+    let heavyFansFetchDebounceTimer = null;
+    const HEAVY_FANS_MIN_REFETCH_MS = 60000;
+
+    function scheduleHeavyFansFetch(reason = 'unknown', { force = false } = {}) {
+        clearTimeout(heavyFansFetchDebounceTimer);
+        heavyFansFetchDebounceTimer = setTimeout(() => {
+            void requestHeavyFansFetch(reason, { force });
+        }, force ? 0 : 300);
+    }
+
+    async function requestHeavyFansFetch(reason = 'unknown', { force = false } = {}) {
+        if (!getMyPhone()) return;
+        const now = Date.now();
+        if (!force && lastHeavyFansFetchAt && now - lastHeavyFansFetchAt < HEAVY_FANS_MIN_REFETCH_MS) {
+            return;
+        }
+        if (heavyFansFetchInFlight) return;
+        heavyFansFetchInFlight = true;
+        try {
+            await fetchHeavyFansData();
+            lastHeavyFansFetchAt = Date.now();
+            console.log('[HeavyFans] 拉取完成:', reason);
+        } finally {
+            heavyFansFetchInFlight = false;
+        }
+    }
 
     // 监听新联系人保存按钮，并将新增联系人同步到业务侧。
     async function monitorNewContactPanel() {
@@ -39,6 +67,7 @@
                 const res = await window.electronAPI.syncNewFan(data);
                 if (res && (res.code === 200 || res.success)) {
                     console.log('[New Contact] 同步成功');
+                    scheduleHeavyFansFetch('新联系人保存', { force: true });
                 } else {
                     console.warn('[New Contact] 同步失败:', res?.msg);
                 }
@@ -64,6 +93,7 @@
                 if (phone.length > 5 && localStorage.getItem('last_known_my_phone') !== phone) {
                     localStorage.setItem('last_known_my_phone', phone);
                     console.log('[Profile] 已捕获自己的号码:', phone);
+                    scheduleHeavyFansFetch('捕获到本机号码', { force: true });
                 }
             }
 
@@ -236,6 +266,8 @@
                 if (!isAutoSync) contactsFetched = true;
                 window._chat365_state.lastFansSyncTime = Date.now();
                 console.log('[Contacts] 粉丝数据同步成功，共', fans.length, '条');
+                scheduleHeavyFansFetch('联系人同步成功', { force: !lastHeavyFansFetchAt });
+                renderHeavyFansTags();
             }
         } catch (error) {
             console.error('[Contacts] 同步流程出错:', error);
@@ -340,22 +372,85 @@
         });
     }
 
-    // 独立启动重粉模块的轮询任务；再次注入时先释放旧任务。
+    // 用 DOM/页面事件驱动重粉标签渲染与资料面板监听，避免 setInterval 轮询。
+    function ensureHeavyFansObservers() {
+        const state = window._chat365_state;
+        if (state._heavyFansObserversBound) return;
+        state._heavyFansObserversBound = true;
+
+        let renderDebounceTimer = null;
+        let panelDebounceTimer = null;
+
+        const scheduleRenderHeavyFansTags = () => {
+            clearTimeout(renderDebounceTimer);
+            renderDebounceTimer = setTimeout(() => {
+                renderHeavyFansTags();
+            }, 200);
+        };
+
+        const schedulePanelMonitors = () => {
+            clearTimeout(panelDebounceTimer);
+            panelDebounceTimer = setTimeout(() => {
+                monitorMyProfile();
+                void monitorNewContactPanel();
+            }, 200);
+        };
+
+        const chatListObserver = new MutationObserver(() => {
+            scheduleRenderHeavyFansTags();
+        });
+        const bindChatListObserver = () => {
+            const chatList = document.querySelector('div[aria-label="聊天列表"], div[aria-label="Chat list"]');
+            if (!(chatList instanceof HTMLElement)) return false;
+            if (state._heavyFansChatListObserverTarget === chatList) return true;
+            state._heavyFansChatListObserver?.disconnect?.();
+            chatListObserver.observe(chatList, { childList: true, subtree: true });
+            state._heavyFansChatListObserver = chatListObserver;
+            state._heavyFansChatListObserverTarget = chatList;
+            scheduleRenderHeavyFansTags();
+            return true;
+        };
+
+        const bodyObserver = new MutationObserver(() => {
+            bindChatListObserver();
+            schedulePanelMonitors();
+        });
+        bodyObserver.observe(document.body, { childList: true, subtree: true });
+        state._heavyFansBodyObserver = bodyObserver;
+        bindChatListObserver();
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                scheduleHeavyFansFetch('页面重新可见');
+                scheduleRenderHeavyFansTags();
+            }
+        }, true);
+        window.addEventListener('focus', () => {
+            scheduleHeavyFansFetch('窗口重新聚焦');
+            scheduleRenderHeavyFansTags();
+        }, true);
+    }
+
+    // 独立启动重粉模块；再次注入时先释放旧定时器/观察器。
     function startFansModule() {
         const state = window._chat365_state;
         clearInterval(state.heavyFansRenderTimer);
         clearInterval(state.heavyFansFetchTimer);
-        state.heavyFansRenderTimer = setInterval(() => {
-            monitorMyProfile();
-            void monitorNewContactPanel();
-            renderHeavyFansTags();
-        }, 5000);
-        state.heavyFansFetchTimer = setInterval(() => void fetchHeavyFansData(), 60000);
+        state.heavyFansRenderTimer = null;
+        state.heavyFansFetchTimer = null;
+        clearTimeout(heavyFansFetchDebounceTimer);
+        state._heavyFansObserversBound = false;
+        state._heavyFansChatListObserver?.disconnect?.();
+        state._heavyFansBodyObserver?.disconnect?.();
+        state._heavyFansChatListObserver = null;
+        state._heavyFansBodyObserver = null;
+        state._heavyFansChatListObserverTarget = null;
 
+        ensureHeavyFansObservers();
         setTimeout(() => void fetchWhatsAppContacts(), 5000);
-        setTimeout(() => void fetchHeavyFansData(), 5000);
+        scheduleHeavyFansFetch('模块启动', { force: true });
         initFansSyncTimer();
-        console.log('[HeavyFans] 联系人及重粉模块已启动');
+        console.log('[HeavyFans] 联系人及重粉模块已启动（事件驱动）');
     }
 
     window.monitorNewContactPanel = monitorNewContactPanel;
