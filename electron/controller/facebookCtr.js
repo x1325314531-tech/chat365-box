@@ -22,7 +22,7 @@ function normalizeEnglishDialect(v) {
 
 const TRANSLATE_CACHE_RECEIVE_TABLE = 'translate_cache_receive';
 const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
-const USER_PERSONA_TABLE = 'user_persona';
+const USER_PROFILE_TABLE = 'user_profile';
 const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
 const receiveTranslateInFlightMap = new Map();
 const msg_tip_block_chinese = '对不起，翻译结果有中文！您在“发送设置”中开启了“禁止发送中文”。您可以重新翻译或者编辑再发送。如要解除中文限制，请到右侧翻译设置。';
@@ -184,7 +184,7 @@ class FacebookCtrController {
     const data = [];
     try {
       for (const appId of appIds) {
-        const row = await app.sdb.selectOne(USER_PERSONA_TABLE, { app_id: appId });
+        const row = await app.sdb.selectOne(USER_PROFILE_TABLE, { app_id: appId });
         const nick = String(row?.nick_name || '').trim();
         if (nick) {
           data.push({ appId, nickName: nick });
@@ -213,16 +213,16 @@ class FacebookCtrController {
     const now = Date.now();
     const userId = args.userId != null && String(args.userId).trim() !== '' ? String(args.userId).trim() : '';
     try {
-      const row = await app.sdb.selectOne(USER_PERSONA_TABLE, { app_id: appId });
+      const row = await app.sdb.selectOne(USER_PROFILE_TABLE, { app_id: appId });
       if (row) {
         await app.sdb.update(
-          USER_PERSONA_TABLE,
+          USER_PROFILE_TABLE,
           { nick_name: nickName, opt_time: now, sync_time: now },
           { app_id: appId },
         );
         return { success: true, mode: 'update' };
       }
-      await app.sdb.insert(USER_PERSONA_TABLE, {
+      await app.sdb.insert(USER_PROFILE_TABLE, {
         app_id: appId,
         nick_name: nickName,
         profile_data: '{}',
@@ -289,7 +289,7 @@ class FacebookCtrController {
     }
     if (bulkRows.length) {
       try {
-        await app.sdb.bulkReplace(USER_PERSONA_TABLE, bulkRows);
+        await app.sdb.bulkReplace(USER_PROFILE_TABLE, bulkRows);
       } catch (err) {
         Log.error('[facebookCtr.listFbProfilesAndSyncDb] bulkReplace', err);
         return { success: false, data: apiData, msg: err?.message || String(err) };
