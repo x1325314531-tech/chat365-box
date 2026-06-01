@@ -123,9 +123,45 @@ function scheduleTryResumeNativeFooterUi(reason = 'unknown', delays = [60, 140, 
     });
 }
 
+// 用 DOM/页面可见性事件驱动 footer 恢复，避免定时器轮询导致重复 inject。
+function ensureNativeFooterUiResumeObserver() {
+    window._chat365_state = window._chat365_state || {};
+    if (window._chat365_state._nativeFooterUiResumeObserverBound) return;
+    window._chat365_state._nativeFooterUiResumeObserverBound = true;
+
+    const tryResumeByEvent = () => {
+        if (!window._chat365_state) return;
+        const pauseUntil = Math.max(
+            Number(window._chat365_state._nativeFooterUiSuspendedUntil || 0),
+            Number(window._chat365_state._nativeMediaPreviewFlowUntil || 0)
+        );
+        if (pauseUntil <= Date.now()) return;
+        if (typeof tryResumeNativeFooterUi === 'function') {
+            tryResumeNativeFooterUi();
+        }
+    };
+
+    let debounceTimer = null;
+    const observer = new MutationObserver(() => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(tryResumeByEvent, 80);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window._chat365_state._nativeFooterUiResumeObserver = observer;
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) tryResumeByEvent();
+    }, true);
+    window.addEventListener('pageshow', tryResumeByEvent, true);
+    window.addEventListener('focus', tryResumeByEvent, true);
+}
+
 // 用户进入附件/媒体流程时建立短期保护窗口，防止自定义 UI 干扰 WhatsApp 原生预览。
 function markNativeFooterUiSuspended(duration = 45000) {
     window._chat365_state = window._chat365_state || {};
+    const now = Date.now();
+    const currentUntil = Number(window._chat365_state._nativeFooterUiSuspendedUntil || 0);
+    const nextUntil = now + duration;
     const until = Date.now() + duration;
     window.logNativeUploadDebug?.(`进入原生附件/媒体保护窗口，暂停 footer 注入 ${duration}ms`);
 
@@ -138,30 +174,18 @@ function markNativeFooterUiSuspended(duration = 45000) {
         until
     );
 
+    // 保护窗口尚在有效期时，仅延长过期时间，避免重复启动恢复计时器导致 injectAiToolbar 循环触发。
+    if (currentUntil > now + 1500 && currentUntil >= nextUntil - 1500) {
+        return;
+    }
+
+    const resumeToken = (Number(window._chat365_state._nativeFooterUiResumeToken || 0) + 1);
+    window._chat365_state._nativeFooterUiResumeToken = resumeToken;
+    ensureNativeFooterUiResumeObserver();
     setTimeout(() => {
         // cleanupChat365FooterEnhancements();
         syncNativeMediaPreviewLayout();
     }, 0);
-    clearTimeout(window._chat365_state._nativeFooterUiResumeTimer);
-    clearInterval(window._chat365_state._nativeFooterUiResumePoller);
-    scheduleTryResumeNativeFooterUi('进入原生媒体保护窗口后预热恢复检测');
-    window._chat365_state._nativeFooterUiResumePoller = setInterval(() => {
-        if (typeof tryResumeNativeFooterUi === 'function' && tryResumeNativeFooterUi()) {
-            clearInterval(window._chat365_state._nativeFooterUiResumePoller);
-            window._chat365_state._nativeFooterUiResumePoller = null;
-        }
-    }, 1000);
-    window._chat365_state._nativeFooterUiResumeTimer = setTimeout(() => {
-        if (Number(window._chat365_state?._nativeMediaPreviewFlowUntil || 0) <= Date.now()) {
-            window._chat365_state._nativeMediaPreviewFlowUntil = 0;
-        }
-        clearInterval(window._chat365_state?._nativeFooterUiResumePoller);
-        window._chat365_state._nativeFooterUiResumePoller = null;
-        if (typeof injectAiToolbar === 'function') {
-            setTimeout(function () { injectAiToolbar(); }, 2000);
-
-        }
-    }, duration + 120);
 }
 
 // 判断当前是否处于原生媒体编辑页；普通 composer 重新出现时同步清理流程状态。
@@ -211,7 +235,11 @@ function tryResumeNativeFooterUi() {
     }
     document.documentElement.classList.remove('chat365-native-media-active');
     if (typeof injectAiToolbar === 'function') {
-        setTimeout(function(){injectAiToolbar();},2000);
+        const lastAt = Number(window._chat365_state._nativeFooterUiLastInjectAt || 0);
+        if (Date.now() - lastAt > 2000) {
+            window._chat365_state._nativeFooterUiLastInjectAt = Date.now();
+            setTimeout(function(){injectAiToolbar();},300);
+        }
     }
     return true;
 }
@@ -260,6 +288,67 @@ function findNativeMediaPreviewSendButton() {
 function getNativeMediaPreviewCaptionInput() {
     const caption = document.querySelector('div[data-testid="media-caption-input-container"]');
     return caption instanceof HTMLElement ? caption : null;
+}
+
+// 媒体预览复用主输入框的翻译模式工具栏，并将其显示在媒体说明框上方。
+function positionNativeMediaPreviewAiToolbar() {
+    const caption = getNativeMediaPreviewCaptionInput();
+    const wrapper = document.getElementById('chat365-toolbars-wrapper');
+    if (!(caption instanceof HTMLElement) || !(wrapper instanceof HTMLElement) ||
+        !isWhatsAppNativeMediaPreviewActive()) return false;
+
+    const captionRect = caption.getBoundingClientRect();
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const toolbarWidth = wrapperRect.width || wrapper.offsetWidth || 150;
+    const toolbarHeight = wrapperRect.height || wrapper.offsetHeight || 32;
+    const left = Math.min(
+        Math.max(10, captionRect.left),
+        Math.max(10, window.innerWidth - toolbarWidth - 10)
+    );
+    const top = Math.max(10, captionRect.top - toolbarHeight - 10);
+
+    wrapper.dataset.chat365NativeMediaToolbar = 'true';
+    wrapper.style.position = 'fixed';
+    wrapper.style.left = `${Math.round(left)}px`;
+    wrapper.style.top = `${Math.round(top)}px`;
+    wrapper.style.bottom = 'auto';
+    wrapper.style.zIndex = '2147483645';
+    wrapper.style.display = 'flex';
+    return true;
+}
+
+function showNativeMediaPreviewAiToolbar() {
+    if (!isWhatsAppNativeMediaPreviewActive() ||
+        !(getNativeMediaPreviewCaptionInput() instanceof HTMLElement) ||
+        typeof injectAiToolbar !== 'function') return;
+
+    injectAiToolbar({ nativeMediaPreview: true });
+    window.requestAnimationFrame(() => {
+        positionNativeMediaPreviewAiToolbar();
+    });
+
+    window._chat365_state = window._chat365_state || {};
+    if (!window._chat365_state._nativeMediaToolbarResizeBound) {
+        window._chat365_state._nativeMediaToolbarResizeBound = true;
+        window.addEventListener('resize', () => {
+            if (isWhatsAppNativeMediaPreviewActive()) {
+                positionNativeMediaPreviewAiToolbar();
+            }
+        }, { passive: true });
+    }
+}
+
+function clearNativeMediaPreviewAiToolbarPosition() {
+    const wrapper = document.getElementById('chat365-toolbars-wrapper');
+    if (!(wrapper instanceof HTMLElement) || wrapper.dataset.chat365NativeMediaToolbar !== 'true') return;
+
+    wrapper.style.display = 'none'; // 切换时暂时隐藏，避免因重置定位和DOM尚未转移导致的“飞越/闪烁”现象
+
+    wrapper.removeAttribute('data-chat365-native-media-toolbar');
+    wrapper.classList.remove('chat365-native-media-toolbar');
+    ['position', 'top', 'left', 'right', 'bottom', 'z-index'].forEach((property) => {
+        wrapper.style.removeProperty(property);
+    });
 }
 
 // 说明框内部是动态生成的 contenteditable 编辑器，仅选取当前可见的真实输入节点。
@@ -473,8 +562,22 @@ function trackNativeMediaPreviewCaptionText(text, options = {}) {
 
 // 返回仍然包含中文的媒体说明；任意一项未处理完毕都不得批量发送。
 function getPendingNativeMediaChineseCaptionRecords() {
-    return Array.from(getNativeMediaPreviewCaptionConfirmState().itemRecords.entries())
-        .filter(([, record]) => record.hasChinese);
+    const state = getNativeMediaPreviewCaptionConfirmState();
+    const thumbnailKeys = getNativeMediaPreviewThumbnailHosts()
+        .map((host) => getNativeMediaPreviewThumbnailKey(host))
+        .filter(Boolean);
+
+    // 如果有真实的缩略图列表，清理掉可能残留的 initial 项
+    if (thumbnailKeys.length > 0 && state.itemRecords.has('media-item-initial')) {
+        state.itemRecords.delete('media-item-initial');
+    }
+
+    return Array.from(state.itemRecords.entries())
+        .filter(([key, record]) => {
+            // 忽略已经不存在于当前缩略图列表中的陈旧 key
+            if (thumbnailKeys.length > 0 && !thumbnailKeys.includes(key)) return false;
+            return record.hasChinese;
+        });
 }
 
 // 拦截发送时输出仍未处理的媒体说明，便于核对多图状态是否正确归属。
@@ -636,54 +739,314 @@ function hideNativeMediaPreviewTranslationOverlay() {
     document.getElementById('chat365-native-media-translation-overlay')?.remove();
 }
 
-// 翻译当前选中媒体的中文说明；没有中文时仅同步其记录。
-async function translateCurrentNativeMediaPreviewCaption(itemKey) {
-    const captionText = getNativeMediaPreviewCaptionText();
-    trackNativeMediaPreviewCaptionText(captionText);
-    if (!/[\u4e00-\u9fa5]/.test(captionText)) return true;
+// 媒体说明与主输入框共用当前翻译模式。
+function getNativeMediaPreviewFyType() {
+    const fyType = typeof window.getFyType === 'function' ? Number(window.getFyType()) : 1;
+    return [1, 2, 5, 6, 9].includes(fyType) ? fyType : 1;
+}
 
-    const result = await translateTextAPI(
-        captionText,
-        globalConfig?.sendAutoSourceLang || 'auto',
-        globalConfig?.sendAutoTargetLang || 'en'
-    );
-    const translatedText = String(result?.data || '').trim();
-    if (!result?.success || !translatedText || /[\u4e00-\u9fa5]/.test(translatedText)) {
-        window.electronAPI?.showNotification?.({
-            message: result?.msg || '媒体说明翻译失败，请重试',
-            type: 'is-danger'
-        });
-        return false;
+function isNativeMediaPreviewTranslationMode(fyType) {
+    return [1, 2, 5, 6].includes(fyType);
+}
+
+function isNativeMediaPreviewConfirmMode(fyType) {
+    return fyType === 2 || fyType === 6;
+}
+
+// 按当前模式生成媒体说明结果：普通翻译、AI 翻译或 AI 润色建议。
+async function transformNativeMediaPreviewCaption(captionText, fyType) {
+    if (fyType === 1 || fyType === 2) {
+        return translateTextAPI(
+            captionText,
+            globalConfig?.sendAutoSourceLang || 'auto',
+            globalConfig?.sendAutoTargetLang || 'en'
+        );
     }
 
-    const replaced = await replaceNativeMediaPreviewCaptionText(translatedText, `batch-translate-${itemKey}`);
+    if (fyType === 5) {
+        const config = window.globalAiTranslateConfig ||
+            (typeof globalAiTranslateConfig !== 'undefined' ? globalAiTranslateConfig : {}) ||
+            {};
+        const historyCount = config.historyCountToggle ? Number(config.historyCount || 0) : 0;
+        const history = typeof getChatHistory === 'function' && historyCount > 0
+            ? getChatHistory(historyCount)
+            : [];
+        const result = await window.electronAPI.agentChatTranslate({
+            content: captionText,
+            targetLanguage: config.aiTranslationTargetLang || globalConfig?.sendAutoTargetLang || 'en',
+            validationLevel: config.validationLevel || 'full',
+            englishDialect: config.enTargetLang || 'american',
+            modelName: config.model || 'Gemini',
+            history
+        });
+        return {
+            success: !!result?.success,
+            data: result?.data?.translatedContent || result?.data || '',
+            msg: result?.msg
+        };
+    }
+
+    if (fyType === 6) {
+        if (typeof window.callAgentChatAPI !== 'function') {
+            return { success: false, msg: 'AI 润色功能尚未就绪' };
+        }
+        const result = await window.callAgentChatAPI(captionText, 'polish');
+        const data = result?.data;
+        const suggestion = Array.isArray(data?.suggestions) && data.suggestions.length
+            ? data.suggestions[0]
+            : (data?.content || data || '');
+        return { success: !!result?.success, data: suggestion, msg: result?.msg };
+    }
+
+    return { success: true, data: captionText };
+}
+
+// 处理当前选中媒体的中文说明；不翻译模式只做中文拦截记录。
+async function translateCurrentNativeMediaPreviewCaption(itemKey, fyType) {
+    const captionText = getNativeMediaPreviewCaptionText();
+    trackNativeMediaPreviewCaptionText(captionText);
+    if (!captionText) return { success: true, transformed: false };
+
+    if (!isNativeMediaPreviewTranslationMode(fyType)) {
+        if (!/[\u4e00-\u9fa5]/.test(captionText)) return { success: true, transformed: false };
+        return { success: false, transformed: false, blocked: true };
+    }
+
+    const result = await transformNativeMediaPreviewCaption(captionText, fyType);
+    const translatedText = String(result?.data || '').trim();
+    if (!result?.success || !translatedText ||
+        (isNativeMediaCaptionChineseBlockingEnabled() && /[\u4e00-\u9fa5]/.test(translatedText))) {
+        window.electronAPI?.showNotification?.({
+            message: result?.msg || '媒体说明处理失败，请重试',
+            type: 'is-danger'
+        });
+        return { success: false, transformed: false };
+    }
+
+    const replaced = await replaceNativeMediaPreviewCaptionText(translatedText, `fy-type-${fyType}-${itemKey}`);
     if (!replaced) {
         window.electronAPI?.showNotification?.({
-            message: '媒体说明翻译已生成，但回填失败，请重试',
+            message: '媒体说明结果已生成，但回填失败，请重试',
             type: 'is-warning'
         });
-        return false;
+        return { success: false, transformed: false };
     }
 
     trackNativeMediaPreviewCaptionText(translatedText, {
         translated: true,
         sourceText: captionText
     });
-    return true;
+    return { success: true, transformed: true };
 }
 
-// 依次切换全部缩略图，翻译每张中文说明；全部处理完成后触发一次整批发送。
+// 获取当前处于选中状态的缩略图索引
+function getActiveThumbnailIndex(hosts) {
+    return hosts.findIndex(host => {
+        if (host.getAttribute('aria-selected') === 'true') return true;
+        if (host.querySelector('[aria-selected="true"]')) return true;
+        return false;
+    });
+}
+
+// 检查当前缩略图媒体项是否需要处理翻译/润色（空字符、纯表情、纯数字不用翻译）
+function isMediaCaptionNeedsTranslation(text) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return false;
+    // 如果不含中文，则不需要处理翻译
+    const hasChinese = /[\u4e00-\u9fa5]/.test(cleanText);
+    return hasChinese;
+}
+
+// 逐图交互式处理切换核心逻辑
+async function processNextMediaItem() {
+    const state = getNativeMediaPreviewCaptionConfirmState();
+    const fyType = getNativeMediaPreviewFyType();
+    const hosts = getNativeMediaPreviewThumbnailHosts();
+    
+    if (hosts.length === 0) {
+        // 单图情况
+        const currentKey = getNativeMediaPreviewActiveItemKey();
+        const currentText = getNativeMediaPreviewCaptionText();
+        const record = state.itemRecords.get(currentKey) || {};
+        
+        // 判定单图是否已经搞定
+        const needsTrans = isMediaCaptionNeedsTranslation(currentText);
+        if (!needsTrans || record.confirmed) {
+            console.log('[Preview] 单图已确认，准备发送');
+            const sendButton = findNativeMediaPreviewSendButton();
+            if (sendButton instanceof HTMLElement) {
+                state.allowNextNativeSend = true;
+                sendButton.click();
+            }
+        } else {
+            console.log('[Preview] 单图需要处理，唤起面板');
+            showPdrPanel(currentText);
+        }
+        return;
+    }
+    
+    // 多图情况
+    // 1. 扫描当前 active 的那张图是否已确认
+    const currentKey = getNativeMediaPreviewActiveItemKey();
+    const currentText = getNativeMediaPreviewCaptionText();
+    const currentRecord = state.itemRecords.get(currentKey) || {};
+    
+    // 如果当前大图需要翻译，但又没有 confirmed，说明还没处理过当前大图
+    const currentNeedsTrans = isMediaCaptionNeedsTranslation(currentText);
+    if (currentNeedsTrans && !currentRecord.confirmed) {
+        showPdrPanel(currentText);
+        return;
+    }
+    
+    // 2. 寻找下一个未 confirmed 的缩略图
+    const activeIndex = getActiveThumbnailIndex(hosts);
+    let nextHostIndex = -1;
+    
+    // 按当前选中项往后找
+    for (let i = activeIndex + 1; i < hosts.length; i++) {
+        const key = getNativeMediaPreviewThumbnailKey(hosts[i]);
+        const record = state.itemRecords.get(key) || {};
+        if (!record.confirmed) {
+            nextHostIndex = i;
+            break;
+        }
+    }
+    // 如果往后没找到，回绕到前面找
+    if (nextHostIndex === -1) {
+        for (let i = 0; i < activeIndex; i++) {
+            const key = getNativeMediaPreviewThumbnailKey(hosts[i]);
+            const record = state.itemRecords.get(key) || {};
+            if (!record.confirmed) {
+                nextHostIndex = i;
+                break;
+            }
+        }
+    }
+    
+    if (nextHostIndex !== -1) {
+        // 找到了下一个需要检查的缩略图
+        const nextHost = hosts[nextHostIndex];
+        const nextKey = getNativeMediaPreviewThumbnailKey(nextHost);
+        
+        console.log(`[Preview] 切换到缩略图 ${nextHostIndex + 1}/${hosts.length}: ${nextKey}`);
+        
+        // 自动点击切换
+        const clickableThumbnail =
+            nextHost.querySelector('[role="button"][aria-posinset], [role="button"][aria-selected]') ||
+            nextHost.querySelector('img, video, canvas') ||
+            nextHost;
+        clickableThumbnail.click();
+        
+        // 更新 state.activeItemKey 为该项
+        state.activeItemKey = nextKey;
+        
+        // 等待 DOM 更新
+        await waitForNativeMediaPreviewUpdate(220);
+        
+        // 读取切换后的说明文本
+        const nextText = getNativeMediaPreviewCaptionText();
+        const nextNeedsTrans = isMediaCaptionNeedsTranslation(nextText);
+        
+        if (nextNeedsTrans) {
+            console.log(`[Preview] 切换后发现有中文，唤起 PDR 面板: "${nextText.substring(0, 20)}"`);
+            showPdrPanel(nextText);
+        } else {
+            console.log(`[Preview] 切换后无需翻译，标记 confirmed 并查找下一个`);
+            state.itemRecords.set(nextKey, {
+                text: nextText,
+                hasChinese: false,
+                translated: false,
+                confirmed: true
+            });
+            // 递归检查
+            await processNextMediaItem();
+        }
+    } else {
+        // 没有未 confirmed 的图片了！
+        // 最终校验一遍是否有遗漏的中文（兜底）
+        const pending = getPendingNativeMediaChineseCaptionRecords();
+        if (pending.length && isNativeMediaCaptionChineseBlockingEnabled()) {
+            console.warn('[Preview] 最终校验发现仍有未处理的中文说明，拦截发送');
+            window.electronAPI?.showNotification?.({
+                message: '仍有媒体说明包含中文，请重试',
+                type: 'is-danger'
+            });
+            return;
+        }
+        
+        console.log('[Preview] 所有媒体说明确认完成，触发整批发送！');
+        const sendButton = findNativeMediaPreviewSendButton();
+        if (sendButton instanceof HTMLElement) {
+            state.allowNextNativeSend = true;
+            sendButton.click();
+        }
+    }
+}
+
+// 处理媒体预览确认模式（预览模式 2 或 润色模式 6）
+async function handleMediaPreviewConfirmMode() {
+    const state = getNativeMediaPreviewCaptionConfirmState();
+    const fyType = getNativeMediaPreviewFyType();
+    const currentText = getNativeMediaPreviewCaptionText();
+    const currentKey = getNativeMediaPreviewActiveItemKey();
+    
+    console.log(`[Preview] 进入媒体预览确认模式处理, 项: ${currentKey}, 文本: "${currentText}"`);
+
+    // 1. 判断是否需要翻译
+    const needsTrans = isMediaCaptionNeedsTranslation(currentText);
+    
+    // 2. 检查当前项是否已经确认（刚才从 PDR 面板发送回填，或者已经记录）
+    const isPolished = (typeof lastPolishedText !== 'undefined' && lastPolishedText !== null && lastPolishedText === currentText);
+    const alreadyConfirmed = !!state.itemRecords.get(currentKey)?.confirmed;
+    
+    if (!needsTrans || isPolished || alreadyConfirmed) {
+        state.itemRecords.set(currentKey, {
+            text: currentText,
+            hasChinese: /[\u4e00-\u9fa5]/.test(currentText),
+            translated: needsTrans,
+            confirmed: true
+        });
+        
+        // 自动检查下一张图并切换
+        await processNextMediaItem();
+    } else {
+        // 弹出翻译确认/AI润色面板
+        showPdrPanel(currentText);
+    }
+}
+
+// 依当前模式处理所有媒体说明；直发模式处理后发送，预览/润色模式等待二次确认。
 async function translateAndSendAllNativeMediaPreviewCaptions() {
     const state = getNativeMediaPreviewCaptionConfirmState();
     if (state.translating) return false;
 
+    const fyType = getNativeMediaPreviewFyType();
+    const confirmMode = isNativeMediaPreviewConfirmMode(fyType);
+
+    if (confirmMode) {
+        await handleMediaPreviewConfirmMode();
+        return true;
+    }
+
+    trackNativeMediaPreviewCaptionText(getNativeMediaPreviewCaptionText());
+    if (confirmMode && state.pendingConfirm &&
+        (!isNativeMediaCaptionChineseBlockingEnabled() || !getPendingNativeMediaChineseCaptionRecords().length)) {
+        const sendButton = findNativeMediaPreviewSendButton();
+        if (!(sendButton instanceof HTMLElement)) return false;
+        state.allowNextNativeSend = true;
+        state.pendingConfirm = false;
+        sendButton.click();
+        console.log('[Preview] 已确认媒体说明结果，触发整批发送');
+        return true;
+    }
+
     state.translating = true;
     state.pendingConfirm = false;
     state.pendingConfirmItemKey = '';
+    let transformedAny = false;
 
     try {
         showNativeMediaPreviewTranslationOverlay('正在检查媒体说明');
-        trackNativeMediaPreviewCaptionText(getNativeMediaPreviewCaptionText());
         const thumbnailKeys = getNativeMediaPreviewThumbnailHosts()
             .map((host) => getNativeMediaPreviewThumbnailKey(host))
             .filter(Boolean);
@@ -711,15 +1074,36 @@ async function translateAndSendAllNativeMediaPreviewCaptions() {
                     currentHost;
                 clickableThumbnail.click();
                 await waitForNativeMediaPreviewUpdate();
-                if (!await translateCurrentNativeMediaPreviewCaption(itemKey)) return false;
+                const result = await translateCurrentNativeMediaPreviewCaption(itemKey, fyType);
+                if (!result.success) {
+                    if (result.blocked) {
+                        window.electronAPI?.showNotification?.({
+                            message: '不翻译模式下，媒体说明包含中文，已拦截发送',
+                            type: 'is-danger'
+                        });
+                    }
+                    return false;
+                }
+                transformedAny = transformedAny || result.transformed;
                 await waitForNativeMediaPreviewUpdate(60);
             }
-        } else if (!await translateCurrentNativeMediaPreviewCaption(getNativeMediaPreviewActiveItemKey())) {
-            return false;
+        } else {
+            const result = await translateCurrentNativeMediaPreviewCaption(getNativeMediaPreviewActiveItemKey(), fyType);
+            if (!result.success) {
+                if (result.blocked) {
+                    window.electronAPI?.showNotification?.({
+                        message: '不翻译模式下，媒体说明包含中文，已拦截发送',
+                        type: 'is-danger'
+                    });
+                }
+                return false;
+            }
+            transformedAny = result.transformed;
         }
 
-        showNativeMediaPreviewTranslationOverlay('正在发送整批媒体');
-        const pending = logPendingNativeMediaChineseCaptionRecords('整批媒体翻译后仍未通过校验');
+        const pending = isNativeMediaCaptionChineseBlockingEnabled()
+            ? logPendingNativeMediaChineseCaptionRecords('整批媒体翻译后仍未通过校验')
+            : [];
         if (pending.length) {
             window.electronAPI?.showNotification?.({
                 message: '仍有媒体说明包含中文，请重试',
@@ -727,7 +1111,18 @@ async function translateAndSendAllNativeMediaPreviewCaptions() {
             });
             return false;
         }
- 
+
+        if (confirmMode && transformedAny) {
+            state.pendingConfirm = true;
+            state.translatedText = getNativeMediaPreviewCaptionText();
+            window.electronAPI?.showNotification?.({
+                message: fyType === 6 ? 'AI 润色结果已填入媒体说明，请再次发送确认' : '翻译预览已填入媒体说明，请再次发送确认',
+                type: 'is-success'
+            });
+            return false;
+        }
+
+        showNativeMediaPreviewTranslationOverlay('正在发送整批媒体');
         const sendButton = findNativeMediaPreviewSendButton();
         if (!(sendButton instanceof HTMLElement)) {
             window.electronAPI?.showNotification?.({
@@ -739,7 +1134,7 @@ async function translateAndSendAllNativeMediaPreviewCaptions() {
 
         state.allowNextNativeSend = true;
         sendButton.click();
-        console.log('[Preview] 全部媒体说明已翻译，已触发整批发送');
+        console.log('[Preview] 媒体说明已按当前模式处理，触发整批发送:', fyType);
         return true;
     } catch (error) {
         console.error('[Preview] 批量翻译媒体说明失败:', error);
@@ -878,6 +1273,12 @@ function setupNativeMediaPreviewCaptionEnterBlocker() {
         trackNativeMediaPreviewCaptionText(captionText);
 
         const confirmState = getNativeMediaPreviewCaptionConfirmState();
+        const activeKey = getNativeMediaPreviewActiveItemKey();
+        const record = confirmState.itemRecords.get(activeKey);
+        if (record) {
+            record.confirmed = false;
+        }
+
         if (confirmState.pendingConfirm && confirmState.translatedText.trim() !== captionText.trim()) {
             confirmState.pendingConfirm = false;
             confirmState.pendingConfirmItemKey = '';
@@ -898,11 +1299,15 @@ function setupNativeMediaPreviewCaptionEnterBlocker() {
             (target && captionInput.contains(target)) ||
             (focused instanceof Element && captionInput.contains(focused));
         if (!isCaptionEvent) return;
-        if (!isNativeMediaCaptionChineseBlockingEnabled()) return;
+
+        const fyType = getNativeMediaPreviewFyType();
+        if (!isNativeMediaPreviewTranslationMode(fyType) &&
+            !isNativeMediaCaptionChineseBlockingEnabled()) return;
 
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+
         await translateAndSendAllNativeMediaPreviewCaptions();
     }, true);
 }
@@ -922,6 +1327,7 @@ function syncNativeMediaPreviewLayout() {
     });
 
     if (isWhatsAppNativeMediaPreviewActive()) {
+        showNativeMediaPreviewAiToolbar();
         if (!window._chat365_state._nativeMediaPreviewCaptionAutoCleared) {
             window._chat365_state._nativeMediaPreviewCaptionAutoCleared = true;
             window.updateFyTypeUi?.();
@@ -929,6 +1335,7 @@ function syncNativeMediaPreviewLayout() {
             [0, 100, 220, 360].forEach((delay) => {
                 setTimeout(() => {
                     void clearNativeMediaPreviewCaptionEditor(`preview-open-${delay}`);
+                    showNativeMediaPreviewAiToolbar();
                 }, delay);
             });
         }
@@ -937,24 +1344,32 @@ function syncNativeMediaPreviewLayout() {
     }
 
     window._chat365_state._nativeMediaPreviewCaptionAutoCleared = false;
+    clearNativeMediaPreviewAiToolbarPosition();
     resetNativeMediaPreviewCaptionConfirmState('preview-closed');
     document.documentElement.classList.remove('chat365-native-media-active');
 }
 
 // 监听预览 DOM 变化，在打开或关闭媒体预览时同步清理状态。
 function setupNativeMediaPreviewLayoutGuard() {
-    const layoutGuardVersion = 'native-media-layout-disabled-v1';
+    const layoutGuardVersion = 'native-media-layout-v2';
     if (window.__chat365NativeMediaLayoutGuardVersion === layoutGuardVersion) return;
     window.__chat365NativeMediaLayoutGuardVersion = layoutGuardVersion;
     window._chat365_nativeMediaLayoutGuard = false;
     syncNativeMediaPreviewLayout();
-      let syncNativeMediaPreviewLayoutDebounceTimer = null;
-    const observer = new MutationObserver(() => {
-       clearTimeout(syncNativeMediaPreviewLayoutDebounceTimer);
-        syncNativeMediaPreviewLayoutDebounceTimer = setTimeout(() => {
-        syncNativeMediaPreviewLayout();
-    }, 100);
 
+    // 只在预览激活状态发生真实切换时才调用，防止每次 DOM 微变都触发重复注入
+    let lastNativePreviewState = isWhatsAppNativeMediaPreviewActive();
+    let syncDebounceTimer = null;
+
+    const observer = new MutationObserver(() => {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = setTimeout(() => {
+            const currentState = isWhatsAppNativeMediaPreviewActive();
+            if (currentState !== lastNativePreviewState) {
+                lastNativePreviewState = currentState;
+                syncNativeMediaPreviewLayout();
+            }
+        }, 120);
     });
     observer.observe(document.body, { childList: true, subtree: true });
     window._chat365_nativeMediaLayoutObserver = observer;
@@ -1352,7 +1767,7 @@ function setupNativeMediaPreviewSendBlockerV2() {
     if (window._chat365_state._nativeMediaPreviewSendBlockerBoundV2) return;
     window._chat365_state._nativeMediaPreviewSendBlockerBoundV2 = true;
 
-    // 拦截预览页发送按钮，保证鼠标点击发送与回车发送执行相同的中文检查。
+    // 拦截预览页发送按钮，让鼠标点击和说明框回车复用同一套翻译后发送流程。
     document.addEventListener('click', (event) => {
         if (!isWhatsAppNativeMediaPreviewActive()) return;
 
@@ -1378,30 +1793,18 @@ function setupNativeMediaPreviewSendBlockerV2() {
             return;
         }
 
-        scheduleTryResumeNativeFooterUi('native media sent', [100, 220, 420, 700, 1000, 1500]);
-
-        const captionText = getNativeMediaPreviewCaptionText();
-        trackNativeMediaPreviewCaptionText(captionText);
-        if (isNativeMediaCaptionChineseBlockingEnabled() &&
-            getPendingNativeMediaChineseCaptionRecords().length) {
-            window.electronAPI?.showNotification?.({
-                message: '还有图片/视频/GIF 的说明输入框包含中文，请逐张处理后发送',
-                type: 'is-danger'
-            });
-            logPendingNativeMediaChineseCaptionRecords('批量媒体发送已拦截');
-
-            event.preventDefault();
-            event.stopPropagation();
-            event.stopImmediatePropagation();
+        const fyType = getNativeMediaPreviewFyType();
+        if (!isNativeMediaPreviewTranslationMode(fyType) &&
+            !isNativeMediaCaptionChineseBlockingEnabled()) {
+            scheduleTryResumeNativeFooterUi('native media sent', [100, 220, 420, 700, 1000, 1500]);
             return;
         }
-        if (!captionText) return;
-        if (typeof shouldBlockNativeMediaPreviewCaption !== 'function') return;
-        if (!shouldBlockNativeMediaPreviewCaption(captionText)) return;
 
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+
+        void translateAndSendAllNativeMediaPreviewCaptions();
     }, true);
 }
 

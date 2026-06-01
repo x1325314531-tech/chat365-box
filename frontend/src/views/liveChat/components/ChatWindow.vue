@@ -1,0 +1,983 @@
+<template>
+  <div class="im-main">
+    <template v-if="activeSession">
+      <div class="chat-header">
+        <div class="header-user">
+          <span class="title">正在与 {{activeSession.remark ? activeSession.remark:activeSession.user1Id }} 对话</span>
+          <span v-if="activeSession.user2Id" class="sub-title">已接线</span>
+          <span v-else class="sub-title wait">等待接线...</span>
+        </div>
+        <div class="header-ops">
+          <div class="header-file">
+            <div class="file-switch">
+              <el-switch v-model="fileSwitch" class="ml-2" @change="handlenfileSwitch" style="--el-switch-on-color: #13ce66; --el-switch-off-color: #ff4949"/> 
+            </div>
+            <div class="file-refresh">
+              <el-button :icon="Refresh" class="custom-refresh-btn" circle @click="handlenfileSwitchRefresh(activeSession)"></el-button>
+            </div>
+          </div>
+          <!-- <div class="tools-translate">
+            <a href="javascript:;" class="translate-toggle" :class="translateSettingForm.translateToggle ? 'translate-close':'translate-open'" @click="handleTranslateToggle">
+              <i class="iconfont " :class="translateSettingForm.translateToggle ? 'icon-close':'icon-open'"></i>
+              <span>翻译</span>
+            </a>
+            <el-popover
+              placement="bottom-end"
+              width="340"
+              trigger="click"
+              popper-class="translate-popover"
+            >
+              <div class="popover-content">
+                <el-form :model="translateSettingForm" label-position="left" label-width="80px" size="large"> 
+                  <el-form-item label="对方语言">
+                    <el-select v-model="translateSettingForm.targetLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
+                      <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="我方语言">
+                    <el-select v-model="translateSettingForm.sourceLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
+                      <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
+                    </el-select>
+                  </el-form-item>
+                  
+                  <div class="divider"></div>
+                  
+                  <div class="setting-item">
+                    <div class="item-info">
+                      <div class="label">发送翻译</div>
+                      <div class="sub-label">将发送的消息翻译成对方语言</div>
+                    </div>
+                    <el-switch v-model="translateSettingForm.sendTranslate" @change="saveTranslateConfig" />
+                  </div>
+                  
+                  <div class="preview-checkbox">
+                    <el-checkbox v-model="translateSettingForm.translatePreview" @change="saveTranslateConfig">翻译预览</el-checkbox>
+                  </div>
+
+                  <div class="setting-item">
+                    <div class="item-info">
+                      <div class="label">接收翻译</div>
+                      <div class="sub-label">将接收的消息翻译成我方语言</div>
+                    </div>
+                    <el-switch v-model="translateSettingForm.receiveTranslate" @change="saveTranslateConfig" />
+                  </div>
+                  
+                  <div class="divider"></div>
+                     <div class="setting-item">
+                    <div class="item-info">
+                      <div class="label">关闭发送含中文的消息</div>
+                      <div class="sub-label">关闭后禁止发送中文消息，禁止发送</div>
+                    </div>
+                    <el-switch v-model="translateSettingForm.sendMessageWithChinese" @change="saveTranslateConfig" />
+                  </div>
+                </el-form>
+              </div>
+            <template #reference>
+              <div class="translate-setting">
+                <i class="iconfont icon-setting"></i>
+              </div>
+            </template>
+            </el-popover>
+          </div> -->
+          <el-button v-if="!activeSession.user2Id" type="primary" size="mini" round @click="handleAccept">接入会话
+          </el-button>
+          <el-button :icon="Refresh" size="mini" circle @click="handleSelectSession(activeSession)"
+          ></el-button>
+       
+        </div>
+        
+      </div>
+
+      <div ref="messageList" class="message-container" @scroll="handleScroll">
+        <div v-if="pagination.loading" class="history-loading-status">
+          <i class="el-icon-loading"></i> 正在加载历史记录...
+        </div>
+        <div v-if="!pagination.hasMore && messages.length > 0" class="history-none-status">
+          已显示全部历史记录 
+        </div>
+        <div
+          v-for="msg in messages"
+          :key="msg.id || msg.tempId"
+          class="message-wrapper"
+          :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 || msg.messageStatus == 2 }]"
+          @contextmenu.prevent="isSelf(msg) && msg.messageStatus != 2 && handleContextMenu($event, msg)"
+        >
+          <div v-if="msg.messageType == 21" class="msg-system-text">
+            <span>{{ msg.content }}</span>
+          </div>
+
+          <template v-else>
+            <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle(msg)">{{ getMsgAvatarLabel(msg) }}</div>
+            <div class="msg-content-box">
+              <div class="msg-bubble">
+                <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
+                  <template v-if="msg.translatedContent">
+                    <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
+                                          <div class="translated-text">
+                      <template v-if="isSelf(msg)">
+                        <div class="translate-line">
+                          <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z"/><path d="M9 15L11 9L13 15"/><path d="M9.5 13H12.5"/></svg>
+                          <span class="translate-value">{{ msg.content }}</span>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div class="translate-line">
+                          <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+                          <span class="translate-value">{{ msg.translatedContent }}</span>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                  <template v-else>
+                    {{ msg.content }}
+                  </template>
+                </div>
+
+                <el-image
+                  v-else-if="msg.messageType == '1'"
+                  :src="msg.content"
+                  :preview-src-list="[msg.content]"
+                  class="img-content"
+                  fit="cover"
+                >
+                <template #error>
+                  <div class="image-slot"><i class="el-icon-picture"></i></div>
+                </template>
+                </el-image>
+
+                <div v-else-if="msg.messageType == '2'" class="file-content">
+                  <div class="file-info">
+                    <i class="el-icon-document"></i>
+                    <span class="file-name">{{ msg.content.split('/').pop() }}</span>
+                  </div>
+                  <el-link :href="msg.content" target="_blank" type="primary" :underline="false">下载文件</el-link>
+                </div>
+
+                <div v-else-if="msg.messageType == '3'" class="audio-content">
+                  <audio :src="msg.content" controls style="height: 30px; max-width: 200px;"/>
+                </div>
+
+                <div v-else-if="msg.messageType == '4'" class="video-content">
+                  <video :src="msg.content" controls style="max-width: 300px; border-radius: 4px;"/>
+                </div>
+              </div>
+              <div class="msg-meta">
+                {{ formatMsgTime(msg.createTime) }}
+                <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || activeSession?.user1Id || '对方') }} 已撤回)</span>
+                <span v-else class="msg-status" :class="msg.readList ? 'is-read' : 'is-unread'">
+                  {{ isSelf(msg) ? (msg.readList?'已读':'发送') : '已读' }} 
+                  <svg class="status-icon" viewBox="0 0 1024 1024" width="12" height="12">
+                    <path d="M512 0C229.23 0 0 229.23 0 512s229.23 512 512 512 512-229.23 512-512S794.77 0 512 0z m0 960C264.95 960 64 759.05 64 512S264.95 64 512 64s448 200.95 448 448-200.95 448-448 448z" fill="currentColor"></path>
+                    <path d="M725.33 346.67L448 624 298.67 474.67 253.33 520l194.67 194.67 322.67-322.67z" fill="currentColor"></path>
+                  </svg>
+                </span>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div v-if="typingPreview.visible" class="message-wrapper is-other typing-preview">
+          <div class="msg-avatar">U</div>
+          <div class="msg-content-box">
+            <div class="msg-bubble">
+              <div class="text-content">
+                <div class="origin-text">{{ typingPreview.content }}</div>
+                <div v-if="typingPreview.translatedContent" class="translated-text">
+                  <div class="translate-line">
+                    <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+                    <span class="translate-value">{{ typingPreview.translatedContent }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="typing-status">
+              <span>正在输入</span>
+              <span class="typing-dots"><i></i><i></i><i></i></span>
+              <span v-if="typingPreview.translating">翻译中...</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chat-footer">
+        <div class="footer-preview">
+          <TranslateNormalPreviewPanel
+            :visible="normalPreviewVisible"
+            v-model:text="normalPreviewText"
+            theme-color="#409eff"
+            @send="sendFromNormalPreviewPanel"
+            @close="closeNormalPreviewPanel"
+          />
+          <TranslateAiPolishPanel
+            :visible="aiPolishVisible"
+            v-model:options="aiPolishOptions"
+            v-model:selected-index="aiPolishSelectedIndex"
+            :show-zh="aiPolishShowZh"
+            :zh-lines="aiPolishZhLines"
+            theme-color="#409eff"
+            @send="sendFromAiPolishPanel"
+            @close="closeAiPolishPanel"
+            @retry-zh="retryAiPolishZhLine"
+            @update:show-zh="handleAiPolishShowZhChange"
+          />
+        </div>
+        <div class="footer-fy-type">
+          <FyTypeSelector
+            v-model="translateSettingForm.fyType"
+            theme-color="#409eff"
+            @change="handleFyTypeChange"
+            @gear-click="handleFyTypeGearClick"
+          />
+        </div>
+        <div class="footer-body">
+        <div class="footer-tools">
+          <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
+                     :before-upload="() => handleUploadStart('1')"
+                     :on-success="res=>handleUploadSuccess(res,'1')"
+                     :on-error="() => handleUploadError('1')"
+                     :disabled="uploadingImage"
+                     name="file"
+                     accept="image/png, image/jpeg, image/gif, image/jpg"
+          >
+            <el-icon :class="{ 'is-loading': uploadingImage }" :title="uploadingImage ? '图片上传中...' : '图片'" :size="20">
+              <component :is="uploadingImage ? Loading : Picture" />
+            </el-icon>
+          </el-upload>
+          <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
+                     :on-success="(res) => handleUploadSuccess(res, '2')" name="file"
+          >
+           <el-icon title="文件" :size="20" class="folder-icon">
+          <FolderAdd />
+          </el-icon>
+          </el-upload>
+        </div>
+        <div class="footer-input">
+          <div v-if="!activeSession.user2Id" class="input-lock-mask">
+            <el-button type="success" round size="large" @click="handleAccept">立即接线以发送消息</el-button>
+          </div>
+          <textarea v-model="messageText" placeholder="请输入消息内容..." @input="handleMessageInputChange" @keydown.enter.prevent="sendTextMessage"
+          ></textarea>
+       
+          <div v-if="translatingInput" class="translating-tip">
+            <el-icon class="translating-tip-icon is-loading" :size="20">
+              <Loading />
+            </el-icon>
+            <span>翻译中...</span>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <span class="status-indicator" :class="wsStatus">{{
+              wsStatus === 'connected' ? '服务已连接' : '重连中...'
+            }}</span>
+          <el-button type="primary" size="large" :disabled="translatingInput || !messageText.trim()" @click="sendTextMessage">发送
+            (Enter)
+          </el-button>
+        </div>
+        </div>
+      </div>
+    </template>
+
+    <div v-else class="chat-empty">
+      <div class="empty-holder">
+        <i class="el-icon-chat-line-round"></i>
+        <p>请选择左侧会话接入服务</p>
+      </div>
+    </div>
+  </div>
+  <ul v-show="contextMenuVisible" :style="{ left: contextMenuPosition.left + 'px', top: contextMenuPosition.top + 'px' }" class="custom-context-menu">
+    <li @click="handleRevoke">撤回</li>
+  </ul>
+
+  <el-dialog
+    title="翻译设置"
+    v-model="translateDialogVisible"
+    width="400px"
+    append-to-body
+  >
+    <el-form :model="translateSettingForm" label-width="100px" size="small">
+      <el-form-item label="对方语言">
+        <el-select v-model="translateSettingForm.targetLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
+          <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="我方语言">
+        <el-select v-model="translateSettingForm.sourceLanguage" filterable style="width: 100%" @change="saveTranslateConfig">
+          <el-option v-for="item in languageOptions" :key="item.code" :label="item.displayName || item.name" :value="item.code" />
+        </el-select>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="translateDialogVisible = false">取消</el-button>
+      <el-button type="primary" @click="handleConfirmTranslateSetting">确定</el-button>
+    </template>
+  </el-dialog>
+
+
+  <el-dialog title="修改备注" v-model="remarkDialogVisible" width="420px" append-to-body>
+    <el-form :model="remarkForm" label-width="70px">
+      <el-form-item label="备注">
+        <el-input
+          v-model="remarkForm.remark"
+          maxlength="50"
+          show-word-limit
+          clearable
+          placeholder="请输入备注"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <div class="dialog-footer">
+        <el-button @click="remarkDialogVisible = false">取 消</el-button>
+        <el-button type="primary" :loading="remarkSaving" @click="submitRemark">确 定</el-button>
+      </div>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup>
+import { inject, toRefs, ref, onMounted } from 'vue';
+import { Refresh, Loading, Picture, FolderAdd } from '@element-plus/icons-vue';
+import FyTypeSelector from './FyTypeSelector.vue';
+import TranslateNormalPreviewPanel from './TranslateNormalPreviewPanel.vue';
+import TranslateAiPolishPanel from './TranslateAiPolishPanel.vue';
+
+const ctx = inject('imContext');
+
+// Extract states as refs so they can be mutated/read in template just like local refs
+const { 
+  activeSession, fileSwitch, translateSettingForm, languageOptions,
+  messages, pagination, userInfo, typingPreview, previewTranslatedText,
+  isEditingPreview, uploadingImage, messageText, translatingInput,
+  normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
+  aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines,
+  wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
+  remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers
+} = toRefs(ctx.state);
+
+// Extract methods directly
+const {
+  handlenfileSwitch, handlenfileSwitchRefresh, handleTranslateToggle,
+  saveTranslateConfig, handleAccept, handleSelectSession, handleScroll,
+  handleContextMenu, isSelf, getMsgAvatarTheme, getMsgAvatarTitle,
+  getMsgAvatarLabel, formatMsgTime, handlePreviewDblClick, sendFromPreview,
+  handleUploadStart, handleUploadSuccess, handleUploadError,
+  handleMessageInputChange, sendTextMessage, handleRevoke,
+  handleConfirmTranslateSetting, submitRemark,
+  handleFyTypeChange, handleFyTypeGearClick,
+  sendFromNormalPreviewPanel, sendFromAiPolishPanel,
+  closeNormalPreviewPanel, closeAiPolishPanel,
+  retryAiPolishZhLine, handleAiPolishShowZhChange
+} = ctx.methods;
+
+const messageList = ref(null);
+const previewInput = ref(null);
+
+onMounted(() => {
+  if (ctx.domRefs) {
+    ctx.domRefs.messageList = messageList;
+    ctx.domRefs.previewInput = previewInput;
+  }
+});
+</script>
+
+<style scoped>
+/* 主聊天区 */
+.im-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #f5f7fa;
+}
+
+.im-main .chat-header {
+  height: 60px;
+  padding: 0 20px;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.im-main .chat-header .header-user { 
+  display: flex;
+  align-items: baseline;
+  flex-direction: column;
+}
+
+.im-main .chat-header .header-user .title {
+  font-weight: 600;
+  font-size: 15px;
+  color: #303133;
+  display: block;
+}
+
+.im-main .chat-header .header-user .sub-title {
+  font-size: 12px;
+  color: #67c23a;
+}
+
+.im-main .chat-header .header-user .sub-title.wait {
+  color: #e6a23c;
+}
+
+.im-main .chat-header .header-ops {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.im-main .chat-header .header-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 8px;
+  overflow: hidden;
+  height: 32px;
+  border: 1px solid rgba(70, 99, 237, 0.1);
+  padding: 0 16px;
+}
+
+.im-main .chat-header .header-file .file-refresh {
+  margin-left: 20px;
+}
+
+.im-main .chat-header .tools-translate {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  overflow: hidden;
+  height: 32px;
+  border: 1px solid rgba(70, 99, 237, 0.1);
+}
+
+.im-main .chat-header .tools-translate .translate-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background-color: #e8ecfc;
+  color: #4663ed;
+  padding: 0 12px;
+  height: 100%;
+  text-decoration: none;
+  transition: background-color 0.2s;
+}
+
+.im-main .chat-header .tools-translate .translate-toggle:hover {
+  background-color: #dbe3ff;
+}
+
+.im-main .chat-header .tools-translate .translate-toggle .iconfont {
+  font-size: 16px;
+}
+
+.im-main .chat-header .tools-translate .translate-toggle span {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.im-main .chat-header .tools-translate .translate-open {
+  color: #515a6e;
+  font-weight: 400;
+  background-color: #f2f3f5;
+}
+
+.im-main .chat-header .tools-translate .translate-setting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #666;
+  width: 38px;
+  height: 100%;
+  cursor: pointer;
+  position: relative;
+  border-left: 1px solid rgba(0, 0, 0, 0.05);
+  transition: background-color 0.2s;
+}
+
+.im-main .chat-header .tools-translate .translate-setting:hover {
+  background-color: #ededed;
+}
+
+.im-main .chat-header .tools-translate .translate-setting .iconfont {
+  font-size: 16px;
+}
+
+.im-main .chat-header .tools-translate .translate-setting::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  background-color: #ff4d4f;
+  border-radius: 50%;
+  border: 1.5px solid #f5f5f5;
+}
+
+/* 消息容器 */
+.im-main .message-container {
+  flex: 1;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.im-main .message-container .history-loading-status,
+.im-main .message-container .history-none-status {
+  text-align: center;
+  font-size: 12px;
+  color: #909399;
+  padding-bottom: 15px;
+}
+
+.im-main .message-container .message-wrapper {
+  display: flex;
+  margin-bottom: 20px;
+}
+
+.im-main .message-container .message-wrapper.is-self {
+  flex-direction: row-reverse;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box {
+  margin-right: 12px;
+  align-items: flex-end;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-bubble {
+  background: #409eff;
+  color: #fff;
+  border-radius: 12px 12px 2px 12px;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-avatar {
+  background: #409eff;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-content-box {
+  margin-left: 12px;
+  align-items: flex-start;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-bubble {
+  background: #fff;
+  color: #303133;
+  border-radius: 12px 12px 12px 2px;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-avatar {
+  background: #909399;
+}
+
+.is-customer {
+  background: #67c23a !important;
+}
+
+.im-main .message-container .message-wrapper.is-system .msg-system-text span {
+  background: rgba(0, 0, 0, 0.1);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 12px;
+  border-radius: 20px;
+}
+
+.im-main .message-container .message-wrapper .msg-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box {
+  display: flex;
+  flex-direction: column;
+  max-width: 70%;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble {
+  padding: 10px 14px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content {
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .translate-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .translate-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .translate-value {
+  word-break: break-all;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content.is-revoked {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.revoke-text {
+  color: #999;
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .origin-text {
+  margin-bottom: 4px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content .translated-text {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.05);
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.im-main .message-container .typing-preview .msg-bubble {
+  border: 1px dashed #d9e7f7;
+}
+
+.im-main .message-container .typing-preview .typing-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: #909399;
+}
+
+.im-main .message-container .typing-preview .typing-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.im-main .message-container .typing-preview .typing-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: typing-pulse 1s infinite ease-in-out;
+}
+
+.im-main .message-container .typing-preview .typing-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.im-main .message-container .typing-preview .typing-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-pulse {
+  0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .img-content {
+  max-width: 240px;
+  border-radius: 4px;
+  display: block;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content {
+  min-width: 180px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info i {
+  font-size: 24px;
+  margin-right: 8px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info .file-name {
+  font-size: 13px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .video-content video {
+  max-width: 300px;
+  border-radius: 4px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .audio-content audio {
+  height: 32px;
+  width: 220px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-meta {
+  font-size: 11px;
+  color: #c0c4cc;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-meta .msg-status {
+  margin-left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-meta .msg-status.is-read {
+  color: #67c23a;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-meta .msg-status.is-unread {
+  color: #c0c4cc;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-meta .msg-status .status-icon {
+  margin-left: 2px;
+}
+
+/* 底部输入区 */
+.im-main .chat-footer {
+  background: #fff;
+  border-top: 1px solid #ebeef5;
+}
+
+.im-main .chat-footer .footer-preview {
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.im-main .chat-footer .footer-fy-type {
+  padding: 8px 16px 0;
+}
+
+.im-main .chat-footer .footer-preview .translate-preview-box {
+  background: #f8f9fa;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  border: 1px dashed #dcdfe6;
+  z-index: 5;
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.im-main .chat-footer .footer-preview .translate-preview-box .preview-label {
+  color: #909399;
+  font-weight: 500;
+}
+
+.im-main .chat-footer .footer-preview .translate-preview-box .preview-text {
+  color: #4663ed;
+}
+
+.im-main .chat-footer .footer-preview .translate-preview-box .preview-input {
+  flex: 1;
+}
+
+.im-main .chat-footer .footer-body {
+  padding: 12px 16px;
+}
+
+.im-main .chat-footer .footer-tools {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 8px;
+}
+
+.im-main .chat-footer .footer-tools i {
+  font-size: 20px;
+  color: #606266;
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+
+.im-main .chat-footer .footer-tools i:hover {
+  color: #409eff;
+  transform: scale(1.1);
+}
+
+.im-main .chat-footer .footer-input {
+  position: relative;
+}
+
+.im-main .chat-footer .footer-input textarea {
+  width: 100%;
+  height: 80px;
+  border: none;
+  outline: none;
+  font-family: inherit;
+  font-size: 14px;
+  resize: none;
+  color: #303133;
+}
+
+.im-main .chat-footer .footer-input textarea::placeholder {
+  color: #c0c4cc;
+}
+
+.im-main .chat-footer .footer-input .translating-tip {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #409eff;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 8px;
+  pointer-events: none;
+  backdrop-filter: blur(2px);
+}
+
+.im-main .chat-footer .footer-input .translating-tip .translating-tip-icon {
+  color: #409eff;
+}
+
+.im-main .chat-footer .footer-input .input-lock-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.9);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.im-main .chat-footer .footer-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator {
+  font-size: 11px;
+  color: #909399;
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator.connected::before {
+  content: '● ';
+  color: #67c23a;
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator.disconnected::before {
+  content: '○ ';
+  color: #f56c6c;
+}
+
+.im-main .chat-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.im-main .chat-empty .empty-holder {
+  text-align: center;
+  color: #c0c4cc;
+}
+
+.im-main .chat-empty .empty-holder i {
+  font-size: 60px;
+  margin-bottom: 10px;
+}
+
+/* 右键菜单 */
+.custom-context-menu {
+  position: fixed;
+  z-index: 9999;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
+  padding: 5px 0;
+  margin: 0;
+  list-style: none;
+}
+.custom-context-menu li {
+  padding: 8px 20px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #606266;
+}
+.custom-context-menu li:hover {
+  background: #ecf5ff;
+  color: #409eff;
+}
+
+.custom-refresh-btn {
+  font-size: 18px;
+  padding: 8px;
+}
+</style>
+
+<style>
+/* 翻译气泡全局样式（非 scoped，影响 el-popover） */
+.translate-popover {
+  padding: 16px !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.1) !important;
+  border: none !important;
+}
+
+.translate-popover .popover-content .el-form-item {
+  margin-bottom: 12px;
+}
+
+.translate-popover .popover-content .el-form-item .el-form-item__label {
+  color: #333;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.translate-popover .popover-content .divider {
+  height: 1px;
+  background: #f0f0f0;
+  margin: 16px 0;
+}
+
+.translate-popover .popover-content .setting-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.translate-popover .popover-content .setting-item .item-info .label {
+  font-size: 14px;
+  color: #333;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.translate-popover .popover-content .setting-item .item-info .sub-label {
+  font-size: 12px;
+  color: #999;
+  line-height: 1.4;
+}
+
+.translate-popover .popover-content .preview-checkbox {
+  margin: -8px 0 16px 0;
+}
+
+.translate-popover .popover-content .preview-checkbox .el-checkbox__label {
+  font-size: 13px;
+  color: #666;
+}
+</style>
