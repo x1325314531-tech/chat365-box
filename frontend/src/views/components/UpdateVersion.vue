@@ -197,11 +197,11 @@ async function checkForUpdate(showTips = false) {
       : 'https://chat365.cc';
 
     // 将 /dev-api 替换成 完整域名 + /dev-api
-    let htmlContent = res.data[0].noticeContent;
+    let htmlContent = res?.data?.[0]?.noticeContent || '';;
    const fullDevApiPath = `${baseUrl}/dev-api`;
     htmlContent = htmlContent.replace(/\/dev-api/g, fullDevApiPath);
     releaseNotes.value = htmlContent;
-    installationPackageAddress.value = res.data[0].noticeFile
+    installationPackageAddress.value = res?.data?[0].noticeFile || ''
     }else{
     }
   }

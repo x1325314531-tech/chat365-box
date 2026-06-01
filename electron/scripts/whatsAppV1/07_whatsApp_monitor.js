@@ -789,9 +789,16 @@ function setupGlobalInputDelegation() {
 
         const footer = target.closest('footer');
         if (!footer) return;
-        const sendIcon = target.closest('span[data-icon="wds-ic-send-filled"]') ||
-            (target.nodeType === Node.ELEMENT_NODE && target.querySelector('[data-icon="wds-ic-send-filled"]'));
+        const sendButton = target.closest('button, [role="button"]');
+        const sendIcon = sendButton?.querySelector?.('span[data-icon="wds-ic-send-filled"]');
         if (!sendIcon) return;
+        if (e.detail > 1) {
+            console.log('[Send] 已拦截发送按钮连续点击，避免双击确认翻译预览并发送');
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            return;
+        }
         if (_isSendingProgrammatically) return;
 
         const inputText = getInputContent();

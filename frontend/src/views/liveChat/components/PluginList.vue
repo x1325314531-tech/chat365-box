@@ -24,18 +24,30 @@
       </div>
     </div>
 
-    <div v-if="plugins.length > 0" class="conversation-list">
+    <div v-if="sortedPlugins.length > 0" class="conversation-list" ref="conversationListRef">
       <div
-        v-for="item in plugins"
+        v-for="(item, index) in sortedPlugins"
         :key="item.id"
         class="conversation-card"
         :class="{
           'selected-card': activePluginId === item.id,
           'is-shrunk': openSidebar,
+          'drag-over': dragOverIndex === index && dragFromIndex !== null && dragFromIndex !== index,
+          'is-dragging': dragFromIndex === index,
+          'is-displaced': avatarDrag.moved && dragFromIndex !== null && dragFromIndex !== index && getCardDragStyle(index),
         }"
-        @click="handleSelectPlugin(item)"
+        :style="getCardDragStyle(index)"
+        @click="onPluginClick(index, item)"
       >
-        <div class="card-avatar-area">
+        <div
+          class="card-avatar-area"
+          @click.stop
+          @pointerdown="onPluginPointerDown($event, index, item)"
+          @pointermove="onPluginPointerMove($event, index)"
+          @pointerup="onPluginPointerUp($event, index, item)"
+          @pointercancel="onPluginPointerUp($event, index, item)"
+          @dragstart.prevent.stop
+        >
           <div class="avatar-wrapper">
             <el-avatar class="avatar" :size="42">
               <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
@@ -84,20 +96,34 @@
       </el-button>
     </div>
 
-    <div v-if="plugins.length > 0" class="conversation-list-horizontal">
+    <div v-if="sortedPlugins.length > 0" class="conversation-list-horizontal" ref="conversationListRef">
       <div
-        v-for="item in plugins"
+        v-for="(item, index) in sortedPlugins"
         :key="item.id"
         class="horizontal-card"
-        :class="{ 'selected-card': activePluginId === item.id }"
-        @click="handleSelectPlugin(item)"
+        :class="{
+          'selected-card': activePluginId === item.id,
+          'drag-over': dragOverIndex === index && dragFromIndex !== null && dragFromIndex !== index,
+          'is-dragging': dragFromIndex === index,
+          'is-displaced': avatarDrag.moved && dragFromIndex !== null && dragFromIndex !== index && getCardDragStyle(index),
+        }"
+        :style="getCardDragStyle(index)"
+        @click="onPluginClick(index, item)"
       >
         <el-badge
           v-if="getPluginUnreadCount(item) > 0"
           :value="getPluginUnreadCount(item)"
           type="danger"
         >
-          <div class="avatar-wrapper-horiz">
+          <div
+            class="avatar-wrapper-horiz"
+            @click.stop
+            @pointerdown="onPluginPointerDown($event, index, item)"
+            @pointermove="onPluginPointerMove($event, index)"
+            @pointerup="onPluginPointerUp($event, index, item)"
+            @pointercancel="onPluginPointerUp($event, index, item)"
+            @dragstart.prevent.stop
+          >
             <el-avatar class="avatar-row" :size="36">
               <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
             </el-avatar>
@@ -108,7 +134,15 @@
           </div>
         </el-badge>
         <template v-else>
-          <div class="avatar-wrapper-horiz">
+          <div
+            class="avatar-wrapper-horiz"
+            @click.stop
+            @pointerdown="onPluginPointerDown($event, index, item)"
+            @pointermove="onPluginPointerMove($event, index)"
+            @pointerup="onPluginPointerUp($event, index, item)"
+            @pointercancel="onPluginPointerUp($event, index, item)"
+            @dragstart.prevent.stop
+          >
             <el-avatar class="avatar-row" :size="36">
               <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
             </el-avatar>
@@ -135,7 +169,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, reactive, watch, computed } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import defaultAvatar from '@/assets/svgs/defaultAvatar.svg';
 
@@ -154,11 +188,229 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['refresh', 'select-plugin', 'layout-change']);
+const emit = defineEmits(['refresh', 'select-plugin', 'layout-change', 'reorder']);
 
 const openSidebar = ref(false);
 const isPlacedTop = ref(false);
+const conversationListRef = ref(null);
 
+// ========== 拖拽相关状态（参考 AsideCard.vue） ==========
+const dragFromIndex = ref(null);
+const dragOverIndex = ref(null);
+const AVATAR_DRAG_THRESHOLD_PX = 8;
+let suppressCardClickOnce = false;
+
+function createAvatarDragState(patch = {}) {
+  return {
+    active: false,
+    fromIndex: null,
+    startX: 0,
+    currentX: 0,
+    startY: 0,
+    currentY: 0,
+    startCardCenterX: 0,
+    startCardCenterY: 0,
+    cardWidth: 0,
+    cardHeight: 0,
+    moved: false,
+    ...patch,
+  };
+}
+const avatarDrag = ref(createAvatarDragState());
+
+// 本地可排序的插件列表（props.plugins 不可直接 mutate）
+const sortedPlugins = reactive([]);
+
+watch(
+  () => props.plugins,
+  (newVal) => {
+    // 保留已有顺序，只更新数据；首次加载直接同步
+    const newIds = newVal.map((p) => p.id);
+    const oldIds = sortedPlugins.map((p) => p.id);
+    if (oldIds.length === 0 || JSON.stringify(newIds) !== JSON.stringify(oldIds)) {
+      sortedPlugins.splice(0, sortedPlugins.length, ...newVal.map((p) => ({ ...p })));
+    }
+  },
+  { immediate: true, deep: false }
+);
+
+// ========== 拖拽轴与尺寸计算 ==========
+function getDragAxis() {
+  return isPlacedTop.value ? 'x' : 'y';
+}
+
+function getDragCardSelector() {
+  return isPlacedTop.value ? '.horizontal-card' : '.conversation-card';
+}
+
+function getListGapSize() {
+  const listEl = conversationListRef.value;
+  if (!listEl) return 0;
+  const style = window.getComputedStyle(listEl);
+  const gap = getDragAxis() === 'x' ? style.columnGap : style.rowGap;
+  return parseFloat(gap) || 0;
+}
+
+function getCardFullSize(cardEl) {
+  if (!cardEl) return 0;
+  const style = window.getComputedStyle(cardEl);
+  if (getDragAxis() === 'x') {
+    return cardEl.offsetWidth + (parseFloat(style.marginRight) || 0) + getListGapSize();
+  }
+  return cardEl.offsetHeight + (parseFloat(style.marginBottom) || 0) + getListGapSize();
+}
+
+function getBaseCardCenter(cardEl) {
+  const listEl = conversationListRef.value;
+  if (!listEl || !cardEl) return 0;
+  const listRect = listEl.getBoundingClientRect();
+  if (getDragAxis() === 'x') {
+    return listRect.left + cardEl.offsetLeft - listEl.scrollLeft + cardEl.offsetWidth / 2;
+  }
+  return listRect.top + cardEl.offsetTop - listEl.scrollTop + cardEl.offsetHeight / 2;
+}
+
+function resolveDropIndexByDragCenter() {
+  const listEl = conversationListRef.value;
+  if (!listEl) return null;
+  const cards = listEl.querySelectorAll(getDragCardSelector());
+  if (!cards.length) return null;
+  const from = dragFromIndex.value;
+  const drag = avatarDrag.value;
+  if (from === null || !drag.moved) return null;
+  const axis = getDragAxis();
+  const startCenter = axis === 'x' ? drag.startCardCenterX : drag.startCardCenterY;
+  const curCenter = startCenter + (axis === 'x' ? drag.currentX - drag.startX : drag.currentY - drag.startY);
+
+  if (curCenter > startCenter) {
+    let target = null;
+    for (let i = from + 1; i < cards.length; i++) {
+      if (curCenter > getBaseCardCenter(cards[i])) target = i;
+      else break;
+    }
+    return target;
+  }
+  if (curCenter < startCenter) {
+    for (let i = 0; i < from; i++) {
+      if (curCenter < getBaseCardCenter(cards[i])) return i;
+    }
+  }
+  return null;
+}
+
+function resetAvatarDragState() {
+  avatarDrag.value = createAvatarDragState();
+  dragFromIndex.value = null;
+  dragOverIndex.value = null;
+}
+
+function getDraggedCardSize() {
+  const listEl = conversationListRef.value;
+  const fromIdx = dragFromIndex.value;
+  if (!listEl || fromIdx === null) return 0;
+  const cardEl = listEl.querySelectorAll(getDragCardSelector())[fromIdx];
+  return getDragAxis() === 'x'
+    ? avatarDrag.value.cardWidth || getCardFullSize(cardEl)
+    : avatarDrag.value.cardHeight || getCardFullSize(cardEl);
+}
+
+// ========== 卡片拖拽样式 ==========
+function getCardDragStyle(index) {
+  const drag = avatarDrag.value;
+  if (!drag.moved || drag.fromIndex === null) return null;
+  const axis = getDragAxis();
+  if (drag.fromIndex === index) {
+    const translate = axis === 'x' ? drag.currentX - drag.startX : drag.currentY - drag.startY;
+    return { transform: axis === 'x' ? `translateX(${translate}px)` : `translateY(${translate}px)` };
+  }
+  const target = dragOverIndex.value;
+  if (target === null || target === drag.fromIndex) return null;
+  const cardSize = getDraggedCardSize();
+  if (!cardSize) return null;
+  let translate = 0;
+  if (drag.fromIndex < target && index > drag.fromIndex && index <= target) {
+    translate = -cardSize;
+  } else if (drag.fromIndex > target && index >= target && index < drag.fromIndex) {
+    translate = cardSize;
+  }
+  if (!translate) return null;
+  return { transform: axis === 'x' ? `translateX(${translate}px)` : `translateY(${translate}px)` };
+}
+
+// ========== Pointer 事件处理（拖拽核心） ==========
+function onPluginPointerDown(e, index, item) {
+  if (props.loading) return;
+  e.preventDefault();
+  const cardEl = e.currentTarget.closest('.conversation-card, .horizontal-card');
+  avatarDrag.value = createAvatarDragState({
+    active: true,
+    fromIndex: index,
+    startX: e.clientX,
+    currentX: e.clientX,
+    startY: e.clientY,
+    currentY: e.clientY,
+    startCardCenterX: getBaseCardCenter(cardEl),
+    startCardCenterY: getBaseCardCenter(cardEl),
+    cardWidth: getCardFullSize(cardEl),
+    cardHeight: getCardFullSize(cardEl),
+  });
+  dragFromIndex.value = null;
+  dragOverIndex.value = null;
+  e.currentTarget.setPointerCapture(e.pointerId);
+}
+
+function onPluginPointerMove(e, index) {
+  if (!avatarDrag.value.active || avatarDrag.value.fromIndex !== index) return;
+  e.preventDefault();
+  avatarDrag.value.currentX = e.clientX;
+  avatarDrag.value.currentY = e.clientY;
+  if (!avatarDrag.value.moved) {
+    const delta = getDragAxis() === 'x'
+      ? Math.abs(e.clientX - avatarDrag.value.startX)
+      : Math.abs(e.clientY - avatarDrag.value.startY);
+    if (delta < AVATAR_DRAG_THRESHOLD_PX) return;
+    avatarDrag.value.moved = true;
+    dragFromIndex.value = index;
+  }
+  const dropIdx = resolveDropIndexByDragCenter();
+  if (dropIdx !== null && dropIdx !== avatarDrag.value.fromIndex) {
+    dragOverIndex.value = dropIdx;
+  } else {
+    dragOverIndex.value = null;
+  }
+}
+
+function onPluginPointerUp(e, index, item) {
+  if (!avatarDrag.value.active || avatarDrag.value.fromIndex !== index) return;
+  const from = avatarDrag.value.fromIndex;
+  const moved = avatarDrag.value.moved;
+  const to = dragOverIndex.value;
+  resetAvatarDragState();
+  try { e.currentTarget.releasePointerCapture(e.pointerId); } catch (_) {}
+
+  if (moved && to !== null && to !== from) {
+    // 本地重排
+    const [movedItem] = sortedPlugins.splice(from, 1);
+    sortedPlugins.splice(to, 0, movedItem);
+    // 通知父组件保存新顺序
+    emit('reorder', sortedPlugins.map((p) => p.id));
+    suppressCardClickOnce = true;
+    return;
+  }
+  if (!moved) {
+    handleSelectPlugin(item);
+  }
+}
+
+function onPluginClick(index, item) {
+  if (suppressCardClickOnce) {
+    suppressCardClickOnce = false;
+    return;
+  }
+  handleSelectPlugin(item);
+}
+
+// ========== 原有逻辑 ==========
 const handleShrink = () => {
   openSidebar.value = !openSidebar.value;
 };
@@ -377,6 +629,8 @@ const isPluginOnline = (item) => {
   align-items: center;
   flex-shrink: 0;
   border-radius: 8px;
+  cursor: move;
+  touch-action: none;
 }
 
 .card-content-area {
@@ -594,6 +848,41 @@ const isPluginOnline = (item) => {
 
 .conversation-list-horizontal::-webkit-scrollbar-thumb {
   background-color: #eaeaea;
+}
+
+/* ========== 拖拽样式 ========== */
+.conversation-card.drag-over {
+  border-top: 2px solid #2b91ff;
+}
+.conversation-card.is-displaced,
+.horizontal-card.is-displaced {
+  transition: transform 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.conversation-card.is-dragging,
+.horizontal-card.is-dragging {
+  opacity: 0.92;
+  z-index: 10;
+  box-shadow: 0 10px 24px rgba(43, 145, 255, 0.18);
+  transition: none;
+  pointer-events: none;
+  will-change: transform;
+}
+.horizontal-card.drag-over {
+  border-left-color: #2b91ff;
+}
+
+/* 头像区域拖拽光标 */
+.conversation-card.is-dragging .card-avatar-area,
+.card-avatar-area:active {
+  cursor: move;
+}
+.avatar-wrapper-horiz {
+  cursor: move;
+  touch-action: none;
+}
+.horizontal-card.is-dragging .avatar-wrapper-horiz,
+.avatar-wrapper-horiz:active {
+  cursor: move;
 }
 
 .horizontal-card {

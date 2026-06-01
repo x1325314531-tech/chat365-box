@@ -280,7 +280,7 @@ function registerWindowReadyIpc({
         Log.info('[open-ai-drawer] Find card via active_status fallback (FaceBook)');
       }
 
-      const conversationId = String(data.sessionKey || data.conversationId || data.chatId || '');
+      const conversationId = String(data.chatId || data.conversationId || '');
       const resolvedCardId = String(card?.card_id || '');
       Log.info(`[open-ai-drawer] Resolved cardId: ${resolvedCardId} for processId: ${processId}, conversationId: ${conversationId}`);
       const rawText = data.originalText ?? data.text ?? '';
@@ -328,12 +328,11 @@ function registerWindowReadyIpc({
       }
 
       const resolvedCardId = String(card?.card_id || '');
-      const conversationId = String(data.sessionKey || data.conversationId || data.chatId || '');
+      const conversationId = String(data.chatId || data.conversationId || '');
       
       mainWin.webContents.send('chat-id-change', {
         chatId: conversationId,
         conversationId,
-        sessionKey: conversationId,
         cardId: resolvedCardId,
         cardStatus: card.active_status,
       });
@@ -409,7 +408,18 @@ function registerWindowReadyIpc({
       if (!fileName) {
         Log.warn('[execute-js-operation] 没有找到该地址对应的js代码：', url);
         return;
-      } 
+      }
+
+
+
+      if (fileName === 'WhatsApp') {
+        const h2cPath = path.join(scriptsDir, 'html2canvas.min.js');
+        if (fs.existsSync(h2cPath)) {
+          Log.info('同步注入 html2canvas.min.js');
+          const h2cContent = fs.readFileSync(h2cPath, 'utf-8');
+          await senderWebContents.executeJavaScript(h2cContent);
+        }
+      }
       // 通用脚本平台，注入 common_ui.js(优先级比较高)
       const use_common_script_platforms = new Set(['FaceBook', 'Telegram', 'Browser', 'X', 'WhatsApp']);
       if (use_common_script_platforms.has(fileName)) {
@@ -424,14 +434,10 @@ function registerWindowReadyIpc({
       }
 
       let targetDirOrFileName = fileName;
+       Log.info('fileName' , fileName);
+      
       // if (fileName === 'WhatsApp') {
       //   targetDirOrFileName = 'whatsAppV1';
-      //   const h2cPath = path.join(scriptsDir, 'html2canvas.min.js');
-      //   if (fs.existsSync(h2cPath)) {
-      //     Log.info('同步注入 html2canvas.min.js');
-      //     const h2cContent = fs.readFileSync(h2cPath, 'utf-8');
-      //     await senderWebContents.executeJavaScript(h2cContent);
-      //   }
       // }
       const bundlePath = path.join(scriptsDir, `${targetDirOrFileName}`);
       let pathsToInject;

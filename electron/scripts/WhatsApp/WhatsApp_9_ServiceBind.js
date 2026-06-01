@@ -16,6 +16,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.setupWhatsAppFansSync?.();
   };
 
   const startWhenReady = () => {
@@ -32,6 +33,7 @@
       ctx.emitWhatsAppUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
+      ctx.setupWhatsAppFansSync?.();
     }, 500);
   });
 })();

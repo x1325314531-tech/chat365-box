@@ -28,8 +28,8 @@ export default defineConfig(({ command, mode }) => {
       proxy: {
         '/box': {
           // 本地联调：与本机/局域网后端一致（无后端时请改为可访问的 API 根地址）
-          // target: 'http://192.168.3.18:38080/box',
-          target: 'https://chat365.cc/api/box',
+          target: 'http://192.168.3.18:38080/box',
+          // target: 'https://chat365.cc/api/box',
           changeOrigin: true,
           ws: true,
           rewrite: (path) => path.replace(/^\/box/, ''),

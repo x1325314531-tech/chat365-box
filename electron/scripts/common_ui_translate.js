@@ -792,6 +792,7 @@
 
     // --- typeSelector：翻译模式切换器 ---
     const showTypeSelector = () => {
+      console.log(typeSelectorRoot);
       if (!typeSelectorRoot) {
         typeSelectorRoot = document.createElement('div');
         typeSelectorRoot.id = '__chat365_fy_setting__';

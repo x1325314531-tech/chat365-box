@@ -3,10 +3,10 @@
  */
 (() => {
   const ctx = window.__chat365_wa_ctx;
-  if (!ctx?.ipc) return;
-  if (window._state_wa_?.sendTranslateBound) return;
+  
+  if (!ctx?.ipc) {return;}
+  if (window._state_wa_?.sendTranslateBound) {;return;}
   (window._state_wa_ = window._state_wa_ || {}).sendTranslateBound = true;
-
   const ipc = ctx.ipc;
   const FT = window.Chat365FyType;
   if (!FT || typeof window.createChat365TranslateSendUi !== 'function') return;
