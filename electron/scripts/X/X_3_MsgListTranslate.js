@@ -16,6 +16,13 @@
   const TRANS_OUT_CLASS = '__chat365_x_msg_translate_out__';
   const RETRY_CLASS = '__chat365_x_msg_translate_retry__';
   const RETRY_BTN_CLASS = '__chat365_x_msg_translate_retry_btn__';
+  const MEDIA_WRAP_ATTR = 'data-chat365-x-media-trans-wrap';
+  const MEDIA_RESULT_ATTR = 'data-chat365-x-media-trans-result';
+  const X_IMAGE_WRAP_CLASS = '__chat365_x_image_wrap__';
+  const X_IMAGE_BTN_CLASS = '__chat365_x_image_btn__';
+  const X_IMAGE_RESULT_CLASS = '__chat365_x_image_result__';
+  const X_IMAGE_BTN_LABEL = '翻译图片';
+  const X_MEDIA_BTN_LOADING_LABEL = '翻译中...';
 
   const translationResultCache = new Map();
   const completedTranslationKeys = new Set();
@@ -82,6 +89,34 @@
     return false;
   };
 
+  const extractTranslatedText = (value) => {
+    if (value == null) return '';
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text.startsWith('{') || text.startsWith('[')) {
+        try {
+          return extractTranslatedText(JSON.parse(text));
+        } catch (_) {}
+      }
+      return text;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const text = extractTranslatedText(item);
+        if (text) return text;
+      }
+      return '';
+    }
+    if (typeof value === 'object') {
+      const keys = ['translatedContent', 'sumDst', 'translatedText', 'translation', 'targetText', 'text', 'result', 'content', 'source', 'data', 'raw'];
+      for (const key of keys) {
+        const text = extractTranslatedText(value[key]);
+        if (text) return text;
+      }
+    }
+    return '';
+  };
+
   const ensureMessageTranslationStyle = () => {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
@@ -92,6 +127,15 @@
       .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(0,0,0,.45); color: rgb(15,20,25); text-align: left; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; justify-content: flex-end; }
       .${RETRY_BTN_CLASS} { border: 0; cursor: pointer; border-radius: 999px; padding: 5px 9px; font-size: 12px; background: #000; color: #fff; }
+      .${X_IMAGE_WRAP_CLASS} { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; max-width: 100%; pointer-events: auto; box-sizing: border-box; }
+      .${X_IMAGE_WRAP_CLASS}.--out { margin-left: auto; align-items: flex-end; }
+      .${X_IMAGE_WRAP_CLASS}.--in { margin-right: auto; align-items: flex-start; }
+      .${X_IMAGE_BTN_CLASS} { border: 0; outline: none; cursor: pointer; border-radius: 999px; padding: 6px 14px; font-size: 12px; line-height: 16px; font-weight: 600; color: #fff; background: #000; transition: opacity .15s ease; margin-bottom: 3px; }
+      .${X_IMAGE_WRAP_CLASS}.--in .${X_IMAGE_BTN_CLASS} { background: rgb(239, 243, 244); color: rgb(15, 20, 25); border: 1px solid rgba(0,0,0,.08); }
+      .${X_IMAGE_BTN_CLASS}:disabled { cursor: default; opacity: 0.65; }
+      .${X_IMAGE_RESULT_CLASS} { box-sizing: border-box; width: 100%; padding: 8px 11px; border-radius: 16px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: #000; }
+      .${X_IMAGE_WRAP_CLASS}.--out .${X_IMAGE_RESULT_CLASS},
+      .${X_IMAGE_WRAP_CLASS}.--in .${X_IMAGE_RESULT_CLASS} { background: rgb(239, 243, 244); border: 1px solid rgba(0,0,0,.06); }
     `;
     (document.head || document.documentElement).appendChild(style);
   };
@@ -161,6 +205,155 @@
 
   const removeTranslationBlock = (messageItem) => {
     messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+  };
+
+  const removeMsgItemImageTranslateUi = (messageItem) => {
+    messageItem?.querySelectorAll?.(`[${MEDIA_WRAP_ATTR}="image"]`).forEach((node) => node.remove());
+  };
+
+  const getMsgItemImage = (messageItem) => {
+    if (!messageItem) return null;
+    const imgs = Array.from(messageItem.querySelectorAll('img')).filter((img) => {
+      if (img.closest(`[${MEDIA_WRAP_ATTR}="image"]`)) return false;
+      if (img.closest(`[${TRANS_BLOCK_ATTR}="1"]`)) return false;
+      const alt = String(img.getAttribute('alt') || '').trim().toLowerCase();
+      if (alt && !/attachment|photo|image|图片|照片/.test(alt)) return false;
+      const src = String(img.currentSrc || img.src || img.getAttribute('src') || '');
+      if (!/^(data:image|blob:|https?:\/\/)/i.test(src)) return false;
+      const rect = img.getBoundingClientRect?.();
+      const w = Number(img.naturalWidth || rect?.width || 0);
+      const h = Number(img.naturalHeight || rect?.height || 0);
+      return w >= 64 && h >= 64;
+    });
+    return imgs[0] || null;
+  };
+
+  const blobToDataUrl = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('读取图片数据失败'));
+      reader.readAsDataURL(blob);
+    });
+
+  const getImageDataUrlForTranslate = async (imageEl) => {
+    const src = String(imageEl?.currentSrc || imageEl?.src || imageEl?.getAttribute?.('src') || '').trim();
+    if (src.startsWith('data:image/')) return src;
+    if (src) {
+      try {
+        const res = await fetch(src, { credentials: 'include' });
+        if (res?.ok) return await blobToDataUrl(await res.blob());
+      } catch (_) {}
+    }
+    if (typeof window.html2canvas === 'function') {
+      const target = imageEl.closest('.relative') || imageEl.parentElement || imageEl;
+      const canvas = await window.html2canvas(target, {
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: null,
+        scale: 2,
+        logging: false,
+      });
+      const dataUrl = canvas.toDataURL('image/png', 0.92);
+      if (dataUrl && dataUrl.length > 200) return dataUrl;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = imageEl.naturalWidth || imageEl.clientWidth;
+    canvas.height = imageEl.naturalHeight || imageEl.clientHeight;
+    const canvasCtx = canvas.getContext('2d');
+    canvasCtx.drawImage(imageEl, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png', 0.92);
+  };
+
+  const mountWrapperBelowImage = (messageItem, imageEl, wrapper) => {
+    if (!messageItem || !imageEl || !wrapper) return;
+    const relativeWrap = imageEl.closest('.relative');
+    const width = Math.round(imageEl.getBoundingClientRect?.().width || 0);
+    if (width > 0) wrapper.style.width = `${Math.min(Math.max(width, 120), 400)}px`;
+    if (relativeWrap && messageItem.contains(relativeWrap)) {
+      relativeWrap.appendChild(wrapper);
+      return;
+    }
+    const parent = imageEl.parentElement;
+    if (parent && messageItem.contains(parent)) {
+      if (imageEl.nextSibling) parent.insertBefore(wrapper, imageEl.nextSibling);
+      else parent.appendChild(wrapper);
+      return;
+    }
+    messageItem.appendChild(wrapper);
+  };
+
+  const ensureMsgItemTranslateImage = async (messageItem) => {
+    if (!messageItem || !document.contains(messageItem)) return;
+    if (messageItem.querySelector(`[${MEDIA_WRAP_ATTR}="image"]`)) return;
+    const imageEl = getMsgItemImage(messageItem);
+    if (!imageEl) return;
+
+    const cfg = await fetchTranslateConfigNew();
+    if (!isReceiveAutoTranslateEnabled(cfg)) return;
+
+    const direction = getMessageDirection(messageItem);
+    const wrapper = document.createElement('div');
+    wrapper.className = `${X_IMAGE_WRAP_CLASS} ${direction === 'outgoing' ? '--out' : '--in'}`;
+    wrapper.setAttribute(MEDIA_WRAP_ATTR, 'image');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = X_IMAGE_BTN_CLASS;
+    btn.textContent = X_IMAGE_BTN_LABEL;
+    btn.title = X_IMAGE_BTN_LABEL;
+
+    const resultLine = document.createElement('div');
+    resultLine.className = X_IMAGE_RESULT_CLASS;
+    resultLine.setAttribute(MEDIA_RESULT_ATTR, '1');
+    resultLine.style.display = 'none';
+
+    const runImageTranslate = async () => {
+      if (btn.disabled) return;
+      const account = await ctx.fetchAccountInfo?.();
+      if (account && Number(account.imageTranslated) === 0) {
+        window.electronAPI?.showNotification?.({
+          message: '无图片翻译权限，请联系管理员开启',
+          type: 'is-danger',
+          duration: 1500,
+        });
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = X_MEDIA_BTN_LOADING_LABEL;
+      btn.title = X_MEDIA_BTN_LOADING_LABEL;
+      resultLine.style.display = 'none';
+      resultLine.textContent = '';
+      try {
+        const imageData = await getImageDataUrlForTranslate(imageEl);
+        const messageId = String(messageItem.getAttribute('data-testid') || '').replace(/^message-/, '');
+        const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.translateImage', {
+          imageData,
+          messageId,
+          ...optionalSessionKeyPayload(),
+        });
+        if (!res?.success) throw new Error(res?.msg || '图片翻译失败');
+        resultLine.textContent = extractTranslatedText(res?.data) || '图片翻译无返回';
+        resultLine.style.display = '';
+      } catch (error) {
+        resultLine.textContent = error?.message || '图片翻译失败';
+        resultLine.style.display = '';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = X_IMAGE_BTN_LABEL;
+        btn.title = X_IMAGE_BTN_LABEL;
+      }
+    };
+
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void runImageTranslate();
+    });
+
+    wrapper.appendChild(btn);
+    wrapper.appendChild(resultLine);
+    mountWrapperBelowImage(messageItem, imageEl, wrapper);
   };
 
   const insertTranslationBlock = (messageItem, host, realText, messageKey) => {
@@ -269,12 +462,14 @@
   const renderTranslationUiForMessages = () => {
     ensureMessageTranslationStyle();
     getConversationMessageItems().forEach((item) => {
+      ensureMsgItemTranslateImage(item).catch(() => {});
       renderMessageTranslationLine(item).catch(() => {});
     });
   };
 
   const clearRenderedTranslations = () => {
     document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    document.querySelectorAll(`[${MEDIA_WRAP_ATTR}="image"]`).forEach((node) => node.remove());
   };
 
   const onTranslateConfigNewUpdated = async () => {
@@ -318,6 +513,7 @@
       for (const mutation of mutations) {
         const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
         if (targetEl?.closest?.(`[${TRANS_BLOCK_ATTR}="1"]`)) continue;
+        if (targetEl?.closest?.(`[${MEDIA_WRAP_ATTR}="image"]`)) continue;
         shouldRun = true;
         break;
       }
