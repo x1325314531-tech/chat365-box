@@ -25,6 +25,18 @@
     return fromDom || raw;
   };
 
+  /** 与 UserPersona/index.vue parseRawId 一致，作为 user_profile.app_id / 远端 appId */
+  const parsePersonaAppIdForDb = (cid) => {
+    if (!cid) return '';
+    const strId = String(cid).trim();
+    if (!strId) return '';
+    if (strId.includes(':')) {
+      const parts = strId.split(':');
+      return `+${parts[parts.length - 1]}`;
+    }
+    return strId.split('@')[0];
+  };
+
   /** 接口返回后写入缓存，DOM 被 WA 重绘时无需再等 IPC 即可回写备注 */
   const personaNickBySessionKey = new Map();
 
@@ -529,20 +541,23 @@
     ctx.ipc.on('update-contact-nickname', (_event, data) => {
       const platform = String(data?.platform || '').trim();
       if (platform !== 'WhatsApp') return;
-      const appId = resolvePersonaAppId(data?.appId || data?.phone || data?.sessionKey || '');
+      const rawId = String(data?.appId || data?.phone || data?.sessionKey || '').trim();
+      const appIdForDb = parsePersonaAppIdForDb(rawId);
       const nickname = String(data?.nickname || '').trim();
-      if (!appId || !nickname) return;
-      try {
-        ctx.invokeWithPlatform('controller.userProfileCtr.upsertFbUserPersonaNickName', {
-          appId,
-          nickName: nickname,
-        }).catch(() => {});
-      } catch (_) {}
-      rememberPersonaNick(appId, nickname);
-      const item = findListItemForPersonaRow(appId);
-      if (item) applyPersonaLabelToListItem(item, appId, nickname);
+      if (!appIdForDb || !nickname) return;
+      // try {
+      //   ctx.invokeWithPlatform('controller.userProfileCtr.fetchAndUpsertUserProfile', {
+      //     appId: appIdForDb,
+      //     platform: 'WhatsApp',
+      //   }).catch(() => {});
+      // } catch (_) {}
+      rememberPersonaNick(appIdForDb, nickname);
+      const listLookupId = resolvePersonaAppId(rawId) || rawId;
+      if (listLookupId && listLookupId !== appIdForDb) rememberPersonaNick(listLookupId, nickname);
+      const item = findListItemForPersonaRow(listLookupId);
+      if (item) applyPersonaLabelToListItem(item, listLookupId, nickname);
       const curKey = String(ctx.resolveShellSessionKey?.() || '').trim();
-      if (curKey && curKey === appId) {
+      if (curKey && parsePersonaAppIdForDb(curKey) === appIdForDb) {
         const headerName = ctx.getElement_CurrentChatHeaderName?.();
         const systemName = resolveSystemNameForNickEl(headerName);
         syncChatHeaderNickname(formatPersonaLabel(systemName, nickname));

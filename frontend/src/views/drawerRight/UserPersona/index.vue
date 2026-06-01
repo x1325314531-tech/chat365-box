@@ -67,7 +67,29 @@ const ipcApiRoute = {
   updateUserInfo: 'controller.user.updateUserInfo',
   getUserPortrait: 'controller.user.getUserPortrait',
   deleteFollowRecord: 'controller.user.deleteFollowRecord',
+  upsertUserProfile: 'controller.userProfileCtr.upsertUserProfile',
 };
+
+/** 远端画像 data → 本地 user_profile（appId=conversationId，appIdCurrent=号码） */
+const upsertUserProfileToLocalDb = async (profileData) => {
+  const conversationId = String(props.conversationId || '').trim();
+  const platform = String(props.profilePlatform || '').trim();
+  const appIdCurrent = String(
+    profileData?.appId || formData.value.phone_number || '',
+  ).trim();
+  if (!conversationId || !platform || !profileData) return;
+  try {
+    await ipc.invoke(ipcApiRoute.upsertUserProfile, {
+      appId: appIdCurrent ,
+      nickName: profileData.nickName,
+      platform,
+      profile: profileData,
+    });
+  } catch (err) {
+    console.error('upsertUserProfileToLocalDb failed:', err);
+  }
+};
+
 //获取平台字典
 const getplatformList = async () => { 
   try {
@@ -146,6 +168,7 @@ const getUserPortraitData = () => {
       if (data.record && Array.isArray(data.record)) {
         followUpRecords.value = data.record;
       }
+      upsertUserProfileToLocalDb(data);
     } else {
       isEditProfile.value = false;
       // Reset form on new profile, keep phone number
@@ -323,6 +346,18 @@ const formatDate = (date) => {
   return `${year}-${month}-${day}`;
 };
 
+/** 保存成功后：拉远端最新画像并同步本地库 */
+const syncUserProfileToLocal = async () => {
+  const appId = String(formData.value.phone_number || '').trim();
+  if (!appId || appId === 'default') return;
+  try {
+    const res = await post('/app/profiles/getByAppId', { appId }, { showError: false });
+    if (res?.code === 200 && res.data) await upsertUserProfileToLocalDb(res.data);
+  } catch (err) {
+    console.error('syncUserProfileToLocal failed:', err);
+  }
+};
+
 const confirmClick = () => {
   const accountInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   
@@ -376,6 +411,7 @@ const confirmClick = () => {
         };
         ipc.invoke('controller.window.sendToWv', JSON.parse(JSON.stringify(payload)));
       }
+      syncUserProfileToLocal();
     }
   }).catch(err => {
     console.error('Save profile failed:', err);
@@ -384,7 +420,6 @@ const confirmClick = () => {
     }
   });
 };
-
 </script>
 
 <template>

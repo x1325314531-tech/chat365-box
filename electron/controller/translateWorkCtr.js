@@ -10,17 +10,19 @@ const { translateText, translateImage: translateImageMedia, translateVoice: tran
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const {
   getDefaultConfigTranslate,
-  mergeConfigTranslate,
   getTranslateConfigStorageKey,
   normalizePlatformId,
 } = require('../config/default-config-translate');
+const {
+  resolvePlatformConfig,
+  resolveTranslateConfigNew,
+} = require('../lib/translate-config-resolver');
 
 function normalizeEnglishDialect(v) {
   return v === 'british' ? 'british' : 'american';
 }
 
 const TRANSLATE_CACHE_RECEIVE_TABLE = 'translate_cache_receive';
-const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
 const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
 const receiveTranslateInFlightMap = new Map();
 const msg_tip_block_chinese = '对不起，翻译结果有中文！您在“发送设置”中开启了“禁止发送中文”。您可以重新翻译或者编辑再发送。如要解除中文限制，请到右侧翻译设置。';
@@ -50,82 +52,11 @@ class TranslateWorkCtrController {
   }
 
   async getTranslateConfigNewResolved(opts = {}) {
-    const platform = normalizePlatformId(opts.platform);
-    if (!platform) {
-      Log.error('[translateWorkCtr.getTranslateConfigNewResolved] platform is required');
-      return {};
-    }
-    const base = this._resolveTranslateConfigNew(null, platform);
-    const sessionKey = String(opts.sessionKey || '').trim();
-    if (!sessionKey) return base;
-    try {
-      const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
-      const raw = row?.config_json;
-      if (!raw) return base;
-      const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (rowObj.IsIndependentConfig !== true) return base;
-      return this._resolveTranslateConfigNew(
-        {
-          ...base,
-          ...rowObj,
-          sendSettings: { ...base.sendSettings, ...(rowObj.sendSettings || {}) },
-          receiveSettings: { ...base.receiveSettings, ...(rowObj.receiveSettings || {}) },
-          uiState: { ...base.uiState, ...(rowObj.uiState || {}) },
-          IsIndependentConfig: true,
-        },
-        platform,
-      );
-    } catch (err) {
-      Log.warn('[translateWorkCtr.getTranslateConfigNewResolved] merge session failed:', err?.message || err);
-      return base;
-    }
-  }
-
-  async saveIndependentTranslateConfigSession(args = {}) {
-    const sessionKey = String(args.sessionKey || '').trim();
-    const payload = args.payload;
-    if (!sessionKey || !payload || typeof payload !== 'object') {
-      return { success: false, msg: 'sessionKey or payload missing' };
-    }
-    try {
-      await app.sdb.replace(TRANSLATE_CONFIG_SESSION_TABLE, {
-        session_key: sessionKey,
-        config_json: JSON.stringify(payload),
-        updated_at: Date.now(),
-      });
-      return { success: true, config: payload };
-    } catch (err) {
-      Log.error('[translateWorkCtr.saveIndependentTranslateConfigSession]', err);
-      return { success: false, msg: err?.message || String(err) };
-    }
-  }
-
-  async deleteIndependentTranslateConfigSession(args = {}) {
-    const sessionKey = String(args.sessionKey || '').trim();
-    if (!sessionKey) return { success: false, msg: 'sessionKey missing' };
-    try {
-      await app.sdb.delete(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
-      return { success: true };
-    } catch (err) {
-      Log.error('[translateWorkCtr.deleteIndependentTranslateConfigSession]', err);
-      return { success: false, msg: err?.message || String(err) };
-    }
+    return resolveTranslateConfigNew(opts);
   }
 
   _resolveTranslateConfigNew(passedConfig, platform = 'facebook') {
-    const p = normalizePlatformId(platform || 'facebook');
-    if (passedConfig && typeof passedConfig === 'object') {
-      return mergeConfigTranslate(passedConfig);
-    }
-    try {
-      const raw = getConfigJsonStorage().getItem(getTranslateConfigStorageKey(p));
-      if (raw && typeof raw === 'object') {
-        return mergeConfigTranslate(raw);
-      }
-    } catch (_) {
-      /* ignore */
-    }
-    return mergeConfigTranslate(null);
+    return resolvePlatformConfig(passedConfig, platform);
   }
 
   async getDefaultTranslateConfigNew(args = {}) {

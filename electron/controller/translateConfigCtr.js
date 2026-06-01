@@ -10,8 +10,13 @@ const {
   normalizePlatformId,
   getTranslateConfigStorageKey,
 } = require('../config/default-config-translate');
-
-const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
+const {
+  readSessionConfigJson,
+  saveSessionConfigJson,
+  deleteSessionConfigJson,
+  resolveTranslateConfigNew,
+  mergeIndependentTranslatePayload,
+} = require('../lib/translate-config-resolver');
 const ALLOWED_FY_TYPES = new Set([0, 1, 2, 5, 6, 9]);
 
 function normalizeFyTypeValue(value) {
@@ -52,194 +57,83 @@ class TranslateConfigCtrController extends Controller {
   }
 
   /**
-   * 保存翻译配置(新)：全局写入 translateConfigV3_{platform}；独立配置写 session.db。
-   * args 须含 platform；全局分支委托 saveTranslateCfgByPlatform_onFile。
+   * 保存翻译配置(新)内部实现。
+   * mode=legacy：兼容旧 saveTranslateConfigNew（非独立时还会写平台全局文件）
+   * mode=drawer：右侧抽屉专用（非独立时仅删 session，不写全局文件）
    */
-  async saveTranslateConfigNew(args) {// 旧方法，等待，不调用时，可以删除！！！！！！！！
-    Log.info('   -------------------saveTranslateConfigNew-----------------   ');
-    Log.info('【saveTranslateConfigNew】args=', args);
-    try {
-      const nextArg = args && typeof args === 'object' ? args : {};
-      const platform = normalizePlatformId(nextArg.platform);
-      if (!platform) {
-        Log.info('   -------------------saveTranslateConfigNew出错了----------------- platform is required  ');
-        return { success: false, error: 'platform is required' };
+  async _saveTranslateConfigNewInternal(args, { mode = 'drawer' } = {}) {
+    const nextArg = args && typeof args === 'object' ? args : {};
+    const platform = normalizePlatformId(nextArg.platform);
+    if (!platform) {
+      return { success: false, error: 'platform is required' };
+    }
+    const sessionKey = String(nextArg.sessionKey || '').trim();
+    const payloadForArgs = { ...nextArg };
+    delete payloadForArgs.sessionKey;
+    delete payloadForArgs.platform;
+
+    if (payloadForArgs.IsIndependentConfig && sessionKey) {
+      const payloadForDb = await readSessionConfigJson(sessionKey);
+      const payloadForMerger = mergeIndependentTranslatePayload(payloadForDb, payloadForArgs);
+      const dbRet = await saveSessionConfigJson(sessionKey, payloadForMerger);
+      if (!dbRet?.success) {
+        return { success: false, error: dbRet?.msg || 'db save failed' };
       }
-      const sessionKey = String(nextArg.sessionKey || '').trim();
-      const payloadForArgs = { ...nextArg };
-      delete payloadForArgs.sessionKey;
-      delete payloadForArgs.platform;
-      
-      if (payloadForArgs.IsIndependentConfig && sessionKey) {//1.是独立配置
-        Log.info('【saveTranslateConfigNew】保存独立翻译配置到 session.db，sessionKey=', sessionKey);
-        //先从数据库获取，兜底。避免fyType丢失
-        let payloadForDb = null;
-        try {
-          const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
-          const raw = row?.config_json;
-          if (raw) {
-            payloadForDb = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          }
-        } catch (err) {
-          Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
-        }
-        //准备存储，合并参数
-        const TranslateWorkCtrController = require('./translateWorkCtr');
-        const ctr = new TranslateWorkCtrController();
-        const payloadForMerger = {
-          ...(payloadForDb && typeof payloadForDb === 'object' ? payloadForDb : {}),
-          ...payloadForArgs,
-          IsIndependentConfig: true,
-          sendSettings: {
-            ...(payloadForDb?.sendSettings || {}),
-            ...(payloadForArgs.sendSettings || {}),
-          },
-          receiveSettings: {
-            ...(payloadForDb?.receiveSettings || {}),
-            ...(payloadForArgs.receiveSettings || {}),
-          },
-          uiState: {
-            ...(payloadForDb?.uiState || {}),
-            ...(payloadForArgs.uiState || {}),
-            independentTranslateEnabled: true,
-          },
-        };
-        const dbRet = await ctr.saveIndependentTranslateConfigSession({
-          sessionKey,
-          payload: payloadForMerger,
-        });
-        if (!dbRet?.success) {
-          return { success: false, error: dbRet?.msg || 'db save failed' };
-        }
-        const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: platform })) || {};
-        const nextFile = {
-          ...prevObj,
-          IsIndependentConfig: false,
-          schemaVersion: payloadForMerger.schemaVersion ?? prevObj.schemaVersion ?? 2,
-          savedAt: payloadForMerger.savedAt || new Date().toISOString(),
-          uiState: {
-            ...(prevObj.uiState || {}),
-            ...(payloadForArgs.uiState || {}),
-            independentTranslateEnabled: true,
-          },
-        };
-        await this.saveTranslateCfgByPlatform_onFile({ platform: platform, sessionKey:sessionKey, ...nextFile });
-        app.translateConfigNew = await ctr.getTranslateConfigNewResolved({ sessionKey:sessionKey, platform: platform });
-        broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
-        return { success: true };//====>返回成功
-      } else if (sessionKey){//2.非独立，则删除配置
-        Log.info('【saveTranslateConfigNew】删除独立翻译配置，sessionKey=', sessionKey);
-        const TranslateWorkCtrController = require('./translateWorkCtr');
-        const ctr = new TranslateWorkCtrController();
-        const delRet = await ctr.deleteIndependentTranslateConfigSession({ sessionKey });
-        if (!delRet?.success) {
-          Log.warn('[translateConfigCtr.saveTranslateConfigNew] clear independent session row failed:', delRet?.msg || delRet);
-        } else {
-          Log.info('[translateConfigCtr.saveTranslateConfigNew] removed independent translate row for sessionKey=', sessionKey);
-        }
-      }
-      // 这里不对全局配置文件进行操作。
-      Log.info(`保存翻译配置(新)到平台配置文件 platform=${platform}`);
-      const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform: platform, sessionKey, ...payloadForArgs });
-      if (fileSave?.success) {
-        app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform: platform });
-        broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
-      }
+      const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform })) || {};
+      const nextFile = {
+        ...prevObj,
+        IsIndependentConfig: false,
+        schemaVersion: payloadForMerger.schemaVersion ?? prevObj.schemaVersion ?? 2,
+        savedAt: payloadForMerger.savedAt || new Date().toISOString(),
+        uiState: {
+          ...(prevObj.uiState || {}),
+          ...(payloadForArgs.uiState || {}),
+          independentTranslateEnabled: true,
+        },
+      };
+      await this.saveTranslateCfgByPlatform_onFile({ platform, sessionKey, ...nextFile });
+      app.translateConfigNew = await resolveTranslateConfigNew({ sessionKey, platform });
+      broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
       return { success: true };
+    }
+
+    if (sessionKey) {
+      const delRet = await deleteSessionConfigJson(sessionKey);
+      if (!delRet?.success) {
+        Log.warn('[translateConfigCtr._saveTranslateConfigNewInternal] clear session failed:', delRet?.msg || delRet);
+      }
+      if (mode === 'drawer') {
+        return { success: true };
+      }
+    } else if (mode === 'drawer') {
+      return { success: false, error: 'sessionKey is required' };
+    }
+
+    if (mode === 'legacy') {
+      const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform, sessionKey, ...payloadForArgs });
+      if (fileSave?.success) {
+        app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform });
+        broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
+      }
+    }
+    return { success: true };
+  }
+
+  /** @deprecated 兼容旧 IPC，请优先使用 saveTranslateConfigForDrawerRight */
+  async saveTranslateConfigNew(args) {
+    try {
+      return await this._saveTranslateConfigNewInternal(args, { mode: 'legacy' });
     } catch (err) {
-      Log.error('保存翻译配置(新)失败:', err);
+      Log.error('[translateConfigCtr.saveTranslateConfigNew] failed:', err);
       return { success: false, error: err.message };
     }
   }
-  async saveTranslateConfigForDrawerRight(args) {  // 后续用这个，不用saveTranslateConfigNew。
-    Log.info('   -------------------saveTranslateConfigNew-----------------   ');
-    Log.info('【saveTranslateConfigNew】args=', args);
+
+  async saveTranslateConfigForDrawerRight(args) {
     try {
-      const nextArg = args && typeof args === 'object' ? args : {};
-      const platform = normalizePlatformId(nextArg.platform);
-      if (!platform) {
-        Log.info('   -------------------saveTranslateConfigNew出错了----------------- platform is required  ');
-        return { success: false, error: 'platform is required' };
-      }
-      const sessionKey = String(nextArg.sessionKey || '').trim();
-      const payloadForArgs = { ...nextArg };
-      delete payloadForArgs.sessionKey;
-      delete payloadForArgs.platform;
-      
-      if (payloadForArgs.IsIndependentConfig && sessionKey) {//1.是独立配置
-        Log.info('【saveTranslateConfigNew】保存独立翻译配置到 session.db，sessionKey=', sessionKey);
-        //先从数据库获取，兜底。避免fyType丢失
-        let payloadForDb = null;
-        try {
-          const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
-          const raw = row?.config_json;
-          if (raw) {
-            payloadForDb = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          }
-        } catch (err) {
-          Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
-        }
-        //准备存储，合并参数
-        const TranslateWorkCtrController = require('./translateWorkCtr');
-        const ctr = new TranslateWorkCtrController();
-        const payloadForMerger = {
-          ...(payloadForDb && typeof payloadForDb === 'object' ? payloadForDb : {}),
-          ...payloadForArgs,
-          IsIndependentConfig: true,
-          sendSettings: {
-            ...(payloadForDb?.sendSettings || {}),
-            ...(payloadForArgs.sendSettings || {}),
-          },
-          receiveSettings: {
-            ...(payloadForDb?.receiveSettings || {}),
-            ...(payloadForArgs.receiveSettings || {}),
-          },
-          uiState: {
-            ...(payloadForDb?.uiState || {}),
-            ...(payloadForArgs.uiState || {}),
-            independentTranslateEnabled: true,
-          },
-        };
-        const dbRet = await ctr.saveIndependentTranslateConfigSession({
-          sessionKey,
-          payload: payloadForMerger,
-        });
-        if (!dbRet?.success) {
-          return { success: false, error: dbRet?.msg || 'db save failed' };
-        }
-        const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: platform })) || {};
-        const nextFile = {
-          ...prevObj,
-          IsIndependentConfig: false,
-          schemaVersion: payloadForMerger.schemaVersion ?? prevObj.schemaVersion ?? 2,
-          savedAt: payloadForMerger.savedAt || new Date().toISOString(),
-          uiState: {
-            ...(prevObj.uiState || {}),
-            ...(payloadForArgs.uiState || {}),
-            independentTranslateEnabled: true,
-          },
-        };
-        await this.saveTranslateCfgByPlatform_onFile({ platform: platform, sessionKey:sessionKey, ...nextFile });
-        app.translateConfigNew = await ctr.getTranslateConfigNewResolved({ sessionKey:sessionKey, platform: platform });
-        broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
-        return { success: true };//====>返回成功
-      } else if (sessionKey){//2.非独立，则删除配置
-        Log.info('【saveTranslateConfigNew】删除独立翻译配置，sessionKey=', sessionKey);
-        const TranslateWorkCtrController = require('./translateWorkCtr');
-        const ctr = new TranslateWorkCtrController();
-        const delRet = await ctr.deleteIndependentTranslateConfigSession({ sessionKey });
-        if (!delRet?.success) {
-          Log.warn('[translateConfigCtr.saveTranslateConfigNew] clear independent session row failed:', delRet?.msg || delRet);
-        } else {
-          Log.info('[translateConfigCtr.saveTranslateConfigNew] removed independent translate row for sessionKey=', sessionKey);
-        }
-        return { success: true };
-      }else{
-        Log.error('【saveTranslateConfigNew】保存翻译配置(新)失败:sessionKey为空');
-        return { success: false };
-      }
+      return await this._saveTranslateConfigNewInternal(args, { mode: 'drawer' });
     } catch (err) {
-      Log.error('【saveTranslateConfigNew】保存翻译配置(新)失败:', err);
+      Log.error('[translateConfigCtr.saveTranslateConfigForDrawerRight] failed:', err);
       return { success: false, error: err.message };
     }
   }
@@ -250,9 +144,7 @@ class TranslateConfigCtrController extends Controller {
       if (!platform) {
         return { success: false, error: 'platform is required' };
       }
-      const TranslateWorkCtrController = require('./translateWorkCtr');
-      const ctr = new TranslateWorkCtrController();
-      const config = await ctr.getTranslateConfigNewResolved({
+      const config = await resolveTranslateConfigNew({
         sessionKey: o.sessionKey,
         platform,
       });
@@ -386,19 +278,9 @@ class TranslateConfigCtrController extends Controller {
         return { success: false, error: 'platform is required' };
       }
       if (sk) {
-        try {
-          const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sk });
-          const raw = row?.config_json;
-          if (raw) {
-            const rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (rowObj.IsIndependentConfig === true) {
-              return { success: true, sessionKey: sk, ...pickFyTypePayload(rowObj) };
-            }
-          } else {
-            Log.info('执行getFyTypeByPlatform，不存在独立配置！！！！');
-          }
-        } catch (err) {
-          Log.warn('[translateConfigCtr.getFyTypeByPlatform] db read failed:', err?.message || err);
+        const rowObj = await readSessionConfigJson(sk);
+        if (rowObj?.IsIndependentConfig === true) {
+          return { success: true, sessionKey: sk, ...pickFyTypePayload(rowObj) };
         }
       }
 
@@ -431,20 +313,9 @@ class TranslateConfigCtrController extends Controller {
       if (!Number.isFinite(rawFy) || !ALLOWED_FY_TYPES.has(rawFy)) {
         return { success: false, error: 'fyType is invalid' };
       }
-      let rowObj = null;
-      try {
-        const row = await app.sdb.selectOne(TRANSLATE_CONFIG_SESSION_TABLE, { session_key: sessionKey });
-        const raw = row?.config_json;
-        if (raw) {
-          rowObj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        }
-      } catch (err) {
-        Log.warn('[translateConfigCtr.saveFyTypeByPlatform] db read failed:', err?.message || err);
-      }
+      const rowObj = await readSessionConfigJson(sessionKey);
 
       if (rowObj?.IsIndependentConfig === true) {
-        const TranslateWorkCtrController = require('./translateWorkCtr');
-        const ctr = new TranslateWorkCtrController();
         const dbPayload = {
           ...rowObj,
           IsIndependentConfig: true,
@@ -455,10 +326,7 @@ class TranslateConfigCtrController extends Controller {
           },
           savedAt: new Date().toISOString(),
         };
-        const dbRet = await ctr.saveIndependentTranslateConfigSession({
-          sessionKey: sessionKey,
-          payload: dbPayload,
-        });
+        const dbRet = await saveSessionConfigJson(sessionKey, dbPayload);
         if (!dbRet?.success) {
           return { success: false, error: dbRet?.msg || 'db save failed' };
         }

@@ -181,8 +181,9 @@ const CHAT365_TABLES = {
   /** Messenger 用户画像本地缓存：app_id 为线程 ChatId（与 UserPersona appId 一致），大数字一律 TEXT */
   user_profile: {
     columns: {
-      app_id: 'TEXT PRIMARY KEY',
+      app_id: 'TEXT PRIMARY KEY', 
       nick_name: 'TEXT',
+      platform: 'TEXT',
       profile_data: 'TEXT',
       user_id: 'TEXT',
       chat_id: 'TEXT',

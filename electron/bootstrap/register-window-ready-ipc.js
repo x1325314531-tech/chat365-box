@@ -280,7 +280,7 @@ function registerWindowReadyIpc({
         Log.info('[open-ai-drawer] Find card via active_status fallback (FaceBook)');
       }
 
-      const conversationId = String(data.chatId || data.conversationId || '');
+      const conversationId = String(data.sessionKey || data.chatId || data.conversationId || '');
       const resolvedCardId = String(card?.card_id || '');
       Log.info(`[open-ai-drawer] Resolved cardId: ${resolvedCardId} for processId: ${processId}, conversationId: ${conversationId}`);
       const rawText = data.originalText ?? data.text ?? '';
@@ -328,7 +328,7 @@ function registerWindowReadyIpc({
       }
 
       const resolvedCardId = String(card?.card_id || '');
-      const conversationId = String(data.chatId || data.conversationId || '');
+      const conversationId = String(data.sessionKey || data.chatId || data.conversationId || '');
       
       mainWin.webContents.send('chat-id-change', {
         chatId: conversationId,

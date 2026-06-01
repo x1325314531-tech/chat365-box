@@ -25,8 +25,6 @@
       .trim();
 
   const safeAttr = (el, name) => String(el?.getAttribute?.(name) || '').trim();
-  const encodeSessionPart = (value) =>
-    encodeURIComponent(String(value || '').trim()).replace(/%/g, '_').slice(0, 120);
 
   const getElement_ChatMain = () =>
     document.querySelector('#main[data-testid="conversation-panel-wrapper"]') ||
@@ -486,12 +484,6 @@
     },
   });
 
-  ctx.buildWhatsAppTranslateSessionKey = () => {
-    const uid = encodeSessionPart(getContent_UserId() || 'web');
-    const cid = encodeSessionPart(getContent_ChatId_CurrentChat());
-    return cid ? `whatsapp_${uid}_${cid}` : null;
-  };
-
   let accountInfoCache = null;
   ctx.fetchAccountInfo = async ({ force = false } = {}) => {
     if (!force && accountInfoCache) return accountInfoCache;
@@ -677,11 +669,14 @@
         '',
     ).trim();
 
-  /** 用旧版规则生成当前会话的翻译 sessionKey 字符串。 */
-  ctx.buildWhatsAppTranslateSessionKeyOld = () => {
+  /** 当前会话翻译 sessionKey（与 window.chat365_getSessionKey 同规则：whatsapp:本机号:对方号） */
+  ctx.buildWhatsAppTranslateSessionKey = () => {
     const rawChatId = old_getCachedCurrentChatId() || old_getCurrentChatId();
-    return old_formatSessionId(rawChatId) || null;
+    const sessionKey = old_formatSessionId(rawChatId);
+    return sessionKey || null;
   };
+  /** @deprecated 请使用 buildWhatsAppTranslateSessionKey */
+  ctx.buildWhatsAppTranslateSessionKeyOld = () => ctx.buildWhatsAppTranslateSessionKey();
   ctx.old_getCurrentChatId = old_getCurrentChatId;
   ctx.old_formatSessionId = old_formatSessionId;
   ctx.old_getMyPhone = old_getMyPhone;
