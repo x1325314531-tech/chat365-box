@@ -361,6 +361,54 @@ class TranslateWorkCtrController {
     return { success: true, data: { content: finalContent, suggestions: [] } };
   }
 
+  /**
+   * 写入 translate_cache_receive（与 normalTranslate scene=receive 相同 key 规则）。
+   * content：气泡原文；translatedContent：接收侧展示译文；toLang 可省略（取接收设置 rec_LanguageTarget）。
+   */
+  async saveReceiveTranslateCache(args = {}) {
+    const content = String(args.content || '').trim();
+    const translatedText = String(args.translatedContent || '').trim();
+    if (!content || !translatedText) return { success: false, msg: 'content 或 translatedContent 为空' };
+    if (!app.sdb) return { success: false, msg: 'database unavailable' };
+
+    const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
+    let config;
+    if (sk) config = await this.getTranslateConfigNewResolved({ sessionKey: sk, platform });
+    else if (args.translateConfigNew && typeof args.translateConfigNew === 'object') {
+      config = this._resolveTranslateConfigNew(args.translateConfigNew, platform);
+    } else config = this._resolveTranslateConfigNew(null, platform);
+
+    const sourceNorm = normalizeSourceTextForCache(content);
+    if (!sourceNorm) return { success: false, msg: 'content 为空' };
+    const receive = config?.receiveSettings || {};
+    const toLang =
+      args.toLang != null && String(args.toLang).trim() !== ''
+        ? this._normalizeLangCode(args.toLang, 'zh')
+        : this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
+    const translateMsgCacheKey = buildReceiveCacheKey(sourceNorm, toLang);
+    const sourcePreview = buildSourceTextPreview(sourceNorm);
+    const now = Date.now();
+    try {
+      await app.sdb.replace(TRANSLATE_CACHE_RECEIVE_TABLE, {
+        cache_key: translateMsgCacheKey,
+        to_lang: toLang,
+        source_text: sourcePreview,
+        translated_text: translatedText,
+        hit_count: 1,
+        created_at: now,
+        updated_at: now,
+      });
+      return {
+        success: true,
+        data: this.normalTranslateResultSuccess(translateMsgCacheKey, toLang, sourcePreview, translatedText),
+      };
+    } catch (error) {
+      Log.warn('[translateWorkCtr.saveReceiveTranslateCache] failed:', error?.message || error);
+      return { success: false, msg: error?.message || String(error) };
+    }
+  }
+
   async echo(args = {}) {
     return {
       status: true,

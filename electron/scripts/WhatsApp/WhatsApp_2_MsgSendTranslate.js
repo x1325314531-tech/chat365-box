@@ -484,6 +484,26 @@
     return getComparableComposerText() === target;
   };
 
+  /** 发送成功后写入 translate_cache_receive，供消息列表接收翻译命中缓存 */
+  const saveSentMessageToReceiveCache = async (sentText, originalText) => {
+    const content = String(sentText || '').trim();
+    const translatedContent = String(originalText || '').trim();
+    if (!content || !translatedContent || content === translatedContent) return;
+    try {
+      await ctx.invokeWithPlatform('controller.translateWorkCtr.saveReceiveTranslateCache', {
+        content,
+        translatedContent,
+        ...optionalSessionKeyPayload(),
+      });
+    } catch (_) {}
+  };
+
+  const resolveSendOriginalText = (explicitSource = '') =>
+    String(explicitSource || '').trim() ||
+    String(translateUi.getNormalTranslateState?.().normalTranslateSource || '').trim() ||
+    String(translateUi.getAiPolishTranslateState?.().aiPolishTranslateSource || '').trim() ||
+    '';
+
   const sendTranslatedText = async (
     text,
     { closeNormal = false, closeAiPolish = false, sourceText = '' } = {},
@@ -525,6 +545,7 @@
       return true;
     }
     nativeSend();
+    void saveSentMessageToReceiveCache(translated, resolveSendOriginalText(sourceText));
     return true;
   };
 
@@ -608,7 +629,7 @@
         notify(res?.msg || '翻译失败', 'is-danger');
         return;
       }
-      await sendTranslatedText(translated);
+      await sendTranslatedText(translated, { sourceText });
     });
   };
 
@@ -640,7 +661,7 @@
         notify(res?.msg || 'AI 翻译失败', 'is-danger');
         return;
       }
-      await sendTranslatedText(translated);
+      await sendTranslatedText(translated, { sourceText });
     });
   };
 
