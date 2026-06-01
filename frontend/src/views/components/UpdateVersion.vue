@@ -186,23 +186,23 @@ async function checkForUpdate(showTips = false) {
   }
 }
   const getVersionIntroduction = async() => { 
-    const  params = { 
+    const params = {
          noticeTitle: `V${latestVersion.value}`
     }
     const queryString = toQueryString(params)
-    const  res = await get(`/app/notice/list?${queryString.toString()}` )
+    const res = await get(`/app/notice/list?${queryString.toString()}`)
     if(res.code===200) {
        const baseUrl = import.meta.env.MODE === 'development'
       ? 'http://192.168.3.18'
       : 'https://chat365.cc';
 
     // 将 /dev-api 替换成 完整域名 + /dev-api
-    let htmlContent = res?.data?.[0]?.noticeContent || '';;
+    let htmlContent = res?.data?.[0]?.noticeContent || '';
    const fullDevApiPath = `${baseUrl}/dev-api`;
     htmlContent = htmlContent.replace(/\/dev-api/g, fullDevApiPath);
     releaseNotes.value = htmlContent;
-    installationPackageAddress.value = res?.data?[0].noticeFile || ''
-    }else{
+    installationPackageAddress.value = res?.data?.[0]?.noticeFile || ''
+    } else {
     }
   }
 function handleStartUpdate() {
