@@ -116,7 +116,7 @@ export async function saveFyTypeByPlatform(sessionKey, fyType) {
  * @throws {Error} 翻译失败时抛出错误
  */
 export async function invokeNormalTranslate({ sessionKey, content, fyType, scene = 'send' }) {
-  const res = await ipc.invoke('controller.facebookCtr.normalTranslate', {
+  const res = await ipc.invoke('controller.translateWorkCtr.normalTranslate', {
     platform: TALKNOW_PLATFORM,
     sessionKey,
     content,
@@ -140,7 +140,7 @@ export async function invokeNormalTranslate({ sessionKey, content, fyType, scene
  */
 export async function invokeAiTranslateSimple({ sessionKey, content, history = [] }) {
   console.log('invokeAiTranslateSimple', sessionKey, content, history);
-  const res = await ipc.invoke('controller.facebookCtr.aiTranslateSimple', {
+  const res = await ipc.invoke('controller.translateWorkCtr.aiTranslateSimple', {
     platform: TALKNOW_PLATFORM,
     sessionKey,
     content,
@@ -165,7 +165,7 @@ export async function invokeAiTranslateSimple({ sessionKey, content, history = [
  * @throws {Error} AI润色失败时抛出错误
  */
 export async function invokeAiTranslatePolishAndSuggest({ sessionKey, content, history = [], suggestionCount = 3 }) {
-  const res = await ipc.invoke('controller.facebookCtr.aiTranslatePolishAndSuggest', {
+  const res = await ipc.invoke('controller.translateWorkCtr.aiTranslatePolishAndSuggest', {
     platform: TALKNOW_PLATFORM,
     sessionKey,
     content,

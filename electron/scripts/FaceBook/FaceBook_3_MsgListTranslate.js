@@ -730,7 +730,7 @@
 
       try {
         const imageData = await getImageDataUrlForTranslate(imageEl);
-        const res = await ctx.invokeWithPlatform('controller.facebookCtr.translateImage', {
+        const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.translateImage', {
           imageData,
           messageId: String(messageItem.getAttribute?.('data-message-id') || '').trim(),
           ...optionalSessionKeyPayload(),
@@ -788,7 +788,7 @@
 
   const invokeNormalTranslate = async (content) => {
     await fetchTranslateConfigNew();
-    const translate = (p) => ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', p);
+    const translate = (p) => ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', p);
     return translate({ content, scene: 'receive', ...optionalSessionKeyPayload() });
   };
 

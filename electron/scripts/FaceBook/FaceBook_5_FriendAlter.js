@@ -78,7 +78,7 @@
         if (!phone || !nickname) return;
         try {
           ctx
-            .invokeWithPlatform('controller.facebookCtr.upsertFbUserPersonaNickName', {
+            .invokeWithPlatform('controller.userProfileCtr.upsertFbUserPersonaNickName', {
               appId,
               nickName: nickname,
             })

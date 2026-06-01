@@ -84,8 +84,8 @@ class TranslateConfigCtrController extends Controller {
           Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
         }
         //准备存储，合并参数
-        const FacebookCtrController = require('./facebookCtr');
-        const ctr = new FacebookCtrController();
+        const TranslateWorkCtrController = require('./translateWorkCtr');
+        const ctr = new TranslateWorkCtrController();
         const payloadForMerger = {
           ...(payloadForDb && typeof payloadForDb === 'object' ? payloadForDb : {}),
           ...payloadForArgs,
@@ -129,8 +129,8 @@ class TranslateConfigCtrController extends Controller {
         return { success: true };//====>返回成功
       } else if (sessionKey){//2.非独立，则删除配置
         Log.info('【saveTranslateConfigNew】删除独立翻译配置，sessionKey=', sessionKey);
-        const FacebookCtrController = require('./facebookCtr');
-        const ctr = new FacebookCtrController();
+        const TranslateWorkCtrController = require('./translateWorkCtr');
+        const ctr = new TranslateWorkCtrController();
         const delRet = await ctr.deleteIndependentTranslateConfigSession({ sessionKey });
         if (!delRet?.success) {
           Log.warn('[translateConfigCtr.saveTranslateConfigNew] clear independent session row failed:', delRet?.msg || delRet);
@@ -180,8 +180,8 @@ class TranslateConfigCtrController extends Controller {
           Log.warn('[translateConfigCtr.saveTranslateConfigNew] db read failed:', err?.message || err);
         }
         //准备存储，合并参数
-        const FacebookCtrController = require('./facebookCtr');
-        const ctr = new FacebookCtrController();
+        const TranslateWorkCtrController = require('./translateWorkCtr');
+        const ctr = new TranslateWorkCtrController();
         const payloadForMerger = {
           ...(payloadForDb && typeof payloadForDb === 'object' ? payloadForDb : {}),
           ...payloadForArgs,
@@ -225,8 +225,8 @@ class TranslateConfigCtrController extends Controller {
         return { success: true };//====>返回成功
       } else if (sessionKey){//2.非独立，则删除配置
         Log.info('【saveTranslateConfigNew】删除独立翻译配置，sessionKey=', sessionKey);
-        const FacebookCtrController = require('./facebookCtr');
-        const ctr = new FacebookCtrController();
+        const TranslateWorkCtrController = require('./translateWorkCtr');
+        const ctr = new TranslateWorkCtrController();
         const delRet = await ctr.deleteIndependentTranslateConfigSession({ sessionKey });
         if (!delRet?.success) {
           Log.warn('[translateConfigCtr.saveTranslateConfigNew] clear independent session row failed:', delRet?.msg || delRet);
@@ -250,8 +250,8 @@ class TranslateConfigCtrController extends Controller {
       if (!platform) {
         return { success: false, error: 'platform is required' };
       }
-      const FacebookCtrController = require('./facebookCtr');
-      const ctr = new FacebookCtrController();
+      const TranslateWorkCtrController = require('./translateWorkCtr');
+      const ctr = new TranslateWorkCtrController();
       const config = await ctr.getTranslateConfigNewResolved({
         sessionKey: o.sessionKey,
         platform,
@@ -443,8 +443,8 @@ class TranslateConfigCtrController extends Controller {
       }
 
       if (rowObj?.IsIndependentConfig === true) {
-        const FacebookCtrController = require('./facebookCtr');
-        const ctr = new FacebookCtrController();
+        const TranslateWorkCtrController = require('./translateWorkCtr');
+        const ctr = new TranslateWorkCtrController();
         const dbPayload = {
           ...rowObj,
           IsIndependentConfig: true,

@@ -203,7 +203,7 @@
 
   const invokeNormalTranslate = async (content) => {
     await fetchTranslateConfigNew();
-    return ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', {
+    return ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
       content,
       scene: 'receive',
       ...optionalSessionKeyPayload(),

@@ -400,7 +400,7 @@
   /** 启动自检：通知主进程确保当前平台翻译配置存在（translateConfig_V3_{platform}）；若缺失则写入默认配置。 */
   const initCtrOnWebStartup = async () => {
     try {
-      await ctx.invokeWithPlatform('controller.facebookCtr.initCtrOnWebStartup', {
+      await ctx.invokeWithPlatform('controller.translateWorkCtr.initCtrOnWebStartup', {
         source: 'electron/scripts/FaceBook/FaceBook_1_Bootstrap.js',
         triggeredAt: Date.now(),
       });

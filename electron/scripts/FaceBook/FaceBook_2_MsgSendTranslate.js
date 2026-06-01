@@ -431,7 +431,7 @@
   };
 
   const resolveFacebookTranslateInvoker = (p) =>
-    ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', p);
+    ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', p);
 
   const fetchAiPolishZhOne = async (index, sharedFromLang, sharedTranslate) => {
     const translate = typeof sharedTranslate === 'function' ? sharedTranslate : resolveFacebookTranslateInvoker;
@@ -723,11 +723,11 @@
       debugFbTranslate('translate-timing-ms', { sensitiveMs, translateMs, total: sensitiveMs + translateMs });
     };
 
-    const translate = (p) => ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', p);
+    const translate = (p) => ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', p);
     const composer = getFacebookComposerElement(sendBtnEl);
     if (fyType === FT.AI_DIRECT) {
       resetNormalTranslate();
-      const aiTranslateSimple = (p) => ctx.invokeWithPlatform('controller.facebookCtr.aiTranslateSimple', p);
+      const aiTranslateSimple = (p) => ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslateSimple', p);
       let history = [];
       if (
         !!sendSettings.send_ai_historyCountToggle &&
@@ -776,7 +776,7 @@
     else if (fyType === FT.AI_POLISH) {
       resetNormalTranslate();
       const aiTranslatePolishAndSuggest = (p) =>
-        ctx.invokeWithPlatform('controller.facebookCtr.aiTranslatePolishAndSuggest', p);
+        ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslatePolishAndSuggest', p);
       const suggestionCount =3;
 
       let history = [];

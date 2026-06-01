@@ -131,7 +131,7 @@
       fromLang = cfg?.sendSettings?.send_languageTarget || 'en';
     }
     try {
-      const res = await ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', {
+      const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
         content: String(text).trim(),
         fromLang,
         toLang: 'zh',
@@ -199,7 +199,7 @@
   });
 
   const normalTranslate = (content, extra = {}) =>
-    ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', {
+    ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
       content,
       fyType: getCurrentFyType(),
       ...optionalSessionKeyPayload(),
@@ -207,13 +207,13 @@
     });
 
   const aiTranslateSimple = (content) =>
-    ctx.invokeWithPlatform('controller.facebookCtr.aiTranslateSimple', {
+    ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslateSimple', {
       content,
       ...optionalSessionKeyPayload(),
     });
 
   const aiTranslatePolishAndSuggest = (content) =>
-    ctx.invokeWithPlatform('controller.facebookCtr.aiTranslatePolishAndSuggest', {
+    ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslatePolishAndSuggest', {
       content,
       suggestionCount: 3,
       fyType: FT.AI_POLISH,

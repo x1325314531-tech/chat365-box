@@ -155,7 +155,7 @@
   const loadPersonaSummariesFromDb = async (appIds) => {
     if (!Array.isArray(appIds) || !appIds.length) return;
     try {
-      const local = await ctx.invokeWithPlatform('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
+      const local = await ctx.invokeWithPlatform('controller.userProfileCtr.getFbUserPersonaSummariesByAppIds', { appIds });
       if (local?.success && Array.isArray(local.data) && local.data.length) {
         applySummariesToSidebar(local.data);
       }
@@ -168,7 +168,7 @@
     try {
       const uidRaw = typeof ctx.getContent_UserId === 'function' ? ctx.getContent_UserId() : null;
       const userId = uidRaw != null && uidRaw !== '' ? String(uidRaw) : '';
-      const remote = await ctx.invokeWithPlatform('controller.facebookCtr.listFbProfilesAndSyncDb', {
+      const remote = await ctx.invokeWithPlatform('controller.userProfileCtr.listFbProfilesAndSyncDb', {
         appIds,
         platform: ctx.SHELL_PLATFORM || 'WhatsApp',
         userId,
@@ -533,7 +533,7 @@
       const nickname = String(data?.nickname || '').trim();
       if (!appId || !nickname) return;
       try {
-        ctx.invokeWithPlatform('controller.facebookCtr.upsertFbUserPersonaNickName', {
+        ctx.invokeWithPlatform('controller.userProfileCtr.upsertFbUserPersonaNickName', {
           appId,
           nickName: nickname,
         }).catch(() => {});

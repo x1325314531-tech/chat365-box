@@ -380,7 +380,7 @@
 
   const invokeNormalTranslate = async (content) => {
     await fetchTranslateConfigNew();
-    return ctx.invokeWithPlatform('controller.facebookCtr.normalTranslate', {
+    return ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
       content,
       scene: 'receive',
       ...optionalSessionKeyPayload(),
@@ -613,7 +613,7 @@
       resultLine.textContent = '';
       try {
         const imageData = await getImageDataUrlForTranslate(imageEl);
-        const res = await ctx.invokeWithPlatform('controller.facebookCtr.translateImage', {
+        const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.translateImage', {
           imageData,
           messageId: String(messageItem.getAttribute?.('data-id') || '').trim(),
           ...optionalSessionKeyPayload(),
@@ -774,7 +774,7 @@
       resultLine.textContent = '';
       try {
         const { audioData, format, rate } = await getVoicePcmPayloadForTranslate(messageItem);
-        const res = await ctx.invokeWithPlatform('controller.facebookCtr.translateVoice', {
+        const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.translateVoice', {
           audioData,
           format,
           rate,

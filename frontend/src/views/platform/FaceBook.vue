@@ -780,15 +780,7 @@ const receiveCardId = (card)=> {
 }
 
 const runFacebookControllerExample = async () => {
-  try {
-    const res = await ipc.invoke('controller.facebookCtr.echo', {
-      source: 'frontend/src/views/platform/FaceBook.vue',
-      triggeredAt: Date.now(),
-    });
-    console.log('[FaceBook.vue] controller.facebookCtr.echo:', res);
-  } catch (error) {
-    console.error('[FaceBook.vue] controller.facebookCtr.echo failed:', error);
-  }
+ 
 };
 
 onMounted(() => {

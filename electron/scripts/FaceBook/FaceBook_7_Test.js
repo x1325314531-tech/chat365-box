@@ -22,13 +22,13 @@
     if (window._state_fb_?.controllerEchoTested) return;
     (window._state_fb_ = window._state_fb_ || {}).controllerEchoTested = true;
     try {
-      const res = await ctx.invokeWithPlatform('controller.facebookCtr.echo', {
+      const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.echo', {
         source: 'electron/scripts/FaceBook/FaceBook_1_Bootstrap.js',
         triggeredAt: Date.now(),
       });
-      console.log('[FaceBook_1_Bootstrap] controller.facebookCtr.echo:', res);
+      console.log('[FaceBook_1_Bootstrap] controller.translateWorkCtr.echo:', res);
     } catch (error) {
-      console.error('[FaceBook_1_Bootstrap] controller.facebookCtr.echo failed:', error);
+      console.error('[FaceBook_1_Bootstrap] controller.translateWorkCtr.echo failed:', error);
     }
   };
   ctx.runControllerEchoTestOnce = runControllerEchoTestOnce;

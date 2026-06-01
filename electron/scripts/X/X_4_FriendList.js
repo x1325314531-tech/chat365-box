@@ -70,7 +70,7 @@
   const loadPersonaSummariesFromDb = async (appIds) => {
     if (!Array.isArray(appIds) || !appIds.length) return;
     try {
-      const local = await ctx.invokeWithPlatform('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
+      const local = await ctx.invokeWithPlatform('controller.userProfileCtr.getFbUserPersonaSummariesByAppIds', { appIds });
       if (local?.success && Array.isArray(local.data)) applySummariesToSidebar(local.data);
     } catch (_) {}
   };
@@ -78,7 +78,7 @@
   const loadPersonaProfilesFromNet = async (appIds) => {
     if (!Array.isArray(appIds) || !appIds.length) return;
     try {
-      const remote = await ctx.invokeWithPlatform('controller.facebookCtr.listFbProfilesAndSyncDb', {
+      const remote = await ctx.invokeWithPlatform('controller.userProfileCtr.listFbProfilesAndSyncDb', {
         appIds,
         platform: ctx.SHELL_PLATFORM || 'X',
       });
@@ -190,7 +190,7 @@
       const nickname = String(data?.nickname || '').trim();
       if (!appId || !nickname) return;
       try {
-        ctx.invokeWithPlatform('controller.facebookCtr.upsertFbUserPersonaNickName', {
+        ctx.invokeWithPlatform('controller.userProfileCtr.upsertFbUserPersonaNickName', {
           appId,
           nickName: nickname,
         }).catch(() => {});

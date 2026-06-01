@@ -272,7 +272,7 @@
       if (!Array.isArray(appIds) || !appIds.length) return;
       if (typeof ctx.invokeWithPlatform !== 'function') return;
       try {
-        const local = await ctx.invokeWithPlatform('controller.facebookCtr.getFbUserPersonaSummariesByAppIds', { appIds });
+        const local = await ctx.invokeWithPlatform('controller.userProfileCtr.getFbUserPersonaSummariesByAppIds', { appIds });
         if (local && local.success && Array.isArray(local.data) && local.data.length) {
           applySummariesToSidebar(local.data);
         }
@@ -284,7 +284,7 @@
       if (!Array.isArray(appIds) || !appIds.length) return;
       if (typeof ctx.invokeWithPlatform !== 'function') return;
       try {
-        const remote = await ctx.invokeWithPlatform('controller.facebookCtr.listFbProfilesAndSyncDb', {
+        const remote = await ctx.invokeWithPlatform('controller.userProfileCtr.listFbProfilesAndSyncDb', {
           appIds,
           userId: userId != null && userId !== '' ? String(userId) : '',
         });

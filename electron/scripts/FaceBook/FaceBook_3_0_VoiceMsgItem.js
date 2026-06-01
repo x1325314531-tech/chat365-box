@@ -321,7 +321,7 @@
     });
 
     entry.voiceTranslatePromise = ctx
-      .invokeWithPlatform('controller.facebookCtr.translateVoice', {
+      .invokeWithPlatform('controller.translateWorkCtr.translateVoice', {
         messageId: entry.messageId,
         audioData: pcm.pcmBase64,
         format: 'pcm',
