@@ -146,7 +146,7 @@ const CHAT365_TABLES = {
     },
     constraints: []
   },
-  fb_translate_cache_receive: { 
+  translate_cache_receive: { 
     columns: {
       cache_key: 'TEXT PRIMARY KEY',
       to_lang: 'TEXT',
@@ -179,7 +179,7 @@ const CHAT365_TABLES = {
     constraints: []
   },
   /** Messenger 用户画像本地缓存：app_id 为线程 ChatId（与 UserPersona appId 一致），大数字一律 TEXT */
-  fb_user_persona: {
+  user_persona: {
     columns: {
       app_id: 'TEXT PRIMARY KEY',
       nick_name: 'TEXT',

@@ -25,6 +25,10 @@
   let allowNativeSendOnce = false;
   let isProcessingSend = false;
   let isBatchTranslatingMedia = false;
+  /** 翻译/发送流程中禁止用户再次点发送或按 Enter（与遮罩 session 嵌套计数一致） */
+  let sendTranslateBlockDepth = 0;
+  let sendTranslateBlockUntil = 0;
+  let mediaAutoBatchMode = false;
   let mediaBatchPendingKey = '';
   const mediaTranslationState = new Map();
 
@@ -43,11 +47,16 @@
       window.electronAPI?.showNotification?.({ message, type, duration: 1500 });
     } catch (_) {}
   };
-  /** 多文件轮询：每次都在输入框显示「翻译中...」，不弹系统通知 */
+  /** 多文件轮询：刷新「翻译中」遮罩；已在 session 内时不再重复 begin */
   const notifyBatchTranslating = (batchIndex, batchTotal) => {
     try {
-      // 仅使用输入框覆盖层提示，避免弹窗通知打断操作。
-      sendTranslateLoadingOverlay.show?.();
+      void batchIndex;
+      void batchTotal;
+      if (sendTranslateBlockDepth > 0 && typeof sendTranslateLoadingOverlay.show === 'function') {
+        sendTranslateLoadingOverlay.show();
+        return;
+      }
+      beginSendTranslateLoadingSession();
     } catch (_) {}
   };
 
@@ -97,6 +106,75 @@
     return currentFyType;
   };
 
+  /** 【主窗口的输入框-》翻译已开启】 */
+  const alterMainComposeInputTip = () => {
+    const t = document.querySelector(
+      'div[contenteditable="true"][data-testid="conversation-compose-box-input"]',
+    )?.nextElementSibling?.children?.[0];
+    if (t) t.innerHTML = '翻译已开启';
+  };
+  /** 【上传页的输入框-》翻译已开启】 */
+  const WA_COMPOSE_ATTACH_BTN_SEL = 'div[data-testid="compose-box"] button[aria-haspopup="menu"]';
+  const WA_COMPOSE_PLUS_BTN_SEL = 'span[data-icon="plus"]';
+  const isComposeAttachTriggerClick = (event) => {
+    const target = event.target;
+    if (target?.closest?.(WA_COMPOSE_ATTACH_BTN_SEL)) return true;//【主界面+号】
+    if (target?.closest?.(WA_COMPOSE_PLUS_BTN_SEL)?.closest?.('button')) return true;//【文件弹窗+号】
+    return false;
+  };
+  const WA_ATTACH_MENU_SEL = 'div[data-menu-content="true"]';
+  let mediaCaptionInputTipObserver = null;
+  let attachMenuObserver = null;
+  const stopWatchMediaCaptionInputTip = () => {
+    mediaCaptionInputTipObserver?.disconnect?.();
+    mediaCaptionInputTipObserver = null;
+  };
+  const stopWatchAttachMenu = () => {
+    attachMenuObserver?.disconnect?.();
+    attachMenuObserver = null;
+  };
+  /** 附件「+」菜单关闭后恢复翻译条 z-index */
+  const watchAttachMenuContent = () => {
+    stopWatchAttachMenu();
+    let seenMenu = !!document.querySelector(WA_ATTACH_MENU_SEL);
+    const sync = () => {
+      if (document.querySelector(WA_ATTACH_MENU_SEL)) {
+        seenMenu = true;
+        return;
+      }
+      if (!seenMenu) return;
+      translateUi.positionTypeSelector(999);
+      stopWatchAttachMenu();
+    };
+    attachMenuObserver = new MutationObserver(sync);
+    attachMenuObserver.observe(document.body, { childList: true, subtree: true });
+  };
+  /** 上传 caption 出现后改提示；找到即 disconnect，避免卡页 */
+  const watchMediaCaptionInputTipOnce = () => {
+
+    stopWatchMediaCaptionInputTip();
+    const existing = document.querySelector(
+      'div[contenteditable="true"][data-testid="media-caption-input-container"]',
+    );
+    if (existing) {
+      const t = existing.nextElementSibling?.children?.[0];
+      if (t) t.innerHTML = '翻译已开启';
+      return;
+    }
+    mediaCaptionInputTipObserver = new MutationObserver((_, obs) => {
+      console.log('---------------------watchMediaCaptionInputTipOnce---------------------------------MutationObserver');
+      const target = document.querySelector(
+        'div[contenteditable="true"][data-testid="media-caption-input-container"]',
+      );
+      if (!target) return;
+      obs.disconnect();
+      mediaCaptionInputTipObserver = null;
+      const t = target.nextElementSibling?.children?.[0];
+      if (t) t.innerHTML = '翻译已开启';
+    });
+    mediaCaptionInputTipObserver.observe(document.body, { childList: true, subtree: true });
+  };
+
   const switchFyTypeForDoSomething = (value) => {
     const next = normalizeFyType(value);
     const prev = getCurrentFyType();
@@ -122,14 +200,35 @@
   const sendTranslateLoadingOverlay =
     typeof ctx.createWaSendTranslateLoadingOverlay === 'function'
       ? ctx.createWaSendTranslateLoadingOverlay({
-          getComposerElement: ctx.getWhatsAppComposerElement,
+          getComposerElement: ctx.getElement_ChatInputWrap,
           timeoutMs: 20000,
           hideDelayMs: 100,
         })
       : SEND_TRANSLATE_LOADING_NOOP;
-  const beginSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.beginSession();
-  const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
-  const hideSendTranslateLoadingOverlayImmediate = () => sendTranslateLoadingOverlay.hideImmediate();
+  const SEND_TRANSLATE_BLOCK_TAIL_MS = 150;
+  const isSendInteractionBlocked = () =>
+    sendTranslateBlockDepth > 0 ||
+    isProcessingSend ||
+    isBatchTranslatingMedia ||
+    Date.now() < sendTranslateBlockUntil;
+  const beginSendTranslateLoadingSession = () => {
+    const first = sendTranslateBlockDepth === 0;
+    sendTranslateBlockDepth++;
+    sendTranslateBlockUntil = 0;
+    if (first) sendTranslateLoadingOverlay.beginSession();
+  };
+  const endSendTranslateLoadingSession = () => {
+    sendTranslateBlockDepth = Math.max(0, sendTranslateBlockDepth - 1);
+    if (sendTranslateBlockDepth === 0) {
+      sendTranslateLoadingOverlay.endSession();
+      sendTranslateBlockUntil = Date.now() + SEND_TRANSLATE_BLOCK_TAIL_MS;
+    }
+  };
+  const hideSendTranslateLoadingOverlayImmediate = () => {
+    sendTranslateBlockDepth = 0;
+    sendTranslateBlockUntil = 0;
+    sendTranslateLoadingOverlay.hideImmediate();
+  };
   const shouldShowSendTranslateLoadingOnSend = () =>
     [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
   const runWithSendTranslateLoading = async (fn) => {
@@ -172,7 +271,7 @@
     const gap =
       panelH > 0 ? panelH + WA_MSG_LIST_BOTTOM_GAP_PANEL_EXTRA : WA_MSG_LIST_BOTTOM_GAP_DEFAULT;
     ctx.setMainComposeSpacerHeight?.(gap);
-    ctx.scrollWhatsAppConversationToBottom?.();
+    ctx.scheduleScrollWhatsAppConversationToBottom?.();
   };
 
   const scheduleSyncWaMessageListBottomSpacer = () => {
@@ -240,12 +339,14 @@
     onAiPolishSendLabel: () => (isMultiMediaUploadMode() ? '确认' : '发送'), // AI 润色项按钮文案（上传页=确认，主界面=发送）。这里是带表达式的函数，调用时会实时计算。
     onAiPolishSendClick: (index) => sendAiPolishSelectedText(index), // AI 润色项点击发送回调（按候选索引），
     onGearClick: () => {
+      const sessionKey = String(ctx.resolveShellSessionKey?.() || '').trim(); 
       ipc.send('open-ai-drawer', {
         source: 'WhatsApp_2_MsgSendTranslate.gear',
         platform: ctx.SHELL_PLATFORM || 'WhatsApp',
         target: 'send',
-        chatId: String(ctx.getContent_ChatId_CurrentChat?.() || '').trim(),
-        sessionKey: getSessionKey(),
+        chatId: sessionKey,
+        sessionKey,
+        conversationId: sessionKey,
       });
     },
   });
@@ -415,8 +516,12 @@
         translated;
       markMediaTranslated(key, resolvedSource, translated);
       mediaBatchPendingKey = key;
-      // 多文件批次未结束：继续轮询后续文件，不在此处做全量中文拦截。
-      await processBatchMediaSend({ continueBatch: true });
+      // 多文件：click 触发时继续自动轮询；enter 触发时仅回填不自动发送。
+      if (mediaAutoBatchMode) {
+        await processBatchMediaSend({ continueBatch: true });
+        return true;
+      }
+      hideSendTranslateLoadingOverlayImmediate();
       return true;
     }
     nativeSend();
@@ -460,12 +565,18 @@
     await sendTranslatedText(previewText, { closeNormal: true, sourceText });
   };
 
+  /** 程序化发送成功后，延迟滚到会话消息列表底部 */
+  const scheduleScrollAfterMessageSend = () => {
+    ctx.scheduleScrollWhatsAppConversationToBottom?.();
+  };
+
   const nativeSend = () => {
     const input = ctx.getWhatsAppComposerElement?.();
     allowNativeSendOnce = true;
     const btn = ctx.getElement_ChatSendBtn?.();
     if (btn) {
       btn.click();
+      scheduleScrollAfterMessageSend();
       window.setTimeout(() => {
         allowNativeSendOnce = false;
       }, 400);
@@ -474,6 +585,7 @@
     if (input) {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
     }
+    scheduleScrollAfterMessageSend();
     window.setTimeout(() => {
       allowNativeSendOnce = false;
     }, 400);
@@ -739,15 +851,19 @@
     });
     if (!result.ok) {
       notify(`第 ${activeEntry.index + 1} 个文件翻译失败`, 'is-danger');
+      // 失败时立即收起输入框“翻译中...”覆盖层。
+      hideSendTranslateLoadingOverlayImmediate();
       return;
     }
     if (result.waiting) {
       mediaBatchPendingKey = activeEntry.key;
+      hideSendTranslateLoadingOverlayImmediate();
       return;
     }
     const currentAfterTranslate = String(ctx.getWhatsAppComposerText?.() || '').trim();
     markMediaTranslated(activeEntry.key, sourceText, currentAfterTranslate || sourceText);
     mediaBatchPendingKey = activeEntry.key;
+    hideSendTranslateLoadingOverlayImmediate();
   };
 
   const processSendSingle = async () => {
@@ -772,12 +888,15 @@
   const processSend = async ({ trigger = 'unknown' } = {}) => {
     if (isMultiMediaUploadMode()) {
       if (trigger === 'enter') {
+        mediaAutoBatchMode = false;
         await processCurrentMediaTranslateOnly();
         return;
       }
+      mediaAutoBatchMode = true;
       await processBatchMediaSend();
       return;
     }
+    mediaAutoBatchMode = false;
     await processSendSingle();
   };
 
@@ -791,6 +910,11 @@
     if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     if (allowNativeSendOnce) {
       allowNativeSendOnce = false;
+      return;
+    }
+    if (isSendInteractionBlocked()) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
     const text = String(ctx.getWhatsAppComposerText?.() || '').trim();
@@ -808,6 +932,11 @@
       allowNativeSendOnce = false;
       return;
     }
+    if (isSendInteractionBlocked()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const text = String(ctx.getWhatsAppComposerText?.() || '').trim();
     if (!text && !isMultiMediaUploadMode()) return;
     event.preventDefault();
@@ -817,6 +946,17 @@
 
   document.addEventListener('keydown', onComposerKeyDown, true);
   document.addEventListener('click', onDocumentClick, true);
+  // 冒泡阶段、不拦截：附件菜单按钮点击后再监听上传 caption 出现
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (!isComposeAttachTriggerClick(event)) return;
+      translateUi.positionTypeSelector(99);
+      watchAttachMenuContent();
+      watchMediaCaptionInputTipOnce();
+    },
+    false,
+  );
   document.addEventListener(
     'input',
     (event) => {
@@ -836,6 +976,7 @@
   ctx.showTypeSelector = () => {
     translateUi.showTypeSelector();
     scheduleSyncWaMessageListBottomSpacer();
+    alterMainComposeInputTip();
   };
   ctx.syncWaMessageListBottomSpacer = syncWaMessageListBottomSpacer;
   ctx.applyDefaultFyTypeFromPlatform = async () => {
@@ -847,11 +988,14 @@
   ctx.resetNormalTranslate = () => translateUi.resetNormalTranslate();
 
   ctx.addEventListenerOnRouteChange?.(() => {
+    stopWatchAttachMenu();
+    stopWatchMediaCaptionInputTip();
+    mediaAutoBatchMode = false;
     hideSendTranslateLoadingOverlayImmediate();
     clearMediaBatchPendingKey();
     clearMediaTranslationState();
     translateUi.hideNormalAndAiPolishTranslate();
-    translateUi.positionTypeSelector();
+    translateUi.positionTypeSelector(100);
     scheduleSyncWaMessageListBottomSpacer();
     ctx.applyDefaultFyTypeFromPlatform?.().catch(() => {});
   });
@@ -865,4 +1009,5 @@
       ctx.applyDefaultFyTypeFromPlatform?.().catch(() => {});
     });
   } catch (_) {}
+  
 })();

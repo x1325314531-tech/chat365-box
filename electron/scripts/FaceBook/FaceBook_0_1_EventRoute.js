@@ -74,6 +74,19 @@
   window.addEventListener('hashchange', () => emitRouteChange('hashchange'), { passive: true });
   window.addEventListener('pageshow', () => emitRouteChange('pageshow'), { passive: true });
 
+  // // 当页面从不可见切回可见时，触发一次路由变化事件（用于重新布局/重新注入场景）====>未测试？？？
+  // let lastVisibilityHidden = !!document.hidden;
+  // document.addEventListener(
+  //   'visibilitychange',
+  //   () => {
+  //     console.log("----visibilitychange-visible----------",document.hidden);
+  //     const nowHidden = !!document.hidden;
+  //     if (lastVisibilityHidden && !nowHidden) emitRouteChange('visibilitychange-visible');
+  //     lastVisibilityHidden = nowHidden;
+  //   },
+  //   { passive: true },
+  // );
+
   /**
    * 订阅路由变化（等同监听 chat365-fb-route-change）。
    * @param {(ev: Event) => void} handler

@@ -10,7 +10,7 @@
   const VOICE_PLAY_SELECTOR =
     '[aria-label="Play voice message"], [aria-label="播放语音消息"], [aria-label="Pause voice message"], [aria-label="暂停语音消息"], [data-testid="ptt-play"], [data-testid="ptt-status"], span[data-icon="audio-play"], span[data-icon="audio-pause"]';
 
-  const log = (...args) => console.log('[WA_VOICE]', ...args);
+  const log = (...args) => console.log('[WA_VOICE]', ...args); 
   const warn = (...args) => console.warn('[WA_VOICE]', ...args);
   const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 

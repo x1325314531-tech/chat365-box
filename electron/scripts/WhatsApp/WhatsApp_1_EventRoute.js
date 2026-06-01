@@ -63,7 +63,7 @@
   );
 
   const observeHeader = () => {
-    const header = document.querySelector('[data-testid="conversation-header"]');
+    const header = document.querySelector('[data-testid="conversation-header"]'); 
     if (!header) {
       window.setTimeout(observeHeader, 1000);
       return;

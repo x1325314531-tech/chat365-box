@@ -20,9 +20,9 @@ function normalizeEnglishDialect(v) {
   return v === 'british' ? 'british' : 'american';
 }
 
-const FB_RECEIVE_TRANSLATE_CACHE_TABLE = 'fb_translate_cache_receive';
+const TRANSLATE_CACHE_RECEIVE_TABLE = 'translate_cache_receive';
 const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
-const FB_USER_PERSONA_TABLE = 'fb_user_persona';
+const USER_PERSONA_TABLE = 'user_persona';
 const SOURCE_TEXT_PREVIEW_MAX_LEN = 500;
 const receiveTranslateInFlightMap = new Map();
 const msg_tip_block_chinese = '对不起，翻译结果有中文！您在“发送设置”中开启了“禁止发送中文”。您可以重新翻译或者编辑再发送。如要解除中文限制，请到右侧翻译设置。';
@@ -184,7 +184,7 @@ class FacebookCtrController {
     const data = [];
     try {
       for (const appId of appIds) {
-        const row = await app.sdb.selectOne(FB_USER_PERSONA_TABLE, { app_id: appId });
+        const row = await app.sdb.selectOne(USER_PERSONA_TABLE, { app_id: appId });
         const nick = String(row?.nick_name || '').trim();
         if (nick) {
           data.push({ appId, nickName: nick });
@@ -198,7 +198,7 @@ class FacebookCtrController {
   }
 
   /**
-   * 按会话线程 app_id 写入/更新本地 `fb_user_persona.nick_name`（存在则 update，不存在则 insert 最小行）。
+   * 按会话线程 app_id 写入/更新本地 `user_persona.nick_name`（存在则 update，不存在则 insert 最小行）。
    * ipc.invoke('controller.facebookCtr.upsertFbUserPersonaNickName', { appId, nickName })
    */
   async upsertFbUserPersonaNickName(args = {}) {
@@ -213,16 +213,16 @@ class FacebookCtrController {
     const now = Date.now();
     const userId = args.userId != null && String(args.userId).trim() !== '' ? String(args.userId).trim() : '';
     try {
-      const row = await app.sdb.selectOne(FB_USER_PERSONA_TABLE, { app_id: appId });
+      const row = await app.sdb.selectOne(USER_PERSONA_TABLE, { app_id: appId });
       if (row) {
         await app.sdb.update(
-          FB_USER_PERSONA_TABLE,
+          USER_PERSONA_TABLE,
           { nick_name: nickName, opt_time: now, sync_time: now },
           { app_id: appId },
         );
         return { success: true, mode: 'update' };
       }
-      await app.sdb.insert(FB_USER_PERSONA_TABLE, {
+      await app.sdb.insert(USER_PERSONA_TABLE, {
         app_id: appId,
         nick_name: nickName,
         profile_data: '{}',
@@ -239,7 +239,7 @@ class FacebookCtrController {
   }
 
   /**
-   * 拉取远端画像列表并写入 fb_user_persona；走主进程 request（box-token 与前端一致）。
+   * 拉取远端画像列表并写入 user_persona；走主进程 request（box-token 与前端一致）。
    * ipc.invoke('controller.facebookCtr.listFbProfilesAndSyncDb', { appIds, userId? })
    */
   async listFbProfilesAndSyncDb(args = {}) {
@@ -289,7 +289,7 @@ class FacebookCtrController {
     }
     if (bulkRows.length) {
       try {
-        await app.sdb.bulkReplace(FB_USER_PERSONA_TABLE, bulkRows);
+        await app.sdb.bulkReplace(USER_PERSONA_TABLE, bulkRows);
       } catch (err) {
         Log.error('[facebookCtr.listFbProfilesAndSyncDb] bulkReplace', err);
         return { success: false, data: apiData, msg: err?.message || String(err) };
@@ -366,13 +366,13 @@ class FacebookCtrController {
       const now = Date.now();
 
       try {
-        const cached = await app.sdb.selectOne(FB_RECEIVE_TRANSLATE_CACHE_TABLE, { cache_key: translateMsgCacheKey });
+        const cached = await app.sdb.selectOne(TRANSLATE_CACHE_RECEIVE_TABLE, { cache_key: translateMsgCacheKey });
         const cachedTranslated = String(cached?.translated_text || '').trim();
         if (cachedTranslated) {
           // 命中缓存时刷新 updated_at 并累计命中次数，方便后续做统计/LRU。
           const hitCount = Number(cached?.hit_count) || 0;
           await app.sdb.update(
-            FB_RECEIVE_TRANSLATE_CACHE_TABLE,
+            TRANSLATE_CACHE_RECEIVE_TABLE,
             { updated_at: now, hit_count: hitCount + 1 },
             { cache_key: translateMsgCacheKey }
           );
@@ -416,7 +416,7 @@ class FacebookCtrController {
         }
 
         try {
-          await app.sdb.replace(FB_RECEIVE_TRANSLATE_CACHE_TABLE, {
+          await app.sdb.replace(TRANSLATE_CACHE_RECEIVE_TABLE, {
             cache_key: translateMsgCacheKey,
             to_lang: toLang,
             source_text: sourcePreview,

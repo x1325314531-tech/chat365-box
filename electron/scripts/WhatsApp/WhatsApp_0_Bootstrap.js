@@ -251,6 +251,10 @@
   const getElement_headImg_ByFriendListItem = (item) => item?.querySelector?.('img[src]') || null;
 
   const getContent_ChatId_ByFriendListItem = (item) => {
+    const rawStored = String(item?.getAttribute?.('chat_365_friend_item_raw_id') || '').trim();
+    if (rawStored) return normalizeChatId(rawStored);
+    const stored = String(item?.getAttribute?.('chat_365_friend_item_id') || '').trim();
+    if (stored && !stored.startsWith('whatsapp:')) return normalizeChatId(stored);
     const nick = getElement_nickname_ByFriendListItem(item);
     return normalizeChatId(safeAttr(nick, 'title') || cleanText(nick?.textContent));
   };
@@ -268,9 +272,31 @@
   };
 
   const getElement_FriendListItem_ByChatId = (chatId) => {
-    const id = normalizeChatId(chatId);
-    if (!id) return null;
-    return getElements_FriendListItem().find((item) => getContent_ChatId_ByFriendListItem(item) === id) || null;
+    const raw = String(chatId || '').trim();
+    if (!raw) return null;
+    if (raw.startsWith('whatsapp:')) {
+      return (
+        getElements_FriendListItem().find((item) => {
+          const stored = String(item?.getAttribute?.('chat_365_friend_item_id') || '').trim();
+          if (stored === raw) return true;
+          const sk =
+            typeof ctx.resolveSessionKeyForFriendListItem === 'function'
+              ? String(ctx.resolveSessionKeyForFriendListItem(item) || '').trim()
+              : '';
+          return sk === raw;
+        }) || null
+      );
+    }
+    const id = normalizeChatId(raw);
+    return (
+      getElements_FriendListItem().find((item) => {
+        const sessionKey = String(item?.getAttribute?.('chat_365_friend_item_id') || '').trim();
+        if (sessionKey === raw || (sessionKey.startsWith('whatsapp:') && sessionKey === raw)) return true;
+        const rawId = String(item?.getAttribute?.('chat_365_friend_item_raw_id') || '').trim();
+        if (rawId && normalizeChatId(rawId) === id) return true;
+        return getContent_ChatId_ByFriendListItem(item) === id;
+      }) || null
+    );
   };
 
   const getConversationMessageItems = () =>
@@ -312,7 +338,42 @@
     return true;
   };
 
+  /** WhatsApp 会话消息列表滚动容器选择器（虚拟列表外层，优先用于滚底） */
+  const WA_CONVERSATION_MESSAGES_SCROLL_SEL =
+    'div[data-scrolltracepolicy="wa.web.conversation.messages"]';
+
+  /** 获取当前会话的消息列表滚动容器 */
+  const getWhatsAppConversationMessagesScrollEl = () =>
+    document.querySelector(WA_CONVERSATION_MESSAGES_SCROLL_SEL);
+
+  /**
+   * 将指定消息列表容器滚到最底部。
+   * 使用 requestAnimationFrame 等待布局更新后再 scrollTo，避免高度未算完滚不到底。
+   * @param {HTMLElement|null} el
+   * @returns {boolean} 是否已发起滚动
+   */
+  const scrollWhatsAppConversationMessagesEl = (el) => {
+    if (!el) return false;
+    requestAnimationFrame(() => {
+      try {
+        el.scrollTo(0, el.scrollHeight);
+      } catch (_) {
+        try {
+          el.scrollTop = el.scrollHeight;
+        } catch (_) {}
+      }
+    });
+    return true;
+  };
+
+  /**
+   * 将会话消息区滚到底部（发送成功、插入译文等场景通用）。
+   * 优先 scrolltracepolicy 容器；失败则依次尝试「回到底部」按钮、最后一条消息、主区域 overflow 容器。
+   */
   const scrollWhatsAppConversationToBottom = () => {
+    const messagesScrollEl = getWhatsAppConversationMessagesScrollEl();
+    if (scrollWhatsAppConversationMessagesEl(messagesScrollEl)) return;
+
     const scrollDownBtn =
       document.querySelector('[data-testid="chat-composer-scroll-to-bottom"]') ||
       document.querySelector('span[data-icon="chevron-down"]')?.closest('button, [role="button"]');
@@ -340,6 +401,17 @@
     }
   };
 
+  /**
+   * 延迟多次滚底，适配 DOM 更新与新消息高度变化。
+   * 发送成功、译文块插入、翻译面板撑高底部留白等场景请用此方法。
+   */
+  const scheduleScrollWhatsAppConversationToBottom = () => {
+    const run = () => scrollWhatsAppConversationToBottom();
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    window.setTimeout(run, 60);
+    window.setTimeout(run, 280);
+  };
+
   const isPureNumberText = (text) => /^\d[\d\s]*$/.test(cleanText(text));
   const isPureEmojiText = (text) => {
       const compact = cleanText(text).replace(/\s+/g, '');
@@ -350,6 +422,20 @@
         '(?:\\u200D\\p{Extended_Pictographic}(?:\\uFE0F|\\uFE0E)?(?:[\\u{1F3FB}-\\u{1F3FF}])?)*' +
         '|[\\u{1F1E6}-\\u{1F1FF}]{2})';
       return new RegExp(`^${emojiUnit}+$`, 'u').test(compact);
+  };
+
+  /** 消息列表：整类消息体不参与接收侧翻译（后续在此追加 testId / selector） */
+  const WA_MSG_BODY_NO_TRANSLATE_RULES = [
+    { testId: 'vcard-msg' }, // 名片
+  ];
+  const shouldSkipMsgListTranslation = (messageItem) => {
+    if (!messageItem) return true;
+    const root = messageItem.querySelector?.('[data-testid="msg-container"]') || messageItem;
+    for (const rule of WA_MSG_BODY_NO_TRANSLATE_RULES) {
+      if (rule.testId && root.querySelector?.(`[data-testid="${rule.testId}"]`)) return true;
+      if (rule.selector && root.querySelector?.(rule.selector)) return true;
+    }
+    return false;
   };
 
   Object.assign(ctx, {
@@ -384,10 +470,16 @@
     findMainComposeSpacer,
     ensureMainComposeSpacer,
     setMainComposeSpacerHeight,
+    WA_CONVERSATION_MESSAGES_SCROLL_SEL,
+    getWhatsAppConversationMessagesScrollEl,
+    scrollWhatsAppConversationMessagesEl,
     scrollWhatsAppConversationToBottom,
+    scheduleScrollWhatsAppConversationToBottom,
     WA_MAIN_COMPOSE_SPACER_ID,
     isPureNumberText,
     isPureEmojiText,
+    WA_MSG_BODY_NO_TRANSLATE_RULES,
+    shouldSkipMsgListTranslation,
     shouldSkipTranslateContent: (text) => {
       const trimmed = cleanText(text);
       return !!trimmed && (isPureNumberText(trimmed) || isPureEmojiText(trimmed));
@@ -418,24 +510,227 @@
   ctx.emitWhatsAppUrlToShell = () => {
     try {
       const chatId = String(getContent_ChatId_CurrentChat() || '').trim();
-      const sessionKey = String(ctx.buildWhatsAppTranslateSessionKey?.() || '').trim();
+      const sessionKeyNew = String(ctx.buildWhatsAppTranslateSessionKey?.() || '').trim();
+      const shellSessionKey = String(ctx.resolveShellSessionKey?.() || '').trim();
       ipc.send('webview-url-changed', {
         platform: ctx.SHELL_PLATFORM,
         href: String(window.location?.href || ''),
         chatId,
         userId: String(getContent_UserId() || ''),
-        sessionKey,
+        sessionKey: shellSessionKey || sessionKeyNew,
       });
+      if (!shellSessionKey) return;
       ipc.send('chat-id-change', {
         platform: ctx.SHELL_PLATFORM,
         chatId,
-        conversationId: chatId,
+        sessionKey: shellSessionKey,
+        conversationId: shellSessionKey,
       });
     } catch (_) {}
   };
 
-  window.chat365_getSessionKey = () => {
+  window.chat365_getSessionKey_new = () => {
     const sessionKey = String(ctx.buildWhatsAppTranslateSessionKey?.() || '').trim();
     return sessionKey ? { sessionKey, platform: ctx.getPlatform() } : null;
+  };
+
+  // --- 旧版 whatsAppV1 同款 sessionKey（whatsapp:我的号:对方号），与历史独立配置兼容 ---
+  /** 清洗 chatId：去掉 default、保留已是 whatsapp: 前缀的完整 key。 */
+  const old_normalizeWhatsAppChatId = (chatId) => {
+    const raw = String(chatId || '').trim();
+    if (!raw || raw === 'default') return '';
+    if (raw.startsWith('whatsapp:')) return raw;
+    return raw.replace(/\s+/g, ' ');
+  };
+
+  /** 对无法当号码的会话标识做 URI 编码，用于 raw 段。 */
+  const old_encodeWhatsAppSessionPart = (value) => {
+    const normalized = String(value || '').trim();
+    if (!normalized) return '';
+    return encodeURIComponent(normalized);
+  };
+
+  /** 从 localStorage（last-wid-md 等）读取当前登录账号的手机号。 */
+  const old_getMyPhone = () => {
+    let myPhone = '';
+    try {
+      const lastWidMd = localStorage.getItem('last-wid-md') || localStorage.getItem('last-wid');
+      if (lastWidMd) {
+        const cleanStr = String(lastWidMd).replace(/"/g, '');
+        const match = cleanStr.match(/^(\+?\d+)/);
+        if (match?.[1]) myPhone = match[1];
+      }
+    } catch (_) {}
+    if (!myPhone) {
+      try {
+        myPhone = localStorage.getItem('last_known_my_phone') || '';
+      } catch (_) {}
+    }
+    if (myPhone && !myPhone.startsWith('+') && myPhone.length >= 11) {
+      myPhone = `+${myPhone}`;
+    }
+    return myPhone;
+  };
+
+  /** 将 chatId 拼成旧版 sessionKey：whatsapp:本机号:对方号（无号码时用 raw 段）。 */
+  const old_formatSessionId = (chatId) => {
+    const normalizedChatId = old_normalizeWhatsAppChatId(chatId);
+    if (!normalizedChatId) return '';
+    if (normalizedChatId.startsWith('whatsapp:')) return normalizedChatId;
+    const myPhone = String(old_getMyPhone() || '').replace(/\D/g, '') || 'unknown';
+    const contactPhone = normalizedChatId.replace(/\D/g, '');
+    if (contactPhone) return `whatsapp:${myPhone}:${contactPhone}`;
+    const encodedRawId = old_encodeWhatsAppSessionPart(normalizedChatId);
+    return encodedRawId ? `whatsapp:${myPhone}:raw:${encodedRawId}` : '';
+  };
+
+  /** 从消息/列表节点的 data-id 字符串里解析 JID 或电话号码。 */
+  const old_extractChatIdFromDataId = (dataId) => {
+    const raw = String(dataId || '').trim();
+    if (!raw) return null;
+    const jidMatch = raw.match(/([0-9A-Za-z._:+-]+@[0-9A-Za-z.-]+)/);
+    if (jidMatch?.[1]) return jidMatch[1];
+    const phoneMatch = raw.match(/\+\d[\d\s-]+/);
+    if (phoneMatch) {
+      const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
+      if (cleanPhone.length >= 8) return cleanPhone;
+    }
+    const digits = raw.replace(/[^\d]/g, '');
+    if (digits.length >= 8) return digits.startsWith('+') ? digits : `+${digits}`;
+    return raw;
+  };
+
+  /** 从联系人标题解析 chatId：优先号码，其次昵称映射，最后 name: 前缀占位。 */
+  const old_resolveChatIdFromTitle = (title) => {
+    const normalizedTitle = String(title || '').trim();
+    if (!normalizedTitle) return null;
+    const phoneMatch = normalizedTitle.match(/\+\d[\d\s-]+/);
+    if (phoneMatch) {
+      const cleanPhone = phoneMatch[0].replace(/[\s-]/g, '');
+      if (cleanPhone.length >= 8) return cleanPhone;
+    }
+    const mappedChatId =
+      typeof window.getNameToChatId === 'function' ? window.getNameToChatId(normalizedTitle) : null;
+    if (mappedChatId) return mappedChatId;
+    const mappedPhone =
+      typeof window.getNameToPhone === 'function' ? window.getNameToPhone(normalizedTitle) : null;
+    if (mappedPhone) return mappedPhone;
+    const digits = normalizedTitle.replace(/[^\d]/g, '');
+    if (digits.length >= 8) return digits.startsWith('+') ? digits : `+${digits}`;
+    return `name:${normalizedTitle}`;
+  };
+
+  /** 从左侧会话列表某一项 DOM 的 title 或 data-id 解析对方 chatId。 */
+  const old_getChatIdFromNode = (node) => {
+    if (!node) return null;
+    const titleSpan = node.querySelector('span[title]');
+    if (titleSpan) {
+      const title =
+        titleSpan.getAttribute('data-original-title') || titleSpan.getAttribute('title') || '';
+      const idFromTitle = old_resolveChatIdFromTitle(title);
+      if (idFromTitle) return idFromTitle;
+    }
+    const dataId = (node.matches?.('[data-id]') ? node : node.querySelector?.('[data-id]'))?.getAttribute?.(
+      'data-id',
+    );
+    if (dataId) {
+      const idFromDataId = old_extractChatIdFromDataId(dataId);
+      if (idFromDataId) return idFromDataId;
+    }
+    return null;
+  };
+
+  /** 多源探测当前会话 chatId：聊天头 → 选中列表项 → 消息 data-id → 标题兜底。 */
+  const old_getCurrentChatId = () => {
+    const headerTitleNode =
+      document.querySelector('#main header [title]') ||
+      document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]') ||
+      document.querySelector('header [data-testid="conversation-info-header-chat-title"]');
+    if (headerTitleNode) {
+      const fullTitle = headerTitleNode.getAttribute('title') || headerTitleNode.textContent || '';
+      const idFromTitle = old_resolveChatIdFromTitle(fullTitle);
+      if (idFromTitle && !String(idFromTitle).startsWith('name:')) return idFromTitle;
+    }
+    const activeChat = document.querySelector('div[aria-selected="true"]');
+    if (activeChat) {
+      const idFromNode = old_getChatIdFromNode(activeChat);
+      if (idFromNode) return idFromNode;
+    }
+    const msgNode = document.querySelector('#main div[data-id]');
+    if (msgNode) {
+      const idFromDataId = old_extractChatIdFromDataId(msgNode.getAttribute('data-id'));
+      if (idFromDataId) return idFromDataId;
+    }
+    if (headerTitleNode) {
+      const fullTitle = headerTitleNode.getAttribute('title') || headerTitleNode.textContent || '';
+      const fallbackTitleId = old_resolveChatIdFromTitle(fullTitle);
+      if (fallbackTitleId) return fallbackTitleId;
+    }
+    return 'default';
+  };
+
+  /** 读取脚本缓存的 currentChatId（_state_wa_ / _chat365_state），无则空串。 */
+  const old_getCachedCurrentChatId = () =>
+    String(
+      window._state_wa_?.currentChatId ||
+        window._chat365_state?.currentChatId ||
+        '',
+    ).trim();
+
+  /** 用旧版规则生成当前会话的翻译 sessionKey 字符串。 */
+  ctx.buildWhatsAppTranslateSessionKeyOld = () => {
+    const rawChatId = old_getCachedCurrentChatId() || old_getCurrentChatId();
+    return old_formatSessionId(rawChatId) || null;
+  };
+  ctx.old_getCurrentChatId = old_getCurrentChatId;
+  ctx.old_formatSessionId = old_formatSessionId;
+  ctx.old_getMyPhone = old_getMyPhone;
+
+  /** 对外暴露旧版 sessionKey（含 platform），与 whatsAppV1 的 chat365_getSessionKey 一致。 */
+  window.chat365_getSessionKey = () => {
+    try {
+      const rawChatId = old_getCachedCurrentChatId() || old_getCurrentChatId();
+      const sessionKey = old_formatSessionId(rawChatId);
+      if (!sessionKey) return null;
+      return {
+        sessionKey,
+        platform: 'whatsapp',
+      };
+    } catch (error) {
+      console.error('chat365_getSessionKey_old failed:', error);
+      return null;
+    }
+  };
+
+  /** IPC 上报外壳时与 window.chat365_getSessionKey().sessionKey 保持一致 */
+  ctx.resolveShellSessionKey = () => {
+    try {
+      const r = window.chat365_getSessionKey();
+      return String(r?.sessionKey || '').trim();
+    } catch (_) {
+      return '';
+    }
+  };
+
+  /** 列表项原始 chatId（号码/JID/name:），与 sessionKey 分离存储。 */
+  ctx.getContent_RawChatId_ByFriendListItem = (item) => {
+    if (!item) return '';
+    const rawStored = String(item.getAttribute?.('chat_365_friend_item_raw_id') || '').trim();
+    if (rawStored) return old_normalizeWhatsAppChatId(rawStored) || rawStored;
+    const fromNode = old_getChatIdFromNode(item);
+    if (fromNode) return String(fromNode).trim();
+    const nick = getElement_nickname_ByFriendListItem(item);
+    const sys = String(nick?.getAttribute?.('data-chat365-wa-system-name') || '').trim();
+    const title = sys || safeAttr(nick, 'title') || cleanText(nick?.textContent);
+    return old_resolveChatIdFromTitle(title) || String(title || '').trim();
+  };
+
+  /** 与 window.chat365_getSessionKey 同规则，为左侧单条会话生成 appId/sessionKey。 */
+  ctx.resolveSessionKeyForFriendListItem = (item) => {
+    if (!item) return '';
+    const stored = String(item.getAttribute?.('chat_365_friend_item_id') || '').trim();
+    if (stored.startsWith('whatsapp:')) return stored;
+    const raw = ctx.getContent_RawChatId_ByFriendListItem(item);
+    return raw ? String(old_formatSessionId(raw) || '').trim() : '';
   };
 })();

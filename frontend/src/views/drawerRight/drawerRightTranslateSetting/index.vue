@@ -3,7 +3,8 @@
 {  sessionKey, platform }
 (2)webview-url-changed
 其他组件，通过监听webview-url-changed变化，通知到本插件。
-(3)参数的参数有：platform、card-id、session-key、target（可以空）、@cclose
+(3)参数的参数有：platform、card-id、session-key、target（可以空）、debug、@close
+    隐藏：在「翻译设置」标题区域连续点击 5 次及以上，等同开启 debug（与 props.debug 二选一即可显示）。
 -->
 <template>
   <div
@@ -24,8 +25,12 @@
                 </div>
       </template>
       <template v-else>
-                  <div class="config-header">
-                    <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
+                  <div class="config-header" @click="onConfigHeaderDebugTap">
+                      <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
+                      <div v-if="debug" style="color:red; text-align:left;">
+                        {{ platform }}<br/>
+                        {{ sessionKey }}
+                      </div>
                   </div>
 
                   <div class="form-item form-item--independent"   >
@@ -293,6 +298,11 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  /** 为 true 时在标题下显示 platform / sessionKey 调试信息 */
+  debug: {
+    type: Boolean,
+    default: false,
+  },
   /**
    * 当前 WebView 无法解析出可用 SessionKey 时，`el-empty` 的说明文案（覆盖默认/错误提示）。
    * 留空则使用主文案 `sessionKeyHintError`；二级说明见 `sessionKeyHintErrorDetail`。
@@ -303,6 +313,21 @@ const props = defineProps({
   },
 });
 
+/** 标题区连点 ≥5 次解锁的本地 debug（隐藏功能），直接复用 debug 变量 */
+const debugTapCount = ref(0);
+const debug = computed(() => Boolean(props.debug) || debugTapCount.value >= 5);
+
+const onConfigHeaderDebugTap = () => {
+  if (debug.value) return;
+  debugTapCount.value += 1;
+};
+
+watch(
+  () => [props.cardId, props.sessionKey],
+  () => {
+    debugTapCount.value = 0;
+  },
+);
 
 const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
 

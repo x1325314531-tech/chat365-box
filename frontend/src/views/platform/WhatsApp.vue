@@ -83,6 +83,7 @@
         v-if="currentCardId"
         :key="`${currentCardId}-${String(currentConversationId || '')}-${aiDrawerNavNonce}`"
         platform="whatsapp"
+        :debug="false"
         :card-id="currentCardId"
         :session-key="currentConversationId"
         :target="drawerTranslateSettingTarget"
@@ -115,6 +116,7 @@ const aiDrawerVisible = ref(false);
 const personaDrawerVisible = ref(false);
 const translationDrawerVisible = ref(false);
 const currentCardId = ref('');
+/** 当前会话 sessionKey，与 WebView 内 window.chat365_getSessionKey().sessionKey 一致 */
 const currentConversationId = ref('');
 /** 当前 card 对应 WhatsApp 网页是否已登录（与 AsideCard 中 online_status 一致） */
 const activeCardOnline = ref(false);
@@ -262,10 +264,10 @@ onMounted(async () => {
     console.log('📥 [IPC] 收到打开 AI 润色面板请求:', data);
     // 立即同步会话 ID，防止后续 chat-id-change 触发清空
     const nextCardId = data?.cardId || currentCardId.value;
-    const nextConversationId = data?.conversationId || currentConversationId.value;
+    const nextSessionKey = String(data?.sessionKey || data?.conversationId || currentConversationId.value || '').trim();
     
     currentCardId.value = String(nextCardId || '');
-    currentConversationId.value = String(nextConversationId || '');
+    if (nextSessionKey) currentConversationId.value = nextSessionKey;
     
     polishText.value = data?.text || data?.originalText || '';
     
@@ -281,19 +283,34 @@ onMounted(async () => {
     translationDrawerVisible.value = true;
   });
 
-  // Listen for conversation switch and sync chat id
+  const applyWhatsAppSessionKey = (payload = {}) => {
+    const platform = String(payload?.platform || '').trim();
+    if (platform && platform !== 'WhatsApp') return;
+    const nextSessionKey = String(payload?.sessionKey || payload?.conversationId || '').trim();
+    if (!nextSessionKey) return;
+    const hasConversationChanged =
+      String(nextSessionKey) !== String(currentConversationId.value || '');
+    currentConversationId.value = nextSessionKey;
+    return hasConversationChanged;
+  };
+
+  ipc.on('webview-url-changed', (_event, payload) => {
+    applyWhatsAppSessionKey(payload);
+  });
+
+  // 会话切换：sessionKey 来自 WebView chat365_getSessionKey / resolveShellSessionKey
   ipc.on('chat-id-change', (event, data) => {
     const platform = String(data?.platform || '').trim();
     if (platform && platform !== 'WhatsApp') return;
+    const prevCardId = String(currentCardId.value || '');
+    const prevSessionKey = String(currentConversationId.value || '');
     const nextCardId = data?.cardId || currentCardId.value;
-    const nextConversationId = data?.conversationId || '';
-    const hasConversationChanged =
-      String(nextCardId || '') !== String(currentCardId.value || '') ||
-      String(nextConversationId || '') !== String(currentConversationId.value || '');
-
+    applyWhatsAppSessionKey(data);
     currentCardId.value = String(nextCardId || '');
-    currentConversationId.value = String(nextConversationId || '');
-    
+    const hasConversationChanged =
+      String(currentCardId.value) !== prevCardId ||
+      String(currentConversationId.value) !== prevSessionKey;
+
     // Reset polish content when conversation changes to avoid stale text.
     if (hasConversationChanged) {
       polishText.value = '';
@@ -310,11 +327,17 @@ onMounted(async () => {
     ipc.invoke('controller.window.sendToWebViewAndRunJS', {
       platform: t('whatsapp.title'),
       jsCode: `
-        if (window._chat365_state && window._chat365_state.currentChatId && window.electronAPI && window.electronAPI.ipcRenderer) {
+        (function () {
+          if (!window.electronAPI || !window.electronAPI.ipcRenderer) return;
+          const raw = typeof window.chat365_getSessionKey === 'function' ? window.chat365_getSessionKey() : null;
+          const sessionKey = raw && raw.sessionKey ? String(raw.sessionKey).trim() : '';
+          if (!sessionKey) return;
           window.electronAPI.ipcRenderer.send('chat-id-change', {
-            chatId: window._chat365_state.currentChatId
+            platform: 'WhatsApp',
+            sessionKey,
+            conversationId: sessionKey,
           });
-        }
+        })();
       `
     }).catch(() => {});
   }, 1000);
@@ -339,6 +362,7 @@ onBeforeUnmount(() => {
   ipc.invoke('controller.window.setRightOverlayWidth', { width: RIGHT_SIDEBAR_WIDTH }).catch(() => {});
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
+  ipc.removeAllListeners('webview-url-changed');
   ipc.removeAllListeners('window-maximize-change');
   ipc.removeListener('online-notify', onWhatsappOnlineNotify);
 });

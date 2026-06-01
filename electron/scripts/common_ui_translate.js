@@ -209,6 +209,7 @@
     let typeSelectorRoot = null;
     let typeSelectorMenu = null;
     let typeSelectorLabel = null;
+    let typeSelectorZIndex = null;
     let _typeSelectorBound = false;
     let _typeSelectorRepositionTimer = null;
     let normalTranslateNode = null;
@@ -255,7 +256,15 @@
       onUpdateFyTypeUiExtra();
     };
 
-    const positionTypeSelector = () => {
+    /**
+     * @param {number|string|null|undefined} [zIndex]
+     * 有值时写入 typeSelectorZIndex；忽略 Event（误作 resize/scroll 监听器时传入）
+     */
+    const positionTypeSelector = (zIndex) => {
+      const isEventArg = typeof Event !== 'undefined' && zIndex instanceof Event;
+      if (zIndex !== undefined && zIndex !== null && !isEventArg) {
+        typeSelectorZIndex = String(zIndex);
+      }
       if (!typeSelectorRoot) return;
       const anchor = getThreadComposer?.();
       if (!anchor || !document.contains(anchor)) {
@@ -271,7 +280,7 @@
       typeSelectorRoot.style.left = `${left + 5}px`;
       typeSelectorRoot.style.width = `${width}px`;
       typeSelectorRoot.style.bottom = `${bottom}px`;
-      typeSelectorRoot.style.zIndex = '2147483200';
+      typeSelectorRoot.style.zIndex = typeSelectorZIndex ?? '2147483200';
     };
 
     const placePanelNearComposer = (panelEl, composerEl) => {
@@ -842,11 +851,11 @@
         },
         true
       );
-      window.addEventListener('resize', positionTypeSelector, { passive: true });
-      window.addEventListener('scroll', positionTypeSelector, { passive: true });
+      window.addEventListener('resize', () => positionTypeSelector(), { passive: true });
+      window.addEventListener('scroll', () => positionTypeSelector(), { passive: true });
       const obs = new MutationObserver(() => positionTypeSelector());
       obs.observe(document.body, { childList: true, subtree: true });
-      _typeSelectorRepositionTimer = window.setInterval(positionTypeSelector, 1200);
+      _typeSelectorRepositionTimer = window.setInterval(() => positionTypeSelector(), 1200);
     };
 
     const hasActiveAiPolishTranslateDialog = () =>
@@ -916,7 +925,7 @@
       updateTypeSelector,
       /** 设置默认翻译模式（仅赋值 + 刷新切换器 UI） */
       setDefaultFyTypeUi,
-      /** 将切换器定位到输入框旁 */
+      /** 将切换器定位到输入框旁；可选 zIndex，会记住供后续无参重定位使用 */
       positionTypeSelector,
       closeTypeSelectorMenu,
       openTypeSelectorMenu,
