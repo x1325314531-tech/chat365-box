@@ -53,4 +53,72 @@
            
     return  isToday
 }
-     
+/**
+ * IM 聊天时间人性化格式化输出
+ * @param {number | string | Date} msgTime 消息的时间
+ * @param {boolean} isChatRoom 是否是对话框内部使用（true带具体时分，false用于列表极简显示）
+ * @param {number | string | Date} [baseTime] 基准时间，默认当前时间
+ */
+export function formatChatTime(msgTime, isChatRoom = false, baseTime = Date.now()) {
+    if (!msgTime) return '';
+    
+    const normalizeDateInput = (value) => {
+        if (typeof value === 'string') return value.replace(/-/g, '/');
+        return value;
+    };
+    const dTarget = new Date(normalizeDateInput(msgTime));
+    const dBase = new Date(normalizeDateInput(baseTime));
+    
+    if (isNaN(dTarget.getTime()) || isNaN(dBase.getTime())) return '';
+
+    // 基础时分提取
+    const hour = String(dTarget.getHours()).padStart(2, '0');
+    const minute = String(dTarget.getMinutes()).padStart(2, '0');
+    const timeStr = `${hour}:${minute}`;
+
+    // 获取时间段前缀（凌晨/上午/下午/晚上）
+    const getPeriod = (h) => {
+        const hrs = parseInt(h, 10);
+        if (hrs >= 0 && hrs < 6) return '凌晨 ';
+        if (hrs >= 6 && hrs < 12) return '上午 ';
+        if (hrs >= 12 && hrs < 13) return '中午 ';
+        if (hrs >= 13 && hrs < 18) return '下午 ';
+        return '晚上 ';
+    };
+    const detailedTime = getPeriod(hour) + timeStr;
+
+    // 将时分秒清零，纯粹按天计算自然日差值
+    const baseDateZero = new Date(dBase.getFullYear(), dBase.getMonth(), dBase.getDate()).getTime();
+    const targetDateZero = new Date(dTarget.getFullYear(), dTarget.getMonth(), dTarget.getDate()).getTime();
+    
+    const dayDiff = Math.floor((baseDateZero - targetDateZero) / (24 * 60 * 60 * 1000));
+
+    // 1. 当天 (今天)
+    if (dayDiff === 0) {
+        return timeStr; 
+    }
+
+    // 2. 昨天
+    if (dayDiff === 1) {
+        return isChatRoom ? `昨天 ${timeStr}` : '昨天';
+    }
+
+    // 3. 7天内 (显示星期几)
+    if (dayDiff > 1 && dayDiff < 7) {
+        const weeks = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+        const weekStr = weeks[dTarget.getDay()];
+        return isChatRoom ? `${weekStr} ${timeStr}` : weekStr;
+    }
+
+    // 4. 今年内
+    if (dBase.getFullYear() === dTarget.getFullYear()) {
+        const md = `${dTarget.getMonth() + 1}月${dTarget.getDate()}日`;
+        return isChatRoom ? `${md} ${timeStr}` : md;
+    }
+
+    // 5. 跨年
+    const ymd = `${dTarget.getFullYear()}年${dTarget.getMonth() + 1}月${dTarget.getDate()}日`;
+    return isChatRoom ? `${ymd} ${timeStr}` : ymd;
+}
+
+  

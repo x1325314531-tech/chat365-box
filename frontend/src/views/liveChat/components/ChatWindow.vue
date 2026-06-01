@@ -190,9 +190,9 @@
               </div>
             </div>
             <div class="typing-status">
-              <span>正在输入</span>
+              <span>正在输入 </span>
               <span class="typing-dots"><i></i><i></i><i></i></span>
-              <span v-if="typingPreview.translating">翻译中...</span>
+              <span v-if="typingPreview.translating"> 翻译中...</span>
             </div>
           </div>
         </div>
@@ -261,7 +261,7 @@
             <el-icon class="translating-tip-icon is-loading" :size="20">
               <Loading />
             </el-icon>
-            <span>翻译中...</span>
+            <span>{{translateSettingForm.fyType===6 ? '润色中':'翻译中'}}...</span>
           </div>
         </div>
         <div class="footer-bottom">

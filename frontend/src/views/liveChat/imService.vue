@@ -73,6 +73,7 @@ import defaultAvatar from '@/assets/svgs/defaultAvatar.svg';
 import whatsappIcon from '@/assets/svgs/whatsapp.svg';
 import { generateUUID } from '@/utils/utils';
 import { ipc } from '@/utils/ipcRenderer';
+import { formatChatTime} from '@/utils/formatTime.js'
 import {
   Chat365FyType,
   normalizeFyType,
@@ -102,6 +103,7 @@ const fromType = ref('');
 const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
+let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
 // 窗口最大化状态追踪
 const isMaximized = ref(false);
 const RIGHT_SIDEBAR_WIDTH = 70;
@@ -859,6 +861,7 @@ const loadSessions = async (params = {}) => {
   const res = await getLatestSessionList(params);
   sessions.value = res.data || [];
   syncActivePluginUnreadCount();
+  return sessions.value;
 };
 
 const loadPlugins = async () => {
@@ -871,6 +874,7 @@ const loadPlugins = async () => {
       activePluginId.value = null;
       fromType.value = '';
       fromId.value = '';
+      clearActiveConversation();
       return null;
     }
     const initialPlugin = pluginList[0];
@@ -890,8 +894,13 @@ const handleSelectPlugin = async (item) => {
   fromType.value = item.fromType;
   fromId.value = item.id;
   // movePluginToFront(item.id);
-  await loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
-  handleSelectSession(sessions.value[0]);
+  const nextSessions = await loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
+  if (nextSessions && nextSessions.length > 0) {
+    await handleSelectSession(nextSessions[0]);
+    return;
+  }
+  sessions.value = [];
+  clearActiveConversation();
 };
 
 const handleEditRemark = (session) => {
@@ -927,12 +936,38 @@ const scrollToBottom = () => {
   if (el) el.scrollTop = el.scrollHeight;
 };
 
+const clearActiveConversation = () => {
+  sessionSelectSeq += 1;
+  clearTypingPreview();
+  activeSession.value = null;
+  messages.value = [];
+  senderNameMap.value = {};
+  messageText.value = '';
+  fileSwitch.value = false;
+  pagination.pageNum = 1;
+  pagination.hasMore = true;
+  pagination.loading = false;
+  contextMenuVisible.value = false;
+  resetPendingTranslation();
+  resetTranslatePanels();
+};
+
 const handleSelectSession = async (session) => {
-  if(!session) return
+  if (!session) {
+    clearActiveConversation();
+    return;
+  }
+  const selectSeq = ++sessionSelectSeq;
   clearTypingPreview();
   activeSession.value = session;
+  messages.value = [];
+  senderNameMap.value = {};
+  pagination.pageNum = 1;
+  pagination.hasMore = true;
+  pagination.loading = false;
   resetTranslatePanels();
   await reloadTalknowTranslateConfig();
+  if (selectSeq !== sessionSelectSeq) return;
   nextTick(() => {
     rightSidebarRef.value?.initConfig?.();
   });
@@ -941,21 +976,19 @@ const handleSelectSession = async (session) => {
   handlenfileSwitchRefresh(session);
 
   const cached = await idbGetSessionMessages(session && session.id);
+  if (selectSeq !== sessionSelectSeq) return;
   if (cached && cached.length) {
     messages.value = cached;
     resolveSenderNames(cached);
     nextTick(scrollToBottom);
   }
 
-  pagination.pageNum = 1;
-  pagination.hasMore = true;
-  pagination.loading = false;
-
   const res = await getMessageList({ 
     sessionId: session.id, 
     pageNum: pagination.pageNum, 
     pageSize: pagination.pageSize 
   });
+  if (selectSeq !== sessionSelectSeq) return;
   const records = res.data.records || res.data || [];
   if (records.length < pagination.pageSize) {
     pagination.hasMore = false;
@@ -1646,27 +1679,11 @@ const handleScroll = async (e) => {
   }
 };
 
-const formatSessionTime = (item) => {
-  const t = item.lastTime || item.createTime || item.updateTime;
-  if (!t) return '';
-  const date = new Date(t.replace(/-/g, '/'));
-  if (isNaN(date.getTime())) return t.substring(0, 5);
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const hours = date.getHours().toString().padStart(2, '0');
-  const minutes = date.getMinutes().toString().padStart(2, '0');
-  const timeStr = `${hours}:${minutes}`;
-  if (date >= today) return timeStr;
-  if (date >= yesterday) return `昨天 ${timeStr}`;
-  return `${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+
+const formatMsgTime = (t, isChatRoom = true, baseTime = Date.now()) => {
+  return formatChatTime(t, isChatRoom, baseTime);
 };
 
-const formatMsgTime = (t) => {
-  if (!t) return '';
-  return t.includes(' ') ? t.split(' ')[1].substring(0, 5) : t;
-};
 
 // 生命周期
 onMounted(async () => {
@@ -1684,9 +1701,15 @@ onMounted(async () => {
   });
   const initialPlugin = await loadPlugins();
   if (initialPlugin) {
-    await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
+    const initialSessions = await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
+    if (initialSessions && initialSessions.length > 0) {
+      await handleSelectSession(initialSessions[0]);
+    } else {
+      clearActiveConversation();
+    }
   } else {
     sessions.value = [];
+    clearActiveConversation();
   }
   initWebSocket();
   loadLanguageOptions();

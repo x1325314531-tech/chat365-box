@@ -56,7 +56,7 @@
 <script setup>
 import { ref, computed } from 'vue';
 import { Search } from '@element-plus/icons-vue';
-
+import { formatChatTime } from '@/utils/formatTime.js';
 const props = defineProps({
   sessions: {
     type: Array,
@@ -110,19 +110,7 @@ const getIpAddress = (item, key) => {
 
 const formatSessionTime = (item) => {
   const t = item.lastTime || item.createTime || item.updateTime;
-  if (!t) return '';
-  const date = new Date(t.replace(/-/g, '/'));
-  if (isNaN(date.getTime())) return t.substring(0, 5);
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const hours = date.getHours().toString().padStart(2, '0');
-  const minutes = date.getMinutes().toString().padStart(2, '0');
-  const timeStr = `${hours}:${minutes}`;
-  if (date >= today) return timeStr;
-  if (date >= yesterday) return `昨天 ${timeStr}`;
-  return `${(date.getMonth() + 1).toString().padStart(2, '0')}/${date.getDate().toString().padStart(2, '0')}`;
+  return formatChatTime(t, false);
 };
 </script>
 
@@ -249,8 +237,9 @@ const formatSessionTime = (item) => {
 }
 
 .address-info .label { 
-  font-size: 12px;
+  font-size: 11px;
   color: #909399;
+  text-align: left;
 }
 
 .session-item .session-info .info-bottom .last-msg {
