@@ -498,15 +498,27 @@
     } catch (_) {}
   };
 
-  const resolveSendOriginalText = (explicitSource = '') =>
-    String(explicitSource || '').trim() ||
-    String(translateUi.getNormalTranslateState?.().normalTranslateSource || '').trim() ||
-    String(translateUi.getAiPolishTranslateState?.().aiPolishTranslateSource || '').trim() ||
-    '';
+  const resolveSendOriginalText = (explicitSource = '', { polishIndex } = {}) => {
+    if (getCurrentFyType() === FT.AI_POLISH && getAiPolishShowZh()) {
+      translateUi.syncAiPolishOptionsFromDom?.();
+      const state = translateUi.getAiPolishTranslateState?.() || {};
+      const idx = Number.isFinite(Number(polishIndex)) ? Number(polishIndex) : Number(state.selectedIndex);
+      const zhStates = translateUi.getAiPolishZhLineState?.() || [];
+      const st = Number.isFinite(idx) && idx >= 0 ? zhStates[idx] : null;
+      const zhText = st?.status === 'ok' ? String(st.text || '').trim() : '';
+      if (zhText) return zhText;
+    }
+    return (
+      String(explicitSource || '').trim() ||
+      String(translateUi.getNormalTranslateState?.().normalTranslateSource || '').trim() ||
+      String(translateUi.getAiPolishTranslateState?.().aiPolishTranslateSource || '').trim() ||
+      ''
+    );
+  };
 
   const sendTranslatedText = async (
     text,
-    { closeNormal = false, closeAiPolish = false, sourceText = '' } = {},
+    { closeNormal = false, closeAiPolish = false, sourceText = '', polishIndex } = {},
   ) => {
     const translated = String(text || '').trim();
     if (!translated) return false;
@@ -522,6 +534,7 @@
     if (!confirmed) {
       console.warn('[WhatsApp_2_MsgSendTranslate] 译文已写入，DOM 读取未即时确认，继续发送。');
     }
+    const receiveCacheOriginal = resolveSendOriginalText(sourceText, { polishIndex });
     if (closeNormal) translateUi.resetNormalTranslate();
     if (closeAiPolish) translateUi.hideAiPolishTranslateDialog();
     await waitComposerStateSettled();
@@ -545,7 +558,7 @@
       return true;
     }
     nativeSend();
-    void saveSentMessageToReceiveCache(translated, resolveSendOriginalText(sourceText));
+    void saveSentMessageToReceiveCache(translated, receiveCacheOriginal);
     return true;
   };
 
@@ -566,7 +579,7 @@
         }, 3000),
       );
       const aiSource = String(translateUi.getAiPolishTranslateState?.().aiPolishTranslateSource || '').trim();
-      await sendTranslatedText(selected, { closeAiPolish: true, sourceText: aiSource });
+      await sendTranslatedText(selected, { closeAiPolish: true, sourceText: aiSource, polishIndex: index });
     } finally {
       window.setTimeout(() => {
         translateUi.setAiPolishSending?.(false);
