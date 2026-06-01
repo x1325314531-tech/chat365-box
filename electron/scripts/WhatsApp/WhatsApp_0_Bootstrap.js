@@ -424,7 +424,10 @@
 
   /** 消息列表：整类消息体不参与接收侧翻译（后续在此追加 testId / selector） */
   const WA_MSG_BODY_NO_TRANSLATE_RULES = [
-    { testId: 'vcard-msg' }, // 名片
+    { testId: 'vcard-msg' }, // 名片消息
+    { testId: 'msg-notification-container' }, // 新联系人卡片等系统通知体
+    { testId: 'fmx-card-trust-signals' }, // 新联系人卡片：Not a contact / 无共同群组
+    { selector: '[aria-label="Profile picture. Click to view contact info"]' },
   ];
   const shouldSkipMsgListTranslation = (messageItem) => {
     if (!messageItem) return true;

@@ -116,19 +116,23 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      [${TRANS_BLOCK_ATTR}="1"] { display: block; clear: both; margin: 4px 0 0; padding: 0; max-width: 100%; pointer-events: none; }
-      [${TRANS_BLOCK_ATTR}="1"].--in { align-self: flex-start; margin-right: auto; margin-left: 0; width: fit-content; max-width: 100%; }
+      [${TRANS_BLOCK_ATTR}="1"] { display: block; clear: both; width: 100%; max-width: 100%; box-sizing: border-box; margin: 12px 0 0; padding: 8px 0 0; border-top: 1px dashed rgba(0,0,0,.3); pointer-events: none; }
+      [${TRANS_BLOCK_ATTR}="1"].--in { align-self: flex-start; margin-right: auto; margin-left: 0; border-top-color: rgba(0,0,0,.35); }
+      [${TRANS_BLOCK_ATTR}="1"].--out { align-self: flex-end; margin-left: auto; margin-right: 0; border-top-color: rgba(0,0,0,.26); }
       [${TRANS_BLOCK_ATTR}="1"].--in .${TRANS_CLASS} { text-align: left; }
       [${TRANS_BLOCK_ATTR}="1"].--in .${TRANS_CLASS}.${RETRY_CLASS} { justify-content: flex-start; }
-      .${TRANS_CLASS} { margin: 0;   font-size: 12px; line-height: 1.42; word-break: break-word; white-space: pre-wrap; opacity: .96; pointer-events: none; box-sizing: border-box; }
-      .${TRANS_CLASS}.${TRANS_OUT_CLASS} { border-top: 1px dashed rgba(0,0,0,.26); padding-top: 8px;margin-top:12px; color: #25D366; text-align: right; }
-      .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(0,0,0,.35); padding-top: 8px;margin-top:12px; color: #25D366; text-align: left; }
+      [${TRANS_BLOCK_ATTR}="1"].--out .${TRANS_CLASS} { text-align: right; }
+      [${TRANS_BLOCK_ATTR}="1"].--out .${TRANS_CLASS}.${RETRY_CLASS} { justify-content: flex-end; }
+      .${TRANS_CLASS} { margin: 0; font-size: 12px; line-height: 1.42; word-break: break-word; white-space: pre-wrap; opacity: .96; pointer-events: none; box-sizing: border-box; width: 100%; max-width: 100%; }
+      .${TRANS_CLASS}.${TRANS_OUT_CLASS} { color: #25D366; text-align: right; }
+      .${TRANS_CLASS}.${TRANS_IN_CLASS} { color: #25D366; text-align: left; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; justify-content: flex-end; }
       .${RETRY_BTN_CLASS} { border: 0; outline: none; cursor: pointer; border-radius: 999px; padding: 5px 10px; font-size: 12px; line-height: 16px; background: #25D366; color: #fff; }
       .${WA_IMAGE_WRAP_CLASS}, .${WA_VOICE_WRAP_CLASS} { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; max-width: 280px; min-width: 120px; pointer-events: auto; clear: both; box-sizing: border-box; }
       .${WA_IMAGE_WRAP_CLASS}.--out, .${WA_VOICE_WRAP_CLASS}.--out { margin-left: auto; margin-right: 0; align-items: flex-end; }
       .${WA_IMAGE_WRAP_CLASS}.--in, .${WA_VOICE_WRAP_CLASS}.--in { margin-right: auto; margin-left: 0; align-items: flex-start; }
       .${WA_IMAGE_BTN_CLASS}, .${WA_VOICE_BTN_CLASS} { border: 0; outline: none; cursor: pointer; border-radius: 16px; padding: 6px 14px; font-size: 12px; line-height: 16px; font-weight: 600; color: #fff; background: #25D366; box-shadow: 0 1px 3px rgba(0,0,0,.12); transition: opacity .15s ease; }
+      .${WA_IMAGE_BTN_CLASS} { margin-bottom: 3px; }
       .${WA_IMAGE_WRAP_CLASS}.--in .${WA_IMAGE_BTN_CLASS}, .${WA_VOICE_WRAP_CLASS}.--in .${WA_VOICE_BTN_CLASS} { background: #f0f2f5; color: #111b21; box-shadow: none; border: 1px solid rgba(0,0,0,.08); }
       .${WA_IMAGE_BTN_CLASS}:disabled, .${WA_VOICE_BTN_CLASS}:disabled { cursor: default; opacity: 0.65; }
       .${WA_IMAGE_RESULT_CLASS}, .${WA_VOICE_RESULT_CLASS} { box-sizing: border-box; width: 100%; padding: 8px 11px; border-radius: 12px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: #111b21; }
@@ -340,7 +344,7 @@
     const wrapper = document.createElement('div');
     wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
     wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
-    if (direction === 'incoming') wrapper.classList.add('--in');
+    wrapper.classList.add(direction === 'incoming' ? '--in' : '--out');
     const line = document.createElement('div');
     line.className = `${TRANS_CLASS} ${direction === 'outgoing' ? TRANS_OUT_CLASS : TRANS_IN_CLASS}`;
     line.textContent = text;
@@ -358,7 +362,7 @@
     const wrapper = document.createElement('div');
     wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
     wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
-    if (direction === 'incoming') wrapper.classList.add('--in');
+    wrapper.classList.add(direction === 'incoming' ? '--in' : '--out');
     const line = document.createElement('div');
     line.className = `${TRANS_CLASS} ${RETRY_CLASS} ${direction === 'incoming' ? TRANS_IN_CLASS : TRANS_OUT_CLASS}`;
     const btn = document.createElement('button');
@@ -488,7 +492,16 @@
       reader.readAsDataURL(blob);
     });
 
+  const isMsgItemVoice = (messageItem) =>
+    !!messageItem?.querySelector?.(
+      '[aria-label="Voice message"], [aria-label="语音消息"], [aria-label="Play voice message"], [aria-label="播放语音消息"], [aria-label="Pause voice message"], [aria-label="暂停语音消息"], [data-testid="ptt-status"], [data-testid="ptt-play"], [aria-label="Voice note progress slider"]',
+    );
+
   const getMsgItemImage = (messageItem) => {
+    if (isMsgItemVoice(messageItem)) return null;
+    if (typeof ctx.shouldSkipMsgListTranslation === 'function' && ctx.shouldSkipMsgListTranslation(messageItem)) {
+      return null;
+    }
     const imgs = Array.from(messageItem?.querySelectorAll?.('img') || []);
     return imgs.find((img) => {
       if (img.closest(`[${MEDIA_WRAP_ATTR}]`)) return false;
@@ -565,13 +578,20 @@
   };
 
   const ensureMsgItemTranslateImage = (messageItem) => {
+    if (!messageItem) return;
+    if (shouldSkipMsgListItem(messageItem)) {
+      removeMsgItemImageTranslateUi(messageItem);
+      return;
+    }
+    if (isMsgItemVoice(messageItem)) {
+      removeMsgItemImageTranslateUi(messageItem);
+      return;
+    }
     const existingWrap = messageItem?.querySelector?.(`[${MEDIA_WRAP_ATTR}="image"]`);
     if (existingWrap) {
       syncImageWithTextMediaOrder(messageItem);
       return;
     }
-    if (!messageItem) return;
-    if (shouldSkipMsgListItem(messageItem)) return;
     const imageEl = getMsgItemImage(messageItem);
     if (!imageEl) return;
 
@@ -644,9 +664,6 @@
       mountWrapperAfterImageUi(messageItem, imageEl, wrapper);
     }
   };
-
-  const isMsgItemVoice = (messageItem) =>
-    !!messageItem?.querySelector?.('[aria-label="Voice message"], [aria-label="Play voice message"], [data-testid="ptt-status"], [aria-label="Voice note progress slider"]');
 
   /** 语音气泡整块容器（勿插在 play/ptt 行内，否则会与语音条重叠） */
   const findWhatsAppVoiceBubbleBlock = (messageItem) => {
@@ -810,8 +827,13 @@
         removeMsgItemImageTranslateUi(item);
         continue;
       }
-      ensureMsgItemTranslateImage(item);
-      ensureMsgItemTranslateVoice(item);
+      if (isMsgItemVoice(item)) {
+        removeMsgItemImageTranslateUi(item);
+        ensureMsgItemTranslateVoice(item);
+      } else {
+        ensureMsgItemTranslateImage(item);
+        ensureMsgItemTranslateVoice(item);
+      }
       await renderMessageTranslationLine(item, { force }).catch(() => {});
       syncImageWithTextMediaOrder(item);
     }
