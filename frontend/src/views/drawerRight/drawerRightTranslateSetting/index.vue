@@ -500,21 +500,22 @@ const toggleSection = (key) => {
 };
 
 const normalizeLanguageCodeForTranslation = (code) => {
-  if (!code) return 'zh';
-  const normalizedCode = String(code).trim().toLowerCase();
-  const languageCodeMapping = {
-    'zh-cn': 'zh',
-    'zh-tw': 'zh-tw',
-    'zh-hk': 'zh-tw',
-    'en-us': 'en',
-    'en-gb': 'en',
-  };
-  const mapped = languageCodeMapping[normalizedCode];
-  if (mapped) {
-    const hit = languageList.value.find((l) => String(l.code).toLowerCase() === mapped.toLowerCase());
-    return hit ? hit.code : mapped;
-  }
-  return normalizedCode.split('-')[0] || 'zh';
+  // if (!code) return 'zh';
+  // const normalizedCode = String(code).trim().toLowerCase();
+  // const languageCodeMapping = {
+  //   'zh-cn': 'zh',
+  //   'zh-tw': 'zh-tw',
+  //   'zh-hk': 'zh-tw',
+  //   'en-us': 'en',
+  //   'en-gb': 'en',
+  // };
+  // const mapped = languageCodeMapping[normalizedCode];
+  // if (mapped) {
+  //   const hit = languageList.value.find((l) => String(l.code).toLowerCase() === mapped.toLowerCase());
+  //   return hit ? hit.code : mapped;
+  // }
+  // return normalizedCode  || 'zh';
+  return String(code).trim();//不修改大小写和替换，完全跟接口一致！
 };
 
 /** 发送/接收「来源语言」：空或 auto 均落库为 auto，其它走统一编码规范化 */

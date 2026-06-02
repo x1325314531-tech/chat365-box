@@ -269,16 +269,17 @@ const toggleSection = (key) => {
 };
 
 const normalizeLanguageCodeForTranslation = (code) => {
-  if (!code) return 'zh';
-  const languageCodeMapping = {
-    'zh-cn': 'zh',
-    'zh-tw': 'zh',
-    'zh-hk': 'zh',
-    'en-us': 'en',
-    'en-gb': 'en',
-  };
-  const normalizedCode = String(code).toLowerCase();
-  return languageCodeMapping[normalizedCode] || normalizedCode.split('-')[0] || 'zh';
+  // if (!code) return 'zh';
+  // const languageCodeMapping = {
+  //   'zh-cn': 'zh',
+  //   'zh-tw': 'zh',
+  //   'zh-hk': 'zh',
+  //   'en-us': 'en',
+  //   'en-gb': 'en',
+  // };
+  // const normalizedCode = String(code).toLowerCase();
+  // return languageCodeMapping[normalizedCode] || normalizedCode  || 'zh';
+  return String(code).trim();//不修改大小写和替换，完全跟接口一致！
 };
 
 const normalizeSourceLangAutoForSave = (code) => {

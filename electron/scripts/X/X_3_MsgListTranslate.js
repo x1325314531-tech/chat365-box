@@ -36,15 +36,16 @@
 
   const normalizeLangCode = (code, fallback = 'zh') => {
     if (!code) return fallback;
-    const normalized = String(code).toLowerCase();
-    const mapping = {
-      'zh-cn': 'zh',
-      'zh-tw': 'zh-tw',
-      'zh-hk': 'zh-tw',
-      'en-us': 'en',
-      'en-gb': 'en',
-    };
-    return mapping[normalized] || normalized.split('-')[0] || fallback;
+    // const normalized = String(code).toLowerCase();
+    // const mapping = {
+    //   'zh-cn': 'zh',
+    //   'zh-tw': 'zh-tw',
+    //   'zh-hk': 'zh-tw',
+    //   'en-us': 'en',
+    //   'en-gb': 'en',
+    // };
+    // return mapping[normalized] || normalized.split('-')[0] || fallback;
+    return String(code).trim();//不修改大小写和替换，完全跟接口一致！
   };
 
   const getSessionKey = () => String(ctx.buildXTranslateSessionKey?.() || '').trim();
