@@ -79,8 +79,8 @@
     const normalized = String(code).toLowerCase();
     const mapping = {
       'zh-cn': 'zh',
-      'zh-tw': 'zh',
-      'zh-hk': 'zh',
+      'zh-tw': 'zh-tw',
+      'zh-hk': 'zh-tw',
       'en-us': 'en',
       'en-gb': 'en',
     };

@@ -27,7 +27,6 @@ function registerWindowReadyIpc({
   getMainWindow,
   getUserService,
   getConfigJsonStorage,
-  getLanguages,
   translateText,
   checkSensitiveContent,
   translateImage,
@@ -38,7 +37,6 @@ function registerWindowReadyIpc({
   getHeavyFans,
   agentChat,
   agentChatTranslate,
-  getDictData,
 }) {
   if (isWindowReadyIpcRegistered) {
     Log.warn('⚠️ [registerWindowReadyIpc] 已注册过，跳过重复注册');
@@ -47,7 +45,6 @@ function registerWindowReadyIpc({
   isWindowReadyIpcRegistered = true;
 
   const { getSessionGeoProviderDefs } = require('../utils/NetGetIpGeoProviders');
-  ipcMain.handle('language-list', async () => getLanguages());
 
   ipcMain.handle('translate-text', async (event, args) => {
     const { text, local, target } = args;
@@ -61,8 +58,7 @@ function registerWindowReadyIpc({
 
   ipcMain.handle('agent-chat', async (event, args) => agentChat(args));
   ipcMain.handle('agent-chat-translate', async (event, args) => agentChatTranslate(args));
-  ipcMain.handle('get-dict-data', async (event, dictType) => getDictData(dictType));
-  
+
   // 数据库操作 IPC
   ipcMain.handle('db-get', async (event, { tableName, conditions }) => {
     return app.sdb.selectOne(tableName, conditions);

@@ -6,7 +6,7 @@ const { app, BrowserWindow, WebContentsView, dialog, Menu, nativeImage, screen }
 const path = require('path');
 const fs = require('fs');
 const { getWindowService } = require('../lib/runtime');
-const { getDictData } = require('../remote');
+const ReferenceDataCtrController = require('./referenceDataCtr');
 const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
 class WindowController extends Controller {
     constructor(ctx) {
@@ -170,14 +170,16 @@ class WindowController extends Controller {
             return { status: false, message: '检测指纹时出现异常' };
         }
     }
-
+    /* 即将废弃！！！！后期统一改调用：controller.referenceDataCtr.   by 202606 */
     async getDictData(args, event) {
         const dictType = typeof args === 'string' ? args : args?.dictType;
+        const force = typeof args === 'object' && args != null ? !!args.force : false;
         if (!dictType) {
             return { code: 400, msg: 'dictType is required', data: [] };
         }
         try {
-            return await getDictData(dictType);
+            const ctr = new ReferenceDataCtrController();
+            return await ctr.getDictList({ dictType, force });
         } catch (error) {
             Log.error('getDictData error:', error);
             return { code: 500, msg: 'get dict data failed', data: [] };

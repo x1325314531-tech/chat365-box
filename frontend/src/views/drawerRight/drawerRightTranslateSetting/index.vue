@@ -258,17 +258,13 @@ import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
 import {
-  getCachedBoxAgentModelOptions,
-  getCachedBoxAgentRoleOptions,
-  getCachedBoxAgentThemeOptions,
-  getCachedBoxAgentToneOptions,
-  getCachedTranslationLanguageList,
+  hydrateReferenceDataFromMainCache,
   loadBoxAgentModelOptions,
   loadBoxAgentRoleOptions,
   loadBoxAgentThemeOptions,
   loadBoxAgentToneOptions,
   loadTranslationLanguageList,
-} from '@/utils/translationLanguageListCache';
+} from '@/utils/referenceDataRemote';
 import LanguageTripleSelectRow from './LanguageTripleSelectRow.vue';
 const SESSION_KEY_JS =
   `(function(){try{if(typeof window.chat365_getSessionKey==='function'){var sk=window.chat365_getSessionKey();if(sk==null||sk==='')return null;return sk;}return null;}catch(e){return null;}})()`;
@@ -452,20 +448,11 @@ const FALLBACK_LANGUAGE_LIST = [
   { code: 'es', displayName: '西班牙语' },
   { code: 'fr', displayName: '法语' },
 ];
-const _cachedLangs = getCachedTranslationLanguageList();
-const languageList = ref(
-  Array.isArray(_cachedLangs) && _cachedLangs.length ? [..._cachedLangs] : [...FALLBACK_LANGUAGE_LIST],
-);
-const _cachedModels = getCachedBoxAgentModelOptions();
-const modelOptions = ref(
-  Array.isArray(_cachedModels) && _cachedModels.length ? [..._cachedModels] : [],
-);
-const _cachedTone = getCachedBoxAgentToneOptions();
-const toneOptions = ref(Array.isArray(_cachedTone) && _cachedTone.length ? [..._cachedTone] : []);
-const _cachedTheme = getCachedBoxAgentThemeOptions();
-const themeOptions = ref(Array.isArray(_cachedTheme) && _cachedTheme.length ? [..._cachedTheme] : []);
-const _cachedRole = getCachedBoxAgentRoleOptions();
-const roleOptions = ref(Array.isArray(_cachedRole) && _cachedRole.length ? [..._cachedRole] : []);
+const languageList = ref([...FALLBACK_LANGUAGE_LIST]);
+const modelOptions = ref([]);
+const toneOptions = ref([]);
+const themeOptions = ref([]);
+const roleOptions = ref([]);
 const historyOptions = computed(() => [
   { label: '根据前3条对话AI理解', value: 3 },
   { label: '根据前5条对话AI理解', value: 5 },
@@ -514,15 +501,20 @@ const toggleSection = (key) => {
 
 const normalizeLanguageCodeForTranslation = (code) => {
   if (!code) return 'zh';
+  const normalizedCode = String(code).trim().toLowerCase();
   const languageCodeMapping = {
     'zh-cn': 'zh',
-    'zh-tw': 'zh',
-    'zh-hk': 'zh',
+    'zh-tw': 'zh-tw',
+    'zh-hk': 'zh-tw',
     'en-us': 'en',
     'en-gb': 'en',
   };
-  const normalizedCode = String(code).toLowerCase();
-  return languageCodeMapping[normalizedCode] || normalizedCode.split('-')[0] || 'zh';
+  const mapped = languageCodeMapping[normalizedCode];
+  if (mapped) {
+    const hit = languageList.value.find((l) => String(l.code).toLowerCase() === mapped.toLowerCase());
+    return hit ? hit.code : mapped;
+  }
+  return normalizedCode.split('-')[0] || 'zh';
 };
 
 /** 发送/接收「来源语言」：空或 auto 均落库为 auto，其它走统一编码规范化 */
@@ -763,6 +755,12 @@ watch(IsIndependentConfig, async (enabled, wasEnabled) => {
 onMounted(async () => {
   startPageLoading();
   try {
+    const cached = await hydrateReferenceDataFromMainCache();
+    if (cached.langs?.length) languageList.value = cached.langs;
+    if (cached.models?.length) modelOptions.value = cached.models;
+    if (cached.tone?.length) toneOptions.value = cached.tone;
+    if (cached.theme?.length) themeOptions.value = cached.theme;
+    if (cached.role?.length) roleOptions.value = cached.role;
     /** 父模板上的 :key 挂在组件 VNode 上，不会进 props */
     const parentKey = getCurrentInstance()?.vnode?.key;
     console.log(LOG_PREFIX, 'onMounted', 'key =', parentKey);

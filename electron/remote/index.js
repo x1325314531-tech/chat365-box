@@ -2,6 +2,7 @@
 
 module.exports = {
   ...require('./language'),
+  ...require('./dict'),
   ...require('./tenant'),
   ...require('./media'),
   ...require('./fans'),

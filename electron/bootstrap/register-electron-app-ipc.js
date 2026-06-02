@@ -479,10 +479,10 @@ function registerElectronAppIpc({
   });
 
   // 启动时自动执行一次诊断数据收集并输出到日志
-  setTimeout(() => {
-    Log.info('[Diagnostic] 正在执行启动期诊断数据收集...');
-    collectDiagnosticData().catch(() => {});
-  }, 5000); // 延迟5秒执行，避开启动高峰，确保文件可能已解开或已创建
+  // setTimeout(() => {
+  //   Log.info('[Diagnostic] 正在执行启动期诊断数据收集...');
+  //   collectDiagnosticData().catch(() => {});
+  // }, 5000); // 延迟5秒执行，避开启动高峰，确保文件可能已解开或已创建
 }
 
 module.exports = {

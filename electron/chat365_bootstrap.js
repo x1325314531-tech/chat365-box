@@ -4,7 +4,7 @@ const { getConfig } = require('ee-core/config');
 const { app, BrowserWindow, webContents, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const {translateText,getLanguages,checkSensitiveContent,translateImage,translateVoice,getTenantSetting, syncNewFan, batchAddFans, getHeavyFans, agentChat, agentChatTranslate, getDictData} = require('./remote')
+const {translateText,checkSensitiveContent,translateImage,translateVoice,getTenantSetting, syncNewFan, batchAddFans, getHeavyFans, agentChat, agentChatTranslate} = require('./remote')
 const Database = require('./utils/DatabaseUtils');
 const { getConfigJsonStorage } = require('./lib/config-json-storage');
 const { getWindowService, getUserService } = require('./lib/runtime');
@@ -105,7 +105,6 @@ class Chat365App {
       getMainWindow,
       getUserService,
       getConfigJsonStorage,
-      getLanguages,
       translateText,
       checkSensitiveContent,
       translateImage,
@@ -116,7 +115,6 @@ class Chat365App {
       getHeavyFans,
       agentChat,
       agentChatTranslate,
-      getDictData,
     });
   }
   /**

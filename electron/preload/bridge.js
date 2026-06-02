@@ -153,8 +153,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // 暴露给渲染进程的通知函数，内部调用同一个 _showNotification
   showNotification: (opts) => _showNotification(opts),
-  languageList: () => {
-    return ipcRenderer.invoke('language-list');
+  languageList: (force = false) => {
+    return ipcRenderer.invoke('controller.referenceDataCtr.getLanguageList', { force: !!force });
   },
   translateText: (args) => {
     return ipcRenderer.invoke('translate-text', args);
@@ -239,8 +239,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentChatTranslate: (args) => {
     return ipcRenderer.invoke('agent-chat-translate', args);
   },
-  getDictData: (dictType) => {
-    return ipcRenderer.invoke('get-dict-data', dictType);
+  getDictData: (dictType, force = false) => {
+    const type = typeof dictType === 'string' ? dictType : dictType?.dictType;
+    return ipcRenderer.invoke('controller.referenceDataCtr.getDictList', {
+      dictType: type,
+      force: !!force,
+    });
   },
   // 数据库操作接口
   dbGet: (tableName, conditions) => {

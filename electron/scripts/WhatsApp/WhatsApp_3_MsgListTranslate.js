@@ -47,7 +47,7 @@
   const normalizeLangCode = (code, fallback = 'zh') => {
     if (!code) return fallback;
     const normalized = String(code).toLowerCase();
-    const mapping = { 'zh-cn': 'zh', 'zh-tw': 'zh', 'zh-hk': 'zh', 'en-us': 'en', 'en-gb': 'en' };
+    const mapping = { 'zh-cn': 'zh', 'zh-tw': 'zh-tw', 'zh-hk': 'zh-tw', 'en-us': 'en', 'en-gb': 'en' };
     return mapping[normalized] || normalized.split('-')[0] || fallback;
   };
 
