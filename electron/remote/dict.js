@@ -4,7 +4,7 @@ const request = require('../utils/request');
 const { logger: Log } = require('ee-core/log');
 
 /** 与 language.js 一致：主进程内存缓存 */
-const CACHE_TTL_MS = 120 * 60 * 1000;
+const CACHE_TTL_MS =  1000 * 60 * 120;
 
 const AGENT_DICT_TYPES = ['box_agent_tone', 'box_agent_theme', 'box_agent_role', 'box_agent_models'];
 
@@ -84,7 +84,7 @@ async function getDictData(dictType, force = false) {
   bucket.inflight = (async () => {
     try {
       const res = await request.get(`/app/dict/listData?dictType=${encodeURIComponent(key)}`);
-      Log.info('网络请求（getDictData）=》', res);
+      //Log.info('网络请求（getDictData）=》', res);
       if (res?.code === 200 && Array.isArray(res.data) && res.data.length) {
         bucket.response = res;
         bucket.cachedAt = Date.now();

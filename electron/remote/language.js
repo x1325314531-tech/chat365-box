@@ -4,7 +4,7 @@ const request = require('../utils/request');
 const { logger: Log } = require('ee-core/log');
 
 /** 主进程 referenceData 缓存（见 electron/remote/language.js、dict.js） */
-const CACHE_TTL_MS = 120 * 60 * 1000;
+const CACHE_TTL_MS =  1000 * 60 * 120;
 
 let cachedLanguageResponse = null;
 let languageListCachedAt = 0;
@@ -50,7 +50,7 @@ async function getLanguages(force = false) {
   inflightLanguageList = (async () => {
     try {
       const res = await request.get('/app/languageList/languageList');
-      Log.info('[language.getLanguages] response:', res?.code);
+      //Log.info('[language.getLanguages] response:', res?.code);
       if (res?.code === 200 && Array.isArray(res.data) && res.data.length) {
         cachedLanguageResponse = res;
         languageListCachedAt = Date.now();
