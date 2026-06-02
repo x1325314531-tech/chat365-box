@@ -232,51 +232,73 @@ async function initCard(args, { app, createWebView, loadConfig, Log }) {
 }
 
 async function openCardWithUrl(args, { app, createWebView, loadConfig, addListener, Log }) {
-  const { cardId, platform, accountId, url } = args;
-  Log.info('按 URL 打开会话：', args);
-
+  Log.info(`[-----openCardWithUrl-----] 根据URL打开会话`, args);
+  const { cardId, platform, accountId, url } = args; 
+  const nowMs = () => Date.now();
   const cardInfo = await findCardWithPlatformFallback(app, { cardId, platform, accountId });
   if (!cardInfo) {
     return { status: false, message: '没有找到该会话信息' };
   }
-
   const canDisplaySessionView = app.allowSessionViewDisplay !== false;
   const platformKey = cardInfo.platform;
-
-  await app.sdb.update('cards', { platform_url: url }, { card_id: cardId, platform: platformKey });
-
+  const safeBackfillPlatformUrl = async () => {
+    try {
+      await app.sdb.update('cards', { platform_url: url }, { card_id: cardId, platform: platformKey });
+    } catch (error) {
+      if (Log) Log.warn('回写 platform_url 失败:', error?.message || error);
+    }
+  };
+  const safeAddListener = (view) => {
+    if (!view || view.webContents.isDestroyed()) return;
+    const viewId = view.webContents.id;
+    if (app.__chat365_last_attached_view_id === viewId) {
+      view.setVisible(true);
+      return;
+    }
+    addListener(view);
+    app.__chat365_last_attached_view_id = viewId;
+  };
   const currentView = app.viewsMap.get(cardId);
-  if (currentView && !currentView.webContents.isDestroyed()) {
+  if (currentView && !currentView.webContents.isDestroyed()) {//会话已存在
+    safeBackfillPlatformUrl();
+    const tLoadUrlStart = nowMs();
+    const loadUrlPromise = currentView.webContents.loadURL(url);
     if (canDisplaySessionView) {
-      addListener(currentView);
+      safeAddListener(currentView);
     } else {
       currentView.setVisible(false);
     }
-    await currentView.webContents.loadURL(url);
+    await loadUrlPromise;
+    Log.info(`[-----openCardWithUrl-----][reuse-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
     return {
       status: true,
       message: canDisplaySessionView ? '已打开指定 URL' : '已打开指定 URL（当前页面不展示）',
     };
   }
-
   const view = createWebView(cardId);
   app.viewsMap.set(cardId, view);
   const id = view.webContents.id;
-  await app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey });
-  await app.sdb.update(
-    'cards',
-    { window_id: id, active_status: 'true', show_badge: 'false' },
-    { card_id: cardId, platform: platformKey }
-  );
   await loadConfig(cardId);
-  await view.webContents.loadURL(url);
+  const tLoadUrlStart = nowMs();
+  const loadUrlPromise = view.webContents.loadURL(url);
+  await Promise.all([
+    app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey }),
+    app.sdb.update(
+      'cards',
+      { window_id: id, active_status: 'true', show_badge: 'false' },
+      { card_id: cardId, platform: platformKey }
+    ),
+    safeBackfillPlatformUrl(),
+  ]);
+  await loadUrlPromise;
+  Log.info(`[-----openCardWithUrl-----][new-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
   if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
     view.setVisible(false);
     return { status: true, message: '加载成功（当前页面不展示）' };
   }
-  addListener(view);
+  safeAddListener(view);
   return { status: true, message: '已打开指定 URL' };
-}
+}//end openCardWithUrl
 
 module.exports = {
   addCard,

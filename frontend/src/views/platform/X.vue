@@ -103,6 +103,10 @@ import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import UserPersonaX from '@/views/drawerRight/UserPersona/UserPersonaX.vue';
 import { ipc } from '@/utils/ipcRenderer';
+import {
+  openUrlByWebContent as runOpenUrlByWebContent,
+  openUrlByJs as runOpenUrlByJs,
+} from '@/utils/openUrl';
 
 const asideCardRef = ref(null);
 const showSettings = ref(false);
@@ -232,36 +236,25 @@ const syncXThreadFromActiveWebviewForPersona = async () => {
 };
 
 const handleOpenXMessages = async () => {
-  const activeCard = await getActiveCard();
-  if (!activeCard) {
-    ElMessage.warning('请先在左侧选择一个 X 会话');
-    return;
-  }
-  const urlLit = JSON.stringify(X_MESSAGES_URL);
-  const jsRes = await jsOnActiveCard(`(() => {
-    try {
-      window.location.href = ${urlLit};
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, message: e?.message || String(e) };
-    }
-  })()`);
-  if (jsRes?.status === true && jsRes.data?.ok !== false) {
-    return;
-  }
-
-  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-  const accountId = userInfo.accountId;
-  const cardId = activeCard.card_id || activeCard.cardId;
-  const result = await ipc.invoke('controller.window.openSessionWithUrl', {
-    platform: 'X',
-    cardId: String(cardId),
-    accountId,
+  const jsResult = await runOpenUrlByJs({
+    getActiveCard,
+    ipc,
     url: X_MESSAGES_URL,
+    emptyTip: '请先在左侧选择一个 X 会话',
+    onWarning: (msg) => ElMessage.warning(msg),
   });
-  if (!result?.status) {
-    ElMessage.error(result?.message || '打开 X 私信失败');
-  }
+  if (jsResult?.success) return;
+
+  await runOpenUrlByWebContent({
+    getActiveCard,
+    ipc,
+    platform: 'X',
+    url: X_MESSAGES_URL,
+    emptyTip: '请先在左侧选择一个 X 会话',
+    failTip: '打开 X 私信失败',
+    onWarning: (msg) => ElMessage.warning(msg),
+    onError: (msg) => ElMessage.error(msg),
+  });
 };
 
 const DOC_PREVIEW_MAX = 48000;

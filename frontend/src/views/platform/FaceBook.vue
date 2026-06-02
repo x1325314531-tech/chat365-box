@@ -135,6 +135,11 @@ import rightSidebar2 from "@/views/platform/rightSidebar2.vue";
 import drawerRightTranslateSetting from "@/views/drawerRight/drawerRightTranslateSetting/index.vue";
 import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFaceBook.vue";
 import { ipc } from '@/utils/ipcRenderer';
+import {
+  openUrlByWebContent as runOpenUrlByWebContent,
+  openUrlByJs as runOpenUrlByJs,
+  openUrlByMerge as runOpenUrlByMerge,
+} from '@/utils/openUrl';
 
 const asideCardRef = ref(null);
 const showSettings = ref(false);
@@ -270,44 +275,46 @@ const syncMessengerThreadFromActiveWebviewForPersona = async () => {
   const tid = parseFbMessengerThreadIdFromUrl(href);
   if (!tid) return;
   sessionChatIdFromUrl.value = tid;
-};
-
-const MESSENGER_INBOX_URL = 'https://www.facebook.com/messages/t/';
-
+}; 
 /** 当前激活会话 WebView 跳转到 Messenger 线程列表（先站内 location，失败再 loadURL+写库） */
 const handleOpenMessengerInbox = async () => {
-  const activeCard = await getActiveCard();
-  if (!activeCard) {
-    ElMessage.warning('请先在左侧选择一个 FaceBook 会话');
-    return;
-  }
-  const urlLit = JSON.stringify(MESSENGER_INBOX_URL);
-  const jsRes = await jsOnActiveCard(`(() => {
-    try {
-      window.location.href = ${urlLit};
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, message: e?.message || String(e) };
-    }
-  })()`);
-  if (jsRes?.status === true && jsRes.data?.ok !== false) {
-    return;
-  }
-
-  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-  const accountId = userInfo.accountId;
-  const cardId = activeCard.card_id || activeCard.cardId;
-  const result = await ipc.invoke('controller.window.openSessionWithUrl', {
-    platform: 'FaceBook',
-    cardId: String(cardId),
-    accountId,
-    url: MESSENGER_INBOX_URL,
-  });
-  if (!result?.status) {
-    ElMessage.error(result?.message || '打开 Messenger 失败');
-  }
+  //await openUrlByWebContent('https://www.facebook.com/messages/t/');
+  //await openUrlByJs('https://www.facebook.com/messages/t/');
+  await openUrlByMerge('https://www.facebook.com/messages/t/');
 };
-
+const openUrlByWebContent = async (url) => {
+  await runOpenUrlByWebContent({
+    getActiveCard,
+    ipc,
+    platform: 'FaceBook',
+    url,
+    emptyTip: '请先在左侧选择一个 FaceBook 会话',
+    failTip: '打开 Messenger 失败',
+    onWarning: (msg) => ElMessage.warning(msg),
+    onError: (msg) => ElMessage.error(msg),
+  });
+};
+const openUrlByJs = async (url) => {
+  return runOpenUrlByJs({
+    getActiveCard,
+    ipc,
+    url,
+    emptyTip: '请先在左侧选择一个 FaceBook 会话',
+    onWarning: (msg) => ElMessage.warning(msg),
+  });
+};
+const openUrlByMerge = async (url) => {
+  return runOpenUrlByMerge({
+    getActiveCard,
+    ipc,
+    platform: 'FaceBook',
+    url,
+    emptyTip: '请先在左侧选择一个 FaceBook 会话',
+    failTip: '打开 Messenger 失败',
+    onWarning: (msg) => ElMessage.warning(msg),
+    onError: (msg) => ElMessage.error(msg),
+  });
+};
 const DOC_PREVIEW_MAX = 48000;
 
 const formatDocForDialog = (raw, hint = '') => { 
@@ -317,8 +324,7 @@ const formatDocForDialog = (raw, hint = '') => {
 };
 
 
-
-const test_refreshSession = async () => {
+const test_refreshSession2 = async () => {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   const accountId = userInfo.accountId;
   const active = await getActiveCard();
