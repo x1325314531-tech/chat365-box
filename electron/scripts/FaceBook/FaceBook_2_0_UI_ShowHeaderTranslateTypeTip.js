@@ -13,27 +13,61 @@
   const ROOT_CLASS = '__chat365_fb_header_trans_hint__';
   const MOUNT_PARENT_LEVELS = 6;
 
-  /** 语种码 → 中文简称（用于「收:xx」「发:xx」） */
+  /**
+   * 语种码 → displayName（与 /app/languageList/languageList 返回值一致，见 .1planning/平台接口返回值/languageList）
+   * 键统一小写；含 zh-cn/zh-tw、en-us、vi→vie 等常见别名。
+   */
   const SHORT_NAME_BY_CODE = {
-    zh: '中文',
-    en: '英文',
-    ja: '日语',
-    ko: '韩语',
-    es: '西班牙语',
-    fr: '法语',
-    de: '德语',
-    pt: '葡萄牙语',
-    ru: '俄语',
-    ar: '阿拉伯语',
-    vi: '越南语',
-    th: '泰语',
-    id: '印尼语',
-    ms: '马来语',
-    hi: '印地语',
-    it: '意大利语',
-    tr: '土耳其语',
-    pl: '波兰语',
-    nl: '荷兰语',
+    // 中文（最容易出错，已修正）
+    'zh-tw': '繁体中文',
+    'zh-hk': '繁体中文',
+    'zh-cn': '简体中文',
+    'zh': '简体中文',
+    'zh-chs': '简体中文',
+    'zh-cht': '繁体中文',
+  
+    // 越南语
+    'vi': '越南语',
+    'vie': '越南语',
+  
+    // 乌克兰语
+    'uk': '乌克兰语',
+    'ukr': '乌克兰语',
+  
+    // 其他语言（标准双平台兼容）
+    'tr': '土耳其语',
+    'th': '泰语',
+    'sv': '瑞典语',
+    'ru': '俄语',
+    'ro': '罗马尼亚语',
+    'pt': '葡萄牙语',
+    'pl': '波兰语',
+    'nl': '荷兰语',
+    'ms': '马来语',
+    'ko': '韩语',
+    'ja': '日语',
+    'it': '意大利语',
+    'id': '印尼语',
+    'hu': '匈牙利语',
+    'hi': '印地语',
+    'he': '希伯来语',
+    'fr': '法语',
+    'fi': '芬兰语',
+    'es': '西班牙语',
+  
+    // 英语（兼容各种变体）
+    'en': '英语',
+    'en-us': '英语',
+    'en-gb': '英语',
+    'en-ca': '英语',
+    'en-au': '英语',
+  
+    'el': '希腊语',
+    'de': '德语',
+    'da': '丹麦语',
+    'cs': '捷克语',
+    'bg': '保加利亚语',
+    'ar': '阿拉伯语',
   };
 
   let hintRoot = null;
@@ -42,20 +76,24 @@
   let renderTimer = 0;
   /** 并发拉配置时递增，避免切换会话后旧请求晚到覆盖新会话文案 */
   let labelSyncGen = 0;
-  let receiveDisplay = '中文';
-  let sendDisplay = '英文';
+  let receiveDisplay = '简体中文';
+  let sendDisplay = '英语';
 
   const normalizeLang = (code, fallback = '') => {
     if (code === undefined || code === null || String(code).trim() === '') return fallback;
     const n = String(code).toLowerCase();
-    const map = { 'zh-cn': 'zh', 'zh-tw': 'zh', 'zh-hk': 'zh', 'en-us': 'en', 'en-gb': 'en' };
+    const map = { 'zh-cn': 'zh', 'zh-tw': 'zh-tw', 'zh-hk': 'zh-tw', 'en-us': 'en', 'en-gb': 'en' };
     return map[n] || n || fallback;
   };
 
   const shortNameForCode = (code) => {
-    const c = normalizeLang(code, '');
-    if (!c) return '自动';
-    return SHORT_NAME_BY_CODE[c] || c.toUpperCase();
+    const raw = code === undefined || code === null ? '' : String(code).trim();
+    if (!raw || raw.toLowerCase() === 'auto') return '自动';
+    const key = raw.toLowerCase();
+    if (SHORT_NAME_BY_CODE[key]) return SHORT_NAME_BY_CODE[key];
+    const normalized = normalizeLang(raw, '');
+    if (normalized && SHORT_NAME_BY_CODE[normalized]) return SHORT_NAME_BY_CODE[normalized];
+    return raw.toUpperCase();
   };
 
   const sessionKey = () => {
@@ -80,11 +118,12 @@
   const buildReceiveSendDisplays = (cfg) => {
     const rs = cfg?.receiveSettings || {};
     const ss = cfg?.sendSettings || {};
-    const recT = normalizeLang(rs.rec_LanguageTarget, 'zh') || 'zh';
-    const sendT = normalizeLang(ss.send_languageTarget, 'en') || 'en';
-    const left = `${shortNameForCode(recT)}`;
-    const right = `${shortNameForCode(sendT)}`;
-    return { receiveDisplay: left, sendDisplay: right };
+    const recT = rs.rec_LanguageTarget ?? 'zh';
+    const sendT = ss.send_languageTarget ?? 'en';
+    return {
+      receiveDisplay: shortNameForCode(recT),
+      sendDisplay: shortNameForCode(sendT),
+    };
   };
 
   const fetchConfig = async (force = false) => {
