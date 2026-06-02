@@ -502,7 +502,7 @@
     style.id = STYLE_ID;
     style.textContent = `
       .${ROOT_CLASS}{position:absolute;left:50%;top:12px; transform:translate3d(-50%,-50%,0);z-index:999999;display:inline-flex;align-items:center;gap:6px;min-width:8em; width: 100%;padding:16px 10px; margin:10px 0 0;border-radius:0;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 4px 16px rgba(0,0,0,.1);font:12px/1.2 Helvetica,Arial,sans-serif;color:#667781;user-select:none;pointer-events:none;white-space:nowrap;box-sizing:border-box;justify-content:center;transition:opacity .12s ease,transform .12s ease;will-change:transform}
-      .${ROOT_CLASS} .hint-left,.${ROOT_CLASS} .hint-right{padding:2px 4px;margin:0;font:inherit;color:#667781;border-radius:6px;pointer-events:none;transition:color .1s ease}
+      .${ROOT_CLASS} .hint-left,.${ROOT_CLASS} .hint-right{padding:2px 4px;margin:0;font:inherit;color:#667781;border-radius:6px;pointer-events:none;transition:color .1s ease, text-decoration: underline,}
       .${ROOT_CLASS} .hint-sep{opacity:.45;pointer-events:none}
       .${ROOT_CLASS} .hint-label{font-size:10px;opacity:.7;margin-right:2px}
     `;
@@ -519,7 +519,7 @@
     hintRoot.id = ROOT_ID;
     hintRoot.className = ROOT_CLASS;
     hintRoot.setAttribute('data-chat365-wa-header-trans-hint', '1');
-    hintRoot.innerHTML = `<span class="hint-label">收:</span><span class="hint-left">${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-label">发:</span><span class="hint-right">${sendDisplay}</span>`;
+    hintRoot.innerHTML = `<span class="hint-label">接收 语言</span><span class="hint-left">${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-label">发送 语言</span><span class="hint-right">${sendDisplay}</span>`;
   };
 
   /**

@@ -1743,7 +1743,7 @@ onUnmounted(() => {
 const domRefs = {};
 const imContext = {
   state: reactive({
-    activeSession, fileSwitch, translateSettingForm, languageOptions,
+    activeSession, fileSwitch, translateSettingForm, translateConfigNew, languageOptions,
     messages, pagination, userInfo, typingPreview, previewTranslatedText,
     isEditingPreview, uploadingImage, messageText, translatingInput,
     wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,

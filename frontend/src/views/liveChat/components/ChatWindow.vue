@@ -89,6 +89,13 @@
       </div>
 
       <div ref="messageList" class="message-container" @scroll="handleScroll">
+        <div class="translate-type-tip" aria-label="translate languages">
+          <span class="hint-label">接收语言</span>
+          <span class="hint-left"> {{ receiveLanguageDisplay }}</span>
+          <span class="hint-sep" aria-hidden="true">-</span>
+          <span class="hint-label">发送语言</span>
+          <span class="hint-right">{{ sendLanguageDisplay }}</span>
+        </div>
         <div v-if="pagination.loading" class="history-loading-status">
           <i class="el-icon-loading"></i> 正在加载历史记录...
         </div>
@@ -140,9 +147,14 @@
                   class="img-content"
                   fit="cover"
                 >
-                <template #error>
-                  <div class="image-slot"><i class="el-icon-picture"></i></div>
-                </template>
+                  <template #placeholder>
+                    <div class="image-slot is-loading">
+                      <Loading class="image-loading-icon" />
+                    </div>
+                  </template>
+                  <template #error>
+                    <div class="image-slot"><i class="el-icon-picture"></i></div>
+                  </template>
                 </el-image>
 
                 <div v-else-if="msg.messageType == '2'" class="file-content">
@@ -334,7 +346,7 @@
 </template>
 
 <script setup>
-import { inject, toRefs, ref, onMounted } from 'vue';
+import { computed, inject, toRefs, ref, onMounted } from 'vue';
 import { Refresh, Loading, Picture, FolderAdd } from '@element-plus/icons-vue';
 import FyTypeSelector from './FyTypeSelector.vue';
 import TranslateNormalPreviewPanel from './TranslateNormalPreviewPanel.vue';
@@ -344,7 +356,7 @@ const ctx = inject('imContext');
 
 // Extract states as refs so they can be mutated/read in template just like local refs
 const { 
-  activeSession, fileSwitch, translateSettingForm, languageOptions,
+  activeSession, fileSwitch, translateSettingForm, translateConfigNew, languageOptions,
   messages, pagination, userInfo, typingPreview, previewTranslatedText,
   isEditingPreview, uploadingImage, messageText, translatingInput,
   normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
@@ -370,6 +382,32 @@ const {
 
 const messageList = ref(null);
 const previewInput = ref(null);
+
+const normalizeLangCode = (code, fallback = '') => {
+  if (code === undefined || code === null || String(code).trim() === '') return fallback;
+  const raw = String(code).trim();
+  const lower = raw.toLowerCase();
+  const map = { 'zh-cn': 'zh', 'zh-hans': 'zh', 'zh-tw': 'zh-tw', 'zh-hk': 'zh-tw', 'en-us': 'en', 'en-gb': 'en' };
+  return map[lower] || lower || fallback;
+};
+
+const languageDisplayName = (code, fallback = '自动') => {
+  const normalized = normalizeLangCode(code, '');
+  if (!normalized || normalized === 'auto') return fallback;
+  const matched = (languageOptions.value || []).find((item) => {
+    const itemCode = normalizeLangCode(item?.code || item?.value || item?.key, '');
+    return itemCode === normalized;
+  });
+  return matched?.displayName || matched?.name || matched?.label || String(code || '').toUpperCase();
+};
+
+const receiveLanguageDisplay = computed(() =>
+  languageDisplayName(translateConfigNew.value?.receiveSettings?.rec_LanguageTarget || 'zh')
+);
+
+const sendLanguageDisplay = computed(() =>
+  languageDisplayName(translateConfigNew.value?.sendSettings?.send_languageTarget || 'en')
+);
 
 onMounted(() => {
   if (ctx.domRefs) {
@@ -519,6 +557,46 @@ onMounted(() => {
   flex: 1;
   padding: 20px;
   overflow-y: auto;
+}
+
+.im-main .message-container .translate-type-tip {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  min-width: 160px;
+  max-width: 100%;
+  margin: 0 auto 16px;
+  padding: 6px 14px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(12px);
+  color: #65676b;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.im-main .message-container .translate-type-tip .hint-left,
+.im-main .message-container .translate-type-tip .hint-right {
+  color: #65676b;
+  text-decoration: underline;
+}
+
+.im-main .message-container .translate-type-tip .hint-label {
+  color: #8a8f98;
+  font-size: 11px;
+}
+
+.im-main .message-container .translate-type-tip .hint-sep {
+  color: #a6abb3;
 }
 
 .im-main .message-container .history-loading-status,
@@ -691,6 +769,48 @@ onMounted(() => {
   max-width: 240px;
   border-radius: 4px;
   display: block;
+  overflow: hidden;
+  background: #f3f5f7;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-slot {
+  width: 240px;
+  height: 160px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #f6f8fa 0%, #eef1f5 100%);
+  color: #a8abb2;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-slot.is-loading {
+  position: relative;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-slot.is-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  transform: translateX(-100%);
+  animation: image-loading-sweep 1.2s ease-in-out infinite;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-loading-icon {
+  width: 22px;
+  height: 22px;
+  z-index: 1;
+  animation: image-loading-spin 0.9s linear infinite;
+}
+
+@keyframes image-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes image-loading-sweep {
+  to { transform: translateX(100%); }
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content {
