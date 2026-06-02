@@ -194,17 +194,13 @@ const props = defineProps({
 import { ipc } from '@/utils/ipcRenderer';
 import Notification from '@/utils/notification';
 import {
-  getCachedBoxAgentModelOptions,
-  getCachedBoxAgentRoleOptions,
-  getCachedBoxAgentThemeOptions,
-  getCachedBoxAgentToneOptions,
-  getCachedTranslationLanguageList,
+  hydrateReferenceDataFromMainCache,
   loadBoxAgentModelOptions,
   loadBoxAgentRoleOptions,
   loadBoxAgentThemeOptions,
   loadBoxAgentToneOptions,
   loadTranslationLanguageList,
-} from '@/utils/translationLanguageListCache';
+} from '@/utils/referenceDataRemote';
 import LanguageTripleSelectRow from '@/views/drawerRight/drawerRightTranslateSetting/LanguageTripleSelectRow.vue';  
 
 const DEFAULT_SCHEMA_VERSION = 2;
@@ -230,20 +226,11 @@ const FALLBACK_LANGUAGE_LIST = [
   { code: 'es', displayName: '西班牙语' },
   { code: 'fr', displayName: '法语' },
 ];
-const _cachedLangs = getCachedTranslationLanguageList();
-const languageList = ref(
-  Array.isArray(_cachedLangs) && _cachedLangs.length ? [..._cachedLangs] : [...FALLBACK_LANGUAGE_LIST],
-);
-const _cachedModels = getCachedBoxAgentModelOptions();
-const modelOptions = ref(
-  Array.isArray(_cachedModels) && _cachedModels.length ? [..._cachedModels] : [],
-);
-const _cachedTone = getCachedBoxAgentToneOptions();
-const toneOptions = ref(Array.isArray(_cachedTone) && _cachedTone.length ? [..._cachedTone] : []);
-const _cachedTheme = getCachedBoxAgentThemeOptions();
-const themeOptions = ref(Array.isArray(_cachedTheme) && _cachedTheme.length ? [..._cachedTheme] : []);
-const _cachedRole = getCachedBoxAgentRoleOptions();
-const roleOptions = ref(Array.isArray(_cachedRole) && _cachedRole.length ? [..._cachedRole] : []);
+const languageList = ref([...FALLBACK_LANGUAGE_LIST]);
+const modelOptions = ref([]);
+const toneOptions = ref([]);
+const themeOptions = ref([]);
+const roleOptions = ref([]);
 const historyOptions = computed(() => [
   { label: '根据前3条对话AI理解', value: 3 },
   { label: '根据前5条对话AI理解', value: 5 },
@@ -488,6 +475,12 @@ const reloadTranslateSettingsUi = async () => {
 };
 
 onMounted(async () => {
+  const cached = await hydrateReferenceDataFromMainCache();
+  if (cached.langs?.length) languageList.value = cached.langs;
+  if (cached.models?.length) modelOptions.value = cached.models;
+  if (cached.tone?.length) toneOptions.value = cached.tone;
+  if (cached.theme?.length) themeOptions.value = cached.theme;
+  if (cached.role?.length) roleOptions.value = cached.role;
   await Promise.all([fetchLanguageList(), getModelOptions(), loadEmotionDictOptions()]);
   await reloadTranslateSettingsUi();
 });
