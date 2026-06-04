@@ -1,27 +1,29 @@
 <?xml version="1.0" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" width="128" height="128">
+<svg class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" width="200" height="200">
   <defs>
     <linearGradient id="liveChatGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" style="stop-color:#4facfe;stop-opacity:1" />
       <stop offset="100%" style="stop-color:#00f2fe;stop-opacity:1" />
     </linearGradient>
   </defs>
-  <!-- Background Shape: Modern Rounded Chat Bubble -->
-  <path d="M512 64C264.6 64 64 264.6 64 512c0 87.2 24.9 168.6 67.8 237.5L64 960l227.1-67.1C359.8 937.1 433.8 960 512 960c247.4 0 448-200.6 448-448S759.4 64 512 64z" fill="url(#liveChatGrad)"/>
-  <!-- Customer Service Agent Icon -->
-  <g transform="translate(256, 256) scale(0.5)">
-    <!-- Head -->
-    <circle cx="512" cy="400" r="160" fill="#ffffff"/>
-    <!-- Body/Shoulders -->
-    <path d="M512 600c-180 0-320 120-320 200v80h640v-80c0-80-140-200-320-200z" fill="#ffffff"/>
-    <!-- Headset Band -->
-    <path d="M320 400c0-106 86-192 192-192s192 86 192 192" fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round"/>
-    <!-- Earpieces -->
-    <rect x="280" y="360" width="60" height="100" rx="30" fill="#ffffff"/>
-    <rect x="684" y="360" width="60" height="100" rx="30" fill="#ffffff"/>
-    <!-- Microphone -->
-    <path d="M340 460c0 80 60 140 140 140" fill="none" stroke="#ffffff" stroke-width="30" stroke-linecap="round"/>
-    <circle cx="480" cy="600" r="25" fill="#ffffff"/>
+  <g transform="scale(1.14285714) translate(-64, -64)">
+    <!-- Background Shape: Modern Rounded Chat Bubble -->
+    <path d="M512 64C264.6 64 64 264.6 64 512c0 87.2 24.9 168.6 67.8 237.5L64 960l227.1-67.1C359.8 937.1 433.8 960 512 960c247.4 0 448-200.6 448-448S759.4 64 512 64z" fill="url(#liveChatGrad)"/>
+    <!-- Customer Service Agent Icon -->
+    <g transform="translate(256, 256) scale(0.5)">
+      <!-- Head -->
+      <circle cx="512" cy="400" r="160" fill="#ffffff"/>
+      <!-- Body/Shoulders -->
+      <path d="M512 600c-180 0-320 120-320 200v80h640v-80c0-80-140-200-320-200z" fill="#ffffff"/>
+      <!-- Headset Band -->
+      <path d="M320 400c0-106 86-192 192-192s192 86 192 192" fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round"/>
+      <!-- Earpieces -->
+      <rect x="280" y="360" width="60" height="100" rx="30" fill="#ffffff"/>
+      <rect x="684" y="360" width="60" height="100" rx="30" fill="#ffffff"/>
+      <!-- Microphone -->
+      <path d="M340 460c0 80 60 140 140 140" fill="none" stroke="#ffffff" stroke-width="30" stroke-linecap="round"/>
+      <circle cx="480" cy="600" r="25" fill="#ffffff"/>
+    </g>
   </g>
 </svg>

@@ -116,6 +116,7 @@
           <template v-else>
             <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle(msg)">{{ getMsgAvatarLabel(msg) }}</div>
             <div class="msg-content-box">
+              <div class="msg-account-name" v-if="msg.messageStatus == 1 &&activeSession.multipartServiceId.includes(msg.sendId)"> {{ isSelf(msg) ? '':getMsgAvatarTitle(msg) }}</div>
               <div class="msg-bubble">
                 <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                   <template v-if="msg.translatedContent">
@@ -175,7 +176,7 @@
               </div>
               <div class="msg-meta">
                 {{ formatMsgTime(msg.createTime) }}
-                <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || activeSession?.user1Id || '对方') }} 已撤回)</span>
+                <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || getMsgAvatarTitle(msg) || '对方') }} 已撤回)</span>
                 <span v-else class="msg-status" :class="msg.readList ? 'is-read' : 'is-unread'">
                   {{ isSelf(msg) ? (msg.readList?'已读':'发送') : '已读' }} 
                   <svg class="status-icon" viewBox="0 0 1024 1024" width="12" height="12">
@@ -674,7 +675,10 @@ onMounted(() => {
   flex-direction: column;
   max-width: 70%;
 }
-
+.msg-account-name { 
+  font-size: 12px;
+  color: #c0c4cc;
+}
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble {
   padding: 10px 14px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
