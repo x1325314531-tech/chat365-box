@@ -116,7 +116,7 @@
           <template v-else>
             <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle(msg)">{{ getMsgAvatarLabel(msg) }}</div>
             <div class="msg-content-box">
-              <div class="msg-account-name" v-if="msg.messageStatus == 1 &&activeSession.multipartServiceId.includes(msg.sendId)"> {{ isSelf(msg) ? '':getMsgAvatarTitle(msg) }}</div>
+              <div class="msg-account-name" v-if="msg.messageStatus == 1 && isMultipartServiceMessage(msg)"> {{ isSelf(msg) ? '':getMsgAvatarTitle(msg) }}</div>
               <div class="msg-bubble">
                 <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                   <template v-if="msg.translatedContent">
@@ -354,7 +354,6 @@ import TranslateNormalPreviewPanel from './TranslateNormalPreviewPanel.vue';
 import TranslateAiPolishPanel from './TranslateAiPolishPanel.vue';
 
 const ctx = inject('imContext');
-
 // Extract states as refs so they can be mutated/read in template just like local refs
 const { 
   activeSession, fileSwitch, translateSettingForm, translateConfigNew, languageOptions,
@@ -409,6 +408,18 @@ const receiveLanguageDisplay = computed(() =>
 const sendLanguageDisplay = computed(() =>
   languageDisplayName(translateConfigNew.value?.sendSettings?.send_languageTarget || 'en')
 );
+
+const isMultipartServiceMessage = (msg) => {
+  const senderId = String(msg?.sendId || '').trim();
+  const multipartServiceId = activeSession.value?.multipartServiceId;
+  if (!senderId || multipartServiceId === null || multipartServiceId === undefined) return false;
+  if (Array.isArray(multipartServiceId)) {
+    return multipartServiceId.some((id) => String(id || '').trim() === senderId);
+  }
+  const raw = String(multipartServiceId).trim();
+  if (!raw) return false;
+  return raw.split(/[,，\s]+/).some((id) => id.trim() === senderId) || raw.includes(senderId);
+};
 
 onMounted(() => {
   if (ctx.domRefs) {
