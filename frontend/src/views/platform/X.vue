@@ -137,7 +137,7 @@ const onSidebarDebugUnlockClick = () => {
 
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
-const X_MESSAGES_URL = 'https://x.com/i/chat';
+const X_MESSAGES_URL = 'https://x.com/i/chat';  
 
 const showSystemDialog = async (title, text) => {
   try {

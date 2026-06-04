@@ -17,6 +17,11 @@
     let hideTimer = null;
     let token = 0;
 
+    const blockPointer = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
     const show = () => {
       const host = getElement_ChatInputWrap();
       if (!host) return;
@@ -30,6 +35,11 @@
       if (!floatDiv) {
         floatDiv = document.createElement('div');
         floatDiv.id = TK_INPUT_FLOAT_COVER_ID;
+        floatDiv.setAttribute('contenteditable', 'false');
+        floatDiv.setAttribute('aria-hidden', 'true');
+        ['pointerdown', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown'].forEach(
+          (type) => floatDiv.addEventListener(type, blockPointer, true),
+        );
         host.appendChild(floatDiv);
       } else if (floatDiv.parentElement !== host) {
         host.appendChild(floatDiv);
@@ -44,7 +54,9 @@
         border-radius: 8px;
         background: rgba(242, 243, 245, 0.95);
         z-index: 999;
-        pointer-events: none;
+        pointer-events: auto;
+        cursor: default;
+        user-select: none;
         display: flex;
         align-items: center;
         justify-content: center;

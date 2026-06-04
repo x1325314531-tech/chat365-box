@@ -207,7 +207,7 @@
           hideDelayMs: 100,
         })
       : SEND_TRANSLATE_LOADING_NOOP;
-  const SEND_TRANSLATE_BLOCK_TAIL_MS = 450;
+  const SEND_TRANSLATE_BLOCK_TAIL_MS = 450;  
   const NATIVE_SEND_BYPASS_MS = 900;
 
   const clearNativeSendBypass = () => {
@@ -215,7 +215,7 @@
     pendingNativeSendText = '';
   };
 
-  const composerTextEquals = (a, b) => normalizeComparableText(a) === normalizeComparableText(b);
+  const composerTextEquals = (a, b) => normalizeComparableText(a) === normalizeComparableText(b); 
 
   /** 发送前读取配置 + 输入框实况，避免卡顿/竞态下仍发出中文 */
   const assertComposerSafeBeforeNativeSend = async (expectedText) => {
