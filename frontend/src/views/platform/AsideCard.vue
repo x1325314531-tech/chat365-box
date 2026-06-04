@@ -622,7 +622,7 @@ const getplatformDefaultIcon =( platform) => {
     'WhatsApp': whatsappDefaultIcon,
     'FaceBook':facebookDefaultIcon
   }
-  return map[platform] || 'WhatsApp'
+  return map[platform] || defaultAvatar
 }
 // 设置选中的卡片索引
 function setActiveStatus() {
