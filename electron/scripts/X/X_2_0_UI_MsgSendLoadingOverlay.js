@@ -1,4 +1,4 @@
-/** X DM 输入框「翻译中...」遮罩（挂在 getThreadComposer 上） */
+/** X DM 输入框「翻译中...」遮罩（挂在 composer 外层容器上） */
 (() => {
   const ctx = window.__chat365_x_ctx;
   if (!ctx) return;
@@ -17,19 +17,36 @@
     let hideTimer = null;
     let token = 0;
 
+    const resolveOverlayHost = () => {
+      const fromDep = getElement_ChatInputWrap();
+      if (fromDep) return fromDep;
+      return (
+        document.querySelector('[data-testid="dm-composer-container"]') ||
+        document.querySelector('[data-testid="dm-composer-form"]') ||
+        document.querySelector('[data-testid="dm-composer-input-container"]') ||
+        null
+      );
+    };
+
     const blockPointer = (event) => {
       event.preventDefault();
       event.stopPropagation();
     };
 
     const show = () => {
-      const host = getElement_ChatInputWrap();
+      const host = resolveOverlayHost();
       if (!host) return;
       try {
         if (getComputedStyle(host).position === 'static') {
           host.style.position = 'relative';
         }
       } catch (_) {}
+
+      const coverHeight = Math.max(
+        Math.ceil(host.offsetHeight) || 0,
+        Math.ceil(host.getBoundingClientRect().height) || 0,
+        48,
+      );
 
       let floatDiv = document.getElementById(X_INPUT_FLOAT_COVER_ID);
       if (!floatDiv) {
@@ -49,11 +66,13 @@
         position: absolute;
         top: 0;
         left: 0;
+        right: 0;
         width: 100%;
-        height: 99%;
-        border-radius: 1px;
+        height: ${coverHeight}px;
+        min-height: ${coverHeight}px;
+        border-radius: 3px;
         background: rgba(242, 243, 245, 0.95);
-        z-index: 999;
+        z-index: 10000;
         pointer-events: auto;
         cursor: default;
         user-select: none;

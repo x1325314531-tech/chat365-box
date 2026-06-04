@@ -831,9 +831,12 @@
     if (mustBlockNativeSendForTranslate()) blockNativeSendEvent(event);
   };
 
+  const isComposerSendEnterKey = (event) =>
+    event.key === 'Enter' && !event.shiftKey && !event.isComposing;
+
   const onComposerKeyDown = (event) => {
     if (!isComposerTarget(event.target)) return;
-    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (!isComposerSendEnterKey(event)) return;
     if (tryConsumeNativeSendBypass(event)) return;
     if (translateUi.isAiPolishSending?.()) {
       blockNativeSendEvent(event);

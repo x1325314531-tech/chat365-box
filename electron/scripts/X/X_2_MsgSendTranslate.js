@@ -32,7 +32,9 @@
   };
   const sendTranslateLoadingOverlay =
     typeof ctx.createXSendTranslateLoadingOverlay === 'function'
-      ? ctx.createXSendTranslateLoadingOverlay({ getElement_ChatInputWrap: ctx.getThreadComposer })
+      ? ctx.createXSendTranslateLoadingOverlay({
+          getElement_ChatInputWrap: () => ctx.getThreadComposer?.() || ctx.getElement_ChatInputWrap?.() || null,
+        })
       : SEND_TRANSLATE_LOADING_NOOP;
   const beginSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.beginSession();
   const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
@@ -389,10 +391,13 @@
       });
   };
 
+  const isComposerSendEnterKey = (event) =>
+    event.key === 'Enter' && !event.shiftKey && !event.isComposing;
+
   const onComposerKeyDown = (event) => {
     const target = event.target;
     if (!target || target !== ctx.getXComposerElement?.()) return;
-    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (!isComposerSendEnterKey(event)) return;
     if (allowNativeSendOnce) {
       allowNativeSendOnce = false;
       return;
