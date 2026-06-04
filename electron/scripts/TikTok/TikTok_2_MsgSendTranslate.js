@@ -590,11 +590,11 @@
     onAiPolishSendClick: (idx) => sendAiPolishSelectedText(idx),
     onAiPolishCloseClick: () => closeAiPolishTranslateAndClearComposer(),
     onGearClick: () => {
-      ipc.send('open-ai-polish-drawer', {
+      ipc.send('open-ai-drawer', {
         source: 'TikTok_2_MsgSendTranslate.gear',
         platform: ctx.SHELL_PLATFORM || 'TikTok',
         target: 'send',
-        chatId: String(ctx.getContent_ChatId_CurrentChat?.() || '').trim(),
+        conversationId: String(ctx.getContent_ChatId_CurrentChat?.() || '').trim(),
         sessionKey: getSessionKey(),
       });
     },
