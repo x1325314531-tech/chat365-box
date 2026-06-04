@@ -113,7 +113,7 @@ const menuItems = ref([
  { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
   // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   
-  // { id: 'tikTok', name:'TikTop', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0}
+  { id: 'tikTok', name:'tikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0}
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
 

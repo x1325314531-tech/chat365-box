@@ -201,7 +201,10 @@ const getUserPortraitData = () => {
 
 const parseRawId = (cid) => {
   if (!cid) return '';
-  const strId = String(cid);
+  const strId = String(cid).trim();
+  if (!strId) return '';
+  // TikTok 会话 ID 形如 0:1:peerUid:myUid，整串作为 appId
+  if (props.profilePlatform === 'TikTok'  || props.profilePlatform === 'tikTok'  || props.profilePlatform === 'tiktok') return strId;
   // 新格式：whatsapp:myPhone:contactPhone
   if (strId.includes(':')) {
     const parts = strId.split(':');
@@ -391,7 +394,10 @@ const confirmClick = () => {
       if (
         formData.value.phone_number &&
         formData.value.nickname &&
-        (props.profilePlatform === 'WhatsApp' || props.profilePlatform === 'FaceBook' || props.profilePlatform === 'X')
+        (props.profilePlatform === 'WhatsApp' ||
+          props.profilePlatform === 'FaceBook' ||
+          props.profilePlatform === 'X' ||
+          props.profilePlatform === 'TikTok')
       ) {
         const sexOption = sexOptions.value.find(item => item.dictValue === formData.value.gender);
         const sexLabel = sexOption ? sexOption.dictLabel : formData.value.gender;

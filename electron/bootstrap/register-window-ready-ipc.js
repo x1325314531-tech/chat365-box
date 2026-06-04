@@ -325,7 +325,7 @@ function registerWindowReadyIpc({
 
       const resolvedCardId = String(card?.card_id || '');
       const conversationId = String(data.sessionKey || data.chatId || data.conversationId || '');
-      
+
       mainWin.webContents.send('chat-id-change', {
         chatId: conversationId,
         conversationId,
@@ -390,6 +390,9 @@ function registerWindowReadyIpc({
       if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
         return 'X';
       }
+      if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+        return 'TikTok';
+      }
     } catch (_) {}
     return '';
   }
@@ -418,7 +421,7 @@ function registerWindowReadyIpc({
       }
       // 通用脚本平台，注入 common_ui.js(优先级比较高)
       const use_common_script_platforms = new Set(['FaceBook', 'Telegram', 'Browser', 'X', 'WhatsApp']);
-      if (use_common_script_platforms.has(fileName)) {
+      if ( true ) {//if (use_common_script_platforms.has(fileName)) {
         const common_path = path.join(scriptsDir, 'common_ui.js');
         if (fs.existsSync(common_path)) {
           await senderWebContents.executeJavaScript(fs.readFileSync(common_path, 'utf-8'));

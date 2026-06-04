@@ -58,10 +58,11 @@ const platforms = ref([
   { id: 'whatsapp', name: 'WhatsaApp' },
   { id: 'facebook', name: 'Facebook' },
   { id: 'x', name: 'X' },
+  { id: 'tiktok', name: 'TikTok' },
   {id:'talknow',name:'TalkNow'}
 ])
 /** 使用 translateConfigV3_{platform} 面板的平台（TranslationConfigPlatformPanel） */
-const PLATFORM_V2_PANEL_IDS = ['whatsapp','facebook', 'x', 'talknow']
+const PLATFORM_V2_PANEL_IDS = ['whatsapp','facebook', 'x', 'talknow','tiktok']
 const usesPlatformV2Panel = (platformId) => PLATFORM_V2_PANEL_IDS.includes(platformId)
 
 

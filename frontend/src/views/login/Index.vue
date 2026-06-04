@@ -285,7 +285,7 @@ const handleAccountLogin = async () => {
     if (loginRes.code === 200) {
       // 缓存 token
       localStorage.setItem('box-token', loginRes.data);
-      
+      console.log('box-token:', loginRes.data);
       // 同步 Token 到主进程
       await ipc.invoke(ipcApiRoute.saveAuthToken, { token: loginRes.data });
       
