@@ -25,6 +25,21 @@
   let allowNativeSendOnce = false;
   let isProcessingSend = false;
 
+  const SEND_TRANSLATE_LOADING_NOOP = {
+    beginSession: () => {},
+    endSession: () => {},
+    hideImmediate: () => {},
+  };
+  const sendTranslateLoadingOverlay =
+    typeof ctx.createXSendTranslateLoadingOverlay === 'function'
+      ? ctx.createXSendTranslateLoadingOverlay({ getElement_ChatInputWrap: ctx.getThreadComposer })
+      : SEND_TRANSLATE_LOADING_NOOP;
+  const beginSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.beginSession();
+  const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
+  const hideSendTranslateLoadingOverlayImmediate = () => sendTranslateLoadingOverlay.hideImmediate?.();
+  const shouldShowSendTranslateLoadingOnSend = () =>
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
+
   const getSessionKey = () => String(ctx.buildXTranslateSessionKey?.() || '').trim();
   const optionalSessionKeyPayload = () => {
     const sessionKey = getSessionKey();
@@ -186,6 +201,7 @@
     setAiPolishShowZh,
     fetchAiPolishZhOne,
     syncAiPolishZhLines,
+    hideLoadingOverlay: hideSendTranslateLoadingOverlayImmediate,
     onAiPolishSendClick: sendAiPolishSelectedText,
     onGearClick: () => {
       ipc.send('open-ai-drawer', {
@@ -363,6 +379,16 @@
     }
   };
 
+  const runProcessSend = () => {
+    const useLoadingOverlay = shouldShowSendTranslateLoadingOnSend();
+    if (useLoadingOverlay) beginSendTranslateLoadingSession();
+    return processSend()
+      .catch((err) => console.error('[X_2_MsgSendTranslate] processSend:', err))
+      .finally(() => {
+        if (useLoadingOverlay) endSendTranslateLoadingSession();
+      });
+  };
+
   const onComposerKeyDown = (event) => {
     const target = event.target;
     if (!target || target !== ctx.getXComposerElement?.()) return;
@@ -375,7 +401,7 @@
     if (!text) return;
     event.preventDefault();
     event.stopPropagation();
-    processSend().catch((err) => console.error('[X_2_MsgSendTranslate] processSend:', err));
+    runProcessSend();
   };
 
   const onDocumentClick = (event) => {
@@ -389,7 +415,7 @@
     if (!text) return;
     event.preventDefault();
     event.stopPropagation();
-    processSend().catch((err) => console.error('[X_2_MsgSendTranslate] click processSend:', err));
+    runProcessSend();
   };
 
   const bindSendHandlers = () => {
@@ -415,6 +441,7 @@
 
   ctx.addEventListenerOnRouteChange?.(() => {
     translateUi.hideNormalAndAiPolishTranslate();
+    hideSendTranslateLoadingOverlayImmediate();
     translateUi.positionTypeSelector();
     ctx.applyDefaultFyTypeFromPlatform?.().catch(() => {});
   });
