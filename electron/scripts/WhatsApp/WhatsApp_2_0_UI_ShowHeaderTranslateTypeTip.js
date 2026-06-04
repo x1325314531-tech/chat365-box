@@ -222,9 +222,24 @@
    * @returns {HTMLElement|null} 挂载容器 DOM 节点，未找到返回 null
    */
   const getMount = () => {
-    const header = document.querySelector('.copyable-area');
-    if (!header?.isConnected) return null;
-    return header;
+    const main =
+      (typeof ctx.getElement_ChatMain === 'function' && ctx.getElement_ChatMain()) ||
+      document.querySelector('#main[data-testid="conversation-panel-wrapper"]') ||
+      document.querySelector('#main');
+    if (!main?.isConnected) return null;
+
+    const refs = [getMessagePanel(), getMessageScrollEl(), getComposeFooter()].filter(Boolean);
+    const candidates = Array.from(main.querySelectorAll('.copyable-area')).filter((node) => node?.isConnected);
+    const matched = candidates.find((node) => refs.some((ref) => node.contains(ref) || ref.contains(node)));
+    if (matched) return matched;
+
+    if (main.matches?.('.copyable-area')) return main;
+
+    const visible = candidates.find((node) => {
+      const rect = node.getBoundingClientRect?.();
+      return rect && rect.width > 0 && rect.height > 0;
+    });
+    return visible || main;
   };
 
   /**
