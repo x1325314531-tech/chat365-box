@@ -1,4 +1,4 @@
-/**----  TikTok 输入框「翻译中...」遮罩 -----**/
+/** TikTok 输入框「翻译中...」遮罩（挂在 getElement_ChatInputWrap 上） */
 (() => {
   const ctx = window.__chat365_tiktok_ctx;
   if (!ctx) return;
@@ -8,7 +8,8 @@
   const DEFAULT_HIDE_DELAY_MS = 100;
 
   const createTkSendTranslateLoadingOverlay = (deps) => {
-    const getElement_ChatInput = deps?.getElement_ChatInput;
+    const getElement_ChatInputWrap =
+      typeof deps?.getElement_ChatInputWrap === 'function' ? deps.getElement_ChatInputWrap : () => null;
     const timeoutMs = Number(deps?.timeoutMs) > 0 ? Number(deps.timeoutMs) : DEFAULT_TIMEOUT_MS;
     const hideDelayMs = Number(deps?.hideDelayMs) >= 0 ? Number(deps.hideDelayMs) : DEFAULT_HIDE_DELAY_MS;
 
@@ -16,49 +17,43 @@
     let hideTimer = null;
     let token = 0;
 
-    const getInputFloatParent = () => {
-      const input = typeof getElement_ChatInput === 'function' ? getElement_ChatInput() : null;
-      if (!input) return null;
-      return (
-        input.closest('[data-e2e="message-input-area"]') ||
-        input.closest('[data-e2e="dm-new-input-editor"]') ||
-        input.parentElement?.parentElement?.parentElement ||
-        null
-      );
-    };
-
     const show = () => {
-      const inputParent = getInputFloatParent();
-      if (!inputParent) return;
+      const host = getElement_ChatInputWrap();
+      if (!host) return;
       try {
-        if (getComputedStyle(inputParent).position === 'static') {
-          inputParent.style.position = 'relative';
+        if (getComputedStyle(host).position === 'static') {
+          host.style.position = 'relative';
         }
       } catch (_) {}
+
       let floatDiv = document.getElementById(TK_INPUT_FLOAT_COVER_ID);
       if (!floatDiv) {
         floatDiv = document.createElement('div');
         floatDiv.id = TK_INPUT_FLOAT_COVER_ID;
-        floatDiv.style.cssText = `
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      border-radius: 8px;
-      background: rgba(242, 243, 245, 0.95);
-      z-index: 999;
-      pointer-events: none;
-      display: flex;
-      align-items: center;
-      border: 0;
-      color: #999;
-      font-size: 12px;
-      padding-left: 12px;
-      box-sizing: border-box;
-    `;
-        inputParent.appendChild(floatDiv);
+        host.appendChild(floatDiv);
+      } else if (floatDiv.parentElement !== host) {
+        host.appendChild(floatDiv);
       }
+
+      floatDiv.style.cssText = `
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        background: rgba(242, 243, 245, 0.95);
+        z-index: 999;
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        color: #999;
+        font-size: 13px;
+        text-align: center;
+        box-sizing: border-box;
+      `;
       floatDiv.innerText = '翻译中...';
       floatDiv.style.display = 'flex';
     };

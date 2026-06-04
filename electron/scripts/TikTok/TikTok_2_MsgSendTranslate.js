@@ -42,7 +42,7 @@
   };
   const sendTranslateLoadingOverlay =
     typeof ctx.createTkSendTranslateLoadingOverlay === 'function'
-      ? ctx.createTkSendTranslateLoadingOverlay({ getElement_ChatInput: ctx.getElement_ChatInput })
+      ? ctx.createTkSendTranslateLoadingOverlay({ getElement_ChatInputWrap: ctx.getElement_ChatInputWrap })
       : SEND_TRANSLATE_LOADING_NOOP;
   const beginSendTranslateLoadingSession = () => {
     sendTranslateBlockDepth++;
