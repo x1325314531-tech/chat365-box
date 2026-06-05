@@ -269,7 +269,7 @@
           return false;
         }
         if (strictMatch) {
-          notify('译文尚未写入完成，未发送', 'is-warning');
+          // notify('译文尚未写入完成，未发送', 'is-warning');
           clearNativeSendBypass();
           return false;
         }
