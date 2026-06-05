@@ -111,14 +111,23 @@
     return currentFyType;
   };
 
-  /** 【主窗口的输入框-》翻译已开启】 */
+  /** 输入框底部提示文案：不翻译 → 已关闭，其余模式 → 已开启 */
+  const getComposeInputTipText = () => {
+    const mode = getCurrentFyType();
+    if (mode === FT.NONE_CHECK_CN || mode === FT.NONE || mode === FT.LEGACY_NONE) {
+      return '翻译已关闭';
+    }
+    return '翻译已开启';
+  };
+
+  /** 【主窗口的输入框-》翻译状态提示】 */
   const alterMainComposeInputTip = () => {
     const t = document.querySelector(
       'div[contenteditable="true"][data-testid="conversation-compose-box-input"]',
     )?.nextElementSibling?.children?.[0];
-    if (t) t.innerHTML = '翻译已开启';
+    if (t) t.innerHTML = getComposeInputTipText();
   };
-  /** 【上传页的输入框-》翻译已开启】 */
+  /** 【上传页的输入框-》翻译状态提示】 */
   const WA_COMPOSE_ATTACH_BTN_SEL = 'div[data-testid="compose-box"] button[aria-haspopup="menu"]';
   const WA_COMPOSE_PLUS_BTN_SEL = 'span[data-icon="plus"]';
   const isComposeAttachTriggerClick = (event) => {
@@ -163,7 +172,7 @@
     );
     if (existing) {
       const t = existing.nextElementSibling?.children?.[0];
-      if (t) t.innerHTML = '翻译已开启';
+      if (t) t.innerHTML = getComposeInputTipText();
       return;
     }
     mediaCaptionInputTipObserver = new MutationObserver((_, obs) => {
@@ -175,7 +184,7 @@
       obs.disconnect();
       mediaCaptionInputTipObserver = null;
       const t = target.nextElementSibling?.children?.[0];
-      if (t) t.innerHTML = '翻译已开启';
+      if (t) t.innerHTML = getComposeInputTipText();
     });
     mediaCaptionInputTipObserver.observe(document.body, { childList: true, subtree: true });
   };
@@ -421,6 +430,7 @@
     getCurrentFyType, // 读取当前翻译类型（直发/预览/润色等）
     setFyType, // 写入当前翻译类型（内存态）
     switchFyTypeForDoSomething, // 切换翻译类型后的平台侧联动处理
+    onFyTypeChanged: () => alterMainComposeInputTip(), // 模式切换后刷新输入框提示
     getThreadComposer: ctx.getThreadComposer, // 类型切换条的定位锚点
     typeSelectorBottomOffset: 3, // 切换条底部偏移量（px）
     getComposerElement: ctx.getWhatsAppComposerElement, // 获取当前输入框（普通输入或媒体 caption）

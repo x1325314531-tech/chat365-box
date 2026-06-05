@@ -65,6 +65,7 @@
       window.electronAPI.sendMsg(payload).catch((error) => {
         console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
       });
+      i_am_online = true;
     } catch (error) {
       console.error('[WhatsApp_9_ServiceBind] sync profile status error:', error);
     }
@@ -84,6 +85,22 @@
     }, PROFILE_SYNC_INITIAL_DELAY_MS);
   };
 
+
+
+
+
+  let i_am_online = false;
+  const bindProfileSyncOnVisibilityChange = () => {
+    if (i_am_online) return;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') syncProfileStatus();
+    });
+  };
+  const bindProfileSyncOnVisibilityChange2 = () => {
+    if (i_am_online) return;
+    syncProfileStatus();
+  };
+
   let servicesStarted = false;
   const startServices = () => {
     if (servicesStarted) return;
@@ -94,7 +111,8 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupWhatsAppFansSync?.();
-    runProfileSyncOnPageReady( ); 
+    runProfileSyncOnPageReady( );
+    bindProfileSyncOnVisibilityChange();
   };
 
   const startWhenReady = () => {
@@ -107,12 +125,12 @@
 
   startWhenReady();
   ctx.addEventListenerOnRouteChange?.(() => {
-    window.setTimeout(() => {
-      // syncProfileStatus();
+    window.setTimeout(() => { 
       ctx.emitWhatsAppUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
       ctx.setupWhatsAppFansSync?.();
+      bindProfileSyncOnVisibilityChange2();
     }, 500);
   });
 })();
