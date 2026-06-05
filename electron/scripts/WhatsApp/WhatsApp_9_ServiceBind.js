@@ -38,20 +38,20 @@
       const isOnline = !!meTab;
       if (!window.electronAPI?.sendMsg) return;
 
-      // if (!isOnline) { 
-      //   window.electronAPI
-      //     .sendMsg({
-      //       platform: 'WhatsApp',
-      //       online: false,
-      //       avatarUrl: '',
-      //       myPhone: '',
-      //       unreadCount: 0,
-      //     })
-      //     .catch((error) => {
-      //       console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
-      //     });
-      //   return;
-      // }
+      if (!isOnline) { 
+        window.electronAPI
+          .sendMsg({
+            platform: 'WhatsApp',
+            online: false,
+            avatarUrl: '',
+            myPhone: '',
+            unreadCount: 0,
+          })
+          .catch((error) => {
+            console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
+          });
+        return;
+      }
 
       const payload = {
         platform: 'WhatsApp',
@@ -65,7 +65,7 @@
       window.electronAPI.sendMsg(payload).catch((error) => {
         console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
       });
-      i_am_online = true;
+      is_tell_online = true;
     } catch (error) {
       console.error('[WhatsApp_9_ServiceBind] sync profile status error:', error);
     }
@@ -89,16 +89,47 @@
 
 
 
-  let i_am_online = false;
+  let visibilitychange_create = false;
+  let is_tell_online = false;
+  let unreadBadgeProfileSyncObserver = null;
+  const UNREAD_BADGE_SEL = 'span[data-testid="icon-unread-count"]';
+
+  /** 未读徽标出现后同步一次状态，随即取消监听（一次性）。 */
+  const watchUnreadBadgeOnceForProfileSync = () => {
+    const stopWatch = () => {
+      unreadBadgeProfileSyncObserver?.disconnect?.();
+      unreadBadgeProfileSyncObserver = null;
+    };
+    try {
+      if (document.querySelector(UNREAD_BADGE_SEL)) {
+        syncProfileStatus();
+        return;
+      }
+      if (unreadBadgeProfileSyncObserver) return;
+      if(is_tell_online){
+        return;
+      }
+      unreadBadgeProfileSyncObserver = new MutationObserver(() => {
+        if (!document.querySelector(UNREAD_BADGE_SEL)) return;
+        stopWatch();
+        syncProfileStatus();
+        if(is_tell_online){
+          stopWatch();
+        }
+      });
+      unreadBadgeProfileSyncObserver.observe(document.body, { childList: true, subtree: true });
+    } catch (_) {
+      stopWatch();
+    }
+  };
+
   const bindProfileSyncOnVisibilityChange = () => {
-    if (i_am_online) return;
+    if (visibilitychange_create) return;
+    visibilitychange_create = true;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') syncProfileStatus();
     });
-  };
-  const bindProfileSyncOnVisibilityChange2 = () => { 
-    if (i_am_online) return;
-    syncProfileStatus();
+    watchUnreadBadgeOnceForProfileSync();
   };
 
   let servicesStarted = false;
@@ -129,8 +160,7 @@
       ctx.emitWhatsAppUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
-      ctx.setupWhatsAppFansSync?.();
-      bindProfileSyncOnVisibilityChange2();
+      ctx.setupWhatsAppFansSync?.(); 
     }, 500);
   });
 })();

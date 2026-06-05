@@ -1422,7 +1422,7 @@ async function confirmClick() {
           cardId: configForm.cardId,
           title: configForm.name,
           name: configForm.name,
-          online: true,
+          online: false,
           platform: props.platform,
           accountId: accountId,
           sessionId: res.data && (typeof res.data === 'object' ? (res.data.id || res.data.sessionId) : res.data)

@@ -69,7 +69,7 @@
       return;
     }
     const observer = new MutationObserver(() => emitRouteChange('conversation-header'));
-    observer.observe(header, { childList: true, subtree: true, characterData: true, attributes: true });
+    observer.observe(header, { childList: true, subtree: false, characterData: false, attributes: false });
   };
   observeHeader();
 
