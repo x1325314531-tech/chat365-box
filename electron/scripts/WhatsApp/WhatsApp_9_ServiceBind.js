@@ -94,34 +94,34 @@
   let unreadBadgeProfileSyncObserver = null;
   const UNREAD_BADGE_SEL = 'span[data-testid="icon-unread-count"]';
 
-  /** 未读徽标出现后同步一次状态，随即取消监听（一次性）。 */
-  const watchUnreadBadgeOnceForProfileSync = () => {
-    const stopWatch = () => {
-      unreadBadgeProfileSyncObserver?.disconnect?.();
-      unreadBadgeProfileSyncObserver = null;
-    };
-    try {
-      if (document.querySelector(UNREAD_BADGE_SEL)) {
-        syncProfileStatus();
-        return;
-      }
-      if (unreadBadgeProfileSyncObserver) return;
-      if(is_tell_online){
-        return;
-      }
-      unreadBadgeProfileSyncObserver = new MutationObserver(() => {
-        if (!document.querySelector(UNREAD_BADGE_SEL)) return;
-        stopWatch();
-        syncProfileStatus();
-        if(is_tell_online){
-          stopWatch();
-        }
-      });
-      unreadBadgeProfileSyncObserver.observe(document.body, { childList: true, subtree: true });
-    } catch (_) {
-      stopWatch();
-    }
-  };
+  // /** 未读徽标出现后同步一次状态，随即取消监听（一次性）。 */
+  // const watchUnreadBadgeOnceForProfileSync = () => {
+  //   const stopWatch = () => {
+  //     unreadBadgeProfileSyncObserver?.disconnect?.();
+  //     unreadBadgeProfileSyncObserver = null;
+  //   };
+  //   try {
+  //     if (document.querySelector(UNREAD_BADGE_SEL)) {
+  //       syncProfileStatus();
+  //       return;
+  //     }
+  //     if (unreadBadgeProfileSyncObserver) return;
+  //     if(is_tell_online){
+  //       return;
+  //     }
+  //     unreadBadgeProfileSyncObserver = new MutationObserver(() => {
+  //       if (!document.querySelector(UNREAD_BADGE_SEL)) return;
+  //       stopWatch();
+  //       syncProfileStatus();
+  //       if(is_tell_online){
+  //         stopWatch();
+  //       }
+  //     });
+  //     unreadBadgeProfileSyncObserver.observe(document.body, { childList: true, subtree: true });
+  //   } catch (_) {
+  //     stopWatch();
+  //   }
+  // };
 
   const bindProfileSyncOnVisibilityChange = () => {
     if (visibilitychange_create) return;
@@ -129,7 +129,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') syncProfileStatus();
     });
-    watchUnreadBadgeOnceForProfileSync();
+    // watchUnreadBadgeOnceForProfileSync();
   };
 
   let servicesStarted = false;
