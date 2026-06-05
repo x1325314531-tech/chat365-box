@@ -404,7 +404,9 @@
       if (walId && myPhoneDigits) {
         appName = fans.find((item) => normalizePhone(item.fansPhone) === myPhoneDigits)?.fansName || appName;
       }
-
+     console.log('[WhatsApp Fans] 正在同步联系人:', {myPhone, appName, fans});
+     // 当前账号未登录手机号为空
+     if(!myPhone) return
       // 4. 同步到服务端
       const result = await window.electronAPI.syncWhatsAppContacts({
         appId: myPhone || window._chat365_state.appId || 'unknown',
