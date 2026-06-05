@@ -1234,7 +1234,7 @@ function placedLeft() {
 .conversation-list {
   flex-grow: 1;
   overflow-y: auto;
-  max-height: calc(100vh - 180px);
+  max-height: calc(100vh - 210px);
   padding: 4px;
   border-radius: 6px;
 }
