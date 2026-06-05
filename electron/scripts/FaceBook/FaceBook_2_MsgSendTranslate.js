@@ -40,6 +40,10 @@
     typeof ctx.getElement_ChatInput === 'function'
       ? ctx.getElement_ChatInput.bind(ctx)
       : () => null;
+  const getElement_ChatInputWrap =
+    typeof ctx.getElement_ChatInputWrap === 'function'
+      ? ctx.getElement_ChatInputWrap.bind(ctx)
+      : () => null;
 
   const hasPendingFileUploadInComposer = () => {
     const wrap =
@@ -89,14 +93,54 @@
   const sendTranslateLoadingOverlay =
     typeof ctx.createFbSendTranslateLoadingOverlay === 'function'
       ? ctx.createFbSendTranslateLoadingOverlay({
-          getElement_ChatInput,
+          getElement_ChatInputWrap,
           timeoutMs: 10000,
           hideDelayMs: 500,
         })
       : SEND_TRANSLATE_LOADING_NOOP;
-  const beginSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.beginSession();
-  const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
-  const hideSendTranslateLoadingOverlayImmediate = () => sendTranslateLoadingOverlay.hideImmediate();
+  const SEND_TRANSLATE_BLOCK_TAIL_MS = 450;
+  const NATIVE_SEND_BYPASS_MS = 900;
+  let sendTranslateBlockDepth = 0;
+  let sendTranslateBlockUntil = 0;
+  const FB_COMPOSER_SUPPRESS_ATTR = 'data-chat365-fb-suppress-composer-visible';
+  const ensureComposerSuppressStyle = () => {
+    const id = '__chat365_fb_composer_suppress_style__';
+    if (document.getElementById(id)) return;
+    const style = document.createElement('style');
+    style.id = id;
+    style.textContent =
+      `[role="textbox"][contenteditable="true"][${FB_COMPOSER_SUPPRESS_ATTR}="1"]{color:transparent!important;caret-color:transparent!important;-webkit-text-fill-color:transparent!important;}`;
+    (document.head || document.documentElement).appendChild(style);
+  };
+  const suppressComposerTextVisible = () => {
+    ensureComposerSuppressStyle();
+    const input = getElement_ChatInput();
+    input?.setAttribute(FB_COMPOSER_SUPPRESS_ATTR, '1');
+  };
+  const restoreComposerTextVisible = () => {
+    getElement_ChatInput()?.removeAttribute(FB_COMPOSER_SUPPRESS_ATTR);
+  };
+
+  const beginSendTranslateLoadingSession = () => {
+    sendTranslateBlockDepth++;
+    sendTranslateBlockUntil = 0;
+    suppressComposerTextVisible();
+    sendTranslateLoadingOverlay.beginSession();
+  };
+  const endSendTranslateLoadingSession = () => {
+    sendTranslateBlockDepth = Math.max(0, sendTranslateBlockDepth - 1);
+    sendTranslateLoadingOverlay.endSession();
+    if (sendTranslateBlockDepth === 0) {
+      sendTranslateBlockUntil = Date.now() + SEND_TRANSLATE_BLOCK_TAIL_MS;
+      restoreComposerTextVisible();
+    }
+  };
+  const hideSendTranslateLoadingOverlayImmediate = () => {
+    sendTranslateBlockDepth = 0;
+    sendTranslateBlockUntil = 0;
+    sendTranslateLoadingOverlay.hideImmediate();
+    restoreComposerTextVisible();
+  };
   const shouldShowSendTranslateLoadingOnSend = () =>
     [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
 
@@ -125,6 +169,8 @@
 
   let _isConfirmingPreview = false; // 预览确认发送流程锁。
   let allowNativeComposerSendOnce = false; // 允许原生发送事件放行一次。
+  /** 程序化原生发送前锁定的期望输入框内容；与实况不一致时绝不放行 */
+  let pendingNativeSendText = '';
   let isBlock = false; // 全局发送拦截锁，防重复进入。
   let translateConfigNewCache = null; // translateConfigNew 本地缓存。
   /** 与缓存对应的会话键；切换聊天后与当前 sessionKey 不一致时会强制重新拉配置 */
@@ -251,51 +297,72 @@
   // 宽松标准化文本（额外合并连续空白）。
   const normalizeComposerTextLoose = (value) => normalizeComposerText(value).replace(/\s+/g, ' ');
 
-  // 将译文写入输入框并校验是否写入成功。
-  const ensureTranslatedTextReadyToSend = async (sendBtn, composer, translatedText, useHeavyFallback = true) => {
+  const looksLikeComposerSourcePlusTranslation = (current, expected) => {
+    const c = normalizeComposerText(current);
+    const e = normalizeComposerText(expected);
+    if (!e || c === e) return false;
+    if (c.endsWith(e) && c.length > e.length) return true;
+    const looseC = normalizeComposerTextLoose(current);
+    const looseE = normalizeComposerTextLoose(expected);
+    return looseC.endsWith(looseE) && looseC.length > looseE.length;
+  };
+
+  // 发送瞬间独占写入译文；翻译过程中输入框文字已隐藏，避免 原文→原文+译文→译文 闪烁。
+  const ensureTranslatedTextReadyToSend = async (sendBtn, composer, translatedText) => {
     const expected = normalizeComposerText(translatedText);
     if (!expected) return false;
     const expectedLoose = normalizeComposerTextLoose(expected);
 
     const isMatch = () => {
       const current = normalizeComposerText(getFacebookComposerText(sendBtn));
+      if (looksLikeComposerSourcePlusTranslation(current, expected)) return false;
       if (current === expected) return true;
       return normalizeComposerTextLoose(current) === expectedLoose;
     };
 
-    await replaceFacebookComposerTextLight(composer, expected);
-    for (let i = 0; i < 7; i++) {
-      await delay(45);
-      if (isMatch()) return true;
-    }
-
-    if (!useHeavyFallback) {
-      return false;
-    }
-
-    // 轻量写入未生效时，再走一次原有替换流程兜底
     await replaceFacebookComposerText(composer, expected);
-    for (let i = 0; i < 6; i++) {
-      await delay(55);
+    for (let i = 0; i < 8; i++) {
+      await delay(50);
       if (isMatch()) return true;
+      if (looksLikeComposerSourcePlusTranslation(getFacebookComposerText(sendBtn), expected)) {
+        await replaceFacebookComposerText(composer, expected);
+      }
     }
     return false;
   };
 
   // 直发模式：写入译文成功后立即触发发送。
-  const sendTranslatedTextDirectly = async (sendBtnEl, composer, translatedText) => {
-    const ready = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, translatedText, true);
+  const sendTranslatedTextDirectly = async (
+    sendBtnEl,
+    composer,
+    translatedText,
+    { sourceText = '', polishIndex } = {},
+  ) => {
+    const ready = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, translatedText);
     if (!ready) {
       window.electronAPI?.showNotification?.({ message: '译文写入失败，已取消发送', type: 'is-warning' });
       return false;
     }
-    allowNativeComposerSendOnce = true;
-    window.setTimeout(() => sendBtnEl.click(), 0);
-    return true;
+    return nativeComposerSend(sendBtnEl, translatedText, { sourceText, polishIndex });
   };
 
-  // 判断文本是否包含中文汉字。
-  const containsChineseText = (text) => /[\u4e00-\u9fff]/.test(String(text || ''));
+  // 判断文本是否包含中文汉字（含扩展区，与 TikTok 一致）。
+  const containsChineseText = (text) => /[\u3400-\u9fff]/.test(String(text || ''));
+
+  const isBlockChineseEnabled = () => !!translateConfigNewCache?.sendSettings?.send_blockChinese;
+
+  const waitComposerStateSettled = async () => {
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+    await delay(120);
+  };
+
+  const rejectChineseSourceIfBlocked = (sourceText, cfg) => {
+    if (!!cfg?.sendSettings?.send_blockChinese && containsChineseText(sourceText)) {
+      showBlockedSendNotification('sourceChineseBlocked');
+      return true;
+    }
+    return false;
+  };
   const BLOCKED_MESSAGES = {
     sourceChineseBlocked: '禁止发送中文！如要解除，请到右侧“翻译”设置中取消。',
     translatedChineseBlocked:
@@ -305,6 +372,185 @@
   const showBlockedSendNotification = (messageKey) => {
     const message = BLOCKED_MESSAGES[messageKey] || BLOCKED_MESSAGES.translatedChineseBlocked;
     window.electronAPI?.showNotification?.({ message, type: 'is-warning' });
+  };
+
+  const composerTextEquals = (a, b) => {
+    const left = normalizeComposerText(a);
+    const right = normalizeComposerText(b);
+    if (left === right) return true;
+    return normalizeComposerTextLoose(a) === normalizeComposerTextLoose(b);
+  };
+
+  const clearNativeSendBypass = () => {
+    allowNativeComposerSendOnce = false;
+    pendingNativeSendText = '';
+  };
+
+  const isTranslateSendMode = (fyType = getCurrentFyType()) =>
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(fyType);
+
+  const isSendInteractionBlocked = () =>
+    isBlock ||
+    _isConfirmingPreview ||
+    translateUi?.isAiPolishSending?.() === true ||
+    sendTranslateBlockDepth > 0 ||
+    Date.now() < sendTranslateBlockUntil;
+
+  /** 翻译模式下默认拦截原生发送；仅 pending 与输入框一致且非中文时放行 */
+  const mustBlockNativeSendForTranslate = () => {
+    if (!isTranslateSendMode()) return false;
+    if (allowNativeComposerSendOnce && pendingNativeSendText) {
+      const sendBtn = getElement_ChatSendBtn();
+      const current = normalizeComposerText(getFacebookComposerText(sendBtn));
+      if (composerTextEquals(current, pendingNativeSendText)) {
+        if (isBlockChineseEnabled() && containsChineseText(current)) return true;
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const blockNativeSendEvent = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  };
+
+  /** pointerdown 拦截 FB 原生抢先发送，不 preventDefault 以保留 click 由本脚本接管 */
+  const blockNativeSendPointerWithoutPreventingClick = (event) => {
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  };
+
+  /** 发送前读取配置 + 输入框实况，避免卡顿/竞态下仍发出中文原文 */
+  const assertComposerSafeBeforeNativeSend = async (sendBtnEl, expectedText) => {
+    const cfg = await fetchTranslateConfigNew();
+    const blockChinese = !!cfg?.sendSettings?.send_blockChinese;
+    const composerNow = normalizeComposerText(getFacebookComposerText(sendBtnEl));
+    const expected = normalizeComposerText(expectedText);
+    if (blockChinese && containsChineseText(composerNow)) {
+      showBlockedSendNotification('sourceChineseBlocked');
+      clearNativeSendBypass();
+      return false;
+    }
+    if (blockChinese && expected) {
+      if (!composerTextEquals(composerNow, expected)) {
+        window.electronAPI?.showNotification?.({
+          message: containsChineseText(composerNow)
+            ? '禁止发送中文！如要解除，请到右侧“翻译”设置中取消。'
+            : '译文尚未写入完成，未发送',
+          type: 'is-warning',
+        });
+        clearNativeSendBypass();
+        return false;
+      }
+      if (containsChineseText(expected)) {
+        showBlockedSendNotification('translatedChineseBlocked');
+        clearNativeSendBypass();
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const tryConsumeNativeSendBypass = (event) => {
+    if (!allowNativeComposerSendOnce) return false;
+    const expected = normalizeComposerText(pendingNativeSendText);
+    allowNativeComposerSendOnce = false;
+    if (!expected) {
+      pendingNativeSendText = '';
+      return true;
+    }
+    const sendBtn = getElement_ChatSendBtn();
+    const current = normalizeComposerText(getFacebookComposerText(sendBtn));
+    if (composerTextEquals(current, expected)) {
+      if (isBlockChineseEnabled() && containsChineseText(current)) {
+        clearNativeSendBypass();
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        event?.stopImmediatePropagation?.();
+        showBlockedSendNotification('sourceChineseBlocked');
+        return false;
+      }
+      pendingNativeSendText = '';
+      return true;
+    }
+    clearNativeSendBypass();
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    event?.stopImmediatePropagation?.();
+    window.electronAPI?.showNotification?.({
+      message: '已拦截：输入框内容异常，未发送原文',
+      type: 'is-warning',
+    });
+    return false;
+  };
+
+  /** 发送成功后写入 translate_cache_receive，供消息列表接收翻译命中缓存 */
+  const saveSentMessageToReceiveCache = async (sentText, originalText) => {
+    const content = String(sentText || '').trim();
+    const translatedContent = String(originalText || '').trim();
+    if (!content || !translatedContent || content === translatedContent) return;
+    try {
+      await ctx.invokeWithPlatform('controller.translateWorkCtr.saveReceiveTranslateCache', {
+        content,
+        translatedContent,
+        ...optionalSessionKeyPayload(),
+      });
+    } catch (_) {}
+  };
+
+  /** AI 润色开启「显示中文」时，原文取弹窗内对应候选的中文行 */
+  const resolveSendOriginalText = (explicitSource = '', { polishIndex } = {}) => {
+    if (getCurrentFyType() === FT.AI_POLISH && getAiPolishShowZh()) {
+      translateUi?.syncAiPolishOptionsFromDom?.();
+      const state = translateUi?.getAiPolishTranslateState?.() || {};
+      const idx = Number.isFinite(Number(polishIndex)) ? Number(polishIndex) : Number(state.selectedIndex);
+      const zhStates = translateUi?.getAiPolishZhLineState?.() || [];
+      const st = Number.isFinite(idx) && idx >= 0 ? zhStates[idx] : null;
+      const zhText = st?.status === 'ok' ? String(st.text || '').trim() : '';
+      if (zhText) return zhText;
+    }
+    return (
+      String(explicitSource || '').trim() ||
+      String(translateUi?.getNormalTranslateState?.().normalTranslateSource || '').trim() ||
+      String(translateUi?.getAiPolishTranslateState?.().aiPolishTranslateSource || '').trim() ||
+      ''
+    );
+  };
+
+  const nativeComposerSend = async (
+    sendBtnEl,
+    expectedText,
+    { sourceText = '', polishIndex, receiveCacheOriginal, skipReceiveCache = false } = {},
+  ) => {
+    const sendBtn = sendBtnEl || getElement_ChatSendBtn();
+    if (!sendBtn) return false;
+    const expected = normalizeComposerText(expectedText ?? getFacebookComposerText(sendBtn));
+    if (!(await assertComposerSafeBeforeNativeSend(sendBtn, expected))) return false;
+    await waitComposerStateSettled();
+    await delay(80);
+    if (!(await assertComposerSafeBeforeNativeSend(sendBtn, expected))) return false;
+    if (!composerTextEquals(normalizeComposerText(getFacebookComposerText(sendBtn)), expected)) {
+      window.electronAPI?.showNotification?.({
+        message: '已拦截：发送前校验失败，未发送',
+        type: 'is-warning',
+      });
+      clearNativeSendBypass();
+      return false;
+    }
+    pendingNativeSendText = expected;
+    allowNativeComposerSendOnce = true;
+    sendBtn.click();
+    window.setTimeout(() => clearNativeSendBypass(), NATIVE_SEND_BYPASS_MS);
+    if (!skipReceiveCache) {
+      const original =
+        receiveCacheOriginal !== undefined
+          ? String(receiveCacheOriginal || '').trim()
+          : resolveSendOriginalText(sourceText, { polishIndex });
+      void saveSentMessageToReceiveCache(expected, original);
+    }
+    return true;
   };
 
   /** 耗时日志中的正文摘要（与 WhatsApp 敏感拦截思路一致，便于排查）。 */
@@ -502,19 +748,29 @@
       translateUi.setAiPolishSending(false);
       return;
     }
+    const aiSource = String(translateUi.getAiPolishTranslateState?.().aiPolishTranslateSource || '').trim();
+    const polishIdx = Number.isFinite(Number(optionIndex))
+      ? Number(optionIndex)
+      : Number(translateUi.getAiPolishTranslateState?.().selectedIndex);
+    const receiveCacheOriginal = resolveSendOriginalText(aiSource, { polishIndex: polishIdx });
     try {
-      await replaceFacebookComposerText(composer, selected);
+      suppressComposerTextVisible();
       translateUi.hideAiPolishTranslateDialog();
-      allowNativeComposerSendOnce = true;
+      const ready = await ensureTranslatedTextReadyToSend(sendBtn, composer, selected);
+      if (!ready) {
+        window.electronAPI?.showNotification?.({ message: '译文写入失败，已取消发送', type: 'is-warning' });
+        return;
+      }
       translateUi.setAiPolishSendWatchdog(
         window.setTimeout(() => {
           translateUi.setAiPolishSending(false);
           isBlock = false;
-          allowNativeComposerSendOnce = false;
-        }, 3000)
+          clearNativeSendBypass();
+        }, 3000),
       );
-      window.setTimeout(() => sendBtn.click(), 0);
+      await nativeComposerSend(sendBtn, selected, { receiveCacheOriginal });
     } finally {
+      restoreComposerTextVisible();
       window.setTimeout(() => {
         translateUi.setAiPolishSending(false);
         translateUi.clearAiPolishSendWatchdog();
@@ -636,12 +892,18 @@
         showBlockedSendNotification('translatedChineseBlocked');
         return;
       }
+      suppressComposerTextVisible();
       const composer = getFacebookComposerElement(sendBtnEl);
-      await replaceFacebookComposerText(composer, normalTranslateCurrentText);
+      const ready = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, normalTranslateCurrentText);
+      if (!ready) {
+        window.electronAPI?.showNotification?.({ message: '译文写入失败，已取消发送', type: 'is-warning' });
+        return;
+      }
+      const previewSource = normalTranslateSource;
       resetNormalTranslate();
-      allowNativeComposerSendOnce = true;
-      sendBtnEl.click();
+      await nativeComposerSend(sendBtnEl, normalTranslateCurrentText, { sourceText: previewSource });
     } finally {
+      restoreComposerTextVisible();
       setTimeout(() => {
         _isConfirmingPreview = false;
       }, 300);
@@ -668,16 +930,15 @@
       receiveLanguageSource: receiveSettings.rec_LanguageSource,
       receiveLanguageTarget: receiveSettings.rec_LanguageTarget,
     });
+    const source = (getFacebookComposerText(sendBtnEl) || '').trim();
     if (fyType === FT.NONE || fyType === FT.LEGACY_NONE) {
-      allowNativeComposerSendOnce = true;
-      sendBtnEl.click();
+      if (rejectChineseSourceIfBlocked(source, translateConfigNew)) return;
+      await nativeComposerSend(sendBtnEl, source, { sourceText: source });
       return;
     }
-    const source = (getFacebookComposerText(sendBtnEl) || '').trim();
     if (!source) {
       if (hasPendingFileUploadInComposer()) {
-        allowNativeComposerSendOnce = true;
-        sendBtnEl.click();
+        await nativeComposerSend(sendBtnEl, '', { skipReceiveCache: true });
         return;
       }
       window._inner_show_dialog_tip_?.('输入框为空，未发送');
@@ -685,8 +946,8 @@
     }
     // 纯数字或纯表情：不走翻译，直接发送。
     if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(source)) {
-      allowNativeComposerSendOnce = true;
-      sendBtnEl.click();
+      if (rejectChineseSourceIfBlocked(source, translateConfigNew)) return;
+      await nativeComposerSend(sendBtnEl, source, { sourceText: source });
       return;
     }
     if (fyType === FT.NONE_CHECK_CN) {
@@ -705,8 +966,7 @@
         return;
       }
       console.log(buildFbTranslateTimingLogLine(sensitiveMs9, 0, source));
-      allowNativeComposerSendOnce = true;
-      sendBtnEl.click();
+      await nativeComposerSend(sendBtnEl, source, { sourceText: source });
       return;
     }
     const tSensitive0 = performance.now();
@@ -768,9 +1028,12 @@
       }
       logTranslateTiming(translateMs);
       hideAiPolishTranslateDialog();
-      await replaceFacebookComposerText(composer, aiContent);
-      allowNativeComposerSendOnce = true;
-      sendBtnEl.click();
+      const aiReady = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, aiContent);
+      if (!aiReady) {
+        window.electronAPI?.showNotification?.({ message: '译文写入失败，已取消发送', type: 'is-warning' });
+        return;
+      }
+      await nativeComposerSend(sendBtnEl, aiContent, { sourceText: source });
       return;
     }
     else if (fyType === FT.AI_POLISH) {
@@ -855,9 +1118,12 @@
       return;
     }
     logTranslateTiming(translateMs);
-    await replaceFacebookComposerText(composer, translated);
-    allowNativeComposerSendOnce = true;
-    sendBtnEl.click();
+    const directReady = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, translated);
+    if (!directReady) {
+      window.electronAPI?.showNotification?.({ message: '译文写入失败，已取消发送', type: 'is-warning' });
+      return;
+    }
+    await nativeComposerSend(sendBtnEl, translated, { sourceText: source });
   };
 
   const FB_INPUT_TIP_ALTERED_ATTR = 'data-chat365-fb-input-tip-altered';
@@ -904,13 +1170,26 @@
       });
   };
 
+  const isComposerSendEnterKey = (event) => event.key === 'Enter' && !event.shiftKey && !event.isComposing;
+
+  const isSendButtonTarget = (target) => {
+    const sendRoot = getElement_ChatSendBtn();
+    return !!sendRoot && sendRoot.contains(target);
+  };
+
+  const onSendPointerDown = (event) => {
+    if (!isSendButtonTarget(event.target)) return;
+    if (tryConsumeNativeSendBypass(event)) return;
+    if (mustBlockNativeSendForTranslate()) blockNativeSendPointerWithoutPreventingClick(event);
+  };
+
+  document.addEventListener('pointerdown', onSendPointerDown, true);
+  document.addEventListener('mousedown', onSendPointerDown, true);
+
   document.addEventListener(
     'click',
     function (e) {
-      if (allowNativeComposerSendOnce) {
-        allowNativeComposerSendOnce = false;
-        return;
-      }
+      if (tryConsumeNativeSendBypass(e)) return;
       if (translateUi.isAiPolishSending()) {
         e.stopImmediatePropagation();
         e.preventDefault();
@@ -919,7 +1198,7 @@
       const sendRoot = getElement_ChatSendBtn();
       const el = sendRoot?.contains(e.target) ? sendRoot : null;
       if (!el) return;
-      if (isBlock) {
+      if (isSendInteractionBlocked()) {
         e.stopImmediatePropagation();
         e.preventDefault();
         return;
@@ -958,19 +1237,16 @@
   document.addEventListener(
     'keydown',
     function (e) {
-      if (allowNativeComposerSendOnce) {
-        allowNativeComposerSendOnce = false;
-        return;
-      }
+      if (tryConsumeNativeSendBypass(e)) return;
       if (translateUi.isAiPolishSending()) {
         e.stopImmediatePropagation();
         e.preventDefault();
         return;
       }
-      if (e.key !== 'Enter' || e.shiftKey) return;
+      if (!isComposerSendEnterKey(e)) return;
       const sendBtn = getElement_ChatSendBtn();
       if (!sendBtn || !isMessengerComposerFocused()) return;
-      if (isBlock) {
+      if (isSendInteractionBlocked()) {
         e.stopImmediatePropagation();
         e.preventDefault();
         return;

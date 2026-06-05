@@ -44,6 +44,9 @@
     currentFyType = normalizeFyType(value);
   };
   const containsChineseText = (text) => /[\u3400-\u9fff]/.test(String(text || ''));
+  const isBlockChineseEnabled = () => !!translateConfigNewCache?.sendSettings?.send_blockChinese;
+  const isTranslateSendMode = (fyType = getCurrentFyType()) =>
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(fyType);
   const notify = (message, type = 'is-warning') => {
     try {
       window.electronAPI?.showNotification?.({ message, type, duration: 1500 });
@@ -215,37 +218,80 @@
     pendingNativeSendText = '';
   };
 
-  const composerTextEquals = (a, b) => normalizeComparableText(a) === normalizeComparableText(b); 
+  const composerTextEquals = (a, b) => normalizeComparableText(a) === normalizeComparableText(b);
 
-  /** 发送前读取配置 + 输入框实况，避免卡顿/竞态下仍发出中文 */
-  const assertComposerSafeBeforeNativeSend = async (expectedText) => {
+  /** 翻译模式下默认拦截原生发送；仅 pending 与输入框一致且非中文时放行 */
+  const mustBlockNativeSendForTranslate = () => {
+    if (!isTranslateSendMode()) return false;
+    if (allowNativeSendOnce && pendingNativeSendText) {
+      const current = getComparableComposerText();
+      if (composerTextEquals(current, pendingNativeSendText)) {
+        if (isBlockChineseEnabled() && containsChineseText(current)) return true;
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const blockNativeSendPointerWithoutPreventingClick = (event) => {
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  };
+
+  /**
+   * 发送前读取配置 + 输入框实况，避免卡顿/竞态下仍发出中文原文。
+   * strictMatch=false 时保留 Lexical「DOM 未确认但界面已是译文」的既有放行逻辑。
+   */
+  const assertComposerSafeBeforeNativeSend = async (expectedText, { strictMatch = true } = {}) => {
     const cfg = await fetchTranslateConfigNew();
     const blockChinese = !!cfg?.sendSettings?.send_blockChinese;
-    const composerNow = String(ctx.getWhatsAppComposerText?.() || '').trim();
+    const composerNow = getComparableComposerText();
+    const expected = normalizeComparableText(expectedText);
     if (blockChinese && containsChineseText(composerNow)) {
       notify('输入框含有中文，被禁止发送', 'is-danger');
       clearNativeSendBypass();
       return false;
     }
-    const expected = String(expectedText || '').trim();
-    if (expected && blockChinese && !composerTextEquals(composerNow, expected) && containsChineseText(composerNow)) {
-      notify('译文尚未写入完成，未发送', 'is-warning');
-      clearNativeSendBypass();
-      return false;
+    if (blockChinese && expected) {
+      if (!composerTextEquals(composerNow, expected)) {
+        if (containsChineseText(composerNow)) {
+          notify('禁止发送中文！如要解除，请到右侧“翻译”设置中取消。', 'is-warning');
+          clearNativeSendBypass();
+          return false;
+        }
+        if (strictMatch) {
+          notify('译文尚未写入完成，未发送', 'is-warning');
+          clearNativeSendBypass();
+          return false;
+        }
+      }
+      if (containsChineseText(expected)) {
+        notify('翻译结果有中文，禁止发送！重新翻译或编辑再发送。如要解除，请到设置中取消。', 'is-warning');
+        clearNativeSendBypass();
+        return false;
+      }
     }
     return true;
   };
 
   const tryConsumeNativeSendBypass = (event) => {
     if (!allowNativeSendOnce) return false;
-    const expected = String(pendingNativeSendText || '').trim();
+    const expected = normalizeComparableText(pendingNativeSendText);
     allowNativeSendOnce = false;
     if (!expected) {
       pendingNativeSendText = '';
       return true;
     }
-    const current = String(ctx.getWhatsAppComposerText?.() || '').trim();
+    const current = getComparableComposerText();
     if (composerTextEquals(current, expected)) {
+      if (isBlockChineseEnabled() && containsChineseText(current)) {
+        clearNativeSendBypass();
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        event?.stopImmediatePropagation?.();
+        notify('输入框含有中文，被禁止发送', 'is-danger');
+        return false;
+      }
       pendingNativeSendText = '';
       return true;
     }
@@ -614,8 +660,8 @@
       hideSendTranslateLoadingOverlayImmediate();
       return true;
     }
-    if (!(await assertComposerSafeBeforeNativeSend(translated))) return false;
-    await nativeSend(translated);
+    if (!(await assertComposerSafeBeforeNativeSend(translated, { strictMatch: confirmed }))) return false;
+    await nativeSend(translated, { strictMatch: confirmed });
     void saveSentMessageToReceiveCache(translated, receiveCacheOriginal);
     return true;
   };
@@ -662,9 +708,17 @@
     ctx.scheduleScrollWhatsAppConversationToBottom?.();
   };
 
-  const nativeSend = async (expectedText) => {
-    const expected = String(expectedText ?? ctx.getWhatsAppComposerText?.() ?? '').trim();
-    if (!(await assertComposerSafeBeforeNativeSend(expected))) return;
+  const nativeSend = async (expectedText, { strictMatch = true } = {}) => {
+    const expected = normalizeComparableText(expectedText ?? ctx.getWhatsAppComposerText?.() ?? '');
+    if (!(await assertComposerSafeBeforeNativeSend(expected, { strictMatch }))) return;
+    await waitComposerStateSettled();
+    await delay(80);
+    if (!(await assertComposerSafeBeforeNativeSend(expected, { strictMatch }))) return;
+    if (strictMatch && expected && !composerTextEquals(getComparableComposerText(), expected)) {
+      notify('已拦截：发送前校验失败，未发送', 'is-warning');
+      clearNativeSendBypass();
+      return;
+    }
     pendingNativeSendText = expected;
     allowNativeSendOnce = true;
     const input = ctx.getWhatsAppComposerElement?.();
@@ -1003,12 +1057,24 @@
       '[data-testid="conversation-compose-box-input"][contenteditable="true"], [data-testid="media-caption-input-container"][contenteditable="true"]',
     );
 
+  const isSendButtonTarget = (target) =>
+    !!(
+      target?.closest?.('button[aria-label="Send"]') ||
+      target?.closest?.('button[aria-label="发送"]') ||
+      target?.closest?.('[role="button"][aria-label^="Send"]') ||
+      target?.closest?.('[data-testid="wds-ic-send-filled"]')
+    );
+
+  const onSendPointerDown = (event) => {
+    if (!isSendButtonTarget(event.target)) return;
+    if (tryConsumeNativeSendBypass(event)) return;
+    if (mustBlockNativeSendForTranslate()) blockNativeSendPointerWithoutPreventingClick(event);
+  };
+
   const onComposerKeyDown = (event) => {
     if (!isComposerTarget(event.target)) return;
     if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    if (allowNativeSendOnce) {
-      if (tryConsumeNativeSendBypass(event)) return;
-    }
+    if (tryConsumeNativeSendBypass(event)) return;
     if (isSendInteractionBlocked()) {
       event.preventDefault();
       event.stopPropagation();
@@ -1025,9 +1091,7 @@
     const btn = event.target?.closest?.('button[aria-label="Send"], button[aria-label="发送"], [role="button"][aria-label^="Send"]');
     const iconSend = event.target?.closest?.('[data-testid="wds-ic-send-filled"]');
     if (!btn && !iconSend) return;
-    if (allowNativeSendOnce) {
-      if (tryConsumeNativeSendBypass(event)) return;
-    }
+    if (tryConsumeNativeSendBypass(event)) return;
     if (isSendInteractionBlocked()) {
       event.preventDefault();
       event.stopPropagation();
@@ -1041,6 +1105,8 @@
   };
 
   document.addEventListener('keydown', onComposerKeyDown, true);
+  document.addEventListener('pointerdown', onSendPointerDown, true);
+  document.addEventListener('mousedown', onSendPointerDown, true);
   document.addEventListener('click', onDocumentClick, true);
   // 冒泡阶段、不拦截：附件菜单按钮点击后再监听上传 caption 出现
   document.addEventListener(

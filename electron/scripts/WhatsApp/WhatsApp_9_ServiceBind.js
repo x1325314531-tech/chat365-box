@@ -6,6 +6,83 @@
   if (!ctx?.ipc) return;
   if (window._state_wa_?.servicesBound) return;
   (window._state_wa_ = window._state_wa_ || {}).servicesBound = true;
+  /** 获取未读消息数量：累加 span[data-testid="icon-unread-count"] 的文本数字。 */
+  const getUnreadCount = () => {
+    let total = 0;
+    try {
+      document.querySelectorAll('span[data-testid="icon-unread-count"]').forEach((el) => {
+        const text = String(el.textContent || '').trim();
+        if (/^\d+$/.test(text)) {
+          total += parseInt(text, 10);
+        }
+      });
+    } catch (_) {}
+    return total;
+  };
+  const getAvatarUrl = () => {
+    if (1==1) return  '';
+    const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
+    if(meTab){
+      const avatarImg = meTab.querySelector('img');
+      const avatarUrl = String(avatarImg?.src || '').trim();
+      return avatarUrl;
+    }
+    return '';
+  };
+
+  /** 同步 WhatsApp 登录状态/头像/手机号到主进程（用于侧边栏卡片 online-status）。 */
+  const syncProfileStatus = () => {
+
+    try {
+      const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
+      const isOnline = !!meTab;
+      if (!window.electronAPI?.sendMsg) return;
+
+      // if (!isOnline) { 
+      //   window.electronAPI
+      //     .sendMsg({
+      //       platform: 'WhatsApp',
+      //       online: false,
+      //       avatarUrl: '',
+      //       myPhone: '',
+      //       unreadCount: 0,
+      //     })
+      //     .catch((error) => {
+      //       console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
+      //     });
+      //   return;
+      // }
+
+      const payload = {
+        platform: 'WhatsApp',
+        online: true,
+        myPhone: String(ctx.old_getMyPhone?.() || '').trim(),
+        unreadCount: getUnreadCount(),
+      };
+      const avatarUrl = getAvatarUrl();
+      if (avatarUrl) payload.avatarUrl = avatarUrl; 
+      //console.log('.........syncProfileStatus.........1',payload);
+      window.electronAPI.sendMsg(payload).catch((error) => {
+        console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
+      });
+    } catch (error) {
+      console.error('[WhatsApp_9_ServiceBind] sync profile status error:', error);
+    }
+  };
+
+  const PROFILE_SYNC_INTERVAL_MS = 1000*20;
+  const PROFILE_SYNC_INITIAL_DELAY_MS = 1000*20;
+  let profileSyncIntervalId = null;
+
+  /** 页面就绪后启动唯一轮询：首次延迟同步，之后每 30 秒同步一次。 */
+  const runProfileSyncOnPageReady = () => {
+    if (profileSyncIntervalId != null) return;
+    window.setTimeout(() => {
+      if (profileSyncIntervalId != null) return;
+      syncProfileStatus();
+      profileSyncIntervalId = window.setInterval(syncProfileStatus, PROFILE_SYNC_INTERVAL_MS);
+    }, PROFILE_SYNC_INITIAL_DELAY_MS);
+  };
 
   let servicesStarted = false;
   const startServices = () => {
@@ -17,6 +94,7 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupWhatsAppFansSync?.();
+    runProfileSyncOnPageReady( ); 
   };
 
   const startWhenReady = () => {
@@ -30,6 +108,7 @@
   startWhenReady();
   ctx.addEventListenerOnRouteChange?.(() => {
     window.setTimeout(() => {
+      // syncProfileStatus();
       ctx.emitWhatsAppUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();

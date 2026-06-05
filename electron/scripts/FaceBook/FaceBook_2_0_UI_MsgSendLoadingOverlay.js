@@ -4,15 +4,15 @@
   if (!ctx) return;
 
   const FB_INPUT_FLOAT_COVER_ID = '__chat365_fb_input_float-cover';
-  const DEFAULT_TIMEOUT_MS = 12000;
+  const DEFAULT_TIMEOUT_MS = 20000;
   const DEFAULT_HIDE_DELAY_MS = 100;
 
   /**
    * 发送侧输入框「翻译中...」遮罩（DOM + 定时器）。
-   * @param {{ getElement_ChatInput: () => HTMLElement|null, timeoutMs?: number, hideDelayMs?: number }} deps
+   * @param {{ getElement_ChatInputWrap: () => HTMLElement|null, timeoutMs?: number, hideDelayMs?: number }} deps
    */
   const createFbSendTranslateLoadingOverlay = (deps) => {
-    const getElement_ChatInput = deps?.getElement_ChatInput;
+    const getElement_ChatInputWrap = deps?.getElement_ChatInputWrap;
     const timeoutMs = Number(deps?.timeoutMs) > 0 ? Number(deps.timeoutMs) : DEFAULT_TIMEOUT_MS;
     const hideDelayMs = Number(deps?.hideDelayMs) >= 0 ? Number(deps.hideDelayMs) : DEFAULT_HIDE_DELAY_MS;
 
@@ -20,48 +20,49 @@
     let hideTimer = null;
     let token = 0;
 
-    const getInputFloatParent = () => {
-      const input = typeof getElement_ChatInput === 'function' ? getElement_ChatInput() : null;
-      return input?.parentElement?.parentElement || null;
-    };
+    const getOverlayMountRoot = () =>
+      typeof getElement_ChatInputWrap === 'function' ? getElement_ChatInputWrap() : null;
+
+    const OVERLAY_STYLE = `
+      position: absolute;
+      top: 10px;
+      left: 6px;
+      right: 6px;
+      bottom: 10px;
+      border-radius: 30px;
+      background: #F2F3F5;
+      opacity: 0.9;
+      z-index: 999;
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      color: #999;
+      font-size: 12px;
+      box-sizing: border-box;
+    `;
 
     const show = () => {
-      const inputParent = getInputFloatParent();
-      if (!inputParent) return;
+      const mountRoot = getOverlayMountRoot();
+      if (!mountRoot) return;
       try {
-        if (getComputedStyle(inputParent).position === 'static') {
-          inputParent.style.position = 'relative';
+        if (getComputedStyle(mountRoot).position === 'static') {
+          mountRoot.style.position = 'relative';
         }
       } catch (_) {}
       let floatDiv = document.getElementById(FB_INPUT_FLOAT_COVER_ID);
       if (!floatDiv) {
         floatDiv = document.createElement('div');
         floatDiv.id = FB_INPUT_FLOAT_COVER_ID;
-        floatDiv.style.cssText = `
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 80%;
-      height: 100%;
-      border-radius: 9999px;
-      background: #F2F3F5;
-      z-index: 999;
-      pointer-events: none;
-      display: flex;
-      align-items: center;
-      border: 0;
-      color: #999;
-      font-size: 12px;
-      padding-left: 10px;
-      box-sizing: border-box;
-      margin-left: 5px;
-    `;
-        if (inputParent.firstElementChild) {
-          inputParent.insertBefore(floatDiv, inputParent.firstElementChild);
+        floatDiv.style.cssText = OVERLAY_STYLE;
+        if (mountRoot.firstElementChild) {
+          mountRoot.insertBefore(floatDiv, mountRoot.firstElementChild);
         } else {
-          inputParent.appendChild(floatDiv);
+          mountRoot.appendChild(floatDiv);
         }
       }
+      floatDiv.style.cssText = OVERLAY_STYLE;
       floatDiv.innerText = '翻译中...';
       floatDiv.style.display = 'flex';
     };

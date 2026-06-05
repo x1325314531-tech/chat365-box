@@ -157,17 +157,34 @@
     return 'incoming';
   };
 
+  /** 引用块内的 selectable-text 不参与正文翻译 */
+  const isQuotedMessageTextNode = (node) => {
+    if (!node) return false;
+    if (node.closest?.('[data-testid="quoted-message"]')) return true;
+    if (node.classList?.contains('quoted-mention')) return true;
+    return false;
+  };
+
   const getMessageTextNode = (messageItem) => {
     const nodes = Array.from(
       messageItem?.querySelectorAll?.('[data-testid*="selectable-text"]') || [],
+    ).filter(
+      (node) =>
+        !node.closest(`[${TRANS_BLOCK_ATTR}="1"]`) &&
+        !isQuotedMessageTextNode(node),
     );
     const imageCaption = nodes.find((node) =>
       String(node.getAttribute?.('data-testid') || '').includes('image-caption'),
     );
-    if (imageCaption && !imageCaption.closest(`[${TRANS_BLOCK_ATTR}="1"]`) && normalizeText(imageCaption.textContent)) {
+    if (imageCaption && normalizeText(imageCaption.textContent)) {
       return imageCaption;
     }
-    return nodes.find((node) => !node.closest(`[${TRANS_BLOCK_ATTR}="1"]`) && normalizeText(node.textContent)) || null;
+    // 引用回复：正文在 div._akbu 内，引用块在 quoted-message 内（已在上方排除）
+    const akbuNode = nodes.find(
+      (node) => node.closest?.('._akbu') && normalizeText(node.textContent),
+    );
+    if (akbuNode) return akbuNode;
+    return nodes.find((node) => normalizeText(node.textContent)) || null;
   };
 
   const getMsgItemText = (messageItem) => {

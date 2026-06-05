@@ -471,68 +471,8 @@
   };
   ctx.getFacebookComposerElement = getFacebookComposerElement;
 
-  /**
-   * 将文本替换到 Messenger 输入框（getFacebookComposerElement）：
-   * 优先使用 execCommand，失败时回退为 textContent + input 事件。
-   */
-  const replaceFacebookComposerText = (composerEl, text) =>
-    new Promise((resolve) => {
-      if (!composerEl) {
-        resolve(false);
-        return;
-      }
-      const nextText = String(text || '');
-      // 超长文本直接走轻量写入，避免 contenteditable + execCommand 组合卡顿
-      if (nextText.length > 1200) {
-        composerEl.focus();
-        while (composerEl.firstChild) {
-          try {
-            composerEl.removeChild(composerEl.firstChild);
-          } catch (_) {
-            break;
-          }
-        }
-        composerEl.appendChild(document.createTextNode(nextText));
-        composerEl.dispatchEvent(
-          new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' })
-        );
-        resolve(true);
-        return;
-      }
-      composerEl.focus();
-      setTimeout(() => {
-        try {
-          document.execCommand('selectAll', false, null);
-        } catch (_) {}
-        setTimeout(() => {
-          try {
-            document.execCommand('delete', false, null);
-          } catch (_) {}
-          setTimeout(() => {
-            try {
-              document.execCommand('insertText', false, nextText);
-            } catch (_) {
-              while (composerEl.firstChild) {
-                try {
-                  composerEl.removeChild(composerEl.firstChild);
-                } catch (_) {
-                  break;
-                }
-              }
-              composerEl.appendChild(document.createTextNode(nextText));
-              composerEl.dispatchEvent(
-                new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' })
-              );
-            }
-            resolve(true);
-          }, 50);
-        }, 100);
-      }, 150);
-    });
-  ctx.replaceFacebookComposerText = replaceFacebookComposerText;
-
   const clearComposerDomChildren = (composerEl) => {
-    while (composerEl.firstChild) {
+    while (composerEl?.firstChild) {
       try {
         composerEl.removeChild(composerEl.firstChild);
       } catch (_) {
@@ -541,48 +481,130 @@
     }
   };
 
-  // 轻量写入：跳过 execCommand 链路；先清空子节点再挂单一文本节点，避免与 React 内部草稿「拼接」
+  const focusFacebookComposerCaretEnd = (composerEl) => {
+    if (!composerEl) return;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(composerEl);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    } catch (_) {}
+  };
+
+  /**
+   * 独占替换 Messenger 输入框全文（selectAll → delete → insertText）。
+   * 禁止「清 DOM + appendChild」——会与 React 草稿叠加成 原文+译文。
+   */
+  const replaceFacebookComposerTextExclusive = (composerEl, text, { stepDelayMs = 80 } = {}) =>
+    new Promise((resolve) => {
+      const input = composerEl;
+      if (!input) {
+        resolve(false);
+        return;
+      }
+      const nextText = String(text || '');
+      const selectAllInComposer = () => {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(input);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        } catch (_) {}
+        try {
+          document.execCommand('selectAll', false, null);
+        } catch (_) {}
+      };
+      const deleteComposerContent = () => {
+        let deleted = false;
+        try {
+          deleted = document.execCommand('delete', false, null);
+        } catch (_) {}
+        if (!deleted) {
+          try {
+            deleted = document.execCommand('cut', false, null);
+          } catch (_) {}
+        }
+        clearComposerDomChildren(input);
+        if (!nextText.length) {
+          try {
+            input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContent' }));
+          } catch (_) {}
+        }
+        return deleted;
+      };
+      const insertComposerContent = () => {
+        if (!nextText.length) return true;
+        try {
+          if (document.execCommand('insertText', false, nextText)) return true;
+        } catch (_) {}
+        clearComposerDomChildren(input);
+        input.appendChild(document.createTextNode(nextText));
+        try {
+          input.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' }));
+        } catch (_) {}
+        return true;
+      };
+      input.focus();
+      window.setTimeout(() => {
+        selectAllInComposer();
+        window.setTimeout(() => {
+          deleteComposerContent();
+          window.setTimeout(() => {
+            insertComposerContent();
+            focusFacebookComposerCaretEnd(input);
+            resolve(true);
+          }, stepDelayMs);
+        }, stepDelayMs);
+      }, stepDelayMs);
+    });
+
+  const replaceFacebookComposerText = (composerEl, text) =>
+    replaceFacebookComposerTextExclusive(composerEl, text, { stepDelayMs: 100 });
+
   const replaceFacebookComposerTextLight = (composerEl, text) =>
     new Promise((resolve) => {
-      if (!composerEl) {
+      const input = composerEl;
+      if (!input) {
         resolve(false);
         return;
       }
       const nextText = String(text || '');
       const apply = () => {
-        composerEl.focus();
-        clearComposerDomChildren(composerEl);
-        if (!nextText.length) {
-          try {
-            composerEl.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContent' }));
-          } catch (_) {}
-          resolve(true);
-          return;
-        }
         try {
-          composerEl.dispatchEvent(
-            new InputEvent('beforeinput', { bubbles: true, data: nextText, inputType: 'insertReplacementText' })
-          );
-        } catch (_) {}
-        composerEl.appendChild(document.createTextNode(nextText));
-        try {
+          input.focus();
           const range = document.createRange();
-          range.selectNodeContents(composerEl);
-          range.collapse(false);
-          const selection = window.getSelection();
-          selection.removeAllRanges();
-          selection.addRange(range);
-        } catch (_) {}
-        composerEl.dispatchEvent(
-          new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertReplacementText' })
-        );
-        resolve(true);
+          range.selectNodeContents(input);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          document.execCommand('selectAll', false, null);
+          document.execCommand('delete', false, null);
+          clearComposerDomChildren(input);
+          if (!nextText.length) {
+            resolve(true);
+            return;
+          }
+          if (!document.execCommand('insertText', false, nextText)) {
+            input.appendChild(document.createTextNode(nextText));
+            input.dispatchEvent(
+              new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' })
+            );
+          }
+          focusFacebookComposerCaretEnd(input);
+          resolve(true);
+        } catch (_) {
+          resolve(false);
+        }
       };
-      requestAnimationFrame(() => {
-        requestAnimationFrame(apply);
-      });
+      requestAnimationFrame(() => requestAnimationFrame(apply));
     });
+
+  ctx.replaceFacebookComposerText = replaceFacebookComposerText;
   ctx.replaceFacebookComposerTextLight = replaceFacebookComposerTextLight;
+  ctx.focusFacebookComposerCaretEnd = focusFacebookComposerCaretEnd;
 
   /** 判断当前焦点是否位于 Messenger 可编辑输入框内。 */
   const isMessengerComposerFocused = () => {
