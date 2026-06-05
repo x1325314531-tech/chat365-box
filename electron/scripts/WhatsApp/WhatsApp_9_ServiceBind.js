@@ -96,7 +96,7 @@
       if (document.visibilityState === 'visible') syncProfileStatus();
     });
   };
-  const bindProfileSyncOnVisibilityChange2 = () => {
+  const bindProfileSyncOnVisibilityChange2 = () => { 
     if (i_am_online) return;
     syncProfileStatus();
   };

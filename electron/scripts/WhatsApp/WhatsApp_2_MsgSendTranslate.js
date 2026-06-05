@@ -111,7 +111,7 @@
     return currentFyType;
   };
 
-  /** 输入框底部提示文案：不翻译 → 已关闭，其余模式 → 已开启 */
+  /** 输入框底部提示文案：不翻译 → 已关闭，其余模式 → 已开启 */  
   const getComposeInputTipText = () => {
     const mode = getCurrentFyType();
     if (mode === FT.NONE_CHECK_CN || mode === FT.NONE || mode === FT.LEGACY_NONE) {
