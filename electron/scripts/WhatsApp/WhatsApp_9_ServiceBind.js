@@ -33,42 +33,42 @@
   /** 同步 WhatsApp 登录状态/头像/手机号到主进程（用于侧边栏卡片 online-status）。 */
   const syncProfileStatus = () => {
 
-    try {
-      const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
-      const isOnline = !!meTab;
-      if (!window.electronAPI?.sendMsg) return;
+    // try {
+    //   const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
+    //   const isOnline = !!meTab;
+    //   if (!window.electronAPI?.sendMsg) return;
 
-      if (!isOnline) { 
-        window.electronAPI
-          .sendMsg({
-            platform: 'WhatsApp',
-            online: false,
-            avatarUrl: '',
-            myPhone: '',
-            unreadCount: 0,
-          })
-          .catch((error) => {
-            console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
-          });
-        return;
-      }
+    //   if (!isOnline) { 
+    //     window.electronAPI
+    //       .sendMsg({
+    //         platform: 'WhatsApp',
+    //         online: false,
+    //         avatarUrl: '',
+    //         myPhone: '',
+    //         unreadCount: 0,
+    //       })
+    //       .catch((error) => {
+    //         console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
+    //       });
+    //     return;
+    //   }
 
-      const payload = {
-        platform: 'WhatsApp',
-        online: true,
-        myPhone: String(ctx.old_getMyPhone?.() || '').trim(),
-        unreadCount: getUnreadCount(),
-      };
-      const avatarUrl = getAvatarUrl();
-      if (avatarUrl) payload.avatarUrl = avatarUrl; 
-      //console.log('.........syncProfileStatus.........1',payload);
-      window.electronAPI.sendMsg(payload).catch((error) => {
-        console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
-      });
-      is_tell_online = true;
-    } catch (error) {
-      console.error('[WhatsApp_9_ServiceBind] sync profile status error:', error);
-    }
+    //   const payload = {
+    //     platform: 'WhatsApp',
+    //     online: true,
+    //     myPhone: String(ctx.old_getMyPhone?.() || '').trim(),
+    //     unreadCount: getUnreadCount(),
+    //   };
+    //   const avatarUrl = getAvatarUrl();
+    //   if (avatarUrl) payload.avatarUrl = avatarUrl; 
+    //   //console.log('.........syncProfileStatus.........1',payload);
+    //   window.electronAPI.sendMsg(payload).catch((error) => {
+    //     console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
+    //   });
+    //   is_tell_online = true;
+    // } catch (error) {
+    //   console.error('[WhatsApp_9_ServiceBind] sync profile status error:', error);
+    // }
   };
 
   const PROFILE_SYNC_INTERVAL_MS = 1000*20;
