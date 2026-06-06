@@ -80,6 +80,7 @@
 
   /** 同步 WhatsApp 登录状态/头像/手机号/未读数到主进程（用于侧边栏卡片 online-status）。 */
   const syncProfileStatus = (options = {}) => {
+    console.log('.........syncProfileStatus.........0', options);
     const force = !!options.force;
     try {
       if (!window.electronAPI?.notifyOnline) return;
