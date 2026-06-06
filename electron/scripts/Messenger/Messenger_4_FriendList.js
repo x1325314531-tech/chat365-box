@@ -19,6 +19,7 @@
 
   const pathContainsThread = (pathname, threadId) =>
     pathname.includes(`/t/${threadId}/`) || pathname.endsWith(`/t/${threadId}`);
+  const FRIEND_LIST_ITEM_SELECTOR = 'a[href*="/t/"]';
 
   /** 左侧会话列表：优先用 Bootstrap 在 tabpanel 内定位，失败再全文档兜底 */
   const findListAnchorByThreadId = (threadId) => {
@@ -27,12 +28,12 @@
       const hit = ctx.getElement_FriendListItem_ByChatId(threadId);
       if (hit) return hit;
     }
-    const candidates = [`/messages/e2ee/t/${threadId}/`, `/messages/t/${threadId}/`];
+    const candidates = [`/t/${threadId}/`, `/e2ee/t/${threadId}/`,`/messages/e2ee/t/${threadId}/`, `/messages/t/${threadId}/`];
     for (const p of candidates) {
       const el = document.querySelector(`a[href="${p}"]`);
       if (el) return el;
     }
-    for (const a of document.querySelectorAll('a[href*="/messages/"]')) {
+    for (const a of document.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR)) {
       const path = normalizeHrefPath(a.getAttribute('href'));
       if (pathContainsThread(path, threadId)) return a;
     }
@@ -140,7 +141,7 @@
     const map = new Map();
     const list = items.length
       ? items
-      : Array.from(document.querySelectorAll('a[href*="/messages/"][href*="/t/"]'));
+      : Array.from(document.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR));
     for (const a of list) {
       const tid =
         typeof ctx.getContent_ChatId_ByFriendListItem === 'function'
@@ -320,9 +321,9 @@
       if (String(el.tagName).toUpperCase() === 'IMG') return true;
       if (String(el.tagName).toUpperCase() === 'A') {
         const h = el.getAttribute('href') || '';
-        return h.includes('/messages/') && h.includes('/t/');
+        return h.includes('/t/');
       }
-      return !!(el.querySelector && el.querySelector('a[href*="/messages/"][href*="/t/"]'));
+      return !!(el.querySelector && el.querySelector(FRIEND_LIST_ITEM_SELECTOR));
     };
 
     const listMutationsHit = (mutations) => {
@@ -366,7 +367,7 @@
       if (!wrapEl || ev.currentTarget !== wrapEl) return;
       const a =
         ev.target && typeof ev.target.closest === 'function'
-          ? ev.target.closest('a[href*="/messages/"][href*="/t/"]')
+          ? ev.target.closest(FRIEND_LIST_ITEM_SELECTOR)
           : null;
       if (!a || !wrapEl.contains(a)) return;
 

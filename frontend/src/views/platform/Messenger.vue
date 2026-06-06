@@ -80,11 +80,10 @@
       class="persona-drawer-container"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
-      <UserPersona
+      <UserPersonaMessenger
         v-if="currentCardId"
         :chat-id="currentCardId"
         :conversation-id="sessionChatIdFromUrl"
-        profile-platform="Messenger"
         @close="personaDrawerVisible = false"
       />
     </div>
@@ -116,7 +115,7 @@ import AsideCard from '@/views/platform/AsideCard.vue';
 import SessionSettings from '@/views/components/SessionSettings.vue';
 import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
-import UserPersona from '@/views/drawerRight/UserPersona/index.vue';
+import UserPersonaMessenger from "@/views/drawerRight/UserPersona/UserPersonaMessenger.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 

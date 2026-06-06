@@ -139,6 +139,7 @@
 
   /** 好友列表外层：产品确认唯一 `tabpanel`。 */
   const getElement_FriendListWrap = () => document.querySelector('div[role="tabpanel"]');
+  const FRIEND_LIST_ITEM_SELECTOR = 'a[href*="/t/"]';
 
   const clearFriendListWrapSynced = () => {
     const w = getElement_FriendListWrap();
@@ -160,7 +161,7 @@
   const getElements_FriendListItem = () => {
     const wrap = getElement_FriendListWrap();
     if (!wrap) return [];
-    return Array.from(wrap.querySelectorAll('a[href*="/messages/"][href*="/t/"]'));
+    return Array.from(wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR));
   };
 
   const getElement_FriendListItem_ByChatId = (chatId) => {
@@ -169,7 +170,7 @@
     const wrap = getElement_FriendListWrap();
     if (!wrap) return null;
     const hits = [];
-    for (const a of wrap.querySelectorAll('a[href*="/messages/"][href*="/t/"]')) {
+    for (const a of wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR)) {
       if (getContent_ChatId_ByFriendListItem(a) === tid) hits.push(a);
     }
     if (hits.length > 2) {
@@ -201,7 +202,7 @@
     if (!wrap) return [];
     const seen = new Set();
     const ids = [];
-    for (const a of wrap.querySelectorAll('a[href*="/messages/"][href*="/t/"]')) {
+    for (const a of wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR)) {
       const id = getContent_ChatId_ByFriendListItem(a);
       if (!id || seen.has(id)) continue;
       seen.add(id);
