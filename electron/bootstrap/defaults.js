@@ -125,6 +125,7 @@ const DEFAULT_PLATFORMS = [
   { platform: 'FaceBook', url: 'https://www.facebook.com/' },
   { platform: 'Browser', url: 'about:blank' },
   { platform: 'X', url: 'https://x.com/' },
+  { platform: 'Messenger', url: 'https://www.messenger.com/' },
 ];
 
 

@@ -49,6 +49,7 @@
     TelegramK: { themeColor: '#3390ec' },
     Browser: { themeColor: '#5b6ef5' },
     WhatsApp: { themeColor: '#25D366' },
+    Messenger: { themeColor: '#0084ff' },
   };
 
   const sanitizeIdPrefix = (raw) =>

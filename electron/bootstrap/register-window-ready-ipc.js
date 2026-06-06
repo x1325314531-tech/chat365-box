@@ -218,6 +218,7 @@ function registerWindowReadyIpc({
       const needsUpdate = (card.online_status !== status)
         || (myPhone && card.my_phone !== myPhone)
         || (!card.my_phone && myPhone)
+        || (avatarUrl && card.avatar_url !== avatarUrl)
         || (unreadCount !== undefined && card.unread_count !== unreadCount);
 
       if (needsUpdate) {
@@ -378,13 +379,10 @@ function registerWindowReadyIpc({
     }
     try {
       const host = new URL(String(url || '')).hostname.toLowerCase();
-      if (
-        host === 'www.facebook.com' ||
-        host === 'facebook.com' ||
-        host.endsWith('.facebook.com') ||
-        host === 'messenger.com' ||
-        host.endsWith('.messenger.com')
-      ) {
+      if (host === 'messenger.com' || host.endsWith('.messenger.com')) {
+        return 'Messenger';
+      }
+      if (host === 'www.facebook.com' || host === 'facebook.com' || host.endsWith('.facebook.com')) {
         return 'FaceBook';
       }
       if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {

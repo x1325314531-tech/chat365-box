@@ -67,6 +67,11 @@ const constantRouterMap = [
         name: 'TikTok',
         component: () => import('@/views/platform/TikTok.vue')
       },
+        {
+        path: 'messenger',
+        name: 'messenger',
+        component: () => import('@/views/platform/Messenger.vue')
+      },
       {
         path: 'settings',
         name: 'SettingsIndex',

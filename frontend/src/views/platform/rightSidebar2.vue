@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { User } from '@element-plus/icons-vue';
 import { onBeforeUnmount, onMounted, computed, ref, watch } from 'vue';
 import tiktokIcon from '@/assets/svgs/tiktok.svg';
-
+import messagerIcon from '@/assets/svgs/messenger.svg';
 const { t } = useI18n();
 
 const props = defineProps({
@@ -46,7 +46,7 @@ const platformHintText = computed(() => {
 const isFacebook = computed(() => normalizedPlatform.value === 'facebook');
 const isX = computed(() => normalizedPlatform.value === 'x');
 const isTiktok = computed(() => normalizedPlatform.value === 'tiktok');
-
+const isMessenger = computed(() => normalizedPlatform.value === 'messenger');
 const emits = defineEmits(['open-drawer', 'open-messenger-inbox']);
 
 const aiConfig = ref(null);
@@ -247,7 +247,33 @@ defineExpose({
         </div>
         <span class="label">Messages</span>
       </div>
-
+            <div
+        v-else-if="isMessenger"
+        class="menu-item messenger-item messenger-inbox-item"
+        :class="{ 'messenger-ripple-playing': messengerRipplePlaying }"
+        role="button"
+        tabindex="0"
+        aria-label="打开 Messenger 私信"
+        @click="handleMessengerShortcutClick"
+        @keydown.enter.prevent="handleMessengerShortcutClick"
+      >
+        <div class="messenger-icon-outer">
+          <span class="messenger-ripple-ring messenger-ripple-ring--d0" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d1" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d2" aria-hidden="true" />
+          <div class="icon-wrapper messenger-icon">
+            <img
+              :src="messagerIcon"
+              class="messenger-platform-img"
+              width="22"
+              height="22"
+              alt=""
+              draggable="false"
+            />
+          </div>
+        </div>
+        <span class="label">Messages</span>
+      </div>
       <!-- AI 润色按钮 -->
       <div
         class="menu-item ai-item"
@@ -484,8 +510,8 @@ defineExpose({
   align-items: center;
   justify-content: center;
 }
-
-.tiktok-platform-img {
+ 
+.tiktok-platform-img{
   display: block;
   width: 22px;
   height: 22px;
@@ -517,5 +543,14 @@ defineExpose({
   color: #f56c6c;
   text-align: center;
   word-break: break-word;
+}
+.messenger-platform-img  { 
+ display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  object-fit: contain;
+  pointer-events: none;
+  flex-shrink: 0;
 }
 </style>
