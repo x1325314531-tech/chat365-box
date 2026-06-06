@@ -1086,8 +1086,8 @@ const onTestTwoClick = async () => {
         :card-data="userPortraitPanelData"
     />
     
-    <div class="footer" :class="{'footer-shrink': openSidebar }" style="display: none;">
-      <div class="aside-test-debug-bar">
+    <div class="footer" :class="{'footer-shrink': openSidebar }" >
+      <div class="aside-test-debug-bar" style="display: none;">
         <el-button size="small" :type="testOneRunning ? 'danger' : 'warning'" @click="onTestOneClick">
           {{ testOneRunning ? '停止测试一' : '测试一' }}
         </el-button>
