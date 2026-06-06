@@ -8,7 +8,7 @@
   (window._state_wa_ = window._state_wa_ || {}).servicesBound = true;
 
   const PROFILE_SYNC_INTERVAL_MS = 1000 * 10;
-  const PROFILE_SYNC_THROTTLE_MS = 1000 * 2;    
+  const PROFILE_SYNC_THROTTLE_MS = 1000 * 3;    
 
   /** 获取未读消息数量：累加 span[data-testid="icon-unread-count"] 的文本数字。 */
   const getUnreadCount = () => {
