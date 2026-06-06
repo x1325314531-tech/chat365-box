@@ -6,6 +6,10 @@
   if (!ctx?.ipc) return;
   if (window._state_wa_?.servicesBound) return;
   (window._state_wa_ = window._state_wa_ || {}).servicesBound = true;
+
+  const PROFILE_SYNC_INTERVAL_MS = 1000 * 20;
+  const PROFILE_SYNC_THROTTLE_MS = 1000 * 20;
+
   /** 获取未读消息数量：累加 span[data-testid="icon-unread-count"] 的文本数字。 */
   const getUnreadCount = () => {
     let total = 0;
@@ -19,116 +23,108 @@
     } catch (_) {}
     return total;
   };
+
   const getAvatarUrl = () => {
-    if (1==1) return  '';
+    if (1 == 1) return '';
     const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
-    if(meTab){
+    if (meTab) {
       const avatarImg = meTab.querySelector('img');
-      const avatarUrl = String(avatarImg?.src || '').trim();
-      return avatarUrl;
+      return String(avatarImg?.src || '').trim();
     }
     return '';
   };
 
-  /** 同步 WhatsApp 登录状态/头像/手机号到主进程（用于侧边栏卡片 online-status）。 */
-  const syncProfileStatus = () => {
-    try {
-      const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
-      const isOnline = !!meTab;
-      if (!window.electronAPI?.sendMsg) return;
+  let profileSyncTimerId = null;
+  let visibilityBound = false;
+  let lastSyncedSnapshot = '';
+  let lastSyncInvokeAt = 0;
 
-      if (!isOnline) { 
-        window.electronAPI
-          .sendMsg({
-            platform: 'WhatsApp',
-            online: false,
-            avatarUrl: '',
-            myPhone: '',
-            unreadCount: 0,
-          })
-          .catch((error) => {
-            console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
-          });
-        return;
-      }
-      //unreadCount: getUnreadCount(),
-      const payload = {
+  const getCardId = () => String(ctx.cardId || window.electronAPI?.cardId || '').trim();
+
+  const buildSyncPayload = () => {
+    const cardId = getCardId();
+    if (!cardId) return null;
+
+    const meTab = document.querySelector('div[data-testid="navbar-item-me-tab-photo"]');
+    const isOnline = !!meTab;
+    if (!isOnline) {
+      return {
+        cardId,
         platform: 'WhatsApp',
-        online: true,
-        myPhone: String(ctx.old_getMyPhone?.() || '').trim(),
+        online: false,
+        avatarUrl: '',
+        myPhone: '',
         unreadCount: 0,
       };
-      const avatarUrl = getAvatarUrl();
-      if (avatarUrl) payload.avatarUrl = avatarUrl; 
-      //console.log('.........syncProfileStatus.........1',payload);
-      window.electronAPI.sendMsg(payload).catch((error) => {
+    }
+
+    const payload = {
+      cardId,
+      platform: 'WhatsApp',
+      online: true,
+      myPhone: String(ctx.old_getMyPhone?.() || '').trim(),
+      unreadCount: getUnreadCount(),
+    };
+    const avatarUrl = getAvatarUrl();
+    if (avatarUrl) payload.avatarUrl = avatarUrl;
+    return payload;
+  };
+
+  const toSyncSnapshot = (payload) => JSON.stringify({
+    cardId: payload.cardId,
+    online: payload.online,
+    unreadCount: payload.unreadCount,
+    myPhone: payload.myPhone || '',
+    avatarUrl: payload.avatarUrl || '',
+  });
+
+  /** 同步 WhatsApp 登录状态/头像/手机号/未读数到主进程（用于侧边栏卡片 online-status）。 */
+  const syncProfileStatus = (options = {}) => {
+    const force = !!options.force;
+    try {
+      if (!window.electronAPI?.notifyOnline) return;
+
+      const now = Date.now();
+      if (!force && now - lastSyncInvokeAt < PROFILE_SYNC_THROTTLE_MS) return;
+
+      const payload = buildSyncPayload();
+      if (!payload) return;
+
+      const snapshot = toSyncSnapshot(payload);
+      if (!force && snapshot === lastSyncedSnapshot) return;
+
+      lastSyncInvokeAt = now;
+      lastSyncedSnapshot = snapshot;
+
+      window.electronAPI.notifyOnline(payload).catch((error) => {
         console.error('[WhatsApp_9_ServiceBind] sync profile status failed:', error);
       });
-      is_tell_online = true;
     } catch (error) {
       console.error('[WhatsApp_9_ServiceBind] sync profile status error:', error);
     }
   };
 
-  const PROFILE_SYNC_INTERVAL_MS = 1000*20;
-  const PROFILE_SYNC_INITIAL_DELAY_MS = 1000*20;
-  let profileSyncIntervalId = null;
-
-  /** 页面就绪后启动唯一轮询：首次延迟同步，之后每 30 秒同步一次。 */
-  const runProfileSyncOnPageReady = () => {
-    if (profileSyncIntervalId != null) return;
-    window.setTimeout(() => {
-      if (profileSyncIntervalId != null) return;
-      syncProfileStatus();
-      profileSyncIntervalId = window.setInterval(syncProfileStatus, PROFILE_SYNC_INTERVAL_MS);
-    }, PROFILE_SYNC_INITIAL_DELAY_MS);
+  /** 定时轮询同步 profile 状态（不判断 visible，hidden 时也执行）。 */
+  const tickProfileSync = () => {
+    syncProfileStatus();
   };
 
+  /** 启动后立即同步一次，之后每 20 秒轮询。 */
+  const startProfileSyncScheduler = () => {
+    if (profileSyncTimerId != null) return;
+    syncProfileStatus({ force: true });
+    profileSyncTimerId = window.setInterval(tickProfileSync, PROFILE_SYNC_INTERVAL_MS);
+  };
 
-
-
-
-  let visibilitychange_create = false;
-  let is_tell_online = false;
-  let unreadBadgeProfileSyncObserver = null;
-  const UNREAD_BADGE_SEL = 'span[data-testid="icon-unread-count"]';
-
-  // /** 未读徽标出现后同步一次状态，随即取消监听（一次性）。 */
-  // const watchUnreadBadgeOnceForProfileSync = () => {
-  //   const stopWatch = () => {
-  //     unreadBadgeProfileSyncObserver?.disconnect?.();
-  //     unreadBadgeProfileSyncObserver = null;
-  //   };
-  //   try {
-  //     if (document.querySelector(UNREAD_BADGE_SEL)) {
-  //       syncProfileStatus();
-  //       return;
-  //     }
-  //     if (unreadBadgeProfileSyncObserver) return;
-  //     if(is_tell_online){
-  //       return;
-  //     }
-  //     unreadBadgeProfileSyncObserver = new MutationObserver(() => {
-  //       if (!document.querySelector(UNREAD_BADGE_SEL)) return;
-  //       stopWatch();
-  //       syncProfileStatus();
-  //       if(is_tell_online){
-  //         stopWatch();
-  //       }
-  //     });
-  //     unreadBadgeProfileSyncObserver.observe(document.body, { childList: true, subtree: true });
-  //   } catch (_) {
-  //     stopWatch();
-  //   }
-  // };
-
+  /** 切回 visible 时立即同步一次。 */
   const bindProfileSyncOnVisibilityChange = () => {
-    if (visibilitychange_create) return;
-    visibilitychange_create = true;
+    if (visibilityBound) return;
+    visibilityBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') syncProfileStatus();
+      if (document.visibilityState === 'visible') {
+        syncProfileStatus({ force: true });
+      }
     });
-    // watchUnreadBadgeOnceForProfileSync();
   };
 
   let servicesStarted = false;
@@ -141,7 +137,7 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupWhatsAppFansSync?.();
-    runProfileSyncOnPageReady( );
+    startProfileSyncScheduler();
     bindProfileSyncOnVisibilityChange();
   };
 
@@ -155,11 +151,11 @@
 
   startWhenReady();
   ctx.addEventListenerOnRouteChange?.(() => {
-    window.setTimeout(() => { 
+    window.setTimeout(() => {
       ctx.emitWhatsAppUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
-      ctx.setupWhatsAppFansSync?.(); 
+      ctx.setupWhatsAppFansSync?.();
     }, 500);
   });
 })();

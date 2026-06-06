@@ -149,33 +149,51 @@ async function applyProxySettings(webContents, config, Log) {
 }
 
 function addListener(view, { app, isPackaged, getLayoutState }) {
-  app.viewsMap.forEach((item) => {
-    if (item && !item.webContents.isDestroyed()) {
-      item.setVisible(false);
-    }
-  });
+  if (!view || view.webContents.isDestroyed()) return;
 
   const mainWin = resolveMainWindow();
-  if (mainWin && view && !view.webContents.isDestroyed()) {
-    const doResize = () => resizeView(mainWin, view, getLayoutState());
+  if (!mainWin) return;
+
+  const viewId = view.webContents.id;
+  const doResize = () => resizeView(mainWin, view, getLayoutState());
+
+  // 20260606【解决输入框频繁失去焦点】已是当前展示会话：只更新布局，不反复 setVisible(false/true)，避免 WebView visibilitychange 抖动
+  if (app.__chat365_activeViewId === viewId) {
     doResize();
     mainWin.contentView.addChildView(view);
     mainWin.removeAllListeners('resize');
     mainWin.on('resize', doResize);
     doResize();
-    view.setVisible(true);
-    if (!isPackaged) {
-        view.webContents.openDevTools();
+    return;
+  }
+
+  app.__chat365_activeViewId = viewId;
+
+  app.viewsMap.forEach((item) => {
+    if (item && item !== view && !item.webContents.isDestroyed()) {
+      item.setVisible(false);
     }
+  });
+
+  doResize();
+  mainWin.contentView.addChildView(view);
+  mainWin.removeAllListeners('resize');
+  mainWin.on('resize', doResize);
+  doResize();
+  view.setVisible(true);
+  if (!isPackaged) {
+    view.webContents.openDevTools();
   }
 }
 
 function createWebView(cardId) {
+  const safeCardId = String(cardId || '').trim();
   return new WebContentsView({
     webPreferences: {
       sandbox: true,
       devTools: true,
-      partition: `persist:${cardId}`,
+      partition: `persist:${safeCardId}`,
+      additionalArguments: safeCardId ? [`--chat365-card-id=${safeCardId}`] : [],
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, '../../preload/bridge.js')
@@ -404,6 +422,9 @@ function destroyView(cardId, { app, Log }) {
   try {
     const view = app.viewsMap.get(cardId);
     if (view && !view.webContents.isDestroyed()) {
+      if (app.__chat365_activeViewId === view.webContents.id) {
+        app.__chat365_activeViewId = null;
+      }
       view.setVisible(false);
       const mainWindow = resolveMainWindow();
       if (mainWindow) {

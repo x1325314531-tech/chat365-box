@@ -166,6 +166,8 @@ const ipcApiRoute = {
   changeSidebarLayout: 'controller.window.changeSidebarLayout',
   getSidebarState: 'controller.window.getSidebarState',
   saveSessionOrder: 'controller.window.saveSessionOrder',
+  dumpViewsMapInfo: 'controller.debugWebContentsViewCtr.dumpViewsMapInfo',
+  getActiveSessionInfo: 'controller.debugWebContentsViewCtr.getActiveSessionInfo',
 };
 
 function sortSessionList(list) {
@@ -445,7 +447,7 @@ onMounted(async () => {
   }, 500);
 
   // 监听进程消息
-  ipc.on('online-notify', (event, args) => {
+  ipc.on('notify-online', (event, args) => {
     const { onlineStatus, cardId, avatarUrl } = args;
     console.log('登录通知：', args);
     debouncedRefresh();
@@ -502,6 +504,10 @@ onMounted(async () => {
 
 // 在组件卸载时，移除 'online-notify' 监听器，防止内存泄漏
 onUnmounted(() => {
+  if (testOneTimerId != null) {
+    clearInterval(testOneTimerId);
+    testOneTimerId = null;
+  }
   if (geoFreshTimerId != null) {
     clearInterval(geoFreshTimerId)
     geoFreshTimerId = null
@@ -622,14 +628,15 @@ const getplatformDefaultIcon =( platform) => {
     'WhatsApp': whatsappDefaultIcon,
     'FaceBook':facebookDefaultIcon
   }
-  return map[platform] || defaultAvatar
+  return map[platform] || defaultAvatar //return map[platform] || defaultAvatar
 }
 // 设置选中的卡片索引
 function setActiveStatus() {
+  console.log('--------setActiveStatus-conversations--------', conversations);
   const activeCardIndex = conversations.findIndex((card) => card.active_status==='true');
   selectedCardIndex.value = activeCardIndex !== -1 ? activeCardIndex : null;
   const activeCard = conversations.find((card) => card.active_status==='true');
-  console.log('activeCard', activeCard);
+  console.log('setActiveStatus-activeCard', activeCard,activeCardIndex);
   emits('active-card-change', activeCard || null, ACTIVE_CARD_CHANGE_PHASE.SYNC);
   
   if (activeCard) {
@@ -905,6 +912,48 @@ function placedLeft() {
   ipc.invoke(ipcApiRoute.changeSidebarLayout, { isPlacedTop: false });
   emits('layout-change', false);
 }
+
+let testOneTimerId = null;
+const testOneRunning = ref(false);
+
+const onTestOneClick = () => {
+  if (testOneTimerId != null) {
+    clearInterval(testOneTimerId);
+    testOneTimerId = null;
+    testOneRunning.value = false;
+    return;
+  }
+  testOneRunning.value = true;
+  void getAllSessions();
+  testOneTimerId = window.setInterval(() => {
+    void getAllSessions();
+  }, 5000);
+};
+
+const onTestTwoClick = async () => {
+  try {
+    console.log('[AsideCard] conversations', JSON.parse(JSON.stringify(conversations)));
+    console.log('--------------------------------------------');
+    const activeRes = await ipc.invoke(ipcApiRoute.getActiveSessionInfo, {
+      platform: props.title,
+      accountId,
+    });
+    if (activeRes?.lines?.length) {
+      activeRes.lines.forEach((line) => console.log('[activeSession]', line));
+    } else {
+      console.log('[activeSession]', activeRes);
+    }
+    console.log('--------------------------------------------');
+    const res = await ipc.invoke(ipcApiRoute.dumpViewsMapInfo);
+    if (res?.lines?.length) {
+      res.lines.forEach((line) => console.log('[viewsMap]', line));
+    } else {
+      console.log('[viewsMap]', res);
+    }
+  } catch (error) {
+    console.error('[AsideCard] debug session info failed', error);
+  }
+};
 </script>
 <template>
   <div v-if="!isPlacedTop" class="sidebar" :class="{'sidebar-shrink': openSidebar}">
@@ -1037,7 +1086,13 @@ function placedLeft() {
         :card-data="userPortraitPanelData"
     />
     
-    <div class="footer" :class="{'footer-shrink': openSidebar }">
+    <div class="footer" :class="{'footer-shrink': openSidebar }" style="display: none;">
+      <div class="aside-test-debug-bar">
+        <el-button size="small" :type="testOneRunning ? 'danger' : 'warning'" @click="onTestOneClick">
+          {{ testOneRunning ? '停止测试一' : '测试一' }}
+        </el-button>
+        <el-button size="small" type="info" @click="onTestTwoClick">测试二</el-button>
+      </div>
       <div @click="sessionPlacedTop" class="place-top-btn" :class="{'shrunk-btn': openSidebar}">
          <i class="iconfont icon-top-bar" :class="{'shrunk-icon': openSidebar}"></i>
          <span v-if="!openSidebar">会话置于顶部</span>
@@ -1128,6 +1183,12 @@ function placedLeft() {
       <div class="top-outline-btn" @click="openAll">
          <i class="iconfont icon-expand" style="margin-right:2px; font-size: 14px;"></i> 展开全部
       </div>
+    </div>
+    <div class="aside-test-debug-bar aside-test-debug-bar--top">
+      <el-button size="small" :type="testOneRunning ? 'danger' : 'warning'" @click="onTestOneClick">
+        {{ testOneRunning ? '停止测试一' : '测试一' }}
+      </el-button>
+      <el-button size="small" type="info" @click="onTestTwoClick">测试二</el-button>
     </div>
   </div>
 </template>
@@ -1478,9 +1539,26 @@ function placedLeft() {
   width: 100%;
   padding: 15px 0;
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
+  gap: 8px;
   background: transparent;
+}
+.aside-test-debug-bar {
+  display: flex;
+  gap: 8px;
+  width: 80%;
+  justify-content: center;
+}
+.aside-test-debug-bar .el-button {
+  flex: 1;
+  margin: 0;
+}
+.aside-test-debug-bar--top {
+  width: 100%;
+  padding: 8px 12px 12px;
+  box-sizing: border-box;
 }
 .place-top-btn {
   display: flex !important;

@@ -9,6 +9,7 @@
   const ipc = window.electronAPI.ipcRenderer;
   const ctx = (window.__chat365_wa_ctx = window.__chat365_wa_ctx || {});
   ctx.ipc = ipc;
+  ctx.cardId = String(window.electronAPI?.cardId || '').trim();
   ctx.PLATFORM = 'whatsapp';
   ctx.SHELL_PLATFORM = 'WhatsApp';
   /** 获取当前平台标识（小写），用于 IPC 调用和配置查询 */

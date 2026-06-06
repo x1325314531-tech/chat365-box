@@ -29,7 +29,7 @@ class Chat365App {
   constructor() {
     this.pendingInstanceShow = false;
     app.sdb = new Database();
-    app.viewsMap = new Map();
+    app.viewsMap = new Map();//是全局的：整个主进程共用一份，不持久。
     app.platforms = DEFAULT_PLATFORMS;
     initializeChat365Database(app);
 

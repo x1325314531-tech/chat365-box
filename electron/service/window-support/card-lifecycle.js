@@ -87,6 +87,7 @@ async function refreshCard(args, helpers) {
   }
 
   try {
+    Log.info('会话刷新：', cardId);
     destroyView(cardId);
     const view = createWebView(cardId);
     app.viewsMap.set(cardId, view);
@@ -157,14 +158,19 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
     return staleResult(app, Log, '忽略过期切换请求（selectOne 之后）', currentToken);
   }
 
-  // 20260420【解决会话新旧交叉叠加】切换开始先隐藏旧会话，避免加载期间继续显示旧页面导致“看起来没切换”。
-  app.viewsMap.forEach((view) => {
-    if (view && !view.webContents.isDestroyed()) {
-      view.setVisible(false);
-    }
-  });
-
   const currentView = app.viewsMap.get(cardId);
+  // 20260606【解决输入框频繁失去焦点】切换开始先隐藏旧会话；已是当前展示会话则跳过，避免频繁触发visibilitychange抖动
+  const isSameActiveView = currentView && !currentView.webContents.isDestroyed() 
+      && app.__chat365_activeViewId === currentView.webContents.id;
+  if (!isSameActiveView) {//相同会话，不设置setVisible，避免触发visibilitychange事件
+    Log.info('切换会话：隐藏旧会话=>循环执行....');
+    app.viewsMap.forEach((view) => {
+      if (view && !view.webContents.isDestroyed()) {
+        view.setVisible(false);
+      }
+    });
+  }
+
   if (currentView && !currentView.webContents.isDestroyed()) {
     if (canDisplaySessionView) {
       addListener(currentView);

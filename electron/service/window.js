@@ -118,6 +118,7 @@ class WindowService extends Service {
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             addListener: (view) => this._addListener(view),
+            Log,
         });
     }
 
