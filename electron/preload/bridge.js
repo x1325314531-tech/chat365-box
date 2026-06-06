@@ -133,8 +133,19 @@ ipcRenderer.on('show-notify', (_event, args) => {
   _showNotification({ message, type, position, duration, hoverDuration });
 });
 
+// ========== 会话 cardId（createWebView 通过 additionalArguments 注入，与 partition persist:cardId 一致） ==========
+const CHAT365_CARD_ID_ARG_PREFIX = '--chat365-card-id=';
+function readChat365CardIdFromArgv() {
+  const arg = (process.argv || []).find(
+    (item) => typeof item === 'string' && item.startsWith(CHAT365_CARD_ID_ARG_PREFIX)
+  );
+  return arg ? arg.slice(CHAT365_CARD_ID_ARG_PREFIX.length) : '';
+}
+const CHAT365_CARD_ID = readChat365CardIdFromArgv();
+
 // ========== contextBridge：暴露 API 给渲染进程 ==========
 contextBridge.exposeInMainWorld('electronAPI', {
+  cardId: CHAT365_CARD_ID,
   ipcRenderer: {
     send: (channel, ...args) => ipcRenderer.send(channel, ...args),
     invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),
@@ -159,8 +170,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   translateText: (args) => {
     return ipcRenderer.invoke('translate-text', args);
   },
-  sendMsg: (args) => {
+  sendMsg: (args) => {//后期删除
     return ipcRenderer.invoke('online-notify', args);
+  },
+  notifyOnline: (args) => {//新代码
+    return ipcRenderer.invoke('notify-online', args);
   },
   newMsgNotify: (args) => {
     return ipcRenderer.invoke('new-message-notify', args);
