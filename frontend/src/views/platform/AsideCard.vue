@@ -1184,12 +1184,7 @@ const onTestTwoClick = async () => {
          <i class="iconfont icon-expand" style="margin-right:2px; font-size: 14px;"></i> 展开全部
       </div>
     </div>
-    <div class="aside-test-debug-bar aside-test-debug-bar--top">
-      <el-button size="small" :type="testOneRunning ? 'danger' : 'warning'" @click="onTestOneClick">
-        {{ testOneRunning ? '停止测试一' : '测试一' }}
-      </el-button>
-      <el-button size="small" type="info" @click="onTestTwoClick">测试二</el-button>
-    </div>
+
   </div>
 </template>
 
