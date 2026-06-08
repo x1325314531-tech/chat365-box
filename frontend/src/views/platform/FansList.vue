@@ -640,8 +640,8 @@ onMounted(async () => {
   await getAccounts()
   await getplatformList()
   // 监听登录通知，实时更新账号列表
-  ipc.on('online-notify', (event, args) => {
-    console.log('FansList 收到登录通知:', args)
+  ipc.on('notify-online', (event, args) => {
+    console.log('FansList notify-online 收到登录通知: ', args)
     getAccounts()
   })
 
@@ -653,7 +653,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
-  ipc.removeAllListeners('online-notify')
+  ipc.removeAllListeners('notify-online')
 })
 </script>
 
