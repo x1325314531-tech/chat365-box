@@ -59,7 +59,7 @@ const platforms = ref([
   { id: 'facebook', name: 'Facebook' },
   { id: 'x', name: 'X' },
   { id: 'tiktok', name: 'TikTok' },
-  // { id: 'messenger', name: 'Messenger' },
+  { id: 'messenger', name: 'Messenger' },
   {id:'talknow',name:'TalkNow'}
 ])
 /** 使用 translateConfigV3_{platform} 面板的平台（TranslationConfigPlatformPanel） */
