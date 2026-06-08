@@ -881,26 +881,8 @@ function handleClose(card) {
     });
   });
 }
-// 会话置于顶部
+// 会话栏置于顶部（仅切换侧边栏横排布局，不改变会话排序）
 function sessionPlacedTop() {
-  const activeIndex = conversations.findIndex(c => c.active_status === 'true');
-  if (activeIndex !== -1) {
-    const activeCard = conversations[activeIndex];
-    // 从当前位置移除
-    conversations.splice(activeIndex, 1);
-    // 插入到最前面
-    conversations.unshift(activeCard);
-    // 更新选中索引
-    selectedCardIndex.value = 0;
-    
-    // 滚动容器到顶部
-    nextTick(() => {
-      if (conversationListRef.value) {
-        conversationListRef.value.scrollTop = 0;
-      }
-    });
-    persistConversationOrder();
-  }
   isPlacedTop.value = true;
   ipc.invoke(ipcApiRoute.changeSidebarLayout, { isPlacedTop: true });
   emits('layout-change', true);
