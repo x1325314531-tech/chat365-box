@@ -197,7 +197,7 @@ onMounted(async () => {
   // updatePlatformUnreadCounts();
 
   // 监听在线状态和未读数变化通知
-  ipc.on('online-notify', (event, args) => {
+  ipc.on('notify-online', (event, args) => {
     const { cardId, unreadCount, platform, onlineStatus } = args;
     // 动态记录或更新，确保新添加的会话也能被汇总
     // onlineStatus 可能是布尔值或字符串 'true'/'false'
@@ -209,6 +209,7 @@ onMounted(async () => {
     };
     // updatePlatformUnreadCounts();
   });
+
 
   // 监听新消息通知（兜底）
   ipc.on('new-message-notify', (event, data) => {
@@ -233,7 +234,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  ipc.removeAllListeners('online-notify');
+  ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
 });
 
