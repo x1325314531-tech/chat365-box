@@ -512,7 +512,6 @@ onUnmounted(() => {
     clearInterval(geoFreshTimerId)
     geoFreshTimerId = null
   }
-  ipc.removeAllListeners('online-notify');
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');

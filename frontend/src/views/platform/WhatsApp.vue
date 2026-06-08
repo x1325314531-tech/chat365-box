@@ -316,9 +316,7 @@ onMounted(async () => {
       polishText.value = '';
     }
     refreshActiveCardOnlineStatus();
-  });
-
-  // ipc.on('online-notify', onWhatsappOnlineNotify);
+  }); 
   ipc.on('notify-online', onWhatsappOnlineNotify);
 
   syncActiveChatId();
@@ -364,8 +362,7 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('webview-url-changed');
-  ipc.removeAllListeners('window-maximize-change');
-  // ipc.removeListener('online-notify', onWhatsappOnlineNotify);
+  ipc.removeAllListeners('window-maximize-change'); 
   ipc.removeListener('notify-online', onWhatsappOnlineNotify);
 });
 
