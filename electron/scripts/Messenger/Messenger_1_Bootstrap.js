@@ -9,6 +9,7 @@
   if (window._state_messenger_?.bootstrapPage) return;
   (window._state_messenger_ = window._state_messenger_ || {}).bootstrapPage = true;
   const ipc = ctx.ipc;
+  const getCardId = () => String(window.electronAPI?.cardId || '').trim();
 
   //-----------------------------------------------通用：获取元素---------------------------------------------------//
   /** Messenger 会话页统一 DOM 入口：带 `[aria-hidden]` 的 main（属性存在即可，不限定取值）。 */
@@ -664,15 +665,28 @@
       if (!avatarUrl) return false;
       const isBlobAvatar = avatarUrl.startsWith('blob:');
       const isOnline = !!avatarUrl;
+      const cardId = getCardId();
+      const payload = {
+        platform: 'Messenger',
+        online: isOnline,
+        avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
+        myPhone: '',
+        unreadCount: 0,
+      };
+      if (cardId) payload.cardId = cardId;
+
+      if (cardId && window.electronAPI?.notifyOnline) {
+        window.electronAPI
+          .notifyOnline(payload)
+          .catch((error) => {
+            console.error('[Messenger_1_Bootstrap] sync profile status failed:', error);
+          });
+        return true;
+      }
+
       if (!window.electronAPI?.sendMsg) return;
       window.electronAPI
-        .sendMsg({
-          platform: 'Messenger',
-          online: isOnline,
-          avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
-          myPhone: '',
-          unreadCount: 0,
-        })
+        .sendMsg(payload)
         .catch((error) => {
           console.error('[Messenger_1_Bootstrap] sync profile status failed:', error);
         });
