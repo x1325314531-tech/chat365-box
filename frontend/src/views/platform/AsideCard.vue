@@ -436,7 +436,7 @@ onMounted(async () => {
   setTimeout(syncSessionIdsFromBackend, 500);
 
   // 移除可能存在的旧监听器，避免重复添加
-  ipc.removeAllListeners('online-notify');
+  ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('new-message-notify');
   ipc.removeAllListeners('session-geo-update');
   
@@ -502,7 +502,7 @@ onMounted(async () => {
   }
 });
 
-// 在组件卸载时，移除 'online-notify' 监听器，防止内存泄漏
+// 在组件卸载时，移除 'notify-online' 监听器，防止内存泄漏
 onUnmounted(() => {
   if (testOneTimerId != null) {
     clearInterval(testOneTimerId);
@@ -512,7 +512,7 @@ onUnmounted(() => {
     clearInterval(geoFreshTimerId)
     geoFreshTimerId = null
   }
-  ipc.removeAllListeners('online-notify');
+  ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
   document.removeEventListener('click', onDocumentClick)
