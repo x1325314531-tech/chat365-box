@@ -318,7 +318,8 @@ onMounted(async () => {
     refreshActiveCardOnlineStatus();
   });
 
-  ipc.on('online-notify', onWhatsappOnlineNotify);
+  // ipc.on('online-notify', onWhatsappOnlineNotify);
+  ipc.on('notify-online', onWhatsappOnlineNotify);
 
   syncActiveChatId();
 
@@ -364,7 +365,8 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('webview-url-changed');
   ipc.removeAllListeners('window-maximize-change');
-  ipc.removeListener('online-notify', onWhatsappOnlineNotify);
+  // ipc.removeListener('online-notify', onWhatsappOnlineNotify);
+  ipc.removeListener('notify-online', onWhatsappOnlineNotify);
 });
 
 const handleLayoutChange = (val) => {
