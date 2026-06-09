@@ -170,9 +170,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   translateText: (args) => {
     return ipcRenderer.invoke('translate-text', args);
   },
-  sendMsg: (args) => {//后期要删除，统一调用：notifyOnline
-    //return ipcRenderer.invoke('online-notify', args);
-    return ipcRenderer.invoke('notify-online', args);
+  sendMsg: (args) => {//后期要删除，统一调用：notifyOnline  //return ipcRenderer.invoke('online-notify', args);
+    return ipcRenderer.invoke('notify-online', args);   
   },
   notifyOnline: (args) => {//新代码
     return ipcRenderer.invoke('notify-online', args);

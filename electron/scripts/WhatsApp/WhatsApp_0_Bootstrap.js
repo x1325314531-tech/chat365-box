@@ -553,7 +553,7 @@
       const chatId = String(getContent_ChatId_CurrentChat() || '').trim();
       const sessionKeyNew = String(ctx.buildWhatsAppTranslateSessionKey?.() || '').trim();
       const shellSessionKey = String(ctx.resolveShellSessionKey?.() || '').trim();
-      ipc.send('webview-url-changed', {
+      ipc.send('webview-url-changed', {//后期考虑合并
         platform: ctx.SHELL_PLATFORM,
         href: String(window.location?.href || ''),
         chatId,
@@ -561,7 +561,7 @@
         sessionKey: shellSessionKey || sessionKeyNew,
       });
       if (!shellSessionKey) return;
-      ipc.send('chat-id-change', {
+      ipc.send('chat-id-change', {//后期考虑合并
         platform: ctx.SHELL_PLATFORM,
         chatId,
         sessionKey: shellSessionKey,

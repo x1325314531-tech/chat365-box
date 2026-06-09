@@ -856,8 +856,11 @@
       window.addEventListener('resize', () => positionTypeSelector(), { passive: true });
       window.addEventListener('scroll', () => positionTypeSelector(), { passive: true });
       const obs = new MutationObserver(() => positionTypeSelector());
+      //childList: true	 子节点增删（例如切会话后标题内容换掉）
+      //subtree: true	 子树里任意层级的变化都监听
       obs.observe(document.body, { childList: true, subtree: true });
-      _typeSelectorRepositionTimer = window.setInterval(() => positionTypeSelector(), 1200);
+      //setInterval(1200) 不是“只定义”，而是在首次 showTypeSelector() 成功走到绑定逻辑时就会执行并持续运行；目前代码里没有 clearInterval，所以会一直兜底 reposition。
+      _typeSelectorRepositionTimer = window.setInterval(() => positionTypeSelector(), 1500);
     };
 
     const hasActiveAiPolishTranslateDialog = () =>

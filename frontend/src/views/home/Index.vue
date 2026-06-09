@@ -27,6 +27,9 @@
           </el-badge>
         </div>
       </div>
+
+      <div style="height:15px;width:100%" @click="onDbgTap"></div>
+      
       <!-- 退出按钮 -->
       <div class="logout-button" v-if="isLogout" @click="handleLogout">
         <el-tooltip
@@ -112,10 +115,11 @@ const menuItems = ref([
   { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
   { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
  { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
-  // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
+
   
   { id: 'tikTok', name:'tikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
   { id: 'messenger', name:'messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
+  { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
 
@@ -234,9 +238,34 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (_dbgT) clearTimeout(_dbgT);
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
 });
+
+let _dbgN = 0;
+let _dbgT = null;
+function onDbgTap() {
+  if (++_dbgN < 10) {
+    if (!_dbgT) _dbgT = setTimeout(() => { _dbgN = 0; _dbgT = null; }, 10000);
+    return;
+  }
+  _dbgN = 0;
+  clearTimeout(_dbgT);
+  _dbgT = null;
+  ipc.invoke('controller.debugDialogCtr.showDebugDialog', {
+    title: '系统调试',
+    widthPercent: 60,
+    heightPercent: 70,
+    initialScript: `(() => {
+  return {
+    ok: true,
+    href: String(window.location && window.location.href || ''),
+    title: String(document.title || ''),
+  };
+})()`,
+  });
+}
 
 // 处理菜单点击
 function handleMenuSelect(id) {

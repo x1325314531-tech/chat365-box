@@ -112,7 +112,7 @@ function registerWindowReadyIpc({
         const base64Data = imageData.replace(/^data:image\/\w+;base64,/, '');
         const buffer = Buffer.from(base64Data, 'base64');
         const tempDir = ensureTempDir(fs, path, path.join(app.getPath('temp'), 'chat365_temp'));
-        tempFile = path.join(tempDir, `img_trans_${Date.now()}.png`);
+        tempFile = path.join(tempDir, `img_trans_${Date.now()}.png`); 
         fs.writeFileSync(tempFile, buffer);
         finalPath = tempFile;
       }

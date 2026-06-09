@@ -250,20 +250,6 @@
     if (withRemote) await loadPersonaProfilesFromNet(appIds);
   };
 
-  const syncCurrentConversationToShell = () => {
-    try {
-      const chatId = String(ctx.getContent_ChatId_CurrentChat?.() || '').trim();
-      const sessionKey = String(ctx.resolveShellSessionKey?.() || '').trim();
-      if (!sessionKey) return;
-      ctx.ipc.send('chat-id-change', {
-        platform: ctx.SHELL_PLATFORM || 'WhatsApp',
-        chatId,
-        sessionKey,
-        conversationId: sessionKey,
-      });
-    } catch (_) {}
-  };
-
   const findListItemBySessionKey = (sessionKey) => {
     const key = String(sessionKey || '').trim();
     if (!key) return null;
@@ -528,7 +514,6 @@
     tryBindObserver();
     tryBindFilterTabs();
     ctx.addEventListenerOnRouteChange?.(() => {
-      syncCurrentConversationToShell();
       reapplyCachedPersonasToVisibleList();
       schedule();
     });

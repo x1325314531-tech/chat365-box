@@ -295,7 +295,7 @@ onMounted(async () => {
   };
 
   ipc.on('webview-url-changed', (_event, payload) => {
-    applyWhatsAppSessionKey(payload);
+    //applyWhatsAppSessionKey(payload);
   });
 
   // 会话切换：sessionKey 来自 WebView chat365_getSessionKey / resolveShellSessionKey

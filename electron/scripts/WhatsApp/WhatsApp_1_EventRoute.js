@@ -80,10 +80,4 @@
 
   ctx.notifyRouteMaybeChanged = (source) => emitRouteChange(source || 'manual');
   ctx.getRouteHref = () => lastKey;
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => ctx.emitWhatsAppUrlToShell?.(), { once: true });
-  } else {
-    ctx.emitWhatsAppUrlToShell?.();
-  }
 })();

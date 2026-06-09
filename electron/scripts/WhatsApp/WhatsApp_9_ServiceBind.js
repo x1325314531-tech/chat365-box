@@ -34,9 +34,13 @@
     return '';
   };
 
+  /** 定时轮询 syncProfileStatus 的 setInterval 句柄；非 null 表示调度器已启动 */
   let profileSyncTimerId = null;
+  /** 是否已绑定 visibilitychange 监听，避免重复注册 */
   let visibilityBound = false;
+  /** 上次成功上报的 profile 快照（JSON），与本次一致则跳过 notifyOnline，减少无效 IPC */
   let lastSyncedSnapshot = '';
+  /** 上次执行 syncProfileStatus 的时间戳（ms），配合 PROFILE_SYNC_THROTTLE_MS 做调用节流 */
   let lastSyncInvokeAt = 0;
 
   const getCardId = () => String(ctx.cardId || window.electronAPI?.cardId || '').trim();
@@ -153,7 +157,6 @@
   startWhenReady();
   ctx.addEventListenerOnRouteChange?.(() => {
     window.setTimeout(() => {
-      ctx.emitWhatsAppUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
       ctx.setupWhatsAppFansSync?.();

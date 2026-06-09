@@ -185,7 +185,10 @@ function addListener(view, { app, isPackaged, getLayoutState }) {
     view.webContents.openDevTools();
   }
 }
-
+/**创建 WebContentsView 时，无法显示注入 cardId 参数！
+ * 所以需要借助 additionalArguments 注入 cardId 参数，然后在 preload/bridge.js 中读取 cardId。
+ * additionalArguments 是 WebContentsView 的配置参数，用于注入额外的参数。
+ */
 function createWebView(cardId) {
   const safeCardId = String(cardId || '').trim();
   return new WebContentsView({
