@@ -16,6 +16,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.setupMessengerFansSync?.();
   }; 
 
   const startServicesWhenPageReady = () => {
