@@ -6,14 +6,14 @@
  * 例如翻译、AI 对话、消息通知、用户画像、联系人同步、脚本注入等。这些通道通常依赖
  * 主窗口已完成加载、`viewsMap` 已建立、远程接口与业务上下文已可用，因此放在窗口就绪后
  * 再注册更安全；从长期演进看，这里的请求型通道更适合逐步收敛到 `controller.window.*`。
- */
+ */  
 
-function ensureTempDir(fs, path, baseDir) {
+function ensureTempDir(fs, path, baseDir) {   
   if (!fs.existsSync(baseDir)) {
     fs.mkdirSync(baseDir, { recursive: true });
   }
   return baseDir;
-}
+}  
 
 /**
  * 根据 IPC 发送方 webContents.id 从运行时 viewsMap 反查 cardId 与 view。
@@ -278,71 +278,71 @@ function registerWindowReadyIpc({
   //   return { status: true, message: '状态修改成功！' };
   // });
   //新代码：按 cardId 关联会话（由 preload additionalArguments 注入）
-  // ipcMain.handle('notify-online', async (event, args) => {
-  //   const { cardId: cardIdArg, online, platform, avatarUrl, myPhone, unreadCount } = args || {};
-  //   const senderId = event.sender.id;//渲染进程id，尽在当前运行时有效，不保证后续有效！
-  //   const mainWin = getMainWindow();//直接是electron主窗口
-  //   let  cardId = String(cardIdArg || '').trim();
-  //   if (!cardId) {
-  //     const matched = getCardIdBySenderId(app, senderId);
-  //     cardId = String(matched?.cardId || '').trim();
-  //   }
-  //   if (!mainWin || !mainWin.webContents) {
-  //     return { status: false, message: '未找到主窗口或渲染进程！' };
-  //   }
-  //   if (!cardId) {
-  //     Log.warn('[notify-online] 缺少 cardId 参数');
-  //     return { status: false, message: '缺少 cardId' };
-  //   }
+  ipcMain.handle('notify-online', async (event, args) => {
+    const { cardId: cardIdArg, online, platform, avatarUrl, myPhone, unreadCount } = args || {};
+    const senderId = event.sender.id;//渲染进程id，尽在当前运行时有效，不保证后续有效！
+    const mainWin = getMainWindow();//直接是electron主窗口
+    let  cardId = String(cardIdArg || '').trim();
+    if (!cardId) {
+      const matched = getCardIdBySenderId(app, senderId);
+      cardId = String(matched?.cardId || '').trim();
+    }
+    if (!mainWin || !mainWin.webContents) {
+      return { status: false, message: '未找到主窗口或渲染进程！' };
+    }
+    if (!cardId) {
+      Log.warn('[notify-online] 缺少 cardId 参数');
+      return { status: false, message: '缺少 cardId' };
+    }
 
-  //   const query = { card_id: cardId };
-  //   if (platform) query.platform = platform;
-  //   let card = await app.sdb.selectOne('cards', query);
-  //   if (!card && platform) {
-  //     card = await app.sdb.selectOne('cards', { card_id: cardId });
-  //   }
+    const query = { card_id: cardId };
+    if (platform) query.platform = platform;
+    let card = await app.sdb.selectOne('cards', query);
+    if (!card && platform) {
+      card = await app.sdb.selectOne('cards', { card_id: cardId });
+    }
 
-  //   if (card) {
-  //     const status = String(online);
-  //     const needsUpdate = (card.online_status !== status)
-  //       || (myPhone && card.my_phone !== myPhone)
-  //       || (!card.my_phone && myPhone)
-  //       || (unreadCount !== undefined && card.unread_count !== unreadCount)
-  //       || String(card.window_id) !== String(senderId);
+    if (card) {
+      const status = String(online);
+      const needsUpdate = (card.online_status !== status)
+        || (myPhone && card.my_phone !== myPhone)
+        || (!card.my_phone && myPhone)
+        || (unreadCount !== undefined && card.unread_count !== unreadCount)
+        || String(card.window_id) !== String(senderId);
 
-  //     if (needsUpdate) {
-  //       Log.info(`[notify-online] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
-  //       const updateData = {
-  //         online_status: status,
-  //         avatar_url: avatarUrl,
-  //         my_phone: myPhone || card.my_phone,
-  //         window_id: senderId,
-  //       };
-  //       if (unreadCount !== undefined) {
-  //         updateData.unread_count = unreadCount;
-  //       }
+      if (needsUpdate) {
+        Log.info(`[notify-online] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
+        const updateData = {
+          online_status: status,
+          avatar_url: avatarUrl,
+          my_phone: myPhone || card.my_phone,
+          window_id: senderId,
+        };
+        if (unreadCount !== undefined) {
+          updateData.unread_count = unreadCount;
+        }
 
-  //       const updatePlatform = card.platform || platform;
-  //       const updateCount = await app.sdb.update('cards', updateData, { card_id: cardId, platform: updatePlatform });
-  //       Log.info(`[notify-online] 数据库更新完成，受影响行数: ${updateCount}`);
+        const updatePlatform = card.platform || platform;
+        const updateCount = await app.sdb.update('cards', updateData, { card_id: cardId, platform: updatePlatform });
+        Log.info(`[notify-online] 数据库更新完成，受影响行数: ${updateCount}`);
 
-  //       mainWin.webContents.send('notify-online', {
-  //         cardId,
-  //         platform: updatePlatform,
-  //         onlineStatus: online,
-  //         avatarUrl,
-  //         myPhone: myPhone || card.my_phone,
-  //         unreadCount,
-  //       });
-  //       Log.info('登录状态、号码或未读数发生改变已发送给渲染程序');
-  //     }
-  //   } else {
-  //     Log.warn(`[notify-online] 未找到 cardId=${cardId} 的卡片记录`);
-  //     return { status: false, message: '未找到卡片' };
-  //   }
+        mainWin.webContents.send('notify-online', {
+          cardId,
+          platform: updatePlatform,
+          onlineStatus: online,
+          avatarUrl,
+          myPhone: myPhone || card.my_phone,
+          unreadCount,
+        });
+        Log.info('登录状态、号码或未读数发生改变已发送给渲染程序');
+      }
+    } else {
+      Log.warn(`[notify-online] 未找到 cardId=${cardId} 的卡片记录`);
+      return { status: false, message: '未找到卡片' };
+    }
 
-  //   return { status: true, message: '状态修改成功！' };
-  // });
+    return { status: true, message: '状态修改成功！' };
+  });
 
   ipcMain.on('open-ai-drawer', async (event, payload) => {
     console.error('进来open-ai-drawer', event, payload );
