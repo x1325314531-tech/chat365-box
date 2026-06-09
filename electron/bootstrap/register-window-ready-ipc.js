@@ -659,9 +659,9 @@ function registerWindowReadyIpc({
 
   ipcMain.handle('sync-whatsapp-contacts', async (event, args) => {
     const { platform, myPhone, contacts, totalCount, isBatchAdd } = args;
-
+    Log.info(`🚀 [Contacts] 正在调用批量同步粉丝接口参数: ${JSON.stringify(args)}`);
     if (isBatchAdd) {
-      Log.info(`🚀 [Contacts] 正在调用批量同步粉丝接口: ${myPhone}`);
+    Log.info(`🚀 [Contacts] 正在调用批量同步粉丝接口: ${myPhone}`);
       return batchAddFans(args);
     }
 

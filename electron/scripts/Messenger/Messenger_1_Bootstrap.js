@@ -666,11 +666,12 @@
       const isBlobAvatar = avatarUrl.startsWith('blob:');
       const isOnline = !!avatarUrl;
       const cardId = getCardId();
+      const userId= ctx.getContent_UserId()
       const payload = {
         platform: 'Messenger',
         online: isOnline,
         avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
-        myPhone: '',
+        myPhone:  String(userId),
         unreadCount: 0,
       };
       if (cardId) payload.cardId = cardId;
