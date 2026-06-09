@@ -15,6 +15,31 @@ function ensureTempDir(fs, path, baseDir) {
   return baseDir;
 }
 
+/**
+ * 根据 IPC 发送方 webContents.id 从运行时 viewsMap 反查 cardId 与 view。
+ * event.sender.id 只标识当前 WebContentsView 实例，不能用 DB window_id 当唯一关联（刷新后易错绑其他 card）。
+ */
+function getCardIdBySenderId(app, senderId) {
+  const processId = Number(senderId);
+  if (!Number.isFinite(processId) || !app?.viewsMap?.size) {
+    return null;
+  }
+  for (const [cardId, view] of app.viewsMap) {
+    if (!view?.webContents || view.webContents.isDestroyed()) continue;
+    if (view.webContents.id === processId) {//注意webContents.id 不是唯一，刷新时候可能会变化！
+      return { cardId, view };
+    }
+  }
+  return null;
+}
+
+/** viewsMap 反查 cardId 后，按 card_id 主键从 DB 取卡片记录 */
+async function getCardBySenderId(app, senderId) {
+  const matched = getCardIdBySenderId(app, senderId);
+  if (!matched) return null;
+  return app.sdb.selectOne('cards', { card_id: matched.cardId });
+}
+
 let isWindowReadyIpcRegistered = false;
 
 function registerWindowReadyIpc({
@@ -193,129 +218,132 @@ function registerWindowReadyIpc({
       return null;
     }
   });
-  //后期删除
-  ipcMain.handle('online-notify', async (event, args) => {
-    const { online, platform, avatarUrl, myPhone, unreadCount } = args;
-    const senderWebContents = event.sender;
-    const processId = senderWebContents.id;
-    const mainWin = getMainWindow();
+  
+  // //后期删除
+  // ipcMain.handle('online-notify', async (event, args) => {
+  //   const { online, platform, avatarUrl, myPhone, unreadCount } = args;
+  //   const senderWebContents = event.sender;
+  //   const processId = senderWebContents.id;
+  //   const mainWin = getMainWindow();
 
-    if (!mainWin || !mainWin.webContents) {
-      return { status: false, message: '未找到主窗口或渲染进程！' };
-    }
-    //临时解决办法：platform 参数 20260605
-    let card = await app.sdb.selectOne('cards', { window_id: processId });////platform
-    if (!card) {
-      card = await app.sdb.selectOne('cards', { active_status: 'true', platform });
-      if (card) {
-        Log.info(`[online-notify] 通过 active_status 找到匹配卡片: ${card.card_id}, 正同步 window_id 为 ${processId}`);
-      }
-    }
+  //   if (!mainWin || !mainWin.webContents) {
+  //     return { status: false, message: '未找到主窗口或渲染进程！' };
+  //   }
+  //   const matched = getCardIdBySenderId(app, processId);
+  //   if (!matched) {
+  //     Log.warn(`[online-notify] viewsMap 未找到 processId=${processId} 对应的会话`);
+  //     return { status: false, message: '未找到对应会话' };
+  //   }
 
-    if (card) {
-      const cardId = card.card_id;
-      const status = String(online);
-      const needsUpdate = (card.online_status !== status)
-        || (myPhone && card.my_phone !== myPhone)
-        || (!card.my_phone && myPhone)
-        || (avatarUrl && card.avatar_url !== avatarUrl)
-        || (unreadCount !== undefined && card.unread_count !== unreadCount);
+  //   const card = await resolveCardBySender(app, processId, platform);
 
-      if (needsUpdate) {
-        Log.info(`[online-notify] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
-        const updateData = {
-          online_status: status,
-          avatar_url: avatarUrl,
-          my_phone: myPhone || card.my_phone,
-          window_id: processId,
-        };
-        if (unreadCount !== undefined) {
-          updateData.unread_count = unreadCount;
-        }
+  //   if (card) {
+  //     const cardId = matched.cardId;
+  //     const status = String(online);
+  //     const needsUpdate = (card.online_status !== status)
+  //       || (myPhone && card.my_phone !== myPhone)
+  //       || (!card.my_phone && myPhone)
+  //       || (avatarUrl && card.avatar_url !== avatarUrl)
+  //       || (unreadCount !== undefined && card.unread_count !== unreadCount);
 
-        const updateCount = await app.sdb.update('cards', updateData, { platform, card_id: cardId });
-        Log.info(`[online-notify] 数据库更新完成，受影响行数: ${updateCount}`);
+  //     if (needsUpdate) {
+  //       Log.info(`[online-notify] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
+  //       const updateData = {
+  //         online_status: status,
+  //         avatar_url: avatarUrl,
+  //         my_phone: myPhone || card.my_phone,
+  //         window_id: processId,
+  //       };
+  //       if (unreadCount !== undefined) {
+  //         updateData.unread_count = unreadCount;
+  //       }
 
-        mainWin.webContents.send('online-notify', {
-          cardId,
-          platform,
-          onlineStatus: online,
-          avatarUrl,
-          myPhone: myPhone || card.my_phone,
-          unreadCount,
-        });
-        Log.info('登录状态、号码或未读数发生改变已发送给渲染程序');
-      }
-    } else {
-      Log.warn(`[online-notify] 未找到与 processId ${processId} 匹配的卡片记录`);
-    }
+  //       const updateCount = await app.sdb.update('cards', updateData, { platform, card_id: cardId });
+  //       Log.info(`[online-notify] 数据库更新完成，受影响行数: ${updateCount}`);
 
-    return { status: true, message: '状态修改成功！' };
-  });
+  //       mainWin.webContents.send('online-notify', {
+  //         cardId,
+  //         platform,
+  //         onlineStatus: online,
+  //         avatarUrl,
+  //         myPhone: myPhone || card.my_phone,
+  //         unreadCount,
+  //       });
+  //       Log.info('登录状态、号码或未读数发生改变已发送给渲染程序');
+  //     }
+  //   } else {
+  //     Log.warn(`[online-notify] 未找到与 processId ${processId} 匹配的卡片记录`);
+  //   }
+
+  //   return { status: true, message: '状态修改成功！' };
+  // });
   //新代码：按 cardId 关联会话（由 preload additionalArguments 注入）
-  ipcMain.handle('notify-online', async (event, args) => {
-    const { cardId: cardIdArg, online, platform, avatarUrl, myPhone, unreadCount } = args || {};
-    const senderWebContents = event.sender;
-    const processId = senderWebContents.id;
-    const mainWin = getMainWindow();
-    const cardId = String(cardIdArg || '').trim();
+  // ipcMain.handle('notify-online', async (event, args) => {
+  //   const { cardId: cardIdArg, online, platform, avatarUrl, myPhone, unreadCount } = args || {};
+  //   const senderId = event.sender.id;//渲染进程id，尽在当前运行时有效，不保证后续有效！
+  //   const mainWin = getMainWindow();//直接是electron主窗口
+  //   let  cardId = String(cardIdArg || '').trim();
+  //   if (!cardId) {
+  //     const matched = getCardIdBySenderId(app, senderId);
+  //     cardId = String(matched?.cardId || '').trim();
+  //   }
+  //   if (!mainWin || !mainWin.webContents) {
+  //     return { status: false, message: '未找到主窗口或渲染进程！' };
+  //   }
+  //   if (!cardId) {
+  //     Log.warn('[notify-online] 缺少 cardId 参数');
+  //     return { status: false, message: '缺少 cardId' };
+  //   }
 
-    if (!mainWin || !mainWin.webContents) {
-      return { status: false, message: '未找到主窗口或渲染进程！' };
-    }
-    if (!cardId) {
-      Log.warn('[notify-online] 缺少 cardId 参数');
-      return { status: false, message: '缺少 cardId' };
-    }
+  //   const query = { card_id: cardId };
+  //   if (platform) query.platform = platform;
+  //   let card = await app.sdb.selectOne('cards', query);
+  //   if (!card && platform) {
+  //     card = await app.sdb.selectOne('cards', { card_id: cardId });
+  //   }
 
-    const query = { card_id: cardId };
-    if (platform) query.platform = platform;
-    let card = await app.sdb.selectOne('cards', query);
-    if (!card && platform) {
-      card = await app.sdb.selectOne('cards', { card_id: cardId });
-    }
+  //   if (card) {
+  //     const status = String(online);
+  //     const needsUpdate = (card.online_status !== status)
+  //       || (myPhone && card.my_phone !== myPhone)
+  //       || (!card.my_phone && myPhone)
+  //       || (unreadCount !== undefined && card.unread_count !== unreadCount)
+  //       || String(card.window_id) !== String(senderId);
 
-    if (card) {
-      const status = String(online);
-      const needsUpdate = (card.online_status !== status)
-        || (myPhone && card.my_phone !== myPhone)
-        || (!card.my_phone && myPhone)
-        || (unreadCount !== undefined && card.unread_count !== unreadCount)
-        || String(card.window_id) !== String(processId);
+  //     if (needsUpdate) {
+  //       Log.info(`[notify-online] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
+  //       const updateData = {
+  //         online_status: status,
+  //         avatar_url: avatarUrl,
+  //         my_phone: myPhone || card.my_phone,
+  //         window_id: senderId,
+  //       };
+  //       if (unreadCount !== undefined) {
+  //         updateData.unread_count = unreadCount;
+  //       }
 
-      if (needsUpdate) {
-        Log.info(`[notify-online] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
-        const updateData = {
-          online_status: status,
-          avatar_url: avatarUrl,
-          my_phone: myPhone || card.my_phone,
-          window_id: processId,
-        };
-        if (unreadCount !== undefined) {
-          updateData.unread_count = unreadCount;
-        }
+  //       const updatePlatform = card.platform || platform;
+  //       const updateCount = await app.sdb.update('cards', updateData, { card_id: cardId, platform: updatePlatform });
+  //       Log.info(`[notify-online] 数据库更新完成，受影响行数: ${updateCount}`);
 
-        const updatePlatform = card.platform || platform;
-        const updateCount = await app.sdb.update('cards', updateData, { card_id: cardId, platform: updatePlatform });
-        Log.info(`[notify-online] 数据库更新完成，受影响行数: ${updateCount}`);
+  //       mainWin.webContents.send('notify-online', {
+  //         cardId,
+  //         platform: updatePlatform,
+  //         onlineStatus: online,
+  //         avatarUrl,
+  //         myPhone: myPhone || card.my_phone,
+  //         unreadCount,
+  //       });
+  //       Log.info('登录状态、号码或未读数发生改变已发送给渲染程序');
+  //     }
+  //   } else {
+  //     Log.warn(`[notify-online] 未找到 cardId=${cardId} 的卡片记录`);
+  //     return { status: false, message: '未找到卡片' };
+  //   }
 
-        mainWin.webContents.send('notify-online', {
-          cardId,
-          platform: updatePlatform,
-          onlineStatus: online,
-          avatarUrl,
-          myPhone: myPhone || card.my_phone,
-          unreadCount,
-        });
-        Log.info('登录状态、号码或未读数发生改变已发送给渲染程序');
-      }
-    } else {
-      Log.warn(`[notify-online] 未找到 cardId=${cardId} 的卡片记录`);
-      return { status: false, message: '未找到卡片' };
-    }
+  //   return { status: true, message: '状态修改成功！' };
+  // });
 
-    return { status: true, message: '状态修改成功！' };
-  });
   ipcMain.on('open-ai-drawer', async (event, payload) => {
     console.error('进来open-ai-drawer', event, payload );
     
@@ -330,18 +358,14 @@ function registerWindowReadyIpc({
         return;
       }
 
-      let card = processId ? await app.sdb.selectOne('cards', { window_id: processId }) : null;
-      if (!card) {
-        card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'WhatsApp' });
-        Log.info('[open-ai-drawer] Find card via active_status fallback (WhatsApp)');
-      }
-      if (!card) {
-        card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'FaceBook' });
-        Log.info('[open-ai-drawer] Find card via active_status fallback (FaceBook)');
+      let card = await getCardBySenderId(app, processId);
+      if (!card?.card_id) {
+        Log.warn(`[open-ai-drawer] viewsMap/DB 未找到 processId=${processId} 对应的会话`);
+        return;
       }
 
       const conversationId = String(data.sessionKey || data.chatId || data.conversationId || '');
-      const resolvedCardId = String(card?.card_id || '');
+      const resolvedCardId = String(card.card_id);
       Log.info(`[open-ai-drawer] Resolved cardId: ${resolvedCardId} for processId: ${processId}, conversationId: ${conversationId}`);
       const rawText = data.originalText ?? data.text ?? '';
       const text = typeof rawText === 'string' ? rawText : String(rawText || '');
@@ -379,15 +403,13 @@ function registerWindowReadyIpc({
         return;
       }
 
-      let card = processId ? await app.sdb.selectOne('cards', { window_id: processId }) : null;
-      if (!card) {
-        card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'WhatsApp' });
-      }
-      if (!card) {
-        card = await app.sdb.selectOne('cards', { active_status: 'true', platform: 'FaceBook' });
+      const card = await getCardBySenderId(app, processId);
+      if (!card?.card_id) {
+        Log.warn(`[chat-id-change] viewsMap/DB 未找到 processId=${processId} 对应的会话`);
+        return;
       }
 
-      const resolvedCardId = String(card?.card_id || '');
+      const resolvedCardId = String(card.card_id);
       const conversationId = String(data.sessionKey || data.chatId || data.conversationId || '');
 
       mainWin.webContents.send('chat-id-change', {
@@ -412,11 +434,9 @@ function registerWindowReadyIpc({
       }
 
       const platform = String(payload?.platform || 'Telegram');
-      let card = processId ? await app.sdb.selectOne('cards', { window_id: processId, platform }) : null;
-      if (!card) {
-        card = await app.sdb.selectOne('cards', { active_status: 'true', platform });
-      }
+      const card = await getCardBySenderId(app, processId);
       if (!card?.card_id) {
+        Log.warn(`[session-geo-update] viewsMap/DB 未找到 processId=${processId} platform=${platform}`);
         return;
       }
 
@@ -568,14 +588,13 @@ function registerWindowReadyIpc({
     const senderWebContents = event.sender;
     const processId = senderWebContents.id;
 
-    let card = await app.sdb.selectOne('cards', { window_id: processId, platform, active_status: 'true' });
+    const card = await getCardBySenderId(app, processId);
     if (!card) {
-      card = await app.sdb.selectOne('cards', { window_id: processId, platform });
-      Log.info('从非活跃卡片中找到匹配：', card?.card_id);
+      Log.warn(`[new-message-notify] viewsMap/DB 未找到 processId=${processId} platform=${platform}`);
+      return;
     }
 
     Log.info('收到新消息:', platform, processId, '未读数:', unreadCount);
-    if (!card) return;
     Log.info('获取到对应卡片数据：', card);
 
     const updateData = { unread_count: unreadCount || 0 };
@@ -598,7 +617,7 @@ function registerWindowReadyIpc({
 
     const senderWebContents = event.sender;
     const processId = senderWebContents.id;
-    const card = await app.sdb.selectOne('cards', { window_id: processId, platform });
+    const card = await getCardBySenderId(app, processId);
     if (!card) return;
 
     const mainWin = getMainWindow();
