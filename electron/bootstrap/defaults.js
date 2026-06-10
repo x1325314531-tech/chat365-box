@@ -126,6 +126,7 @@ const DEFAULT_PLATFORMS = [
   { platform: 'Browser', url: 'about:blank' },
   { platform: 'X', url: 'https://x.com/' },
   { platform: 'Messenger', url: 'https://www.messenger.com/' },
+  { platform: 'Instagram', url: 'https://www.instagram.com/' },
 ];
 
 

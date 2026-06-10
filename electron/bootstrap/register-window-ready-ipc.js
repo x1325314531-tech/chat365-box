@@ -468,6 +468,9 @@ function registerWindowReadyIpc({
       if (host === 'www.facebook.com' || host === 'facebook.com' || host.endsWith('.facebook.com')) {
         return 'FaceBook';
       }
+      if (host === 'www.instagram.com' || host === 'instagram.com' || host.endsWith('.instagram.com')) {
+        return 'Instagram';
+      }
       if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
         return 'X';
       }

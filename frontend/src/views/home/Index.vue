@@ -88,6 +88,7 @@ import tiktokIcon from '@/assets/svgs/tiktok.svg';
 import browserIcon from '@/assets/svgs/platform.svg';
 import talkNowIcon from  '@/assets/svgs/talknow.svg';
 import messengerIcon from '@/assets/svgs/messenger.svg';
+import instagram from '@/assets/svgs/instagram.svg';
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -114,12 +115,11 @@ const menuItems = ref([
   { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
   { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
   { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
- { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
-
-  
+  { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
   { id: 'tikTok', name:'tikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
   { id: 'messenger', name:'messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
-  { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
+  { id: 'instagram', name:'instagram', icon: instagram, path:'/home/instagram', unreadCount:0},
+  // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
 
@@ -161,6 +161,7 @@ const updateActiveMenu = () => {
   else if (path.includes('telegram')) activeMenu.value = 'telegram';
   else if (path.includes('tiktok')) activeMenu.value = 'tikTok';
   else if (path.includes('messenger')) activeMenu.value = 'messenger';
+  else if (path.includes('instagram')) activeMenu.value = 'instagram';
   else if (path.includes('browser')) activeMenu.value = 'browser';
   else activeMenu.value = '';
 };
@@ -170,7 +171,7 @@ watch(() => route.path, () => {
   updateActiveMenu();
   
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
-  const isPlatformPage = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tikTok', 'messenger', 'browser'].includes(activeMenu.value);
+  const isPlatformPage = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tikTok', 'messenger', 'instagram', 'browser'].includes(activeMenu.value);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });

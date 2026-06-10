@@ -44,6 +44,7 @@
   /** 各平台默认 themeColor；idPrefix 默认为平台名小写（如 FaceBook → facebook） */
   const PLATFORM_UI_DEFAULTS = {
     FaceBook: { themeColor: '#1877f2' },
+    Instagram: { themeColor: '#e1306c' },
     X: { themeColor: '#000000' },
     Telegram: { themeColor: '#3390ec' },
     TelegramK: { themeColor: '#3390ec' },

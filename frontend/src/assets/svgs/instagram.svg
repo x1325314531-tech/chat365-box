@@ -1,0 +1,14 @@
+<svg class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+  <defs>
+    <radialGradient id="instagram-grad" cx="150" cy="970" r="1200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fdf497" />
+      <stop offset="5%" stop-color="#fdf497" />
+      <stop offset="45%" stop-color="#fd5949" />
+      <stop offset="60%" stop-color="#d6249f" />
+      <stop offset="90%" stop-color="#285ae5" />
+    </radialGradient>
+  </defs>
+  <rect x="96" y="96" width="832" height="832" rx="220" ry="220" fill="none" stroke="url(#instagram-grad)" stroke-width="70" />
+  <circle cx="512" cy="512" r="185" fill="none" stroke="url(#instagram-grad)" stroke-width="70" />
+  <circle cx="730" cy="294" r="55" fill="url(#instagram-grad)" />
+</svg>

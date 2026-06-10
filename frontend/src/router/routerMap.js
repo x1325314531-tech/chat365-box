@@ -73,6 +73,11 @@ const constantRouterMap = [
         component: () => import('@/views/platform/Messenger.vue')
       },
       {
+        path:'instagram',
+        name:'instagram',
+        component:() => import('@/views/platform/Instagram.vue')
+      },
+      {
         path: 'settings',
         name: 'SettingsIndex',
         component: () => import('@/views/settings/TranslateSettings.vue')
