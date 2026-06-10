@@ -14,7 +14,31 @@ const {
   getInstanceUserId,
   launchOrFocusInstance,
 } = require('../../lib/instance-profile');
+const { getConfigJsonStorage } = require('../../lib/config-json-storage');
 const { getSystemFeatureConfig } = require('./config');
+
+function getLocalUserInfo() {
+  if (app.userInfo) return app.userInfo;
+  try {
+    const configStorage = getConfigJsonStorage();
+    const userInfo = configStorage.getItem('userInfo');
+    if (userInfo) {
+      app.userInfo = userInfo;
+    }
+    return userInfo;
+  } catch (err) {
+    Log.warn('[system:tray] get userInfo failed:', err);
+    return null;
+  }
+}
+
+function getCurrentClientUserName() {
+  const userInfo = getLocalUserInfo();
+  if (!userInfo || typeof userInfo !== 'object') {
+    return '';
+  }
+  return String(userInfo.name || '').trim();
+}
 
 class TrayService extends Service {
   constructor(ctx) {
@@ -38,15 +62,20 @@ class TrayService extends Service {
 
     const iconPath = path.join(Ps.getBaseDir(), cfg.icon || '/public/images/chat365-tray.png');
     const currentUserId = getInstanceUserId();
+    const currentUserName = getCurrentClientUserName();
+    const currentClientLabel = currentUserName
+      ? `\u7528\u6237 ${currentUserId} - ${currentUserName}`
+      : `\u7528\u6237 ${currentUserId}`;
 
     const userMenuItems = [];
     for (let userId = MIN_USER_ID; userId <= MAX_USER_ID; userId += 1) {
+      const isCurrentUser = userId === currentUserId;
       userMenuItems.push({
-        label: `用户 ${userId}`,
+        label: isCurrentUser ? `\u7528\u6237 ${userId}\uff08\u5f53\u524d\uff09` : `\u7528\u6237 ${userId}`,
         type: 'radio',
-        checked: userId === currentUserId,
+        checked: isCurrentUser,
         click: function () {
-          if (userId === currentUserId) {
+          if (isCurrentUser) {
             if (mainWindow.isMinimized()) {
               mainWindow.restore();
             }
@@ -64,6 +93,11 @@ class TrayService extends Service {
     }
 
     const trayMenuTemplate = [
+      {
+        label: `${currentClientLabel}`,
+        enabled: false,
+      },
+      { type: 'separator' },
       ...userMenuItems,
       { type: 'separator' },
       {
@@ -88,11 +122,14 @@ class TrayService extends Service {
     }
 
     if (this.tray) {
+      this.tray.setToolTip(`${cfg.title || 'Chat365'} - ${currentClientLabel}`);
+      const contextMenu = Menu.buildFromTemplate(trayMenuTemplate);
+      this.tray.setContextMenu(contextMenu);
       return;
     }
 
     this.tray = new Tray(iconPath);
-    this.tray.setToolTip(`${cfg.title || 'Chat365'} - 用户 ${currentUserId}`);
+    this.tray.setToolTip(`${cfg.title || 'Chat365'} - ${currentClientLabel}`);
     const contextMenu = Menu.buildFromTemplate(trayMenuTemplate);
     this.tray.setContextMenu(contextMenu);
     this.tray.on('double-click', () => {

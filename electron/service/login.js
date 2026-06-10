@@ -88,6 +88,12 @@ class LoginService extends Service {
         const configStorage = getConfigJsonStorage();
         configStorage.setItem('userInfo', userInfo);
         Log.info('UserInfo saved to app.userInfo and config.json');
+        try {
+            const { getTrayService } = require('../lib/runtime');
+            getTrayService().init();
+        } catch (err) {
+            Log.warn('[login] refresh tray userInfo failed:', err);
+        }
     }
 
     /**

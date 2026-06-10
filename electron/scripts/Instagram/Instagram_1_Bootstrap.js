@@ -16,10 +16,27 @@
   const getElement_ChatMain = () => document.querySelector('[role="main"]');
  console.log('main', getElement_ChatMain());
 
+  const INSTAGRAM_TEXTBOX_SELECTOR = '[role="textbox"][contenteditable="true"]';
+  const INSTAGRAM_LEXICAL_TEXTBOX_SELECTOR = `${INSTAGRAM_TEXTBOX_SELECTOR}[data-lexical-editor="true"]`;
+
+  const isVisibleElement = (node) => {
+    const rect = node?.getBoundingClientRect?.();
+    return !!rect && rect.width > 0 && rect.height > 0;
+  };
+
+  const getStoryShareTextbox = () => {
+    const candidates = Array.from(document.querySelectorAll(INSTAGRAM_LEXICAL_TEXTBOX_SELECTOR)).filter(isVisibleElement);
+    return (
+      candidates.find((node) => /返回并分享|reply and share|share/i.test(String(node.getAttribute('aria-label') || ''))) ||
+      null
+    );
+  };
+
   const getElement_ChatInput = () => {
+    if (getStoryShareTextbox()) return null;
     const main = getElement_ChatMain();
     if (!main) return null;
-    return main.querySelector('[role="textbox"][contenteditable="true"]');
+    return main.querySelector(INSTAGRAM_TEXTBOX_SELECTOR);
   };
 
   /** 从输入框沿父链向上，第一个 role="region" 即为串文区域（见 .1planning/0508）。 */

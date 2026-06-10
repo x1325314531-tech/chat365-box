@@ -159,7 +159,7 @@
       .${INSTAGRAM_VOICE_BLOB_WRAP_CLASS}.${INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS} { margin-right: auto; align-items: flex-start; }
       .${INSTAGRAM_VOICE_BLOB_ROW_CLASS} { display: flex; width: 100%; gap: 15px; }
       .${INSTAGRAM_VOICE_BLOB_WRAP_CLASS}.${INSTAGRAM_MSG_TRANSLATION_OUTGOING_CLASS} .${INSTAGRAM_VOICE_BLOB_ROW_CLASS} { justify-content: flex-end; }
-      .${INSTAGRAM_VOICE_BLOB_WRAP_CLASS}.${INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS} .${INSTAGRAM_VOICE_BLOB_ROW_CLASS} { justify-content: flex-end; }
+      .${INSTAGRAM_VOICE_BLOB_WRAP_CLASS}.${INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS} .${INSTAGRAM_VOICE_BLOB_ROW_CLASS} { justify-content: flex-start; }
       .${INSTAGRAM_VOICE_BLOB_DOWNLOAD_BTN_CLASS} { display: none !important; background: #7a8aa0 !important; color: #ffffff !important; }
       .${INSTAGRAM_VOICE_BLOB_BTN_CLASS} { border: 0; outline: none; cursor: pointer; min-height: 30px; padding: 6px 10px; border-radius: 16px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 600; box-shadow: none; }
       .${INSTAGRAM_VOICE_BLOB_BTN_CLASS} svg { width: 15px; height: 15px; display: block; flex: 0 0 auto; }
@@ -442,10 +442,21 @@
   };
 
   /** 在整条语音控件行下方插入节点（DOM 上位于语音气泡容器 nextSibling 之前）。 */
-  const mountWrapperAfterVoiceUi = (messageItem, wrapper) => {
+  const mountWrapperAfterVoiceUi = (messageItem, wrapper, transcriptAnchor) => {
     if (!messageItem || !wrapper) return;
     try {
       const article = getVoiceBubbleArticleRoot(messageItem);
+      if (
+        transcriptAnchor?.parentElement &&
+        (messageItem.contains(transcriptAnchor) || article.contains(transcriptAnchor))
+      ) {
+        wrapper.style.width = 'fit-content';
+        wrapper.style.maxWidth = '100%';
+        wrapper.style.background = 'transparent';
+        wrapper.style.paddingTop = '0';
+        transcriptAnchor.parentElement.insertBefore(wrapper, transcriptAnchor);
+        return;
+      }
       const row = findInstagramVoiceControlRow(messageItem, article);
       if (row && row.parentElement?.parentElement && (messageItem.contains(row.parentElement) || article.contains(row.parentElement))) {
         const bubble = row.parentElement;
@@ -545,9 +556,36 @@
     return '';
   };
 
+  const findNativeVoiceTranscriptTextNode = (messageItem, article) => {
+    const roots = [messageItem, article].filter(Boolean);
+    let matched = null;
+    roots.forEach((root) => {
+      Array.from(root.querySelectorAll?.('div, span, button, [role="button"]') || []).forEach((node) => {
+        if (matched) return;
+        const text = String(node.textContent || '').replace(/\s+/g, '').trim();
+        if (!/^(查看转录文字|Viewtranscript)$/i.test(text)) return;
+        const hasSameTextChild = Array.from(node.children || []).some((child) =>
+          /^(查看转录文字|Viewtranscript)$/i.test(String(child.textContent || '').replace(/\s+/g, '').trim())
+        );
+        if (!hasSameTextChild) matched = node;
+      });
+    });
+    return matched;
+  };
+
+  const hideNativeVoiceTranscriptText = (messageItem, article) => {
+    const node = findNativeVoiceTranscriptTextNode(messageItem, article);
+    if (node) {
+      node.style.display = 'none';
+      node.setAttribute('data-chat365-native-voice-transcript-hidden', '1');
+    }
+    return node;
+  };
+
   const ensureVoiceBlobRetryUi = (messageItem) => {
     if (!messageItem || !messageItem.isConnected) return;
     const article = getVoiceBubbleArticleRoot(messageItem);
+    const transcriptAnchor = hideNativeVoiceTranscriptText(messageItem, article);
     if (
       messageItem.querySelector(`[${INSTAGRAM_VOICE_BLOB_BTN_ATTR}="1"]`) ||
       article?.querySelector?.(`[${INSTAGRAM_VOICE_BLOB_BTN_ATTR}="1"]`)
@@ -676,7 +714,7 @@
     retryLine.appendChild(downloadBtn);
     retryLine.appendChild(retryBtn);
     wrapper.appendChild(retryLine);
-    mountWrapperAfterVoiceUi(messageItem, wrapper);
+    mountWrapperAfterVoiceUi(messageItem, wrapper, transcriptAnchor);
   };
 
   const mountWrapperAfterImageUi = (messageItem, imageEl, wrapper) => {
