@@ -57,6 +57,7 @@
   const INSTAGRAM_IMAGE_TRANSLATE_WRAP_ATTR = 'data-chat365-image-translate-wrap';
   const INSTAGRAM_IMAGE_TRANSLATE_BTN_ATTR = 'data-chat365-image-translate-btn';
   const INSTAGRAM_IMAGE_TRANSLATE_RESULT_ATTR = 'data-chat365-image-translate-result';
+  const INSTAGRAM_IMAGE_TRANSLATE_BOUND_ATTR = 'data-chat365-image-translate-bound';
   const INSTAGRAM_IMAGE_TRANSLATE_WRAP_CLASS = '__chat365_instagram_image_translate_wrap__';
   const INSTAGRAM_IMAGE_TRANSLATE_ROW_CLASS = '__chat365_instagram_image_translate_row__';
   const INSTAGRAM_IMAGE_TRANSLATE_RESULT_CLASS = '__chat365_instagram_image_translate_result__';
@@ -247,14 +248,6 @@
     return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
   };
 
-  const buildMessageKey = (messageItem, toLang) => {
-    const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
-    const normalizedToLang = normalizeLangCode(toLang, 'zh');
-    // aria-label 随界面语言变化，不做正则拆分；整体与目标语言组成 raw 再哈希。
-    const raw = `${label}|${normalizedToLang}`;
-    return { key: `mk_${toShortHash(raw)}`, raw };
-  };
-
   const normMsgText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
   /** 排除 Sent 行、以及底部「Enter, Message sent …」无障碍副本等，避免误当成气泡正文（见 .1planning/0427#4）。 */
@@ -288,6 +281,56 @@
     return String(text || '').trim();
   };
 
+  const inferMessageDirectionFromLayout = (messageItem) => {
+    try {
+      const leaf = getPrimaryMessageBodyDivDirAuto(messageItem);
+      const basis = leaf || messageItem;
+      const rect = basis?.getBoundingClientRect?.();
+      const itemRect = messageItem?.getBoundingClientRect?.();
+      const rootRect =
+        messageItem?.closest?.('[data-pagelet="IGDMessagesList"]')?.getBoundingClientRect?.() ||
+        messageItem?.closest?.('[role="main"]')?.getBoundingClientRect?.();
+      const containerRect = rootRect || itemRect;
+      if (!rect || !containerRect || !rect.width || !containerRect.width) return 'unknown';
+      const center = rect.left + rect.width / 2;
+      const split = containerRect.left + containerRect.width / 2;
+      return center > split ? 'outgoing' : 'incoming';
+    } catch (_) {
+      return 'unknown';
+    }
+  };
+
+  const getMessageItemVisibleIndex = (messageItem) => {
+    try {
+      const items = getConversationMessageItems();
+      const idx = items.indexOf(messageItem);
+      if (idx >= 0) return idx;
+    } catch (_) {}
+    return -1;
+  };
+
+  const buildMessageKey = (messageItem, toLang) => {
+    const normalizedToLang = normalizeLangCode(toLang, 'zh');
+    const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
+    if (label) {
+      // aria-label 随界面语言变化，不做正则拆分；整体与目标语言组成 raw 再哈希。
+      const raw = `aria|${label}|${normalizedToLang}`;
+      return { key: `mk_${toShortHash(raw)}`, raw };
+    }
+
+    const existingKey = String(messageItem?.getAttribute?.(INSTAGRAM_MSG_TRANSLATION_KEY_ATTR) || '').trim();
+    if (existingKey) return { key: existingKey, raw: `existing|${existingKey}` };
+
+    const text = normMsgText(getMsgItemText(messageItem));
+    const direction = inferMessageDirectionFromLayout(messageItem);
+    const visibleIndex = getMessageItemVisibleIndex(messageItem);
+    const rect = messageItem?.getBoundingClientRect?.();
+    const top = rect && Number.isFinite(rect.top) ? Math.round(rect.top) : '';
+    const height = rect && Number.isFinite(rect.height) ? Math.round(rect.height) : '';
+    const raw = `fallback|${direction}|${visibleIndex}|${top}|${height}|${text}|${normalizedToLang}`;
+    return { key: `mk_${toShortHash(raw)}`, raw };
+  };
+
   /** 是否为语音/音频类气泡（与 .1planning 中 Audio scrubber / audio 结构一致）。 */
   const isMsgItemVoice = (messageItem) => {
     if (!messageItem || typeof messageItem.querySelector !== 'function') return false;
@@ -296,6 +339,12 @@
       if (messageItem.querySelector('audio') || article?.querySelector?.('audio')) return true;
       if (messageItem.querySelector('[aria-label="Audio scrubber"]') || article?.querySelector?.('[aria-label="Audio scrubber"]'))
         return true;
+      if (
+        messageItem.querySelector('svg[aria-label="Waveform for audio message"], [aria-label="Audio progress bar"]') ||
+        article?.querySelector?.('svg[aria-label="Waveform for audio message"], [aria-label="Audio progress bar"]')
+      ) {
+        return true;
+      }
     } catch (_) {}
     return false;
   };
@@ -304,37 +353,51 @@
     if (!messageItem || typeof messageItem.querySelectorAll !== 'function') return null;
     try {
       const article = messageItem.closest?.('[role="article"]') || messageItem;
-      const imgs = Array.from(messageItem.querySelectorAll('img')).filter((img) => {
+      const isCandidateImage = (img, requireContained = true) => {
+        if (!img) return false;
+        if (requireContained && !messageItem.contains(img)) return false;
         if (img.closest(`.${INSTAGRAM_MSG_TRANSLATION_CLASS}`)) return false;
         if (img.closest(`[${INSTAGRAM_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
         if (img.closest(`[${INSTAGRAM_VOICE_BLOB_WRAP_ATTR}="1"]`)) return false;
         if (img.closest(`[${INSTAGRAM_IMAGE_TRANSLATE_WRAP_ATTR}="1"]`)) return false;
+        if (!img.closest?.('[role="button"]')) return false;
+        if (!img.closest?.('[style*="opacity"]')) return false;
         const alt = String(img.getAttribute('alt') || '').trim();
-        if (/^seen by\b/i.test(alt)) return false;
+        if (/^seen by\b|profile picture|头像|个人头像/i.test(alt)) return false;
         const rect = img.getBoundingClientRect?.();
-        const width = Number(img.getAttribute('width') || Math.round(rect?.width || 0) || img.naturalWidth || 0);
-        const height = Number(img.getAttribute('height') || Math.round(rect?.height || 0) || img.naturalHeight || 0);
-        const src = String(img.getAttribute('src') || img.src || '');
+        const buttonRect = img.closest?.('[role="button"]')?.getBoundingClientRect?.();
+        const width = Number(
+          img.getAttribute('width') ||
+          Math.round(rect?.width || 0) ||
+          Math.round(buttonRect?.width || 0) ||
+          img.naturalWidth ||
+          0
+        );
+        const height = Number(
+          img.getAttribute('height') ||
+          Math.round(rect?.height || 0) ||
+          Math.round(buttonRect?.height || 0) ||
+          img.naturalHeight ||
+          0
+        );
+        const src = String(img.currentSrc || img.src || img.getAttribute('src') || '');
         const isPhotoAlt = /open photo|photo|image|图片|照片/i.test(alt);
         const isLikelyLarge = width >= 80 && height >= 80;
         const isImageSrc = /^(data:image|blob:|https?:\/\/)/i.test(src);
+        const renderedW = Math.round(rect?.width || 0);
+        const renderedH = Math.round(rect?.height || 0);
+        const isCircleLike = renderedW > 0 && renderedH > 0 && Math.abs(renderedW - renderedH) <= 3 && renderedW <= 140;
+        const style = String(img.getAttribute('style') || '');
         const isAvatarLike =
-          /border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || '')) ||
+          /border-radius\s*:\s*50%|clip-path\s*:\s*circle/i.test(style) ||
+          isCircleLike ||
           (!!alt && !isPhotoAlt && width <= 80 && height <= 80);
         return isImageSrc && !isAvatarLike && (isPhotoAlt || isLikelyLarge);
-      });
+      };
+      const imgs = Array.from(messageItem.querySelectorAll('img')).filter((img) => isCandidateImage(img, false));
       if (imgs.length) return imgs[0];
 
-      return Array.from(article.querySelectorAll('img')).find((img) => {
-        if (!messageItem.contains(img)) return false;
-        const alt = String(img.getAttribute('alt') || '').trim();
-        if (/^seen by\b/i.test(alt)) return false;
-        if (/border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || ''))) return false;
-        const rect = img.getBoundingClientRect?.();
-        const width = Number(img.getAttribute('width') || Math.round(rect?.width || 0) || img.naturalWidth || 0);
-        const height = Number(img.getAttribute('height') || Math.round(rect?.height || 0) || img.naturalHeight || 0);
-        return width >= 80 && height >= 80;
-      }) || null;
+      return Array.from(article.querySelectorAll('img')).find((img) => isCandidateImage(img, true)) || null;
     } catch (_) {
       return null;
     }
@@ -358,13 +421,20 @@
   const findInstagramVoiceControlRow = (messageItem, article) => {
     const scrub =
       messageItem.querySelector('[aria-label="Audio scrubber"]') ||
-      article.querySelector('[aria-label="Audio scrubber"]');
+      article.querySelector('[aria-label="Audio scrubber"]') ||
+      messageItem.querySelector('[aria-label="Audio progress bar"]') ||
+      article.querySelector('[aria-label="Audio progress bar"]') ||
+      messageItem.querySelector('svg[aria-label="Waveform for audio message"]') ||
+      article.querySelector('svg[aria-label="Waveform for audio message"]') ||
+      messageItem.querySelector('[role="button"][aria-label="播放"], [role="button"][aria-label="Play"]') ||
+      article.querySelector('[role="button"][aria-label="播放"], [role="button"][aria-label="Play"]');
     const audio = article.querySelector('audio') || messageItem.querySelector('audio');
     let n = scrub || audio;
     if (!n) return null;
     for (let d = 0; d < 20 && n; d++) {
       const st = String(n.getAttribute?.('style') || '');
       if (/cursor\s*:\s*pointer/i.test(st) && /\d+\s*px/.test(st)) return n;
+      if (n.querySelector?.('svg[aria-label="Waveform for audio message"]') && n.querySelector?.('[aria-label="Audio progress bar"]')) return n;
       n = n.parentElement;
       if (!n || !(messageItem.contains(n) || article.contains(n))) break;
     }
@@ -388,7 +458,11 @@
       }
       const scrub =
         messageItem.querySelector('[aria-label="Audio scrubber"]') ||
-        article.querySelector('[aria-label="Audio scrubber"]');
+        article.querySelector('[aria-label="Audio scrubber"]') ||
+        messageItem.querySelector('[aria-label="Audio progress bar"]') ||
+        article.querySelector('[aria-label="Audio progress bar"]') ||
+        messageItem.querySelector('svg[aria-label="Waveform for audio message"]') ||
+        article.querySelector('svg[aria-label="Waveform for audio message"]');
       if (scrub?.parentElement?.parentElement) {
         const host = scrub.parentElement;
         const pp = host.parentElement;
@@ -483,7 +557,11 @@
 
     const direction = getMessageDirection(messageItem);
     const dirClass = direction === 'outgoing' ? INSTAGRAM_MSG_TRANSLATION_OUTGOING_CLASS : INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS;
-    const messageId = String(messageItem.getAttribute('data-message-id') || '').trim();
+    let messageId = String(messageItem.getAttribute('data-message-id') || '').trim();
+    if (!messageId) {
+      messageId = String(messageItem.getAttribute(INSTAGRAM_MSG_TRANSLATION_KEY_ATTR) || '').trim();
+      if (messageId) messageItem.setAttribute('data-message-id', messageId);
+    }
 
     const wrapper = document.createElement('div');
     wrapper.className = `${INSTAGRAM_VOICE_BLOB_WRAP_CLASS} ${dirClass}`;
@@ -631,34 +709,48 @@
 
     if (src) {
       try {
-        const res = await fetch(src, { credentials: 'include' });
+        const sessionRes = await ctx.invokeWithPlatform('session-image-to-data-url', { url: src });
+        if (sessionRes?.success && String(sessionRes.dataUrl || '').startsWith('data:image/')) {
+          return String(sessionRes.dataUrl);
+        }
+        if (sessionRes?.msg) console.warn('[Instagram图片翻译] session 下载图片失败，尝试页面降级:', sessionRes.msg);
+      } catch (error) {
+        console.warn('[Instagram图片翻译] session 下载图片异常，尝试页面降级:', error);
+      }
+
+      try {
+        const res = await fetch(src, { credentials: 'omit', mode: 'cors' });
         if (res?.ok) {
           const blob = await res.blob();
           if (blob?.size > 0) return await blobToDataUrl(blob);
         }
       } catch (error) {
-        console.warn('[FB图片翻译] fetch 图片数据失败，尝试截图:', error);
+        console.warn('[Instagram图片翻译] fetch 图片数据失败，尝试截图:', error);
       }
     }
 
     const captureTarget = imageEl.closest?.('[role="button"]') || imageEl.parentElement || imageEl;
     if (typeof window.html2canvas === 'function' && captureTarget) {
-      const canvas = await window.html2canvas(captureTarget, {
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: null,
-        scale: 2,
-        logging: false,
-        onclone: (clonedDoc) => {
-          clonedDoc
-            .querySelectorAll?.(`[${INSTAGRAM_IMAGE_TRANSLATE_WRAP_ATTR}="1"], [${INSTAGRAM_VOICE_BLOB_WRAP_ATTR}="1"], .${INSTAGRAM_MSG_TRANSLATION_CLASS}`)
-            .forEach((node) => {
-              node.style.display = 'none';
-            });
-        },
-      });
-      const dataUrl = canvas.toDataURL('image/png', 0.92);
-      if (dataUrl && dataUrl.length > 200) return dataUrl;
+      try {
+        const canvas = await window.html2canvas(captureTarget, {
+          useCORS: true,
+          allowTaint: false,
+          backgroundColor: null,
+          scale: 2,
+          logging: false,
+          onclone: (clonedDoc) => {
+            clonedDoc
+              .querySelectorAll?.(`[${INSTAGRAM_IMAGE_TRANSLATE_WRAP_ATTR}="1"], [${INSTAGRAM_VOICE_BLOB_WRAP_ATTR}="1"], .${INSTAGRAM_MSG_TRANSLATION_CLASS}`)
+              .forEach((node) => {
+                node.style.display = 'none';
+              });
+          },
+        });
+        const dataUrl = canvas.toDataURL('image/png', 0.92);
+        if (dataUrl && dataUrl.length > 200) return dataUrl;
+      } catch (error) {
+        console.warn('[Instagram图片翻译] html2canvas 截图失败，尝试直接 canvas:', error);
+      }
     }
 
     const width = Number(imageEl.naturalWidth || imageEl.getAttribute?.('width') || imageEl.clientWidth || 0);
@@ -669,7 +761,11 @@
     canvas.height = height;
     const canvasCtx = canvas.getContext('2d');
     canvasCtx.drawImage(imageEl, 0, 0, width, height);
-    return canvas.toDataURL('image/png', 0.92);
+    try {
+      return canvas.toDataURL('image/png', 0.92);
+    } catch (error) {
+      throw new Error(`图片跨域受限，无法导出数据：${error?.message || error}`);
+    }
   };
 
   const ensureMsgItemTranslateImage = (messageItem) => {
@@ -678,6 +774,10 @@
 
     const imageEl = getMsgItemImage(messageItem);
     if (!imageEl) return;
+    if (imageEl.getAttribute?.(INSTAGRAM_IMAGE_TRANSLATE_BOUND_ATTR) === '1') return;
+    const mediaButton = imageEl.closest?.('[role="button"]');
+    const mediaHost = mediaButton?.parentElement || imageEl.parentElement;
+    if (mediaHost?.querySelector?.(`[${INSTAGRAM_IMAGE_TRANSLATE_WRAP_ATTR}="1"], [${INSTAGRAM_IMAGE_TRANSLATE_BTN_ATTR}="1"]`)) return;
 
     const direction = getMessageDirection(messageItem);
     const dirClass = direction === 'outgoing' ? INSTAGRAM_MSG_TRANSLATION_OUTGOING_CLASS : INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS;
@@ -753,6 +853,7 @@
 
     retryLine.appendChild(retryBtn);
     wrapper.appendChild(retryLine);
+    imageEl.setAttribute(INSTAGRAM_IMAGE_TRANSLATE_BOUND_ATTR, '1');
     mountWrapperAfterImageUi(messageItem, imageEl, wrapper);
   };
 
@@ -838,10 +939,7 @@
     wrapper.appendChild(realLine);
     // wrapper.appendChild(debugLine);====>测试用的
     // 仅在正文父级内、紧跟正文叶子之后插入，避免破坏整行 flex；颜色与虚线由 ensureMessageTranslationStyle 注入的专用样式控制。
-   console.log('[插入翻译块] messageItem:', messageItem);
-console.log('[插入翻译块] host:', host);
-console.log('[插入翻译块] wrapper:', wrapper);
-  mountTranslationWrapper(messageItem, host, wrapper);
+    mountTranslationWrapper(messageItem, host, wrapper);
 
   };
 
@@ -892,6 +990,12 @@ console.log('[插入翻译块] wrapper:', wrapper);
       return;
     }
     const sourceText = getMsgItemText(messageItem);
+    const messageMeta = buildMessageKey(messageItem, currentTargetLang);
+    const messageKey = messageMeta.key;
+    messageItem.setAttribute(INSTAGRAM_MSG_TRANSLATION_KEY_ATTR, messageKey);
+    if (!String(messageItem.getAttribute('data-message-id') || '').trim()) {
+      messageItem.setAttribute('data-message-id', messageKey);
+    }
     const voiceBubble = isMsgItemVoice(messageItem);
     if (voiceBubble) {
       ensureVoiceBlobRetryUi(messageItem);//语音翻译，先隐藏。
@@ -902,9 +1006,6 @@ console.log('[插入翻译块] wrapper:', wrapper);
     
     if (!sourceText) return;
     if (typeof shouldSkipTranslateContent === 'function' && shouldSkipTranslateContent(sourceText)) return;
-    const messageMeta = buildMessageKey(messageItem, currentTargetLang);
-    const messageKey = messageMeta.key;
-    messageItem.setAttribute(INSTAGRAM_MSG_TRANSLATION_KEY_ATTR, messageKey);
     const host = resolveMessageTranslationHost(messageItem);
     if (!host) return;
 

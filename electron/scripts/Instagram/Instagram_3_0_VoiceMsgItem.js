@@ -78,11 +78,21 @@
 
   const findVoiceControlRow = (messageNode) => {
     if (!messageNode?.querySelector) return null;
-    const scrubber = messageNode.querySelector('[role="slider"][aria-valuemax][aria-valuemin]');
+    const scrubber =
+      messageNode.querySelector('[role="slider"][aria-valuemax][aria-valuemin]') ||
+      messageNode.querySelector('[aria-label="Audio progress bar"]') ||
+      messageNode.querySelector('svg[aria-label="Waveform for audio message"]') ||
+      messageNode.querySelector('[role="button"][aria-label="播放"], [role="button"][aria-label="Play"]');
     let n = scrubber;
     for (let depth = 0; depth < 18 && n; depth += 1) {
       const style = String(n.getAttribute?.('style') || '');
       if (/cursor\s*:\s*pointer/i.test(style) && /\bheight\s*:\s*\d+px/i.test(style)) {
+        return n;
+      }
+      if (
+        n.querySelector?.('svg[aria-label="Waveform for audio message"]') &&
+        n.querySelector?.('[aria-label="Audio progress bar"]')
+      ) {
         return n;
       }
       n = n.parentElement;
@@ -114,11 +124,17 @@
     const target = event?.target;
     if (!target?.closest) return null;
     const clickedButton = target.closest('[role="button"]');
-    const messageNode = (clickedButton || target).closest?.('[data-message-id]');
+    const voiceHit = target.closest?.(
+      '[role="button"], [aria-label="Audio progress bar"], svg[aria-label="Waveform for audio message"], [role="timer"]'
+    );
+    const messageNode = (voiceHit || clickedButton || target).closest?.('[data-message-id]');
     if (!messageNode) return null;
 
     const mainButton = getVoiceMainButton(messageNode);
-    const hasAudioUi = !!mainButton && !!messageNode.querySelector('[role="slider"][aria-valuemax][aria-valuemin]');
+    const hasWaveformUi = !!messageNode.querySelector(
+      '[role="slider"][aria-valuemax][aria-valuemin], [aria-label="Audio progress bar"], svg[aria-label="Waveform for audio message"]'
+    );
+    const hasAudioUi = (!!mainButton && hasWaveformUi) || hasWaveformUi;
     if (clickedButton && mainButton && clickedButton !== mainButton && !mainButton.contains(clickedButton)) return null;
 
     return hasAudioUi ? messageNode : null;
@@ -149,6 +165,17 @@
       reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
       reader.readAsDataURL(blob);
     });
+
+  const dataUrlToBlob = (dataUrl) => {
+    const match = String(dataUrl || '').match(/^data:([^;,]+)?(?:;base64)?,(.*)$/);
+    if (!match) return null;
+    const contentType = match[1] || 'application/octet-stream';
+    const body = match[2] || '';
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: contentType });
+  };
 
   const getAudioFileExt = (contentType) => {
     const type = String(contentType || '').toLowerCase();
@@ -494,13 +521,24 @@
 
     try {
       if (src.startsWith('blob:') || AUDIO_URL_RE.test(src)) {
-        const res = await original.fetch.call(window, src);
-        const blob = await res.blob();
+        let blob = null;
+        let contentType = '';
+        if (/^https?:/i.test(src) && typeof ctx?.invokeWithPlatform === 'function') {
+          const res = await ctx.invokeWithPlatform('session-media-to-data-url', { url: src });
+          if (!res?.success || !res?.dataUrl) throw new Error(res?.msg || 'session media fetch failed');
+          blob = dataUrlToBlob(res.dataUrl);
+          contentType = res.contentType || blob?.type || '';
+        } else {
+          const res = await original.fetch.call(window, src);
+          blob = await res.blob();
+          contentType = res.headers?.get?.('content-type') || blob.type;
+        }
+        if (!blob) throw new Error('media blob empty');
         await bindAudioBlob(blob, {
           messageId: active.messageId,
           url: src,
-          contentType: res.headers?.get?.('content-type') || blob.type,
-          source: `${source}:media-src-fetch`,
+          contentType,
+          source: /^https?:/i.test(src) ? `${source}:session-media-fetch` : `${source}:media-src-fetch`,
         });
       }
     } catch (error) {

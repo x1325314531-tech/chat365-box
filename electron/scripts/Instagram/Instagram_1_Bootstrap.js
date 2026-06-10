@@ -15,7 +15,7 @@
   /** Instagram 会话页统一 DOM 入口：带 `[aria-hidden]` 的 main（属性存在即可，不限定取值）。 */
   const getElement_ChatMain = () => document.querySelector('[role="main"]');
  console.log('main', getElement_ChatMain());
- 
+
   const getElement_ChatInput = () => {
     const main = getElement_ChatMain();
     if (!main) return null;
@@ -281,10 +281,82 @@
   const INSTAGRAM_MSG_LIST_BOTTOM_SPACER_ATTR = 'data-chat365-instagram-msglist-bottom-spacer';
   const INSTAGRAM_MSG_LIST_BOTTOM_GAP_PX = 30;
 
+  const normalizeInstagramMessageText = (text) =>
+    String(text || '')
+      .replace(/\u200b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const isLikelyInstagramChromeMessageText = (text) => {
+    const t = normalizeInstagramMessageText(text);
+    if (!t) return true;
+    if (/^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(t)) return true;
+    if (/^enter,?\s*message sent\b/i.test(t)) return true;
+    return false;
+  };
+
+  const isInstagramMessageTextLeaf = (node) => {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (!node.matches?.('div[dir="auto"]')) return false;
+    if (node.closest?.(`[${INSTAGRAM_MSG_LIST_BOTTOM_SPACER_ATTR}]`)) return false;
+    if (node.closest?.('[data-chat365-trans-block="1"]')) return false;
+    return !isLikelyInstagramChromeMessageText(node.textContent || '');
+  };
+
+  const isInstagramMessageImageLeaf = (node) => {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (!node.matches?.('img')) return false;
+    if (node.closest?.(`[${INSTAGRAM_MSG_LIST_BOTTOM_SPACER_ATTR}]`)) return false;
+    if (node.closest?.('[data-chat365-image-translate-wrap="1"]')) return false;
+    if (!node.closest?.('[role="button"]')) return false;
+    if (!node.closest?.('[style*="opacity"]')) return false;
+    const alt = String(node.getAttribute?.('alt') || '').trim();
+    if (/^seen by\b|profile picture|头像|个人头像/i.test(alt)) return false;
+    const rect = node.getBoundingClientRect?.();
+    const width = Number(node.getAttribute?.('width') || Math.round(rect?.width || 0) || node.naturalWidth || 0);
+    const height = Number(node.getAttribute?.('height') || Math.round(rect?.height || 0) || node.naturalHeight || 0);
+    const src = String(node.currentSrc || node.src || node.getAttribute?.('src') || '').trim();
+    const style = String(node.getAttribute?.('style') || '');
+    const renderedW = Math.round(rect?.width || 0);
+    const renderedH = Math.round(rect?.height || 0);
+    const isCircleLike = renderedW > 0 && renderedH > 0 && Math.abs(renderedW - renderedH) <= 3 && renderedW <= 140;
+    const isAvatarLike =
+      /border-radius\s*:\s*50%|clip-path\s*:\s*circle/i.test(style) ||
+      isCircleLike ||
+      (!!alt && !/open photo|photo|image|图片|照片/i.test(alt) && width <= 80 && height <= 80);
+    return /^(data:image|blob:|https?:\/\/)/i.test(src) && !isAvatarLike && width >= 80 && height >= 80;
+  };
+
+  const isInstagramMessageVoiceLeaf = (node) => {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node.closest?.(`[${INSTAGRAM_MSG_LIST_BOTTOM_SPACER_ATTR}]`)) return false;
+    return !!node.matches?.(
+      'svg[aria-label="Waveform for audio message"], [aria-label="Audio progress bar"], [aria-label="Audio scrubber"], audio'
+    );
+  };
+
+  const getInstagramMessagesListRoot = (searchRoot) =>
+    searchRoot?.querySelector?.('[data-pagelet="IGDMessagesList"]') ||
+    searchRoot?.querySelector?.('[aria-live="polite"]') ||
+    searchRoot;
+
+  const resolveInstagramMessageItemFromTextLeaf = (leaf, listRoot) => {
+    if (!leaf || !listRoot?.contains?.(leaf)) return null;
+    const opacityBlock = leaf.closest?.('[style*="opacity"]');
+    if (opacityBlock && listRoot.contains(opacityBlock)) return opacityBlock;
+    const grouped = leaf.closest?.('[role="group"][tabindex], [role="none"], [role="article"]');
+    if (grouped && listRoot.contains(grouped)) return grouped;
+    return leaf.parentElement || null;
+  };
+
   const isInstagramChatMessageItem = (messageEl) => {
     if (!messageEl) return false;
-    if (!messageEl.hasAttribute('aria-roledescription')) return false;
-    return true;
+    if (messageEl.hasAttribute('aria-roledescription')) return true;
+    if (messageEl.matches?.('[role="article"], [role="group"][tabindex], [role="none"]')) return true;
+    if (messageEl.querySelector?.('audio, [aria-label="Audio scrubber"], svg[aria-label="Waveform for audio message"], [aria-label="Audio progress bar"]')) return true;
+    if (Array.from(messageEl.querySelectorAll?.('img') || []).some(isInstagramMessageImageLeaf)) return true;
+    if (Array.from(messageEl.querySelectorAll?.('div[dir="auto"]') || []).some(isInstagramMessageTextLeaf)) return true;
+    return false;
   };
 
   /** 从串文容器向上找会话主区域（与 Instagram_3 原 getConversationSearchRoot 一致）。 */
@@ -304,7 +376,26 @@
   const getInstagramConversationMessageItems = () => {
     const searchRoot = getInstagramConversationSearchRoot();
     if (!searchRoot) return [];
-    const items = Array.from(searchRoot.querySelectorAll('[aria-roledescription]'));
+    const listRoot = getInstagramMessagesListRoot(searchRoot);
+    const itemSet = new Set();
+    Array.from(listRoot.querySelectorAll('[aria-roledescription]')).forEach((item) => itemSet.add(item));
+    Array.from(listRoot.querySelectorAll('[role="article"][aria-label], [role="article"]')).forEach((item) => itemSet.add(item));
+    Array.from(listRoot.querySelectorAll('div[dir="auto"]')).forEach((leaf) => {
+      if (!isInstagramMessageTextLeaf(leaf)) return;
+      const item = resolveInstagramMessageItemFromTextLeaf(leaf, listRoot);
+      if (item) itemSet.add(item);
+    });
+    Array.from(listRoot.querySelectorAll('img')).forEach((img) => {
+      if (!isInstagramMessageImageLeaf(img)) return;
+      const item = resolveInstagramMessageItemFromTextLeaf(img, listRoot);
+      if (item) itemSet.add(item);
+    });
+    Array.from(listRoot.querySelectorAll('svg[aria-label="Waveform for audio message"], [aria-label="Audio progress bar"], [aria-label="Audio scrubber"], audio')).forEach((node) => {
+      if (!isInstagramMessageVoiceLeaf(node)) return;
+      const item = resolveInstagramMessageItemFromTextLeaf(node, listRoot);
+      if (item) itemSet.add(item);
+    });
+    const items = Array.from(itemSet);
     return items.filter((item) => {
       if (!isInstagramChatMessageItem(item)) return false;
       const rect = item.getBoundingClientRect();
