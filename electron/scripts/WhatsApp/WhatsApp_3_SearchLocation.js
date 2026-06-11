@@ -62,7 +62,7 @@ function startListener() {
 
 function bindSearchLocationClick() {
   document.addEventListener('click', e => {
-    const btn = document.getElementById('main')?.querySelectorAll('button')[1];
+    const btn = document.querySelector('div#main')?.querySelectorAll('button')[1];
     if (!btn || !btn.contains(e.target)) {
       return;
     }
