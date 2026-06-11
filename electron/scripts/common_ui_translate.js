@@ -113,6 +113,7 @@
    * @param {(value:number) => void} config.switchFyTypeForDoSomething 用户切换模式后由平台处理（更新当前模式、刷新配置、持久化等）
    * @param {() => HTMLElement|null} config.getThreadComposer 模式切换条定位锚点
    * @param {number} [config.typeSelectorBottomOffset] 切换器 bottom 额外偏移（px，正值上移）
+   * @param {number} [config.typeSelectorLeftOffset] 切换器 left 额外偏移（px，负值左移）
    * @param {() => HTMLElement|null} [config.getComposerElement]
    * @param {() => void} [config.focusComposerCaretEnd]
    * @param {(nextValue:number) => Promise<number>|number} [config.onBeforeFyTypeChange] 权限校验，可改返回值
@@ -149,6 +150,7 @@
     const switchFyTypeForDoSomething = typeof config?.switchFyTypeForDoSomething === 'function' ? config.switchFyTypeForDoSomething : () => {};
     const getThreadComposer = config.getThreadComposer;
     const typeSelectorBottomOffset = Number(config?.typeSelectorBottomOffset) || 0;
+    const typeSelectorLeftOffset = Number(config?.typeSelectorLeftOffset) || 0;
     const getComposerElement =
       typeof config?.getComposerElement === 'function' ? config.getComposerElement : () => null;
     const focusComposerCaretEnd =
@@ -275,7 +277,7 @@
       }
       const rect = anchor.getBoundingClientRect();
       const width = 105;
-      const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+      const left = Math.max(12, Math.min(rect.left + typeSelectorLeftOffset, window.innerWidth - width - 12));
       const bottom = Math.max(10, window.innerHeight - rect.top + typeSelectorBottomOffset);
       typeSelectorRoot.style.display = 'block';
       typeSelectorRoot.style.position = 'fixed';
