@@ -19,7 +19,7 @@ frontend/node_modules/
 dist/
 build/
 .env
-
+public/dist/index.html
 Z_exe_1_LocalNet.bat
 Z_exe_2_ProdNet.bat
 .gitignore
