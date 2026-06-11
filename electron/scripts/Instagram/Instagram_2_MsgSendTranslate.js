@@ -425,6 +425,8 @@
   /** 发送前读取配置 + 输入框实况，避免卡顿/竞态下仍发出中文原文 */
   const assertComposerSafeBeforeNativeSend = async (sendBtnEl, expectedText) => {
     const cfg = await fetchTranslateConfigNew();
+    console.log('cfg', cfg);
+    
     const blockChinese = !!cfg?.sendSettings?.send_blockChinese;
     const composerNow = normalizeComposerText(getInstagramComposerText(sendBtnEl));
     const expected = normalizeComposerText(expectedText);
@@ -810,6 +812,8 @@
       setFyType,
       switchFyTypeForDoSomething,
       getThreadComposer,
+      typeSelectorBottomOffset: 18,
+      typeSelectorLeftOffset: -56,
       getComposerElement: getInstagramComposerElement,
       focusComposerCaretEnd: focusChatInputCaretEnd,
       hideLoadingOverlay: hideSendTranslateLoadingOverlayImmediate,

@@ -61,17 +61,31 @@
    */
   const getElement_ChatSendBtn = () => {
     const input = getElement_ChatInput();
+    const isSendSvg = (node) => {
+      if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+      if (!node.matches?.('svg[aria-label]')) return false;
+      const label = String(node.getAttribute('aria-label') || '').trim();
+      return /^(Send|发送)$/i.test(label);
+    };
     const isSendButton = (node) => {
       if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
-      if (node.getAttribute?.('role') !== 'button') return false;
       const text = String(node.textContent || '').replace(/\s+/g, '').trim();
-      return text === '发送';
+      if (/^(发送|Send)$/i.test(text)) return true;
+      return Array.from(node.querySelectorAll?.('svg[aria-label]') || []).some(isSendSvg);
+    };
+    const getSendButtonFromRoot = (root) => {
+      if (!root?.querySelectorAll) return null;
+      const buttons = Array.from(root.querySelectorAll('div[role="button"], button, [tabindex="0"]'));
+      const sendBtn = buttons.find((btn) => btn !== input && isSendButton(btn));
+      if (sendBtn) return sendBtn;
+      const sendSvg = Array.from(root.querySelectorAll('svg[aria-label]')).find(isSendSvg);
+      if (!sendSvg) return null;
+      return sendSvg.closest?.('[role="button"], button, [tabindex="0"]') || sendSvg.parentElement;
     };
     if (input) {
       let n = input.parentElement;
       for (let depth = 0; depth < 12 && n; depth++) {
-        const buttons = Array.from(n.querySelectorAll('div[role="button"]'));
-        const sendBtn = buttons.find((btn) => btn !== input && isSendButton(btn));
+        const sendBtn = getSendButtonFromRoot(n);
         if (sendBtn) return sendBtn;
         n = n.parentElement;
       }
@@ -79,6 +93,8 @@
 
     const wrap = getElement_ChatInputWrap();
     if (!wrap) return null;
+    const sendBtn = getSendButtonFromRoot(wrap);
+    if (sendBtn) return sendBtn;
     const titleEl = wrap.querySelector('title');
     const pp = titleEl?.parentElement?.parentElement;
     return pp || null;
@@ -98,7 +114,9 @@
       const m = html.match(/"USER_ID"\s*:\s*"(\d+)"/);
       if (!m) return null;
       const n = Number(m[1]);
-      return Number.isFinite(n) ? n : null;
+      if(n!=0) return Number.isFinite(n) ? n : null;
+      const ds_user_id= document.cookie.match(/(?:^|;\s*)ds_user_id=([^;]*)/)?.[1]
+      return ds_user_id
   };
   /** 当前会话线程 ID：从地址栏 URL 中取第一段连续数字（≥8 位），不依赖 /messages、e2ee 等前缀。 */
   const getContent_ChatId_CurrentChat = () => {
@@ -110,17 +128,27 @@
   /** pathname 为 `/连续数字(≥6 位)/` 的个人主页式链接（与 FriendId / Name / Avatar 共用同一锚点）。 */
   const FRIEND_PROFILE_PATH_RE = /^\/(\d{6,})\/?$/;
 
+  const getProfileIdFromHref = (hrefAttr) => {
+    const base = window.location?.origin || '';
+    try {
+      const path = new URL(String(hrefAttr || '').trim(), base).pathname || '';
+      const m = path.match(FRIEND_PROFILE_PATH_RE);
+      return m ? m[1] : '';
+    } catch (_) {
+      return '';
+    }
+  };
+
   const getElement_FriendProfileLink_CurrentChat = () => {
     const main = getElement_ChatMain();
     if (!main) return null;
-    const base = window.location?.origin || '';
+    const currentUserId = String(getContent_UserId() || '').trim();
     for (const a of main.querySelectorAll('a[href]')) {
       const raw = String(a.getAttribute('href') || '').trim();
       if (!raw) continue;
-      try {
-        const path = new URL(raw, base).pathname || '';
-        if (FRIEND_PROFILE_PATH_RE.test(path)) return a;
-      } catch (_) {}
+      const profileId = getProfileIdFromHref(raw);
+      if (!profileId || profileId === currentUserId) continue;
+      return a;
     }
     return null;
   };
@@ -131,14 +159,9 @@
   const getContent_FriendId_CurrentChat = () => {
     const a = getElement_FriendProfileLink_CurrentChat();
     if (!a) return '';
-    const base = window.location?.origin || '';
-    try {
-      const path = new URL(String(a.getAttribute('href') || '').trim(), base).pathname || '';
-      const m = path.match(FRIEND_PROFILE_PATH_RE);
-      return m ? m[1] : '';
-    } catch (_) {
-      return '';
-    }
+    const friendId = getProfileIdFromHref(a.getAttribute('href'));
+    const currentUserId = String(getContent_UserId() || '').trim();
+    return friendId && friendId !== currentUserId ? friendId : '';
   };
 
   /** 对方显示名：同上链接节点 `a` 的文本（trim）。 */
