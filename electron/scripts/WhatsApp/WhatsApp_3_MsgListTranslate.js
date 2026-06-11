@@ -10,11 +10,13 @@
   const STYLE_ID = '__chat365_wa_msg_translate_style__';
   const TRANS_BLOCK_ATTR = 'data-chat365-wa-msg-trans-block';
   const TRANS_KEY_ATTR = 'data-chat365-wa-msg-trans-key';
+  const TRANS_PENDING_ATTR = 'data-chat365-wa-msg-trans-pending'; // 标记译文块是否为翻译中占位
   const MSG_TRANS_STATE_ATTR = 'data-chat365-wa-msg-trans-state';
   const MSG_TRANS_KEY_ATTR = 'data-chat365-wa-msg-trans-key';
   const TRANS_CLASS = '__chat365_wa_msg_translate__';
   const TRANS_IN_CLASS = '__chat365_wa_msg_translate_in__';
   const TRANS_OUT_CLASS = '__chat365_wa_msg_translate_out__';
+  const TRANS_PENDING_CLASS = '__chat365_wa_msg_translate_pending__'; // 翻译中占位文本样式
   const RETRY_CLASS = '__chat365_wa_msg_translate_retry__';
   const RETRY_BTN_CLASS = '__chat365_wa_msg_translate_retry_btn__'; 
   const MEDIA_WRAP_ATTR = 'data-chat365-wa-media-trans-wrap';
@@ -127,6 +129,7 @@
       .${TRANS_CLASS} { margin: 0; font-size: 12px; line-height: 1.42; word-break: break-word; white-space: pre-wrap; opacity: .96; pointer-events: none; box-sizing: border-box; width: 100%; max-width: 100%; }
       .${TRANS_CLASS}.${TRANS_OUT_CLASS} { color: #25D366; text-align: right; }
       .${TRANS_CLASS}.${TRANS_IN_CLASS} { color: #25D366; text-align: left; }
+      .${TRANS_CLASS}.${TRANS_PENDING_CLASS} { opacity: .58; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; justify-content: flex-end; }
       .${RETRY_BTN_CLASS} { border: 0; outline: none; cursor: pointer; border-radius: 999px; padding: 5px 10px; font-size: 12px; line-height: 16px; background: #25D366; color: #fff; }
       .${WA_IMAGE_WRAP_CLASS}, .${WA_VOICE_WRAP_CLASS} { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; max-width: 280px; min-width: 120px; pointer-events: auto; clear: both; box-sizing: border-box; }
@@ -155,6 +158,23 @@
     if (/\bmessage-out\b/.test(cls)) return 'outgoing';
     if (/\bmessage-in\b/.test(cls)) return 'incoming';
     return 'incoming';
+  };
+
+  /** 消息项是否在会话滚动容器视口内可见（非 display:none、有尺寸且与滚动区相交）20260610新增 */
+  const isMessageItemVisible = (messageItem) => {
+    if (!messageItem?.isConnected || typeof messageItem.getBoundingClientRect !== 'function') return false;
+    const rect = messageItem.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle?.(messageItem);
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) {
+      return false;
+    }
+    const scrollEl = ctx.getWhatsAppConversationMessagesScrollEl?.();
+    if (scrollEl) {
+      const scrollRect = scrollEl.getBoundingClientRect();
+      return rect.bottom > scrollRect.top && rect.top < scrollRect.bottom;
+    }
+    return rect.bottom > 0 && rect.top < window.innerHeight;
   };
 
   /** 引用块内的 selectable-text 不参与正文翻译 */
@@ -273,6 +293,15 @@
     );
   };
 
+  /** 判断译文块是否为翻译中占位 20260610新增 */
+  const isPendingTranslationBlock = (node) => node?.getAttribute?.(TRANS_PENDING_ATTR) === '1';
+
+  /** 移除指定消息的翻译中占位块 20260610新增 */
+  const removePendingTranslationBlock = (messageItem, messageKey) => {
+    const block = findTranslationBlockByKey(messageItem, messageKey);
+    if (isPendingTranslationBlock(block)) block.remove();
+  };
+
   const clearMessageTranslationState = (messageItem) => {
     messageItem?.removeAttribute?.(MSG_TRANS_STATE_ATTR);
     messageItem?.removeAttribute?.(MSG_TRANS_KEY_ATTR);
@@ -348,12 +377,56 @@
     clearMessageTranslationState(messageItem);
   };
 
+  /** 最后一条消息当前可见时滚到底部，让新消息译文也进入视口 */
+  const scheduleScrollToBottomIfLatestVisible = (messageItem) => {
+    const items = getConversationMessageItems();
+    if (items.length && items[items.length - 1] === messageItem && isMessageItemVisible(messageItem)) {
+      ctx.scheduleScrollWhatsAppConversationToBottom?.();
+    }
+  };
+
+  /** 按原文长度预估翻译中占位高度 */
+  const estimatePendingTranslationMinHeight = (sourceText) => {
+    const len = normalizeText(sourceText).length;
+    const rawLines = Math.min(6, Math.max(1, Math.ceil(len / 32)));
+    const lines = rawLines > 1 ? rawLines - 1 : 1; // 翻译中占位少预留一行，避免占位过高
+    return 1+ Math.ceil(lines * 12 * 1.42);//return 8 + Math.ceil(lines * 12 * 1.42);#12：译文样式里的字体大小是 12px。#1.42：译文样式里的 line-height: 1.42。//8：补一点额外高度，接近译文块自身的 padding/边距视觉空间。
+  };
+
+  /** 插入翻译请求期间的占位译文块 20260610新增  */
+  const insertPendingTranslationBlock = (messageItem, host, sourceText, messageKey) => {
+    if (findTranslationBlockByKey(messageItem, messageKey)) return;
+    messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+
+    const direction = getMessageDirection(messageItem);
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
+    wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
+    wrapper.setAttribute(TRANS_PENDING_ATTR, '1');
+    wrapper.style.minHeight = `${estimatePendingTranslationMinHeight(sourceText)}px`;
+    wrapper.classList.add(direction === 'incoming' ? '--in' : '--out');
+
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${TRANS_PENDING_CLASS} ${direction === 'outgoing' ? TRANS_OUT_CLASS : TRANS_IN_CLASS}`;
+    line.textContent = '翻译中...';
+    wrapper.appendChild(line);
+    mountTranslationBlock(messageItem, host, wrapper);
+    scheduleScrollToBottomIfLatestVisible(messageItem);
+  };
+
   const insertTranslationBlock = (messageItem, host, text, messageKey) => {
     const existing = findTranslationBlockByKey(messageItem, messageKey);
     if (existing) {
+      const direction = getMessageDirection(messageItem);
+      existing.removeAttribute(TRANS_PENDING_ATTR);
+      existing.style.minHeight = '';
       const line = existing.querySelector(`.${TRANS_CLASS}`);
-      if (line) line.textContent = text;
+      if (line) {
+        line.className = `${TRANS_CLASS} ${direction === 'outgoing' ? TRANS_OUT_CLASS : TRANS_IN_CLASS}`;
+        line.textContent = text;
+      }
       syncImageWithTextMediaOrder(messageItem);
+      scheduleScrollToBottomIfLatestVisible(messageItem);
       return;
     }
     messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
@@ -368,11 +441,7 @@
     line.textContent = text;
     wrapper.appendChild(line);
     mountTranslationBlock(messageItem, host, wrapper);
-    // 仅最后一条消息插入译文时滚底，避免翻历史中间消息时整页跳到底
-    const items = getConversationMessageItems();
-    if (items.length && items[items.length - 1] === messageItem) {
-      ctx.scheduleScrollWhatsAppConversationToBottom?.();
-    }
+    scheduleScrollToBottomIfLatestVisible(messageItem);
   };
 
   const insertRetryBlock = (messageItem, host, messageKey, reasonText = '') => {
@@ -398,6 +467,7 @@
     line.appendChild(btn);
     wrapper.appendChild(line);
     mountTranslationBlock(messageItem, host, wrapper);
+    scheduleScrollToBottomIfLatestVisible(messageItem);
   };
 
   const invokeNormalTranslate = async (content) => {
@@ -464,22 +534,29 @@
 
     translationPendingKeys.add(messageKey);
     markMessageTranslationState(messageItem, 'pending', messageKey);
+    insertPendingTranslationBlock(messageItem, host, sourceText, messageKey);
     const myEpoch = translateEpoch;
     try {
       const res = await invokeNormalTranslate(sourceText);
-      if (myEpoch !== translateEpoch) return;
+      if (myEpoch !== translateEpoch) {
+        removePendingTranslationBlock(messageItem, messageKey);
+        return;
+      }
       if (!document.contains(messageItem)) return;
 
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) {
         markMessageTranslationState(messageItem, 'fail', messageKey);
-        if (!findTranslationBlockByKey(messageItem, messageKey)) {
+        const existingBlock = findTranslationBlockByKey(messageItem, messageKey);
+        if (!existingBlock || isPendingTranslationBlock(existingBlock)) {
+          existingBlock?.remove?.();
           insertRetryBlock(messageItem, host, messageKey, res?.msg || '翻译失败');
         }
         return;
       }
 
-      if (shouldSkipMessageTranslation(messageItem, messageKey)) {
+      const existingBlock = findTranslationBlockByKey(messageItem, messageKey);
+      if (existingBlock && !isPendingTranslationBlock(existingBlock)) {
         translationResultCache.set(messageKey, translated);
         completedTranslationKeys.add(messageKey);
         return;
@@ -491,7 +568,9 @@
       insertTranslationBlock(messageItem, host, translated, messageKey);
     } catch (err) {
       markMessageTranslationState(messageItem, 'fail', messageKey);
-      if (document.contains(messageItem) && !findTranslationBlockByKey(messageItem, messageKey)) {
+      const existingBlock = findTranslationBlockByKey(messageItem, messageKey);
+      if (document.contains(messageItem) && (!existingBlock || isPendingTranslationBlock(existingBlock))) {
+        existingBlock?.remove?.();
         insertRetryBlock(messageItem, host, messageKey, err?.message || '翻译异常');
       }
     } finally {
@@ -857,24 +936,64 @@
     }
   };
 
+  const isInjectionDomNode = (node) => {
+    if (!node) return false;
+    if (node.nodeType === Node.TEXT_NODE) {
+      return !!node.parentElement?.closest?.(`[${TRANS_BLOCK_ATTR}="1"], [${MEDIA_WRAP_ATTR}]`);
+    }
+    if (!(node instanceof Element)) return false;
+    if (node.hasAttribute?.(TRANS_BLOCK_ATTR) || node.hasAttribute?.(MEDIA_WRAP_ATTR)) return true;
+    if (node.id === STYLE_ID) return true;
+    return !!(
+      node.classList?.contains(TRANS_CLASS) ||
+      node.classList?.contains(WA_IMAGE_WRAP_CLASS) ||
+      node.classList?.contains(WA_VOICE_WRAP_CLASS) ||
+      node.querySelector?.(`[${TRANS_BLOCK_ATTR}="1"], [${MEDIA_WRAP_ATTR}]`)
+    );
+  };
+
+  /** 是否为译文/媒体翻译 UI 注入引起的 DOM 变更（此类变更不应再次触发翻译扫描） */
+  const isTranslationInjectionMutation = (mutation) => {
+    if (mutation.type === 'attributes') {
+      const attr = mutation.attributeName;
+      if (attr === MSG_TRANS_STATE_ATTR || attr === MSG_TRANS_KEY_ATTR) return true;
+    }
+    const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
+    if (changedNodes.length > 0) return changedNodes.every(isInjectionDomNode);
+    const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
+    if (!targetEl) return false;
+    if (targetEl.closest?.(`[${TRANS_BLOCK_ATTR}="1"]`)) return true;
+    if (targetEl.closest?.(`[${MEDIA_WRAP_ATTR}]`)) return true;
+    return targetEl.id === STYLE_ID;
+  };
+
   const setupMessageTranslationUi = () => {
     ensureStyle();
     let scheduled = false;
     const schedule = () => {
       if (scheduled) return;
       scheduled = true;
+      //这是消息列表翻译最常用的防抖延时。DOM 变化后不会立刻翻译，而是等 200ms 再批量执行 renderTranslationUiForMessages()：
       window.setTimeout(() => {
         scheduled = false;
         renderTranslationUiForMessages().catch(() => {});
-      }, 350);
+      }, 100);
     };
     const bindObserver = () => {
       const main = ctx.getElement_ChatMain?.();
       if (!main) {
-        window.setTimeout(bindObserver, 1000);
+        window.setTimeout(bindObserver, 2000);
         return;
       }
-      const observer = new MutationObserver(schedule);
+      const observer = new MutationObserver((mutations) => {
+        let shouldSchedule = false;
+        for (const mutation of mutations) {
+          if (isTranslationInjectionMutation(mutation)) continue;
+          shouldSchedule = true;
+          break;
+        }
+        if (shouldSchedule) schedule();
+      });
       observer.observe(main, { childList: true, subtree: true, characterData: true });
       schedule();
     };
@@ -882,7 +1001,8 @@
     ctx.addEventListenerOnRouteChange?.(() => {
       translateEpoch += 1;
       langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
-      window.setTimeout(() => renderTranslationUiForMessages({ force: true }).catch(() => {}), 600);
+      //切换聊天后延迟强制重跑翻译
+      window.setTimeout(() => renderTranslationUiForMessages({ force: true }).catch(() => {}), 100);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') schedule();
