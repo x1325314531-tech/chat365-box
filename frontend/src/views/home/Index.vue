@@ -28,7 +28,7 @@
         </div>
       </div>
 
-      <div style="height:15px;width:100%" @click="onDbgTap"></div>
+      <div style="height:10px;width:100%" @click="onDbgTap"></div>
       
       <!-- 退出按钮 -->
       <div class="logout-button" v-if="isLogout" @click="handleLogout">
@@ -119,7 +119,7 @@ const menuItems = ref([
   { id: 'tikTok', name:'tikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
   { id: 'messenger', name:'messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
   { id: 'instagram', name:'instagram', icon: instagram, path:'/home/instagram', unreadCount:0},
-  // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
+  { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
 
