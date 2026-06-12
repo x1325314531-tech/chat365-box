@@ -89,6 +89,7 @@ import browserIcon from '@/assets/svgs/platform.svg';
 import talkNowIcon from  '@/assets/svgs/talknow.svg';
 import messengerIcon from '@/assets/svgs/messenger.svg';
 import instagram from '@/assets/svgs/instagram.svg';
+import lineIcon from '@/assets/svgs/line.svg';
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -119,6 +120,7 @@ const menuItems = ref([
   { id: 'tikTok', name:'tikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
   { id: 'messenger', name:'messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
   { id: 'instagram', name:'instagram', icon: instagram, path:'/home/instagram', unreadCount:0},
+  { id: 'line', name:'line', icon: lineIcon, path:'/home/line', unreadCount:0},
   // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
@@ -162,6 +164,7 @@ const updateActiveMenu = () => {
   else if (path.includes('tiktok')) activeMenu.value = 'tikTok';
   else if (path.includes('messenger')) activeMenu.value = 'messenger';
   else if (path.includes('instagram')) activeMenu.value = 'instagram';
+  else if (path.includes('line')) activeMenu.value = 'line';
   else if (path.includes('browser')) activeMenu.value = 'browser';
   else activeMenu.value = '';
 };

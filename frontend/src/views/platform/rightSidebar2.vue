@@ -7,6 +7,7 @@ import { onBeforeUnmount, onMounted, computed, ref, watch } from 'vue';
 import tiktokIcon from '@/assets/svgs/tiktok.svg';
 import messagerIcon from '@/assets/svgs/messenger.svg';
 import InstagramIcon from '@/assets/svgs/instagram.svg';
+import lineIcon from '@/assets/svgs/line.svg';
 const { t } = useI18n();
 
 const props = defineProps({
@@ -49,6 +50,7 @@ const isX = computed(() => normalizedPlatform.value === 'x');
 const isTiktok = computed(() => normalizedPlatform.value === 'tiktok');
 const isMessenger = computed(() => normalizedPlatform.value === 'messenger');
 const isInstagram = computed(() => normalizedPlatform.value === 'instagram');
+const isLine = computed(() => normalizedPlatform.value === 'line');
 const emits = defineEmits(['open-drawer', 'open-messenger-inbox']);
 
 const aiConfig = ref(null);
@@ -302,6 +304,33 @@ defineExpose({
           </div>
         </div>
         <span class="label">Messages</span>
+      </div>
+         <div
+        v-else-if="isLine"
+        class="menu-item messenger-item messenger-inbox-item"
+        :class="{ 'messenger-ripple-playing': messengerRipplePlaying }"
+        role="button"
+        tabindex="0"
+        aria-label="打开 LINE 私信"
+        @click="handleMessengerShortcutClick"
+        @keydown.enter.prevent="handleMessengerShortcutClick"
+      >
+        <div class="messenger-icon-outer">
+          <span class="messenger-ripple-ring messenger-ripple-ring--d0" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d1" aria-hidden="true" />
+          <span class="messenger-ripple-ring messenger-ripple-ring--d2" aria-hidden="true" />
+          <div class="icon-wrapper messenger-icon">
+            <img
+              :src="lineIcon"
+              class="messenger-platform-img"
+              width="22"
+              height="22"
+              alt=""
+              draggable="false"
+            />
+          </div>
+        </div>
+        <span class="label">Messages </span>
       </div>
       <!-- AI 润色按钮 -->
       <div
