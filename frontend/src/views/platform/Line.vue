@@ -140,7 +140,7 @@ const lineUserIdFromWebview = ref('');
 const sidebarDebugVisible = ref(false);
 const sidebarDebugUnlockCount = ref(0);
 
-const INSTAGRAM_HOME_URL = 'https://manager.line.biz/';
+const LINE_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
 
 const onSidebarDebugUnlockClick = () => {
   if (sidebarDebugVisible.value) return;
@@ -248,7 +248,7 @@ const syncThreadFromActiveWebviewForPersona = async () => {
 };
 
 const handleOpenMessagesInbox = async () => {
-  await openUrlByMerge(INSTAGRAM_HOME_URL);
+  await openUrlByMerge(LINE_HOME_URL);
 };
 
 const openUrlByMerge = async (url) => {

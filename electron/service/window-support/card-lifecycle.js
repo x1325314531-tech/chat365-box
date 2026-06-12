@@ -1,4 +1,6 @@
 'use strict';
+const LINE_EXTENSION_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
+const LINE_MANAGER_HOME_URL = 'https://manager.line.biz/';
 // allowSessionViewDisplay：解决会话页面会挡住设置页面的问题。
 // selectSessionToken：解决会话新旧交叉叠加。
 function bumpSessionToken(app) {
@@ -21,6 +23,13 @@ function staleResult(app, Log, reason, requestToken) {
   return { status: true, message: '忽略过期切换请求' };
 }
 
+async function loadUrlAfterExtensionsReady(view, url) {
+  if (String(url || '').startsWith('chrome-extension://') && view?.__chat365_extensionsReady) {
+    await view.__chat365_extensionsReady;
+  }
+  return view.webContents.loadURL(url);
+}
+
 async function findCardWithPlatformFallback(app, { cardId, platform, accountId }) {
   const query = { card_id: cardId, platform, account_id: accountId };
   let cardInfo = await app.sdb.selectOne('cards', query);
@@ -30,6 +39,18 @@ async function findCardWithPlatformFallback(app, { cardId, platform, accountId }
     const matchedCard = allCards.find((card) => card.platform.toLowerCase() === String(platform || '').toLowerCase());
     if (matchedCard) {
       cardInfo = matchedCard;
+    }
+  }
+
+  if (
+    cardInfo &&
+    String(cardInfo.platform || platform || '').toLowerCase() === 'line' &&
+    String(cardInfo.platform_url || '').trim() !== LINE_EXTENSION_HOME_URL
+  ) {
+    const oldUrl = String(cardInfo.platform_url || '').trim();
+    if (!oldUrl || oldUrl === 'https://manager.line.biz' || oldUrl === LINE_MANAGER_HOME_URL) {
+      cardInfo.platform_url = LINE_EXTENSION_HOME_URL;
+      await app.sdb.update('cards', { platform_url: LINE_EXTENSION_HOME_URL }, { card_id: cardInfo.card_id, platform: cardInfo.platform });
     }
   }
 
@@ -94,7 +115,7 @@ async function refreshCard(args, helpers) {
     const id = view.webContents.id;
     await app.sdb.update('cards', { window_id: id }, { card_id: cardId });
     await loadConfig(cardId);
-    await view.webContents.loadURL(cardInfo.platform_url);
+    await loadUrlAfterExtensionsReady(view, cardInfo.platform_url);
     // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 addListener(旧卡) 盖住新会话。
     const latest = await findCardWithPlatformFallback(app, args);
     if (latest && latest.active_status === 'true') {
@@ -200,7 +221,7 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
     view.setVisible(false);
     return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
   }
-  await view.webContents.loadURL(cardInfo.platform_url);
+  await loadUrlAfterExtensionsReady(view, cardInfo.platform_url);
   if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
     view.setVisible(false);
     return staleResult(app, Log, '忽略过期切换请求（loadURL 后）', currentToken);
@@ -233,7 +254,7 @@ async function initCard(args, { app, createWebView, loadConfig, Log }) {
   const id = view.webContents.id;
   await app.sdb.update('cards', { window_id: id }, { card_id: cardId, platform });
   await loadConfig(cardId);
-  await view.webContents.loadURL(cardInfo.platform_url);
+  await loadUrlAfterExtensionsReady(view, cardInfo.platform_url);
   return { status: true, message: '启动会话成功' };
 }
 
@@ -268,7 +289,7 @@ async function openCardWithUrl(args, { app, createWebView, loadConfig, addListen
   if (currentView && !currentView.webContents.isDestroyed()) {//会话已存在
     safeBackfillPlatformUrl();
     const tLoadUrlStart = nowMs();
-    const loadUrlPromise = currentView.webContents.loadURL(url);
+    const loadUrlPromise = loadUrlAfterExtensionsReady(currentView, url);
     if (canDisplaySessionView) {
       safeAddListener(currentView);
     } else {
@@ -286,7 +307,7 @@ async function openCardWithUrl(args, { app, createWebView, loadConfig, addListen
   const id = view.webContents.id;
   await loadConfig(cardId);
   const tLoadUrlStart = nowMs();
-  const loadUrlPromise = view.webContents.loadURL(url);
+  const loadUrlPromise = loadUrlAfterExtensionsReady(view, url);
   await Promise.all([
     app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey }),
     app.sdb.update(
