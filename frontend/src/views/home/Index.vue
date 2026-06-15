@@ -28,7 +28,7 @@
         </div>
       </div>
 
-      <div style="height:10px;width:100%" @click="onDbgTap"></div>
+      <div style="height:15px;width:100%" @click="onDbgTap"></div>
       
       <!-- 退出按钮 -->
       <div class="logout-button" v-if="isLogout" @click="handleLogout">
@@ -89,6 +89,7 @@ import browserIcon from '@/assets/svgs/platform.svg';
 import talkNowIcon from  '@/assets/svgs/talknow.svg';
 import messengerIcon from '@/assets/svgs/messenger.svg';
 import instagram from '@/assets/svgs/instagram.svg';
+import lineIcon from '@/assets/svgs/line.svg';
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -116,10 +117,11 @@ const menuItems = ref([
   { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
   { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
   { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
-  { id: 'tikTok', name:'tikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
-  { id: 'messenger', name:'messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
-  { id: 'instagram', name:'instagram', icon: instagram, path:'/home/instagram', unreadCount:0},
-  { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
+  { id: 'tikTok', name:'TikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
+  { id: 'messenger', name:'Messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
+  { id: 'instagram', name:'Instagram', icon: instagram, path:'/home/instagram', unreadCount:0},
+  { id: 'line', name:'Line', icon: lineIcon, path:'/home/line', unreadCount:0},
+  // { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
   //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
 ]);
 
@@ -162,6 +164,7 @@ const updateActiveMenu = () => {
   else if (path.includes('tiktok')) activeMenu.value = 'tikTok';
   else if (path.includes('messenger')) activeMenu.value = 'messenger';
   else if (path.includes('instagram')) activeMenu.value = 'instagram';
+  else if (path.includes('line')) activeMenu.value = 'line';
   else if (path.includes('browser')) activeMenu.value = 'browser';
   else activeMenu.value = '';
 };
