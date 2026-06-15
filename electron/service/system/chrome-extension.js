@@ -10,6 +10,11 @@ const { Service } = require('../../lib/framework');
 const { getSystemFeatureConfig } = require('./config');
 
 class ChromeExtensionService extends Service {
+  constructor(ctx) {
+    super(ctx);
+    this.loadedSessionKeys = new Set();
+  }
+
   async init() {
     const cfg = getSystemFeatureConfig('chromeExtension');
     if (!cfg || cfg.enable === false) {
@@ -32,19 +37,42 @@ class ChromeExtensionService extends Service {
     return path.join(app.getAppPath(), variablePath, 'extraResources', 'chromeExtension');
   }
 
-  async load(extensionId = '') {
+  getExtensionPath(extensionId = '') {
     if (_.isEmpty(extensionId)) {
+      return '';
+    }
+    return path.join(this.getDirectory(), extensionId);
+  }
+
+  async load(extensionId = '', targetSession = session.defaultSession, sessionKey = 'default') {
+    if (_.isEmpty(extensionId) || !targetSession || typeof targetSession.loadExtension !== 'function') {
       return false;
     }
 
     try {
-      const extensionPath = path.join(this.getDirectory(), extensionId);
+      const extensionPath = this.getExtensionPath(extensionId);
+      if (!fs.existsSync(path.join(extensionPath, 'manifest.json'))) {
+        Log.info('[system:chrome-extension] manifest missing extensionId:%s, path:%s', extensionId, extensionPath);
+        return false;
+      }
+      const cacheKey = `${String(sessionKey || 'default')}:${extensionId}`;
+      if (this.loadedSessionKeys.has(cacheKey)) {
+        return true;
+      }
       Log.info('[system:chrome-extension] extensionPath:', extensionPath);
-      await session.defaultSession.loadExtension(extensionPath, { allowFileAccess: true });
+      await targetSession.loadExtension(extensionPath, { allowFileAccess: true });
+      this.loadedSessionKeys.add(cacheKey);
       return true;
     } catch (e) {
       Log.info('[system:chrome-extension] load error extensionId:%s, errorInfo:%s', extensionId, e.toString());
       return false;
+    }
+  }
+
+  async loadAll(targetSession = session.defaultSession, sessionKey = 'default') {
+    const extensionIds = this.getAllIds();
+    for (let i = 0; i < extensionIds.length; i++) {
+      await this.load(extensionIds[i], targetSession, sessionKey);
     }
   }
 

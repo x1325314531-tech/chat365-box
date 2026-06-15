@@ -142,9 +142,13 @@ function readChat365CardIdFromArgv() {
   return arg ? arg.slice(CHAT365_CARD_ID_ARG_PREFIX.length) : '';
 }
 const CHAT365_CARD_ID = readChat365CardIdFromArgv();
+const IS_CHROME_EXTENSION_PAGE = window.location.protocol === 'chrome-extension:';
+const LINE_CHROME_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
+const IS_LINE_CHROME_EXTENSION_PAGE =
+  IS_CHROME_EXTENSION_PAGE && window.location.hostname === LINE_CHROME_EXTENSION_ID;
 
 // ========== contextBridge：暴露 API 给渲染进程 ==========
-contextBridge.exposeInMainWorld('electronAPI', {
+const electronAPI = {
   cardId: CHAT365_CARD_ID,
   ipcRenderer: {
     send: (channel, ...args) => ipcRenderer.send(channel, ...args),
@@ -274,11 +278,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('db-bulk-put', { tableName, dataArray });
   }
 
-});
+};
+
+const lineExtensionElectronAPI = {
+  cardId: CHAT365_CARD_ID,
+  ipcRenderer: electronAPI.ipcRenderer,
+  showNotification: electronAPI.showNotification,
+  getUserInfo: electronAPI.getUserInfo,
+  getTranslateConfigNew: (args) => ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', args),
+};
+
+if (IS_LINE_CHROME_EXTENSION_PAGE) {
+  contextBridge.exposeInMainWorld('electronAPI', lineExtensionElectronAPI);
+} else if (!IS_CHROME_EXTENSION_PAGE) {
+  contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+}
 
 //requestScriptInjection 在同文件被调用了 3 次（其中 2 次是兜底监听），目的是尽快调用execute-js-operation，且保证只运行一次！
 let hasRequestedScriptInjection = false;
 const requestScriptInjection = () => {
+  if (IS_CHROME_EXTENSION_PAGE && !IS_LINE_CHROME_EXTENSION_PAGE) return;
   if (hasRequestedScriptInjection) return;
   const currentURL = window.location.href;
   if (!currentURL || currentURL === 'about:blank') return;
@@ -295,6 +314,7 @@ window.addEventListener('load', requestScriptInjection, { once: true });
 // ========== 全局渲染进程错误上报 ==========
 // 捕获未处理的同步错误（JS 运行时错误）
 window.addEventListener('error', (event) => {
+  if (IS_CHROME_EXTENSION_PAGE) return;
   ipcRenderer.send('renderer-log-error', {
     type: 'window-error',
     message: event.message,
@@ -308,6 +328,7 @@ window.addEventListener('error', (event) => {
 
 // 捕获未处理的 Promise rejection
 window.addEventListener('unhandledrejection', (event) => {
+  if (IS_CHROME_EXTENSION_PAGE) return;
   const reason = event.reason;
   ipcRenderer.send('renderer-log-error', {
     type: 'unhandled-rejection',

@@ -127,6 +127,7 @@ const DEFAULT_PLATFORMS = [
   { platform: 'X', url: 'https://x.com/' },
   { platform: 'Messenger', url: 'https://www.messenger.com/' },
   { platform: 'Instagram', url: 'https://www.instagram.com/' },
+  { platform: 'Line', url: 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html' },
 ];
 
 

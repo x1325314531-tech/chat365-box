@@ -2,6 +2,7 @@
 
 const path = require('path');
 const { BrowserWindow, WebContentsView } = require('electron');
+const { logger: Log } = require('ee-core/log');
 const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
 const {
@@ -191,7 +192,7 @@ function addListener(view, { app, isPackaged, getLayoutState }) {
  */
 function createWebView(cardId) {
   const safeCardId = String(cardId || '').trim();
-  return new WebContentsView({
+  const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
       devTools: true,
@@ -202,6 +203,8 @@ function createWebView(cardId) {
       preload: path.join(__dirname, '../../preload/bridge.js')
     },
   });
+  view.__chat365_cardId = safeCardId;
+  return view;
 }
 
 function generateRandomDesktopUA() {
