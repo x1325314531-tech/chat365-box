@@ -36,7 +36,7 @@ const props = defineProps({
 });
 
 const emits = defineEmits(['open-drawer']);
-
+const  iSNotes =ref(false);
 const translationConfig = ref(null);
 const isLoading = ref(false);
 
@@ -197,6 +197,7 @@ defineExpose({
 
       <!-- 人设话术指引 -->
       <div
+        v-if="iSNotes"
         class="menu-item script-guide-item"
         :class="{ active: props.scriptGuideVisible }"
         @click="handleScriptGuideClick"

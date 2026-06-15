@@ -40,7 +40,7 @@ const props = defineProps({
     default: ''
   }
 });
-
+ const iSNotes = ref(false);
 const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
 
 const platformHintText = computed(() => {
@@ -370,6 +370,7 @@ defineExpose({
       </div>
       <!-- 人设话术指引 -->
       <div
+        v-if="isFacebook&&iSNotes"
         class="menu-item script-guide-item"
         :class="{ active: props.scriptGuideVisible }"
         @click="handleScriptGuideClick"
