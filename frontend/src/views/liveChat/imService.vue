@@ -1271,11 +1271,21 @@ const handleMessageInputChange = () => {
     return;
   }
 
-  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_POLISH) {
+  if (fyType === Chat365FyType.NORMAL_PREVIEW) {
     if (previewTimer) clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
       void refreshTranslatePanelsForInput();
     }, 800);
+    return;
+  }
+
+  if (fyType === Chat365FyType.AI_POLISH) {
+    if (previewTimer) {
+      clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    closeNormalPreviewPanel();
+    closeAiPolishPanel();
     return;
   }
 
@@ -1589,14 +1599,11 @@ const sendTextMessage = async () => {
   }
 
   if (fyType === Chat365FyType.AI_POLISH) {
-    if (aiPolishOptions.value.length) {
+    if (aiPolishVisible.value && aiPolishOptions.value.length) {
       sendFromAiPolishPanel(aiPolishSelectedIndex.value);
       return;
     }
     await refreshTranslatePanelsForInput();
-    if (aiPolishOptions.value.length) {
-      sendFromAiPolishPanel(aiPolishSelectedIndex.value);
-    }
     return;
   }
 
