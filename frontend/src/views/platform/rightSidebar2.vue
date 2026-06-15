@@ -24,6 +24,11 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  /** 人设话术指引面板是否激活 */
+  scriptGuideVisible: {
+    type: Boolean,
+    default: false
+  },
   /** 会话 URL 解析出的线程 ChatId，随 webview-url-changed 更新 */
   sessionChatId: {
     type: String,
@@ -109,6 +114,10 @@ const handleAiClick = async () => {
 
 const handlePersonaClick = () => {
   emits('open-drawer', 'persona');
+};
+
+const handleScriptGuideClick = () => {
+  emits('open-drawer', 'script-guide');
 };
 
 const messengerRipplePlaying = ref(false);
@@ -359,7 +368,30 @@ defineExpose({
         </div>
         <span class="label">画像</span>
       </div>
-
+      <!-- 人设话术指引 -->
+      <div
+        class="menu-item script-guide-item"
+        :class="{ active: props.scriptGuideVisible }"
+        @click="handleScriptGuideClick"
+      >
+        <div class="icon-wrapper script-guide-icon-bg">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <!-- 对话气泡 -->
+            <path
+              d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+              fill="white"
+              opacity="0.92"
+            />
+            <!-- 气泡内文字线条 -->
+            <line x1="5.5" y1="8.5" x2="13.5" y2="8.5" stroke="#f97316" stroke-width="1.4" stroke-linecap="round"/>
+            <line x1="5.5" y1="11" x2="10.5" y2="11" stroke="#f97316" stroke-width="1.4" stroke-linecap="round"/>
+            <!-- 灯泡（右下角） -->
+            <circle cx="19" cy="18" r="3.2" fill="#fbbf24"/>
+            <path d="M19 16.2v1.6M18 19.2h2" stroke="#f97316" stroke-width="1.2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <span class="label">话术</span>
+      </div>
       <p v-if="platformHintText" class="platform-hint" role="alert">{{ platformHintText }}</p>
     </div>
   </div>
@@ -448,6 +480,27 @@ defineExpose({
 .persona-item .label {
   color: #409eff;
   font-weight: 500;
+}
+
+.script-guide-icon-bg {
+  background: linear-gradient(135deg, #f97316 0%, #fbbf24 100%) !important;
+  color: white !important;
+  box-shadow: 0 4px 10px rgba(249, 115, 22, 0.25);
+}
+
+.script-guide-item:hover .icon-wrapper {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(249, 115, 22, 0.35);
+}
+
+.script-guide-item .label {
+  color: #f97316;
+  font-weight: 500;
+}
+
+.script-guide-item.active .icon-wrapper {
+  outline: 2px solid #f97316;
+  outline-offset: 2px;
 }
 
 .ai-logo {

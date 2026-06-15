@@ -1,6 +1,10 @@
 'use strict';
+const ChromeExtensionService = require('../system/chrome-extension');
+
+const LINE_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
 const LINE_EXTENSION_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
 const LINE_MANAGER_HOME_URL = 'https://manager.line.biz/';
+const chromeExtensionService = new ChromeExtensionService({});
 // allowSessionViewDisplay：解决会话页面会挡住设置页面的问题。
 // selectSessionToken：解决会话新旧交叉叠加。
 function bumpSessionToken(app) {
@@ -23,8 +27,24 @@ function staleResult(app, Log, reason, requestToken) {
   return { status: true, message: '忽略过期切换请求' };
 }
 
+function isLineExtensionUrl(url) {
+  try {
+    const u = new URL(String(url || ''));
+    return u.protocol === 'chrome-extension:' && u.hostname === LINE_EXTENSION_ID;
+  } catch (_) {
+    return false;
+  }
+}
+
 async function loadUrlAfterExtensionsReady(view, url) {
-  if (String(url || '').startsWith('chrome-extension://') && view?.__chat365_extensionsReady) {
+  if (isLineExtensionUrl(url) && view?.webContents?.session) {
+    if (!view.__chat365_extensionsReady) {
+      const cardId = String(view.__chat365_cardId || '').trim();
+      view.__chat365_extensionsReady = chromeExtensionService.loadAll(
+        view.webContents.session,
+        cardId ? `persist:${cardId}` : 'session-webview'
+      );
+    }
     await view.__chat365_extensionsReady;
   }
   return view.webContents.loadURL(url);

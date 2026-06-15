@@ -34,6 +34,7 @@
         platform="facebook"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
+        :script-guide-visible="scriptGuideVisible"
         :session-chat-id="sessionChatIdFromUrl"
         :session-key="sessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
@@ -97,6 +98,22 @@
       />
     </div>
 
+    <!-- Script Guide drawer -->
+    <div
+      v-if="scriptGuideVisible"
+      class="script-guide-drawer-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <ScriptGuide
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="sessionChatIdFromUrl"
+        :app-user-id="messengerUserIdFromWebview"
+        platform="FaceBook"
+        @close="scriptGuideVisible = false"
+      />
+    </div>
+
     <div
       v-if="isVisibleForTranslateSetting"
       class="drawer-right-translate-setting-container"
@@ -134,6 +151,7 @@ import SessionSettings from "@/views/components/SessionSettings.vue";
 import rightSidebar2 from "@/views/platform/rightSidebar2.vue";
 import drawerRightTranslateSetting from "@/views/drawerRight/drawerRightTranslateSetting/index.vue";
 import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFaceBook.vue";
+import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
@@ -150,6 +168,7 @@ const rightSidebarRef = ref(null);
 /** 右侧翻译设置抽屉是否显示（外层 v-if；与画像抽屉互斥） */
 const isVisibleForTranslateSetting = ref(false);
 const personaDrawerVisible = ref(false);
+const scriptGuideVisible = ref(false);
 /** 当前激活的左侧 FaceBook 会话卡片 ID → 传给子组件 card-id */
 const currentCardId = ref('');
 const isMaximized = ref(false);
@@ -694,6 +713,7 @@ const syncActiveChatId = async () => {
 const initFaceBookSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
   isVisibleForTranslateSetting.value = false;
+  scriptGuideVisible.value = false;
   aiDrawerNavNonce.value += 1;
   drawerTranslateSettingTarget.value = 'send';
   sessionChatIdFromUrl.value = '';
@@ -723,6 +743,7 @@ const handleOpenDrawer = async (id) => {
     if (nextVisible) {
       await syncActiveChatId();
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
     isVisibleForTranslateSetting.value = nextVisible;
   } else if (id === 'persona') {
@@ -731,8 +752,17 @@ const handleOpenDrawer = async (id) => {
       await syncActiveChatId();
       await syncMessengerThreadFromActiveWebviewForPersona();
       isVisibleForTranslateSetting.value = false;
+      scriptGuideVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
+  } else if (id === 'script-guide') {
+    const nextVisible = !scriptGuideVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      isVisibleForTranslateSetting.value = false;
+      personaDrawerVisible.value = false;
+    }
+    scriptGuideVisible.value = nextVisible;
   }
 };
 
@@ -811,6 +841,7 @@ onMounted(() => {
     // 互斥逻辑：打开翻译设置抽屉时关闭画像抽屉
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
 
     drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
@@ -836,8 +867,8 @@ onMounted(() => {
   runFacebookControllerExample();
 });
 
-watch([isVisibleForTranslateSetting, personaDrawerVisible], ([aiVis, personaVis]) => {
-    const isAnyDrawerOpen = aiVis || personaVis;
+watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], ([aiVis, personaVis, scriptVis]) => {
+    const isAnyDrawerOpen = aiVis || personaVis || scriptVis;
     const reservedWidth = isAnyDrawerOpen
       ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
       : RIGHT_SIDEBAR_WIDTH;
@@ -981,7 +1012,8 @@ onBeforeUnmount(() => {
 }
 
 .persona-drawer-container,
-.drawer-right-translate-setting-container {
+.drawer-right-translate-setting-container,
+.script-guide-drawer-container {
   width: 330px;
   height: 100%;
   min-height: 0;

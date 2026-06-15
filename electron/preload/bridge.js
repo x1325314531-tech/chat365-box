@@ -143,6 +143,9 @@ function readChat365CardIdFromArgv() {
 }
 const CHAT365_CARD_ID = readChat365CardIdFromArgv();
 const IS_CHROME_EXTENSION_PAGE = window.location.protocol === 'chrome-extension:';
+const LINE_CHROME_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
+const IS_LINE_CHROME_EXTENSION_PAGE =
+  IS_CHROME_EXTENSION_PAGE && window.location.hostname === LINE_CHROME_EXTENSION_ID;
 
 // ========== contextBridge：暴露 API 给渲染进程 ==========
 const electronAPI = {
@@ -277,14 +280,24 @@ const electronAPI = {
 
 };
 
-if (!IS_CHROME_EXTENSION_PAGE) {
+const lineExtensionElectronAPI = {
+  cardId: CHAT365_CARD_ID,
+  ipcRenderer: electronAPI.ipcRenderer,
+  showNotification: electronAPI.showNotification,
+  getUserInfo: electronAPI.getUserInfo,
+  getTranslateConfigNew: (args) => ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', args),
+};
+
+if (IS_LINE_CHROME_EXTENSION_PAGE) {
+  contextBridge.exposeInMainWorld('electronAPI', lineExtensionElectronAPI);
+} else if (!IS_CHROME_EXTENSION_PAGE) {
   contextBridge.exposeInMainWorld('electronAPI', electronAPI);
 }
 
 //requestScriptInjection 在同文件被调用了 3 次（其中 2 次是兜底监听），目的是尽快调用execute-js-operation，且保证只运行一次！
 let hasRequestedScriptInjection = false;
 const requestScriptInjection = () => {
-  if (IS_CHROME_EXTENSION_PAGE) return;
+  if (IS_CHROME_EXTENSION_PAGE && !IS_LINE_CHROME_EXTENSION_PAGE) return;
   if (hasRequestedScriptInjection) return;
   const currentURL = window.location.href;
   if (!currentURL || currentURL === 'about:blank') return;

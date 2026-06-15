@@ -488,6 +488,9 @@ function registerWindowReadyIpc({
       if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
         return 'TikTok';
       }
+      if (host === 'ophjlpahpchlmihnnnihgmmeilfjmjjc') {
+        return 'Line';
+      }
     } catch (_) {}
     return '';
   }

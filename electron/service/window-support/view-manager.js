@@ -4,7 +4,6 @@ const path = require('path');
 const { BrowserWindow, WebContentsView } = require('electron');
 const { logger: Log } = require('ee-core/log');
 const { resolveMainWindow } = require('../../lib/main-window');
-const ChromeExtensionService = require('../system/chrome-extension');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
 const {
   gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 URL 协议选出一条节点（不发起网络请求）
@@ -13,8 +12,6 @@ const {
   gost_stopGostProxyChain, // 结束该 webContents 上的 gost 子进程并清空 ctx
   gost_toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules
 } = require('../../utils/TwoLevelProxyChain');
-
-const chromeExtensionService = new ChromeExtensionService({});
 
 function resizeView(mainWin, view, layout = {}) {
   if (!(mainWin && view)) {
@@ -206,11 +203,7 @@ function createWebView(cardId) {
       preload: path.join(__dirname, '../../preload/bridge.js')
     },
   });
-  view.__chat365_extensionsReady = chromeExtensionService
-    .loadAll(view.webContents.session, safeCardId ? `persist:${safeCardId}` : 'session-webview')
-    .catch((error) => {
-      Log.info('[createWebView] load chrome extensions failed:', error?.message || error);
-    });
+  view.__chat365_cardId = safeCardId;
   return view;
 }
 

@@ -7,7 +7,7 @@
           title="Line"
           @open-settings="handleOpenSettings"
           @layout-change="handleLayoutChange"
-          @active-card-change="handleActiveInstagramCardChange"
+          @active-card-change="handleActiveLineCardChange"
         />
       </div>
       <div class="right-div">
@@ -34,6 +34,7 @@
         platform="Line"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
+        :script-guide-visible="scriptGuideVisible"
         :session-chat-id="sessionChatIdFromUrl"
         :session-key="sessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
@@ -89,6 +90,20 @@
     </div>
 
     <div
+      v-if="scriptGuideVisible"
+      class="script-guide-drawer-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <ScriptGuide
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="sessionChatIdFromUrl"
+        platform="Line"
+        @close="scriptGuideVisible = false"
+      />
+    </div>
+
+    <div
       v-if="isVisibleForTranslateSetting"
       class="drawer-right-translate-setting-container"
       :style="{ order: isMaximized ? 1 : 3 }"
@@ -96,7 +111,7 @@
       <drawerRightTranslateSetting
         v-if="currentCardId"
         :key="`${currentCardId}-${String(sessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
-        platform="Instagram"
+        platform="Line"
         :card-id="currentCardId"
         :session-key="sessionKeyFromWebview"
         :target="drawerTranslateSettingTarget"
@@ -116,6 +131,7 @@ import SessionSettings from '@/views/components/SessionSettings.vue';
 import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import UserPersonaMessenger from "@/views/drawerRight/UserPersona/UserPersonaMessenger.vue";
+import ScriptGuide from '@/views/scriptGuide/index.vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 
@@ -129,6 +145,7 @@ const isPlacedTop = ref(false);
 const rightSidebarRef = ref(null);
 const isVisibleForTranslateSetting = ref(false);
 const personaDrawerVisible = ref(false);
+const scriptGuideVisible = ref(false);
 const currentCardId = ref('');
 const isMaximized = ref(false);
 const drawerTranslateSettingTarget = ref('send');
@@ -214,7 +231,7 @@ const jsOnActiveCard = async (code, emptyTip = '请先在左侧选择一个 Line
   });
 };
 
-const parseInstagramThreadIdFromUrl = (href) => {
+const parseLineThreadIdFromUrl = (href) => {
   const s = String(href || '').trim();
   if (!s) return '';
   try {
@@ -242,7 +259,7 @@ const syncThreadFromActiveWebviewForPersona = async () => {
   if (!jsRes?.status) return;
   const d = jsRes.data;
   const href = d && typeof d === 'object' && d.href != null ? String(d.href) : '';
-  const tid = parseInstagramThreadIdFromUrl(href);
+  const tid = parseLineThreadIdFromUrl(href);
   if (!tid) return;
   sessionChatIdFromUrl.value = tid;
 };
@@ -277,7 +294,7 @@ const test_refreshSession = async () => {
   const accountId = userInfo.accountId;
   const active = await getActiveCard();
   if (!active) {
-    ElMessage.warning('请先在左侧选择一个 Instagram 会话');
+    ElMessage.warning('请先在左侧选择一个 Line 会话');
     return;
   }
   const cardId = active.card_id || active.cardId;
@@ -329,7 +346,7 @@ const test_scriptRefresh = async () => {
   }
 
   const injectResult = await sendToActiveCard('line-debug-reinject-scripts', {
-    from: 'Instagram.vue',
+    from: 'Line.vue',
     triggeredAt: Date.now(),
   });
   if (!injectResult) return;
@@ -361,7 +378,7 @@ const test_deleteScripts = async () => {
     await showSystemDialog('删除脚本失败', `执行失败：${clearRes?.message || '未知错误'}`);
     return;
   }
-  await showSystemDialog('删除脚本完成', '已清理 Instagram 注入状态与已挂载 UI；已绑定的页面事件需刷新页面后才能完全释放。');
+  await showSystemDialog('删除脚本完成', '已清理 Line 注入状态与已挂载 UI；已绑定的页面事件需刷新页面后才能完全释放。');
 };
 
 const INSTAGRAM_PAGE_HTML_CODE = 'document.documentElement.outerHTML';
@@ -510,7 +527,7 @@ const test_inputDoc = async () => {
 
 const test_handleLocationMonitor = async () => {
   const injectResult = await sendToActiveCard('line-location-monitor', {
-    from: 'Instagram.vue',
+    from: 'Line.vue',
     triggeredAt: Date.now(),
   });
   if (!injectResult) return;
@@ -521,7 +538,7 @@ const test_handleLocationMonitor = async () => {
 
 const test_handleBehaviorMonitor = async () => {
   const injectResult = await sendToActiveCard('line-behavior-monitor', {
-    from: 'Instagram.vue',
+    from: 'Line.vue',
     triggeredAt: Date.now(),
   });
   if (!injectResult) return;
@@ -532,7 +549,7 @@ const test_handleBehaviorMonitor = async () => {
 
 const test_handleAutoHandle = async () => {
   const injectResult = await sendToActiveCard('line-auto-handle', {
-    from: 'Instagram.vue',
+    from: 'Line.vue',
     triggeredAt: Date.now(),
   });
   if (!injectResult) return;
@@ -543,7 +560,7 @@ const test_handleAutoHandle = async () => {
 
 const test_setUserNickname = async () => {
   const injectResult = await sendToActiveCard('line-set-user-nickname', {
-    from: 'Instagram.vue',
+    from: 'Line.vue',
     triggeredAt: Date.now(),
   });
   if (!injectResult) return;
@@ -555,15 +572,15 @@ const test_setUserNickname = async () => {
 const test_openScriptDebug = async () => {
   const activeCard = await getActiveCard();
   if (!activeCard) {
-    ElMessage.warning('请先在左侧选择一个 Instagram 会话');
+    ElMessage.warning('请先在左侧选择一个 Line 会话');
     return;
   }
   const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
   try {
     const res = await ipc.invoke('controller.sysDialogCtr.showDialogDebug', {
-      title: '脚本调试 · Instagram',
+      title: '脚本调试 · Line',
       cardId,
-      platform: 'Instagram',
+      platform: 'Line',
       widthPercent: 60,
       heightPercent: 70,
       initialScript: `(() => {
@@ -592,7 +609,7 @@ const syncActiveChatId = async () => {
   }
 };
 
-const initInstagramSessionUiForActiveCard = async (targetCard) => {
+const initLineSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
   isVisibleForTranslateSetting.value = false;
   aiDrawerNavNonce.value += 1;
@@ -608,13 +625,13 @@ const initInstagramSessionUiForActiveCard = async (targetCard) => {
   }
 };
 
-const handleActiveInstagramCardChange = async (card, _phase) => {
+const handleActiveLineCardChange = async (card, _phase) => {
   const nextId = card ? String(card.card_id || card.cardId || '').trim() : '';
   const prevId = String(currentCardId.value || '').trim();
   if (nextId && prevId && nextId === prevId) {
     return;
   }
-  await initInstagramSessionUiForActiveCard(card);
+  await initLineSessionUiForActiveCard(card);
 };
 
 const handleOpenDrawer = async (id) => {
@@ -623,6 +640,7 @@ const handleOpenDrawer = async (id) => {
     if (nextVisible) {
       await syncActiveChatId();
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
     isVisibleForTranslateSetting.value = nextVisible;
   } else if (id === 'persona') {
@@ -631,8 +649,17 @@ const handleOpenDrawer = async (id) => {
       await syncActiveChatId();
       await syncThreadFromActiveWebviewForPersona();
       isVisibleForTranslateSetting.value = false;
+      scriptGuideVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
+  } else if (id === 'script-guide') {
+    const nextVisible = !scriptGuideVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      isVisibleForTranslateSetting.value = false;
+      personaDrawerVisible.value = false;
+    }
+    scriptGuideVisible.value = nextVisible;
   }
 };
 
@@ -676,7 +703,7 @@ const receiveCardId = (card) => {
     cardId: card.cardId,
     title: card.title,
     online: card.online,
-    platform: 'Instagram',
+    platform: 'Line',
     activeStatus: true,
   };
   ipc.invoke(ipcApiRoute.addSession, args).then(() => {});
@@ -698,7 +725,7 @@ onMounted(() => {
 
   ipc.on('open-ai-polish-drawer', (_event, data) => {
     const p = String(data?.platform || '').trim();
-    if (p && p !== 'Instagram') return;
+    if (p && p !== 'Line') return;
     const nextCardId = data?.cardId || currentCardId.value;
     const nextSessionChatId = data?.conversationId || sessionChatIdFromUrl.value;
     currentCardId.value = String(nextCardId || '');
@@ -725,8 +752,8 @@ onMounted(() => {
   ipc.on('webview-url-changed', handleWebUrlChanged);
 });
 
-watch([isVisibleForTranslateSetting, personaDrawerVisible], ([aiVis, personaVis]) => {
-  const isAnyDrawerOpen = aiVis || personaVis;
+watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], ([aiVis, personaVis, scriptVis]) => {
+  const isAnyDrawerOpen = aiVis || personaVis || scriptVis;
   const reservedWidth = isAnyDrawerOpen ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH : RIGHT_SIDEBAR_WIDTH;
   ipc
     .invoke('controller.window.setRightOverlayWidth', { width: reservedWidth })
@@ -866,7 +893,8 @@ onBeforeUnmount(() => {
 }
 
 .persona-drawer-container,
-.drawer-right-translate-setting-container {
+.drawer-right-translate-setting-container,
+.script-guide-drawer-container {
   width: 330px;
   height: 100%;
   min-height: 0;
