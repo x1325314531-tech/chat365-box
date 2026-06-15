@@ -227,16 +227,18 @@ class TranslateWorkCtrController {
       if (!result?.success) return result || { success: false, msg: '语音翻译失败' };
 
       let rawData = result.data;
+      Log.info(LOG_PREFIX, '[translateVoice] rawData', rawData);
+
       if (typeof rawData === 'string') {
         const text = rawData.trim();
         if (text.startsWith('{') || text.startsWith('[')) {
-          try { rawData = JSON.parse(text); } catch (_) {}
+          try { rawData = JSON.parse(text); } catch (_) { }
         }
       }
       const translatedContent = String(
         typeof rawData === 'string'
           ? rawData
-          : (rawData?.translatedContent || rawData?.data?.source || rawData?.source || rawData?.translation || rawData?.text || rawData?.result || rawData?.targetText || '')
+          : (rawData?.translatedContent || rawData?.data?.target || rawData?.target || rawData?.translation || rawData?.text || rawData?.result || rawData?.targetText || '')
       ).trim();
       return { success: true, data: { messageId, fromLang, toLang, format, rate, translatedContent, raw: rawData } };
     } catch (error) {
