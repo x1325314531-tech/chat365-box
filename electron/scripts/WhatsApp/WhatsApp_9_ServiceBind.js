@@ -17,6 +17,10 @@
       document.querySelectorAll('span[data-testid="icon-unread-count"]').forEach((el) => {
         const text = String(el.textContent || '').trim();
         if (/^\d+$/.test(text)) {
+          const container = el.closest('div[data-testid="cell-frame-container"]');
+          if (!container || container.querySelector('span[data-testid="archive-refreshed"]')) {
+            return;
+          }
           total += parseInt(text, 10);
         }
       });

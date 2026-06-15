@@ -977,7 +977,7 @@
       window.setTimeout(() => {
         scheduled = false;
         renderTranslationUiForMessages().catch(() => {});
-      }, 100);
+      }, 200);
     };
     const bindObserver = () => {
       const main = ctx.getElement_ChatMain?.();
@@ -1002,7 +1002,7 @@
       translateEpoch += 1;
       langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
       //切换聊天后延迟强制重跑翻译
-      window.setTimeout(() => renderTranslationUiForMessages({ force: true }).catch(() => {}), 100);
+      window.setTimeout(() => renderTranslationUiForMessages({ force: true }).catch(() => {}), 200);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') schedule();
