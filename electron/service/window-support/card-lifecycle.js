@@ -1,6 +1,7 @@
 'use strict';
 const ChromeExtensionService = require('../system/chrome-extension');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
+const { syncSessionViewDisplay } = require('./view-manager');
 
 const LINE_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
 const LINE_EXTENSION_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
@@ -83,6 +84,35 @@ async function waitForStablePageUrl(webContents, timeoutMs = 3000) {
   return isNavigableHttpUrl(finalUrl) ? finalUrl : '';
 }
 
+// 日志里缩短 loadURL 错误中的超长 URL（如 data:text/html 错误页）新增by 20260616
+function shortenLogUrl(url) {
+  const u = String(url || '').trim();
+  if (!u) return '';
+  if (u.startsWith('data:text/html')) return 'data:text/html,(网络错误页)';
+  if (u.startsWith('chrome-error://')) return u.split('?')[0] || u;
+  if (u.length > 120) return `${u.slice(0, 120)}...`;
+  return u;
+}
+
+function formatLoadUrlErrorForLog(error) {
+  if (!error) return '(unknown)';
+  const code = error.code || error.errno || '';
+  const failedUrl = shortenLogUrl(error.url);
+  let message = String(error.message || '');
+  if (error.url) {
+    message = message.split(String(error.url)).join(failedUrl);
+  }
+  message = message.replace(/data:text\/html[^'"]*/g, 'data:text/html,(网络错误页)');
+  if (message.length > 160) {
+    message = `${message.slice(0, 160)}...`;
+  }
+  const parts = [];
+  if (code) parts.push(`code=${code}`);
+  if (failedUrl) parts.push(`failedUrl=${failedUrl}`);
+  if (message) parts.push(`message=${message}`);
+  return parts.join(' ');
+}
+
 // 将 loadURL 网络错误码转为前端可展示的中文提示 新增by 20260610
 function formatLoadUrlErrorMessage(error) {
   const code = error && (error.code || error.errno);
@@ -135,7 +165,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
       }
     }
     if (Log) {
-      Log.error(`会话页面加载失败#1 cardId=${cardId} url=${url}:`, error);
+      Log.error(`会话页面加载失败#1 cardId=${cardId} url=${url}: ${formatLoadUrlErrorForLog(error)}`);
     }
     // 加载失败时优先保留已有正常页面；如果已落到 chrome-error，先尝试后退恢复旧页。
     let shouldDestroyView = true;
@@ -286,7 +316,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
 }
 
 async function refreshCard(args, helpers) {
-  const { app, createWebView, destroyView, loadConfig, addListener, Log } = helpers;
+  const { app, createWebView, destroyView, loadConfig, Log } = helpers;
   const loadHelpers = { cardId: args.cardId, destroyView, Log };
   const { cardId } = args;
   const cardInfo = await findCardWithPlatformFallback(app, args);
@@ -304,14 +334,14 @@ async function refreshCard(args, helpers) {
     await app.sdb.update('cards', { window_id: id }, { card_id: cardId });
     await loadConfig(cardId);
     const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, loadHelpers);
-    // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 addListener(旧卡) 盖住新会话。
+    // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 syncSessionViewDisplay(旧卡) 盖住新会话。
     const latest = await findCardWithPlatformFallback(app, args);
     if (!loadResult.ok) {
-      if (loadResult.errorPageShown && latest && latest.active_status === 'true') addListener(view);
+      if (loadResult.errorPageShown && latest && latest.active_status === 'true') syncSessionViewDisplay(app, cardId);
       return { status: false, message: loadResult.message };
     }
     if (latest && latest.active_status === 'true') {
-      addListener(view);//作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
+      syncSessionViewDisplay(app, cardId);
     } else {
       if (view && !view.webContents.isDestroyed()) {
         view.setVisible(false);
@@ -352,8 +382,7 @@ async function deleteCard(args, { app, destroyView, Log }) {
     return { status: false, message: '删除会话时出错' };
   }
 }
-//addListener作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
-async function selectCard(args, { app, createWebView, destroyView, loadConfig, addListener, Log }) {
+async function selectCard(args, { app, createWebView, destroyView, loadConfig, Log }) {
   const { cardId, platform, accountId } = args;
   Log.info('卡片切换：', args);
   // 20260420【解决会话新旧交叉叠加】使用单调递增令牌拦截过期切换请求，避免旧请求晚返回后反向覆盖最新视图。
@@ -372,17 +401,6 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, a
   }
 
   const currentView = app.viewsMap.get(cardId);
-  // 20260606【解决输入框频繁失去焦点】切换开始先隐藏旧会话；已是当前展示会话则跳过，避免频繁触发visibilitychange抖动
-  const isSameActiveView = currentView && !currentView.webContents.isDestroyed() 
-      && app.__chat365_activeViewId === currentView.webContents.id;
-  if (!isSameActiveView) {//相同会话，不设置setVisible，避免触发visibilitychange事件
-    Log.info('切换会话：隐藏旧会话=>循环执行....');
-    app.viewsMap.forEach((view) => {
-      if (view && !view.webContents.isDestroyed()) {
-        view.setVisible(false);
-      }
-    });
-  }
 
   if (currentView && !currentView.webContents.isDestroyed()) {
     const loadHelpers = { cardId, destroyView, Log };
@@ -400,7 +418,10 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, a
       }
     }
     if (canDisplaySessionView) {
-      addListener(currentView);
+      const targetDisplayed = syncSessionViewDisplay(app, cardId);
+      Log.info(targetDisplayed
+        ? `切换会话：cardId=${cardId} 已显示，隐藏其他会话`
+        : `切换会话：cardId=${cardId} 未显示，隐藏其他并显示目标`);
     } else {
       currentView.setVisible(false);
     }
@@ -429,7 +450,9 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, a
   }
   const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
   if (!loadResult.ok) {
-    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) addListener(view);
+    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) {
+      syncSessionViewDisplay(app, cardId);
+    }
     return { status: false, message: loadResult.message };
   }
   if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
@@ -441,7 +464,7 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, a
     view.setVisible(false);
     return { status: true, message: '加载新会话成功（当前页面不展示）' };
   }
-  addListener(view);//作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
+  syncSessionViewDisplay(app, cardId);
   return { status: true, message: '加载新会话成功' };
 }
 
@@ -474,7 +497,7 @@ async function initCard(args, { app, createWebView, destroyView, loadConfig, Log
   return { status: true, message: '启动会话成功' };
 }
 
-async function openCardWithUrl(args, { app, createWebView, destroyView, loadConfig, addListener, Log }) {
+async function openCardWithUrl(args, { app, createWebView, destroyView, loadConfig, Log }) {
   Log.info(`[-----openCardWithUrl-----] 根据URL打开会话`, args);
   const { cardId, platform, accountId, url } = args; 
   const nowMs = () => Date.now();
@@ -491,22 +514,12 @@ async function openCardWithUrl(args, { app, createWebView, destroyView, loadConf
       if (Log) Log.warn('回写 platform_url 失败:', error?.message || error);
     }
   };
-  const safeAddListener = (view) => {
-    if (!view || view.webContents.isDestroyed()) return;
-    const viewId = view.webContents.id;
-    if (app.__chat365_last_attached_view_id === viewId) {
-      view.setVisible(true);
-      return;
-    }
-    addListener(view);
-    app.__chat365_last_attached_view_id = viewId;
-  };
   const currentView = app.viewsMap.get(cardId);
   if (currentView && !currentView.webContents.isDestroyed()) {//会话已存在
     safeBackfillPlatformUrl();
     const tLoadUrlStart = nowMs();
     if (canDisplaySessionView) {
-      safeAddListener(currentView);
+      syncSessionViewDisplay(app, cardId);
     } else {
       currentView.setVisible(false);
     }
@@ -537,14 +550,16 @@ async function openCardWithUrl(args, { app, createWebView, destroyView, loadConf
   const loadResult = await safeLoadSessionUrl(view, url, { cardId, destroyView, Log });
   Log.info(`[-----openCardWithUrl-----][new-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
   if (!loadResult.ok) {
-    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) safeAddListener(view);
+    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) {
+      syncSessionViewDisplay(app, cardId);
+    }
     return { status: false, message: loadResult.message };
   }
   if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
     view.setVisible(false);
     return { status: true, message: '加载成功（当前页面不展示）' };
   }
-  safeAddListener(view);
+  syncSessionViewDisplay(app, cardId);
   return { status: true, message: '已打开指定 URL' };
 }//end openCardWithUrl
 

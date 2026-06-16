@@ -891,12 +891,7 @@ async function runSessionSetVisible(dialogWin, visible) {
           app.__chat365_activeViewId = null;
         }
       }
-      const windowService = getWindowService();
-      addListener(view, {
-        app,
-        isPackaged: app.isPackaged,
-        getLayoutState: () => windowService._getLayoutState(),
-      });
+      addListener(view, app, cardId);
       const afterVisible = readViewVisible(view);
       await refreshDialogTargetSelect(dialogWin, await collectViewsMapTargetOptions(cardId));
       await writeDialogResult(

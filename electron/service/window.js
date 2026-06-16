@@ -55,7 +55,6 @@ const {
 const {
     resizeView,
     applyProxySettings,
-    addListener,
     createWebView,
     generateRandomDesktopUA,
     loadConfig,
@@ -72,6 +71,7 @@ class WindowService extends Service {
     constructor(ctx) {
         super(ctx);
         app.platforms = app.platforms || DEFAULT_PLATFORMS;
+        app.__chat365GetLayoutState = () => this._getLayoutState();
         this.isShrunk = false; // 记录侧边栏是否收缩
         this.isPlacedTop = false; // 记录侧边栏是否置顶
         this.rightOverlayWidth = 0;
@@ -122,7 +122,6 @@ class WindowService extends Service {
             createWebView: (cardId, platform) => this._createWebView(cardId, platform),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
-            addListener: (view) => this._addListener(view),
             Log,
         });
     }
@@ -141,7 +140,6 @@ class WindowService extends Service {
             createWebView: (cardId, platform) => this._createWebView(cardId, platform),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
-            addListener: (view) => this._addListener(view),
             Log,
         });
     }
@@ -161,7 +159,6 @@ class WindowService extends Service {
             createWebView: (cardId, platform) => this._createWebView(cardId, platform),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
-            addListener: (view) => this._addListener(view),
             Log,
         });
     }
@@ -407,13 +404,6 @@ class WindowService extends Service {
     }
     async _applyProxySettings(webContents, config) {
         return applyProxySettings(webContents, config, Log);
-    }
-    _addListener(view) {
-        return addListener(view, {
-            app,
-            isPackaged: app.isPackaged,
-            getLayoutState: () => this._getLayoutState(),
-        });
     }
     _createWebView(cardId, platform) {
         return createWebView(cardId, platform);

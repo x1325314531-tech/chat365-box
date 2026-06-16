@@ -39,13 +39,13 @@ const emits = defineEmits(['open-settings', 'refresh', 'layout-change', 'active-
  * immediate — 已选中目标卡、即将调用 selectSession（点击即达）
  * settled — selectSession 成功且无过期竞争
  * sync — setActiveStatus 根据会话列表同步出的当前激活卡
- * reselect — 再次点击已是 active 的同一张卡
+ * reselect — 再次点击已是 active 的同一张卡，强制校验并纠正 Electron 显示
  */
 const ACTIVE_CARD_CHANGE_PHASE = Object.freeze({
-  IMMEDIATE: 'immediate',
-  SETTLED: 'settled',
-  SYNC: 'sync',
-  RESELECT: 'reselect',
+  IMMEDIATE: 'immediate',//刚点到新卡，UI 已切换。=》会调用selectSession
+  SETTLED: 'settled',//后端切换完成且无竞态=》已完成selectSession
+  SYNC: 'sync',//列表刷新后同步当前激活卡=》会调用selectSession
+  RESELECT: 'reselect',//重复点同一张已选中卡=》会调用selectSession，未展示则纠正显示
 });
 
 const importPanel = ref(false)
@@ -59,7 +59,7 @@ const dragFromIndex = ref(null)
 const dragOverIndex = ref(null)
 const AVATAR_DRAG_THRESHOLD_PX = 8
 const avatarDrag = ref(createAvatarDragState())
-let suppressCardClickOnce = false
+let suppressCardClickOnce = false//防止「拖完会话顺序后，误当成点卡片切换会话」；只拦下一次点击，用完即清，不影响后续正常点击。
 const sessionGeoCache = ref({})
 
 /** 地理信息「刷新色」展示窗口：最近 1 小时内更新为 true（依赖 geo_updated_at 毫秒时间戳） */
@@ -728,9 +728,23 @@ function selectCard(index, card) {
   latestSelectedCardId = card.card_id;
   const requestId = ++selectRequestSeq;
   return new Promise((resolve) => {
-    // 如果当前卡片已被选中，则直接返回
+    // 已选中时再次点击：校验 Electron 是否展示本会话，错乱则隐藏其他并显示当前卡
     if (card.active_status === 'true') {
       emits('active-card-change', card, ACTIVE_CARD_CHANGE_PHASE.RESELECT);
+      ipc.invoke(ipcApiRoute.selectSession, {
+        cardId: card.card_id,
+        platform: props.title,
+        accountId: accountId,
+      }).then((res) => {
+        if (!res?.status && res?.message) {
+          Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
+        }
+      }).catch((error) => {
+        Notification.message({
+          message: error?.message || '恢复会话显示失败，请重试',
+          ...sessionNetworkNotifOpts,
+        });
+      });
       resolve();
       return;
     }

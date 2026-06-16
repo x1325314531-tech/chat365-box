@@ -159,17 +159,44 @@ async function applyProxySettings(webContents, config, Log) {
   }
 }
 
-function addListener(view, { app, isPackaged, getLayoutState }) {
-  if (!view || view.webContents.isDestroyed()) return;
+function isViewVisible(view) {
+  if (!view || view.webContents.isDestroyed()) return false;
+  return typeof view.getVisible !== 'function' || view.getVisible();
+}
+
+function isCardViewDisplayed(app, cardId) {
+  return isViewVisible(app.viewsMap.get(cardId));
+}
+
+// 按 cardId 对齐会话显示：隐藏其他；目标未显示则展示并挂载，已显示则只更新布局
+function syncSessionViewDisplay(app, cardId) {
+  const targetView = app.viewsMap.get(cardId);
+  if (!targetView || targetView.webContents.isDestroyed()) return false;
+
+  const targetDisplayed = isCardViewDisplayed(app, cardId);
+  app.viewsMap.forEach((view, id) => {
+    if (!view || view.webContents.isDestroyed() || id === cardId) return;
+    view.setVisible(false);
+  });
+  addListener(targetView, app, cardId);
+  return targetDisplayed;
+}
+
+function addListener(view, app, cardId) {
+  if (!view || view.webContents.isDestroyed() || !app) return;
 
   const mainWin = resolveMainWindow();
   if (!mainWin) return;
 
-  const viewId = view.webContents.id;
+  const getLayoutState = typeof app.__chat365GetLayoutState === 'function'
+    ? app.__chat365GetLayoutState
+    : () => ({});
+  const isPackaged = app.isPackaged;
+  const resolvedCardId = String(cardId || view.__chat365_cardId || '').trim();
   const doResize = () => resizeView(mainWin, view, getLayoutState());
 
-  // 20260606【解决输入框频繁失去焦点】已是当前展示会话：只更新布局，不反复 setVisible(false/true)，避免 WebView visibilitychange 抖动
-  if (app.__chat365_activeViewId === viewId) {
+  // 20260606【解决输入框频繁失去焦点】目标 cardId 已可见：只更新布局，避免 visibilitychange 抖动
+  if (resolvedCardId && isCardViewDisplayed(app, resolvedCardId)) {
     doResize();
     mainWin.contentView.addChildView(view);
     mainWin.removeAllListeners('resize');
@@ -178,7 +205,7 @@ function addListener(view, { app, isPackaged, getLayoutState }) {
     return;
   }
 
-  app.__chat365_activeViewId = viewId;
+  app.__chat365_activeViewId = view.webContents.id;
 
   app.viewsMap.forEach((item) => {
     if (item && item !== view && !item.webContents.isDestroyed()) {
@@ -235,6 +262,7 @@ function resolvePreloadPath(platform) {
  */
 function createWebView(cardId, platform) {
   const safeCardId = String(cardId || '').trim();
+  const safePlatform = String(platform || '').trim();
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
@@ -247,6 +275,7 @@ function createWebView(cardId, platform) {
     },
   });
   view.__chat365_cardId = safeCardId;
+  view.__chat365_platform = safePlatform;
   bindSessionNetworkErrorPage(view, safeCardId);
   return view;
 }
@@ -542,6 +571,7 @@ module.exports = {
   resizeView,
   applyProxySettings,
   addListener,
+  syncSessionViewDisplay,
   createWebView,
   resolvePreloadPath,
   generateRandomDesktopUA,
