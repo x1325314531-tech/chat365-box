@@ -8,6 +8,7 @@ import { nanoid } from 'nanoid';
 import { ElMessage, ElNotification } from 'element-plus';
 import Notification from '@/utils/notification';
 import moment from 'moment-timezone';
+import { BROWSER_QUICK_LINK_GROUPS } from '@/constants/browserQuickLinks';
 const props = defineProps({
   card: {
     type: Object,
@@ -94,10 +95,13 @@ const configForm = reactive({
   host: '',
   port: '',
   username: '',
-  password: ''
+  password: '',
+  platformUrl: '',
 });
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const accountId = userInfo.accountId;
+const isBrowserPlatform = computed(() => String(props.platform || '').toLowerCase() === 'browser');
+const browserQuickLinkGroups = BROWSER_QUICK_LINK_GROUPS;
 const timezoneList = ref([]);
 /** 通道检测 IPC 世代：切换会话或取消时递增，过期返回不再更新 UI */
 const probeEpoch = ref(0);
@@ -229,6 +233,7 @@ const initTimezoneList = () => {
 };
 const ipcApiRoute = {
   addSession: 'controller.window.addSession',
+  updateCardPlatformUrl: 'controller.window.updateCardPlatformUrl',
   getConfigInfo: 'controller.window.getConfigInfo',
   addConfigInfo: 'controller.window.addConfigInfo',
   getIPInfo: 'get-ip-info-backend',
@@ -276,6 +281,21 @@ function formatMultiLineIpGeoFailure(res, isTimeout) {
   }
   return `❌ 获取失败！原因：【${reason}】（用时${sec}秒）`;
 }
+
+const normalizeBrowserUrl = (rawUrl) => {
+  const value = String(rawUrl || '').trim();
+  if (!value) return '';
+  if (/^(https?:\/\/|file:\/\/|about:blank)/i.test(value)) return value;
+  return `https://${value}`;
+};
+
+const pickBrowserQuickUrl = (link) => {
+  const item = typeof link === 'string' ? { url: link, name: '' } : link;
+  configForm.platformUrl = String(item?.url || '').trim();
+  //const displayName = [item?.name, item?.name_cn].filter(Boolean).join(' ').trim();
+  const displayName = item?.name;
+  if (displayName) configForm.name = displayName;
+};
 
 /** 「多线路(本地)」专用：强制走代理通道，参数来自本页代理区（与代理开关无关） */
 function buildMultiLineProxyPayloadFromForm() {
@@ -584,8 +604,9 @@ const fetchConfig = async () => {
         configForm.sessionId = sessionData.sessionId || props.card.sessionId;
         configForm.cardId = sessionData.cardId || props.card.card_id;
         configForm.name = sessionData.sessionName || '';
-        
-        // 回显 moreOptions 中的所有配置
+        configForm.platformUrl = String(props.card?.platform_url || moreOptions.platformUrl || '').trim();
+        if (configForm.platformUrl === 'about:blank') configForm.platformUrl = '';
+
         if (Object.keys(moreOptions).length > 0) {
           // 代理配置
           configForm.proxyStatus = moreOptions.proxyStatus || 'false';
@@ -743,11 +764,14 @@ const fetchConfig = async () => {
     configForm.Bluetooth ='真实';
     configForm.battery = '隐私';
     configForm.portScanProtection = true;
+    configForm.platformUrl = '';
+    if (isBrowserPlatform.value) activeTab.value = 'website';
   }
 };
 
 onMounted(() => {
   detectOS();
+  if (isBrowserPlatform.value) activeTab.value = 'website';
   fetchConfig();
   initTimezoneList();
   generateRandomUA()
@@ -1324,6 +1348,15 @@ async function confirmClick() {
     Notification.message({ message: t('session.messages.nicknameRequired'), type: 'warning' });
     return;
   }
+  if (isBrowserPlatform.value) {
+    const normalizedUrl = normalizeBrowserUrl(configForm.platformUrl);
+    if (!normalizedUrl) {
+      Notification.message({ message: '请设置默认网址', type: 'warning' });
+      activeTab.value = 'website';
+      return;
+    }
+    configForm.platformUrl = normalizedUrl;
+  }
   const moreOptions = JSON.stringify(configForm);
   const data = {
     sessionId: configForm.sessionId,
@@ -1427,12 +1460,28 @@ async function confirmClick() {
           accountId: accountId,
           sessionId: res.data && (typeof res.data === 'object' ? (res.data.id || res.data.sessionId) : res.data)
         };
+        if (isBrowserPlatform.value) {
+          addArgs.platformUrl = configForm.platformUrl;
+        }
         console.log('addIPC', addArgs);
         
         const addRes = await ipc.invoke(ipcApiRoute.addSession, addArgs);
         if (addRes && addRes.status === false) {
            Notification.message({ message: addRes.message || t('session.messages.saveFailed'), type: 'error' });
            return;
+        }
+      }
+
+      if (isBrowserPlatform.value && configForm.platformUrl && props.isEdit) {
+        const urlRes = await ipc.invoke(ipcApiRoute.updateCardPlatformUrl, {
+          cardId: configForm.cardId,
+          platform: props.platform,
+          accountId,
+          platformUrl: configForm.platformUrl,
+        });
+        if (urlRes && urlRes.status === false) {
+          Notification.message({ message: urlRes.message || '保存网址失败', type: 'error' });
+          return;
         }
       }
 
@@ -1471,6 +1520,48 @@ const cancelClick = () => {
       <!-- Left Column: Configuration Tabs -->
       <div class="config-section">
         <el-tabs v-model="activeTab" class="custom-tabs">
+          <el-tab-pane v-if="isBrowserPlatform" :label="$t('session.tabs.website')" name="website">
+            <div class="browser-url-page scroll-area">
+              <div class="browser-url-hero">
+ 
+                <div class="browser-url-search">
+                  <el-input
+                    v-model="configForm.platformUrl"
+                    size="large"
+                    clearable
+                    placeholder="请输入网址"
+                    @keyup.enter="configForm.platformUrl = normalizeBrowserUrl(configForm.platformUrl)"
+                  >
+                    <template #prefix>
+                      <i class="iconfont icon-search"></i>
+                    </template>
+                  </el-input>
+                </div>
+                <p class="browser-url-tip">设置后将作为该会话的默认首页，可在 Browser 工具栏 Home 按钮打开</p>
+              </div>
+              <div class="browser-url-shortcuts">
+                <section v-for="group in browserQuickLinkGroups" :key="group.title" class="shortcut-group">
+                  <h4 class="shortcut-group-title">{{ group.title }}</h4>
+                  <div class="shortcut-grid">
+                    <button
+                      v-for="link in group.links"
+                      :key="link.url"
+                      type="button"
+                      class="shortcut-item"
+                      @click="pickBrowserQuickUrl(link)"
+                    >
+                      <span class="shortcut-name">
+                        {{ link.name }} <template v-if="link.name_cn"> {{ link.name_cn }}</template>
+                      </span>
+                      <span class="shortcut-host">{{ link.host }}</span>
+                      <span class="shortcut-desc">{{ link.desc }}</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </el-tab-pane>
+
           <el-tab-pane :label="$t('session.tabs.fingerprint')" name="fingerprint">
             <div class="scroll-area">
               <el-form :model="configForm" label-width="120px" label-position="left">
@@ -2196,7 +2287,7 @@ const cancelClick = () => {
 }
 
 .settings-header {
-  padding: 16px 24px;
+  padding: 5px 24px;
   border-bottom: 1px solid #f0f0f0;
 }
 
@@ -2679,6 +2770,98 @@ const cancelClick = () => {
     justify-content: center;
     align-items: center;
     height: 100%;
+}
+
+.browser-url-page {
+  min-height: 100%;
+  padding: 24px 28px 40px;
+  box-sizing: border-box;
+}
+
+.browser-url-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0px 16px 36px;
+} 
+
+.browser-url-search {
+  width: min(640px, 100%);
+}
+
+.browser-url-search :deep(.el-input__wrapper) {
+  min-height: 48px;
+  padding: 4px 18px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(32, 33, 36, 0.12);
+}
+
+.browser-url-tip {
+  margin: 14px 0 0;
+  color: #70757a;
+  font-size: 13px;
+  text-align: center;
+}
+
+.browser-url-shortcuts {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.shortcut-group + .shortcut-group {
+  margin-top: 28px;
+}
+
+.shortcut-group-title {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef0f3;
+  color: #3c4043;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.shortcut-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #e8eaed;
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+
+.shortcut-item:hover {
+  border-color: #5b6ef5;
+  box-shadow: 0 4px 14px rgba(91, 110, 245, 0.12);
+  transform: translateY(-1px);
+}
+
+.shortcut-name {
+  color: #202124;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.shortcut-host {
+  color: #5b6ef5;
+  font-size: 12px;
+}
+
+.shortcut-desc {
+  color: #70757a;
+  font-size: 12px;
+  line-height: 1.2;
 }
 
 /* Geolocation Custom Styles */

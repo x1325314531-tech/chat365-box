@@ -27,8 +27,13 @@
       <div class="config-form-area">
         <!-- 使用 v-show 保证每个平台都有独立的 DOM 和状态，互相完全不干扰，切走也不会丢失未保存的内容 -->
         <template v-for="p in platforms" :key="p.id">
+          <TranslationConfigBrowserPanel
+            v-if="usesBrowserPanel(p.id)"
+            v-show="currentPlatform === p.id"
+            class="translation-platform-embed"
+          />
           <TranslationConfigPlatformPanel
-            v-if="usesPlatformV2Panel(p.id)"
+            v-else-if="usesPlatformV2Panel(p.id)"
             v-show="currentPlatform === p.id"
             :platform-id="p.id"
             class="translation-platform-embed"
@@ -51,6 +56,7 @@ import { ref, onMounted } from 'vue'
 import { ipc } from '@/utils/ipcRenderer'
 import TranslationConfigForm from './TranslationConfigForm.vue'
 import TranslationConfigPlatformPanel from './TranslationConfigPlatformPanel.vue'
+import TranslationConfigBrowserPanel from './TranslationConfigBrowserPanel.vue'
 // 当前选中的平台，默认选中第一个平台
 const currentPlatform = ref('whatsapp')
 // 支持的平台列表，去除了“全局配置”选项，从后端动态获取
@@ -61,12 +67,14 @@ const platforms = ref([
   { id: 'tiktok', name: 'TikTok' },
   { id: 'messenger', name: 'Messenger' },
   {id:'instagram',name:'Instagram'},
-  {id:'line',name:'LINE'},
-  {id:'talknow',name:'TalkNow'}
+  { id: 'line', name: 'LINE' },
+  { id: 'talknow', name: 'TalkNow' },
+  { id: 'browser', name: 'Browser' },
 ])
 /** 使用 translateConfigV3_{platform} 面板的平台（TranslationConfigPlatformPanel） */
 const PLATFORM_V2_PANEL_IDS = ['whatsapp','facebook', 'x', 'talknow','tiktok','messenger','instagram','line']
 const usesPlatformV2Panel = (platformId) => PLATFORM_V2_PANEL_IDS.includes(platformId)
+const usesBrowserPanel = (platformId) => platformId === 'browser'
 
 
 const props = defineProps({
@@ -87,10 +95,9 @@ const props = defineProps({
 // 自动化资源扫描 (参考 AppSidebar.vue)
 const assets = import.meta.glob('@/assets/svgs/*.svg', { eager: true, import: 'default' });
 const getIcon = (name) => {
-
-  const path = `/src/assets/svgs/${name}.svg`;
-  console.log('path', path);
-  return assets[path] || assets['/src/assets/svgs/whatsapp.svg']; // 默认兜底图标
+  const iconName = name === 'browser' ? 'platform' : name;
+  const path = `/src/assets/svgs/${iconName}.svg`;
+  return assets[path] || assets['/src/assets/svgs/whatsapp.svg'];
 };
 
 onMounted(async () => {
