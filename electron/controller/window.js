@@ -30,6 +30,19 @@ class WindowController extends Controller {
         }
     }
 
+    async updateCardPlatformUrl(args, event) {
+        const { cardId, platform, platformUrl } = args || {};
+        if (!cardId || !platform) {
+            return { status: false, message: '参数不能为空' };
+        }
+        try {
+            return await getWindowService().updateCardPlatformUrl(args);
+        } catch (error) {
+            Log.error('更新会话网址时出错:', error);
+            return { status: false, message: '更新网址时出现异常，请稍后重试' };
+        }
+    }
+
     async refreshSession(args, event) {
         const { platform, cardId } = args;
 
