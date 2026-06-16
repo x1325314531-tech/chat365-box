@@ -1,5 +1,6 @@
 'use strict';
 const ChromeExtensionService = require('../system/chrome-extension');
+const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
 
 const LINE_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
 const LINE_EXTENSION_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
@@ -50,6 +51,148 @@ async function loadUrlAfterExtensionsReady(view, url) {
   return view.webContents.loadURL(url);
 }
 
+// 判断 URL 是否为加载失败页（chrome-error、about:blank 等）新增by 20260610
+function isBrokenPageUrl(url) {
+  const u = String(url || '').trim();
+  return !u || u.startsWith('chrome-error://') || u === 'about:blank';
+}
+
+// 判断 URL 是否为可用的 http/https 正常页面地址 新增by 20260610
+function isNavigableHttpUrl(url) {
+  const u = String(url || '').trim();
+  return /^https?:\/\//i.test(u) && !isBrokenPageUrl(u);
+}
+
+// 等待 webContents 加载完成并落到稳定可用的页面 URL 新增by 20260610
+async function waitForStablePageUrl(webContents, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!webContents || webContents.isDestroyed()) {
+      return '';
+    }
+    const currentUrl = webContents.getURL();
+    if (isNavigableHttpUrl(currentUrl) && !webContents.isLoading()) {
+      return currentUrl;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (!webContents || webContents.isDestroyed()) {
+    return '';
+  }
+  const finalUrl = webContents.getURL();
+  return isNavigableHttpUrl(finalUrl) ? finalUrl : '';
+}
+
+// 将 loadURL 网络错误码转为前端可展示的中文提示 新增by 20260610
+function formatLoadUrlErrorMessage(error) {
+  const code = error && (error.code || error.errno);
+  if (code === 'ERR_CONNECTION_CLOSED' || code === -100) {
+    return '网络不稳定，请检查网络或代理设置';//'连接被关闭，请检查网络是否稳定，或代理是否可用';
+  }
+  if (code === 'ERR_PROXY_CONNECTION_FAILED') {
+    return '连接失败，请检查网络或代理设置';//'代理连接失败，请检查会话代理配置';
+  }
+  if (code === 'ERR_TIMED_OUT' || code === 'ERR_CONNECTION_TIMED_OUT') {
+    return '连接超时，请检查网络后重试';//'连接超时，请检查网络后重试';
+  }
+  if (code === 'ERR_NAME_NOT_RESOLVED') {
+    return '域名解析失败，请检查网络或 DNS 设置';
+  }
+  const detail = error && (error.message || String(code || ''));
+  //return detail ? `页面加载失败，请检查网络或代理设置\n${detail}` : '页面加载失败，请检查网络或代理设置后重试';
+  return detail ? `页面加载失败，请检查网络或代理设置` : '页面加载失败，请检查网络或代理设置后重试';
+}
+
+// ERR_ABORTED 时检查重定向后页面是否已成功加载 新增by 20260610
+async function tryRecoverLoadAfterAbort(view, { Log, requestedUrl }) {
+  const stableUrl = await waitForStablePageUrl(view.webContents);
+  if (!stableUrl) {
+    return null;
+  }
+  if (Log) {
+    Log.info(`loadURL 返回 ERR_ABORTED，但页面已落到 ${stableUrl}（请求 ${requestedUrl}），视为加载成功`);
+  }
+  return stableUrl;
+}
+
+// 安全加载会话 URL：失败时销毁坏视图并返回可读错误信息 新增by 20260610
+async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl }) {
+  const previousUrl = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+  const hadUsablePageBefore = isNavigableHttpUrl(previousUrl);
+  const failMessageFrom = (error) => formatLoadUrlErrorMessage(error);
+  const sessionHomeUrl = String(homeUrl || url || '');
+  if (view && !view.webContents.isDestroyed()) {
+    view.webContents.__chat365PlatformUrl = sessionHomeUrl;
+  }
+  try {
+    await loadUrlAfterExtensionsReady(view, url);
+  } catch (error) {
+    const code = error && (error.code || error.errno);
+    if ((code === 'ERR_ABORTED' || code === -3) && !view.webContents.isDestroyed()) {
+      const recoveredUrl = await tryRecoverLoadAfterAbort(view, { Log, requestedUrl: url });
+      if (recoveredUrl) {
+        return { ok: true, url: recoveredUrl };
+      }
+    }
+    if (Log) {
+      Log.error(`会话页面加载失败 cardId=${cardId} url=${url}:`, error);
+    }
+    // 加载失败时优先保留已有正常页面；如果已落到 chrome-error，先尝试后退恢复旧页。
+    let shouldDestroyView = true;
+    if (!view.webContents.isDestroyed()) {
+      const currentUrl = view.webContents.getURL();
+      let restoredOldPage = false;
+      if (hadUsablePageBefore && isBrokenPageUrl(currentUrl) && view.webContents.canGoBack()) {
+        view.webContents.goBack();
+        restoredOldPage = Boolean(await waitForStablePageUrl(view.webContents, 1500));
+        if (restoredOldPage && Log) {
+          Log.info(`会话加载失败，已从错误页恢复旧视图 cardId=${cardId} previousUrl=${previousUrl}`);
+        }
+      }
+      shouldDestroyView = !restoredOldPage && (isBrokenPageUrl(view.webContents.getURL()) || !hadUsablePageBefore);
+      if (!shouldDestroyView && Log) {
+        Log.info(`会话加载失败但保留原视图 cardId=${cardId} currentUrl=${view.webContents.getURL()}`);
+      }
+    }
+    let errorPageShown = false;
+    if (shouldDestroyView && !view.webContents.isDestroyed()) {//destroyView(cardId);//之前设计是销毁webContentsView，现在统一显示！！
+      // 原来：加载失败 → 销毁 WebContentsView=》destroyView(cardId);
+      // 现在：加载失败 → 不直接销毁，改为在当前会话里加载统一的网络错误提示页
+      await view.webContents.loadURL(buildNetworkErrorPageDataUrl({
+        retryUrl: url,
+        backUrl: sessionHomeUrl,
+        message: failMessageFrom(error),
+      }));
+      errorPageShown = true;
+    }
+    return { ok: false, message: failMessageFrom(error), error, errorPageShown };
+  }
+
+  if (view.webContents.isDestroyed()) {
+    return { ok: false, message: '页面加载失败，会话视图已销毁' };
+  }
+  let currentUrl = view.webContents.getURL();
+  if (isBrokenPageUrl(currentUrl) && view.webContents.isLoading()) {
+    currentUrl = await waitForStablePageUrl(view.webContents) || currentUrl;
+  }
+  if (isBrokenPageUrl(currentUrl)) {
+    if (Log) {
+      Log.error(`会话页面加载失败 cardId=${cardId} url=${url}: 落到无效地址 ${currentUrl}`);
+    }
+    let errorPageShown = false;
+    if (!view.webContents.isDestroyed()) {
+      await view.webContents.loadURL(buildNetworkErrorPageDataUrl({
+        retryUrl: url,
+        backUrl: sessionHomeUrl,
+        message: '页面加载失败，请检查网络或代理设置后重试',
+      }));
+      errorPageShown = true;
+    }
+    return { ok: false, message: '页面加载失败，请检查网络或代理设置后重试', errorPageShown };
+  }
+  return { ok: true, url: currentUrl };
+}
+
 async function findCardWithPlatformFallback(app, { cardId, platform, accountId }) {
   const query = { card_id: cardId, platform, account_id: accountId };
   let cardInfo = await app.sdb.selectOne('cards', query);
@@ -77,10 +220,34 @@ async function findCardWithPlatformFallback(app, { cardId, platform, accountId }
   return cardInfo;
 }
 
+async function updateCardPlatformUrl(args, { app, Log }) {
+  const { cardId, platform, accountId, platformUrl } = args;
+  if (!cardId || !platform) {
+    return { status: false, message: '参数不能为空' };
+  }
+  const url = String(platformUrl || '').trim();
+  try {
+    const conditions = { card_id: cardId, platform };
+    if (accountId) conditions.account_id = accountId;
+    const count = await app.sdb.update('cards', { platform_url: url }, conditions);
+    if (count === 0) {
+      const allCards = await app.sdb.select('cards', { card_id: cardId });
+      const matched = allCards.find((c) => String(c.platform || '').toLowerCase() === String(platform).toLowerCase());
+      if (!matched) return { status: false, message: '未找到会话' };
+      await app.sdb.update('cards', { platform_url: url }, { card_id: cardId, platform: matched.platform });
+    }
+    return { status: true, message: '网址已更新', platformUrl: url };
+  } catch (error) {
+    Log?.error?.('更新 platform_url 失败:', error);
+    return { status: false, message: error.message || '更新网址失败' };
+  }
+}
+
 async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRandomDesktopUA, Log }) {
-  const { cardId, platform, online, name, sessionId, accountId } = args;
+  const { cardId, platform, online, name, sessionId, accountId, platformUrl } = args;
   console.log('33333333', args)
-  const url = getPlatformUrl(app.platforms || defaultPlatforms, platform);
+  const customUrl = String(platformUrl || '').trim();
+  const url = customUrl || getPlatformUrl(app.platforms || defaultPlatforms, platform);
   if (!url) {
     return { message: '未找到对应平台的URL', status: false };
   }
@@ -120,6 +287,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
 
 async function refreshCard(args, helpers) {
   const { app, createWebView, destroyView, loadConfig, addListener, Log } = helpers;
+  const loadHelpers = { cardId: args.cardId, destroyView, Log };
   const { cardId } = args;
   const cardInfo = await findCardWithPlatformFallback(app, args);
 
@@ -130,14 +298,18 @@ async function refreshCard(args, helpers) {
   try {
     Log.info('会话刷新：', cardId);
     destroyView(cardId);
-    const view = createWebView(cardId);
+    const view = createWebView(cardId, cardInfo.platform);
     app.viewsMap.set(cardId, view);
     const id = view.webContents.id;
     await app.sdb.update('cards', { window_id: id }, { card_id: cardId });
     await loadConfig(cardId);
-    await loadUrlAfterExtensionsReady(view, cardInfo.platform_url);
+    const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, loadHelpers);
     // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 addListener(旧卡) 盖住新会话。
     const latest = await findCardWithPlatformFallback(app, args);
+    if (!loadResult.ok) {
+      if (loadResult.errorPageShown && latest && latest.active_status === 'true') addListener(view);
+      return { status: false, message: loadResult.message };
+    }
     if (latest && latest.active_status === 'true') {
       addListener(view);//作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
     } else {
@@ -181,7 +353,7 @@ async function deleteCard(args, { app, destroyView, Log }) {
   }
 }
 //addListener作用:隐藏所有会话，获取mainWin，resizeView，setVisible(true)。
-async function selectCard(args, { app, createWebView, loadConfig, addListener, Log }) {
+async function selectCard(args, { app, createWebView, destroyView, loadConfig, addListener, Log }) {
   const { cardId, platform, accountId } = args;
   Log.info('卡片切换：', args);
   // 20260420【解决会话新旧交叉叠加】使用单调递增令牌拦截过期切换请求，避免旧请求晚返回后反向覆盖最新视图。
@@ -213,6 +385,20 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
   }
 
   if (currentView && !currentView.webContents.isDestroyed()) {
+    const loadHelpers = { cardId, destroyView, Log };
+    if (isBrokenPageUrl(currentView.webContents.getURL())) {
+      await loadConfig(cardId);
+      if (isStaleSessionToken(app, currentToken)) {
+        return staleResult(app, Log, '忽略过期切换请求（错误页重载 loadConfig 后）', currentToken);
+      }
+      const loadResult = await safeLoadSessionUrl(currentView, cardInfo.platform_url, loadHelpers);
+      if (!loadResult.ok) {
+        return { status: false, message: loadResult.message };
+      }
+      if (isStaleSessionToken(app, currentToken)) {
+        return staleResult(app, Log, '忽略过期切换请求（错误页重载后）', currentToken);
+      }
+    }
     if (canDisplaySessionView) {
       addListener(currentView);
     } else {
@@ -227,7 +413,7 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
   }
 
   Log.info('创建新会话：', cardId);
-  const view = createWebView(cardId);
+  const view = createWebView(cardId, platform);
   app.viewsMap.set(cardId, view);
   const id = view.webContents.id;
   await app.sdb.update('cards', { active_status: 'false' }, { platform });
@@ -241,7 +427,11 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
     view.setVisible(false);
     return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
   }
-  await loadUrlAfterExtensionsReady(view, cardInfo.platform_url);
+  const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
+  if (!loadResult.ok) {
+    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) addListener(view);
+    return { status: false, message: loadResult.message };
+  }
   if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
     view.setVisible(false);
     return staleResult(app, Log, '忽略过期切换请求（loadURL 后）', currentToken);
@@ -255,7 +445,7 @@ async function selectCard(args, { app, createWebView, loadConfig, addListener, L
   return { status: true, message: '加载新会话成功' };
 }
 
-async function initCard(args, { app, createWebView, loadConfig, Log }) {
+async function initCard(args, { app, createWebView, destroyView, loadConfig, Log }) {
   const { cardId, platform, accountId } = args;
   Log.info('初始化卡片会话：', args);
 
@@ -266,19 +456,25 @@ async function initCard(args, { app, createWebView, loadConfig, Log }) {
 
   const currentView = app.viewsMap.get(cardId);
   if (currentView && !currentView.webContents.isDestroyed()) {
-    return { status: true, message: '启动会话成功' };
+    if (!isBrokenPageUrl(currentView.webContents.getURL())) {
+      return { status: true, message: '启动会话成功' };
+    }
+    destroyView(cardId);
   }
 
-  const view = createWebView(cardId);
+  const view = createWebView(cardId, platform);
   app.viewsMap.set(cardId, view);
   const id = view.webContents.id;
   await app.sdb.update('cards', { window_id: id }, { card_id: cardId, platform });
   await loadConfig(cardId);
-  await loadUrlAfterExtensionsReady(view, cardInfo.platform_url);
+  const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
+  if (!loadResult.ok) {
+    return { status: false, message: loadResult.message };
+  }
   return { status: true, message: '启动会话成功' };
 }
 
-async function openCardWithUrl(args, { app, createWebView, loadConfig, addListener, Log }) {
+async function openCardWithUrl(args, { app, createWebView, destroyView, loadConfig, addListener, Log }) {
   Log.info(`[-----openCardWithUrl-----] 根据URL打开会话`, args);
   const { cardId, platform, accountId, url } = args; 
   const nowMs = () => Date.now();
@@ -309,25 +505,26 @@ async function openCardWithUrl(args, { app, createWebView, loadConfig, addListen
   if (currentView && !currentView.webContents.isDestroyed()) {//会话已存在
     safeBackfillPlatformUrl();
     const tLoadUrlStart = nowMs();
-    const loadUrlPromise = loadUrlAfterExtensionsReady(currentView, url);
     if (canDisplaySessionView) {
       safeAddListener(currentView);
     } else {
       currentView.setVisible(false);
     }
-    await loadUrlPromise;
+    const loadResult = await safeLoadSessionUrl(currentView, url, { cardId, destroyView, Log });
     Log.info(`[-----openCardWithUrl-----][reuse-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
+    if (!loadResult.ok) {
+      return { status: false, message: loadResult.message };
+    }
     return {
       status: true,
       message: canDisplaySessionView ? '已打开指定 URL' : '已打开指定 URL（当前页面不展示）',
     };
   }
-  const view = createWebView(cardId);
+  const view = createWebView(cardId, platformKey);
   app.viewsMap.set(cardId, view);
   const id = view.webContents.id;
   await loadConfig(cardId);
   const tLoadUrlStart = nowMs();
-  const loadUrlPromise = loadUrlAfterExtensionsReady(view, url);
   await Promise.all([
     app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey }),
     app.sdb.update(
@@ -337,8 +534,12 @@ async function openCardWithUrl(args, { app, createWebView, loadConfig, addListen
     ),
     safeBackfillPlatformUrl(),
   ]);
-  await loadUrlPromise;
+  const loadResult = await safeLoadSessionUrl(view, url, { cardId, destroyView, Log });
   Log.info(`[-----openCardWithUrl-----][new-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
+  if (!loadResult.ok) {
+    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) safeAddListener(view);
+    return { status: false, message: loadResult.message };
+  }
   if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
     view.setVisible(false);
     return { status: true, message: '加载成功（当前页面不展示）' };
@@ -349,6 +550,7 @@ async function openCardWithUrl(args, { app, createWebView, loadConfig, addListen
 
 module.exports = {
   addCard,
+  updateCardPlatformUrl,
   refreshCard,
   deleteCard,
   selectCard,

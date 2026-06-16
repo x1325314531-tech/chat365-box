@@ -27,6 +27,7 @@ const {
 } = require('./window-support/number-tools');
 const {
     addCard: createCard,
+    updateCardPlatformUrl: patchCardPlatformUrl,
     refreshCard: reloadCard,
     deleteCard: removeCard,
     selectCard: activateCard,
@@ -111,10 +112,14 @@ class WindowService extends Service {
         });
     }
 
+    async updateCardPlatformUrl(args, event) {
+        return patchCardPlatformUrl(args, { app, Log });
+    }
+
     async refreshCard(args, event) {
         return reloadCard(args, {
             app,
-            createWebView: (cardId) => this._createWebView(cardId),
+            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             addListener: (view) => this._addListener(view),
@@ -133,7 +138,8 @@ class WindowService extends Service {
     async selectCard(args, event) {
         return activateCard(args, {
             app,
-            createWebView: (cardId) => this._createWebView(cardId),
+            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             addListener: (view) => this._addListener(view),
             Log,
@@ -143,7 +149,8 @@ class WindowService extends Service {
     async initCard(args, event) {
         return initializeCard(args, {
             app,
-            createWebView: (cardId) => this._createWebView(cardId),
+            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             Log,
         });
@@ -151,7 +158,8 @@ class WindowService extends Service {
     async openSessionWithUrl(args, event) {
         return openCardByUrl(args, {
             app,
-            createWebView: (cardId) => this._createWebView(cardId),
+            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             addListener: (view) => this._addListener(view),
             Log,
@@ -407,8 +415,8 @@ class WindowService extends Service {
             getLayoutState: () => this._getLayoutState(),
         });
     }
-    _createWebView(cardId) {
-        return createWebView(cardId);
+    _createWebView(cardId, platform) {
+        return createWebView(cardId, platform);
     }
     _generateRandomDesktopUA() {
         return generateRandomDesktopUA();

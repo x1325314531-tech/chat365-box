@@ -170,6 +170,14 @@ const ipcApiRoute = {
   getActiveSessionInfo: 'controller.debugWebContentsViewCtr.getActiveSessionInfo',
 };
 
+/** 会话加载/刷新等网络类提醒的统一样式 */
+const sessionNetworkNotifOpts = {
+  type: 'error',
+  dedupeKey: 'session-load',//相同消息 dedupe 的 key
+  duration: 2500,//提示框显示时间
+  dedupeMs: 1000*10,//相同消息 dedupe 间隔时间
+};
+
 function sortSessionList(list) {
   return [...list].sort((a, b) => {
     const ao = Number(a.sort_order) || 0;
@@ -641,8 +649,12 @@ function setActiveStatus() {
   
   if (activeCard) {
     ipc.invoke(ipcApiRoute.selectSession, {cardId:activeCard.card_id, platform:props.title, accountId: accountId}).then(res => {
-      // getAllSessions()
-    })
+      if (!res?.status && res?.message) {
+        Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
+      }
+    }).catch((error) => {
+      Notification.message({ message: error?.message || '恢复会话显示失败，请重试', ...sessionNetworkNotifOpts });
+    });
   }
 }
 const cancelClick = ()=>{
@@ -722,8 +734,10 @@ function selectCard(index, card) {
       resolve();
       return;
     }
-    // 设置当前卡片的加载状态
-    card.loading = true;
+    // 设置当前卡片的加载状态（顶部横排模式不用 loading，避免选中态切换时 opacity 闪烁）
+    if (!isPlacedTop.value) {
+      card.loading = true;
+    }
 
     // 清除所有卡片的选中状态
     conversations.forEach((c) => (c.active_status = 'false'));
@@ -740,7 +754,12 @@ function selectCard(index, card) {
     // 通过 IPC 调用 selectSession 接口以更新选中的会话状态
     ipc.invoke(ipcApiRoute.selectSession, { cardId: card.card_id, platform: props.title, accountId: accountId })
         .then((res) => {
-          card.loading = false;
+          if (!isPlacedTop.value) {
+            card.loading = false;
+          }
+          if (!res?.status && res?.message) {
+            Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
+          }
           const isStale = requestId !== selectRequestSeq || latestSelectedCardId !== card.card_id;
           if (isStale) {
             // 旧请求晚返回时，强制再切一次最新目标，避免旧会话反盖新会话
@@ -762,7 +781,10 @@ function selectCard(index, card) {
         })
         .catch((error) => {
           console.error('选择卡片时出错:', error);
-          card.loading = false;
+          if (!isPlacedTop.value) {
+            card.loading = false;
+          }
+          Notification.message({ message: error?.message || '切换会话失败，请检查网络或代理后重试', ...sessionNetworkNotifOpts });
           resolve();
         });
   });
@@ -825,10 +847,12 @@ async function handleRefresh(card) {
         console.log('刷新成功：', res);
       } else {
         console.log('刷新失败：', res);
+        Notification.message({ message: res?.message || '刷新失败，请重试', ...sessionNetworkNotifOpts });
       }
     })
     .catch((error) => {
       console.error('刷新会话时出错:', error);
+      Notification.message({ message: error?.message || '刷新会话失败，请检查网络或代理后重试', ...sessionNetworkNotifOpts });
     })
     .finally(() => {
       card.loading = false;
@@ -1295,7 +1319,7 @@ const onTestTwoClick = async () => {
   flex-direction: row;
   align-items: flex-start;
   padding: 12px;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
   background-color: transparent;
 
   border-bottom: 1px solid #D3D9DF;
@@ -1323,9 +1347,9 @@ const onTestTwoClick = async () => {
 .conversation-card.selected-card {
   background-color: #ffffff;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-    border: 1px solid transparent;
-   border-radius: 12px;
-
+  border: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+  border-radius: 12px;
 }
 .conversation-card.is-shrunk {
   flex-direction: column;
@@ -1565,7 +1589,8 @@ const onTestTwoClick = async () => {
 /* --- 顶部横排形态 (isPlacedTop) --- */
 .sidebar-top {
   width: 100%;
-  height: 85px;
+  height: 86px;
+  flex: 0 0 86px;
   background-color: #ebf3f9;
   border-bottom: 1px solid #eee;
   display: flex;
@@ -1574,6 +1599,7 @@ const onTestTwoClick = async () => {
   box-sizing: border-box;
   position: relative;
   z-index: 100;
+  overflow: hidden;
 }
 
 /* 左侧两个叠加方块按钮 */
@@ -1620,8 +1646,10 @@ const onTestTwoClick = async () => {
   display: flex;
   gap: 12px;
   overflow-x: auto;
+  overflow-y: hidden;
   align-items: center;
   height: 100%;
+  min-width: 0;
 }
 .conversation-list-horizontal::-webkit-scrollbar {
   height: 4px;
@@ -1634,22 +1662,25 @@ const onTestTwoClick = async () => {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   cursor: pointer;
-  padding: 2px;
-  border-radius: 50%;
+  padding: 4px 6px;
+  border-radius: 12px;
   border: 2px solid transparent;
-  transition: all 0.2s;
+  box-sizing: border-box;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
   width: 85px;
+  min-width: 85px;
+  flex: 0 0 85px;
 }
 .horizontal-card.drag-over {
   border-left-color: #2b91ff;
 }
 .horizontal-card.selected-card {
-  /* border-color: #25d366; */
-    background-color: #ffffff;
+  background-color: #ffffff;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-    border: 1px solid transparent;
-   border-radius: 12px;
+  border: 2px solid transparent;
+  border-radius: 12px;
 }
 .avatar-wrapper-horiz {
   position: relative;

@@ -5,6 +5,7 @@ const { BrowserWindow, WebContentsView } = require('electron');
 const { logger: Log } = require('ee-core/log');
 const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
+const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
 const {
   gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 URL 协议选出一条节点（不发起网络请求）
   gost_buildProxyNodeUrl, // 把会话代理配置拼成 gost 可用的上游节点 URL
@@ -71,11 +72,20 @@ async function applyProxySettings(webContents, config, Log) {
     }
   }
 
+  if (config.proxyType === 'noProxy') {
+    //noProxy 使用 direct:// 并提前 return 是合理的，能保证“不使用代理”就是强制直连，不被系统代理或二级代理链影响。
+    if (webContents._twoLevelProxyCtx) {
+      gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
+    }
+    Log.info('配置代理：direct://');
+    await webContents.session.setProxy({ proxyRules: 'direct://' }, () => {
+      Log.info('代理设置为: direct://');
+    });
+    return;
+  }
+
   let proxyConfig = '';
   switch (config.proxyType) {
-    case 'noProxy':
-      proxyConfig = 'direct://';
-      return;
     case 'http':
     case 'https':
       proxyConfig = `http://${config.host}:${config.port}`;
@@ -186,11 +196,44 @@ function addListener(view, { app, isPackaged, getLayoutState }) {
     view.webContents.openDevTools();
   }
 }
+
+function isHttpUrl(url) {
+  return /^https?:\/\//i.test(String(url || ''));
+}
+
+function bindSessionNetworkErrorPage(view, cardId) {
+  const wc = view.webContents;
+  wc.__chat365LastGoodUrl = '';
+  wc.on('did-navigate', (_event, url) => {
+    if (isHttpUrl(url)) wc.__chat365LastGoodUrl = url;
+  });
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
+    const failedUrl = String(validatedURL || '').startsWith('chrome-error://') ? '' : validatedURL;
+    wc.loadURL(buildNetworkErrorPageDataUrl({
+      retryUrl: failedUrl,
+      backUrl: wc.__chat365PlatformUrl || wc.__chat365LastGoodUrl,
+    })).catch(() => {});
+  });
+}
+
+/** 按平台选择 preload；默认 bridge.js，Browser 平台使用 bridge_Browser.js */
+const DEFAULT_PRELOAD_FILE = 'bridge.js';
+const PRELOAD_FILE_BY_PLATFORM = {
+  browser: 'bridge_Browser.js',
+};
+
+function resolvePreloadPath(platform) {
+  const key = String(platform || '').trim().toLowerCase();
+  const fileName = PRELOAD_FILE_BY_PLATFORM[key] || DEFAULT_PRELOAD_FILE;
+  return path.join(__dirname, '../../preload', fileName);
+}
+
 /**创建 WebContentsView 时，无法显示注入 cardId 参数！
  * 所以需要借助 additionalArguments 注入 cardId 参数，然后在 preload/bridge.js 中读取 cardId。
  * additionalArguments 是 WebContentsView 的配置参数，用于注入额外的参数。
  */
-function createWebView(cardId) {
+function createWebView(cardId, platform) {
   const safeCardId = String(cardId || '').trim();
   const view = new WebContentsView({
     webPreferences: {
@@ -200,10 +243,11 @@ function createWebView(cardId) {
       additionalArguments: safeCardId ? [`--chat365-card-id=${safeCardId}`] : [],
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, '../../preload/bridge.js')
+      preload: resolvePreloadPath(platform),
     },
   });
   view.__chat365_cardId = safeCardId;
+  bindSessionNetworkErrorPage(view, safeCardId);
   return view;
 }
 
@@ -427,19 +471,24 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
 function destroyView(cardId, { app, Log }) {
   try {
     const view = app.viewsMap.get(cardId);
-    if (view && !view.webContents.isDestroyed()) {
-      if (app.__chat365_activeViewId === view.webContents.id) {
-        app.__chat365_activeViewId = null;
-      }
-      view.setVisible(false);
-      const mainWindow = resolveMainWindow();
-      if (mainWindow) {
-        view.webContents.destroy();
-        mainWindow.contentView.removeChildView(view);
-        app.viewsMap.delete(cardId);
-      }
-    } else {
-      Log.warn(`未找到 cardId 为 ${cardId} 的有效视图或视图已被销毁`);
+    if (!view) {
+      // 刷新/删除前清理：视图可能尚未创建（用户未切到过该会话）
+      return;
+    }
+    if (view.webContents.isDestroyed()) {
+      // 加载失败等路径可能已销毁 webContents，仅清理 viewsMap 残留
+      app.viewsMap.delete(cardId);
+      return;
+    }
+    if (app.__chat365_activeViewId === view.webContents.id) {
+      app.__chat365_activeViewId = null;
+    }
+    view.setVisible(false);
+    const mainWindow = resolveMainWindow();
+    if (mainWindow) {
+      view.webContents.destroy();
+      mainWindow.contentView.removeChildView(view);
+      app.viewsMap.delete(cardId);
     }
   } catch (error) {
     Log.error(`销毁 WebContentsView 时出错: ${error.message}`);
@@ -494,6 +543,7 @@ module.exports = {
   applyProxySettings,
   addListener,
   createWebView,
+  resolvePreloadPath,
   generateRandomDesktopUA,
   loadConfig,
   setCookies,

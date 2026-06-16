@@ -296,20 +296,28 @@ if (IS_LINE_CHROME_EXTENSION_PAGE) {
 
 //requestScriptInjection 在同文件被调用了 3 次（其中 2 次是兜底监听），目的是尽快调用execute-js-operation，且保证只运行一次！
 let hasRequestedScriptInjection = false;
-const requestScriptInjection = () => {
+let lastScriptInjectionUrl = '';
+let lastScriptInjectionAt = 0;
+const requestScriptInjection = (opts = {}) => {
   if (IS_CHROME_EXTENSION_PAGE && !IS_LINE_CHROME_EXTENSION_PAGE) return;
-  if (hasRequestedScriptInjection) return;
   const currentURL = window.location.href;
   if (!currentURL || currentURL === 'about:blank') return;
+  const force = !!opts.force;
+  const now = Date.now();
+  if (!force && hasRequestedScriptInjection) return;
+  if (force && currentURL === lastScriptInjectionUrl && now - lastScriptInjectionAt < 350) return;
   hasRequestedScriptInjection = true;
+  lastScriptInjectionUrl = currentURL;
+  lastScriptInjectionAt = now;
   ipcRenderer.send('execute-js-operation', currentURL);
 };
 
 // preload 阶段尽早触发一次，保证首次加载可注入到页面生命周期内。
 requestScriptInjection();
 // 兜底：DOMContentLoaded / load 阶段再次尝试，避免初始化时 URL 为空。
-window.addEventListener('DOMContentLoaded', requestScriptInjection, { once: true });
-window.addEventListener('load', requestScriptInjection, { once: true });
+const requestScriptInjectionForce = () => requestScriptInjection({ force: true });
+window.addEventListener('DOMContentLoaded', requestScriptInjectionForce, { once: true });
+window.addEventListener('load', requestScriptInjectionForce, { once: true });
 
 // ========== 全局渲染进程错误上报 ==========
 // 捕获未处理的同步错误（JS 运行时错误）
