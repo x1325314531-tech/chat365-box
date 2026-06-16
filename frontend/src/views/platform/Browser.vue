@@ -1,66 +1,143 @@
 <template>
   <div class="container" :class="{ 'is-placed-top': isPlacedTop }">
-    <div class="left-div">
-      <AsideCard
-        ref="asideCardRef"
-        title="Browser"
-        @open-settings="handleOpenSettings"
-        @layout-change="handleLayoutChange"
-        @active-card-change="handleActiveCardChange"
-      />
-    </div>
-    <div class="right-div">
-      <div v-if="sessionSwitchLoading" class="session-switch-overlay">
-        <div class="session-switch-overlay-text">加载中...</div>
-      </div>
-      <div ref="urlToolbarRef" class="url-toolbar"> 
-        <el-input
-          v-model="urlInput"
-          placeholder="请输入网址，例如 https://example.com"
-          clearable
-          @keyup.enter="handleUrlConfirm"
+    <div class="main-content" :class="{ 'is-placed-top': isPlacedTop }">
+      <div class="left-div">
+        <AsideCard
+          ref="asideCardRef"
+          title="Browser"
+          @open-settings="handleOpenSettings"
+          @layout-change="handleLayoutChange"
+          @active-card-change="handleActiveCardChange"
         />
-        <el-button type="primary" :loading="confirmLoading" @click="handleUrlConfirm">确认</el-button>
-        <el-button :loading="refreshLoading" @click="handleUrlRefresh">刷新</el-button>
-        <el-button  >调试</el-button>
       </div>
 
-      <div class="main-row">
-        <div class="content-area">
-          <SessionSettings
-            v-if="showSettings"
-            :is-edit="isEditSettings"
-            :card="currentSettingCard"
-            platform="Browser"
-            @confirm="handleSettingsConfirm"
-            @cancel="handleSettingsCancel"
-          />
-          <el-empty v-else description="没有打开任何会话" />
+      <div class="right-div">
+        <div v-if="sessionSwitchLoading" class="session-switch-overlay">
+          <div class="session-switch-overlay-text">加载中...</div>
         </div>
-        <div class="ipc-test-rail" aria-label="IPC 调试">
-          <el-button size="small" type="primary" @click="runTextEcho">主⇄前端<br/>文本</el-button>
-          <el-button size="small" @click="runObjectEcho">主⇄前端<br/>对象</el-button>
-          <el-button size="small" type="success" @click="loadSampleImage">主⇄前端<br/>图片</el-button>
-          <el-button size="small" type="warning" @click="sendPushRequest">主→前端<br/>消息</el-button>
-          <el-button size="small" @click="runBareEcho">裸IPCecho</el-button>
-          <el-button size="small" @click="runBarePing">裸IPCping</el-button>
 
-          <el-button size="small" @click="runBarePing">修改url</el-button>
-          <el-button size="small" @click="runBarePing">注入alert</el-button>
-
-          
+        <div class="main-row">
+          <div class="content-area">
+            <SessionSettings
+              v-if="showSettings"
+              :is-edit="isEditSettings"
+              :card="currentSettingCard"
+              platform="Browser"
+              @confirm="handleSettingsConfirm"
+              @cancel="handleSettingsCancel"
+            />
+            <el-empty v-else description="没有打开任何会话" />
+          </div>
         </div>
       </div>
+    </div>
 
+    <div class="browser-sidebar" :style="{ order: 2 }">
+      <button class="tool-item" type="button" title="Home" @click="handleHome">
+        <span class="tool-icon">⌂</span>
+        <span class="tool-label">Home</span>
+      </button>
+
+      <div class="nav-combo" title="后退 / 前进">
+        <button type="button" :disabled="!navState.canGoBack" @click="handleGoBack">‹</button>
+        <button type="button" :disabled="!navState.canGoForward" @click="handleGoForward">›</button>
+      </div>
+      <span class="combo-label">导航</span>
+
+      <button class="tool-item" type="button" title="刷新" @click="handleReload">
+        <span class="tool-icon">↻</span>
+        <span class="tool-label">刷新</span>
+      </button>
+
+      <button class="tool-item translate" type="button" title="页面翻译" @click="handlePageTranslate">
+        <span class="tool-icon">文</span>
+        <span class="tool-label">页面翻译</span>
+      </button>
+
+      <button
+        class="tool-item translate-settings"
+        :class="{ active: translateSettingsVisible }"
+        type="button"
+        title="翻译设置"
+        @click="toggleTranslateSettings"
+      >
+        <span class="tool-icon translate-settings-icon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2l2.4 7.2L22 12l-7.6 2.4L12 22l-2.4-7.2L2 12l7.6-2.4L12 2z" />
+          </svg>
+        </span>
+        <span class="tool-label translate-settings-label">翻译</span>
+      </button>
+
+      <button
+        class="tool-item records"
+        :class="{ active: recordsDrawerVisible }"
+        type="button"
+        title="翻译记录"
+        @click="toggleRecordsDrawer"
+      >
+        <span class="tool-icon">≡</span>
+        <span class="tool-label">记录</span>
+      </button>
+    </div>
+
+    <div
+      v-if="translateSettingsVisible"
+      class="translate-settings-drawer"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <div class="records-header">
+        <div>
+          <div class="records-title">翻译设置</div>
+          <div class="records-subtitle">Browser 全局</div>
+        </div>
+        <button class="close-btn" type="button" @click="translateSettingsVisible = false">×</button>
+      </div>
+      <div class="translate-settings-drawer-body">
+        <TranslationConfigBrowserPanel />
+      </div>
+    </div>
+
+    <div
+      v-if="recordsDrawerVisible"
+      class="records-drawer"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <div class="records-header">
+        <div>
+          <div class="records-title">翻译记录</div>
+          <div class="records-subtitle">{{ currentCardId || 'Browser' }}</div>
+        </div>
+        <button class="close-btn" type="button" @click="recordsDrawerVisible = false">×</button>
+      </div>
+
+      <div class="records-actions">
+        <el-button size="small" :loading="recordsLoading" @click="loadRecords">刷新</el-button>
+        <el-button size="small" type="danger" plain @click="clearRecords">清空</el-button>
+      </div>
+
+      <div v-if="recordsLoading" class="records-empty">加载中...</div>
+      <div v-else-if="!records.length" class="records-empty">暂无翻译记录</div>
+      <div v-else class="records-list">
+        <div v-for="item in records" :key="item.id" class="record-item">
+          <div class="record-meta">
+            <span>{{ formatRecordType(item.source_type) }}</span>
+            <span>{{ formatTime(item.created_at) }}</span>
+          </div>
+          <div class="record-source">{{ item.source_text }}</div>
+          <div class="record-translated">{{ item.translated_text }}</div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref, nextTick } from 'vue';
-import { ElMessage } from 'element-plus';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import AsideCard from '@/views/platform/AsideCard.vue';
 import SessionSettings from '@/views/components/SessionSettings.vue';
+import TranslationConfigBrowserPanel from '@/views/settings/components/TranslationConfigBrowserPanel.vue';
 import { ipc } from '@/utils/ipcRenderer';
 
 const asideCardRef = ref(null);
@@ -68,108 +145,71 @@ const showSettings = ref(false);
 const isEditSettings = ref(false);
 const currentSettingCard = ref(null);
 const isPlacedTop = ref(false);
-const urlInput = ref('');
-const confirmLoading = ref(false);
-const refreshLoading = ref(false);
+const isMaximized = ref(false);
 const sessionSwitchLoading = ref(false);
-const urlToolbarRef = ref(null);
-/** 与 .url-toolbar 占位一致，测量前兜底 */
-const URL_TOOLBAR_HEIGHT_FALLBACK = 52;
-let urlToolbarResizeObserver = null;
+const recordsDrawerVisible = ref(false);
+const translateSettingsVisible = ref(false);
+const recordsLoading = ref(false);
+const records = ref([]);
+const currentCardId = ref('');
+const RIGHT_SIDEBAR_WIDTH = 70;
+const DRAWER_WIDTH = 330;
 
-const showSystemDialog = async (title, text) => {
+const navState = reactive({
+  canGoBack: false,
+  canGoForward: false,
+  url: '',
+});
+
+const accountId = computed(() => {
   try {
-    await ipc.invoke('controller.window.showCustomDialog', {
-      title,
-      message: text,
-      showCancel: false,
-      confirmText: '确定',
-      width: 560,
-      height: 0, // 高度自适应
-    });
+    return JSON.parse(localStorage.getItem('userInfo') || '{}')?.accountId || '';
   } catch (_) {
-    // 系统对话框异常时兜底到前端提示
-    ElMessage.error('显示系统对话框失败');
+    return '';
   }
-};
+});
 
-const formatSendRecv = (sent, received) =>
-  `发送：\n${typeof sent === 'string' ? sent : JSON.stringify(sent, null, 2)}\n\n收到：\n${typeof received === 'string' ? received : JSON.stringify(received, null, 2)}`;
-
-const runTextEcho = async () => {
-  const payload = {
-    type: 'text',
-    text: 'hello from Browser.vue',
-  };
-  const res = await ipc.invoke('controller.demo.echo', payload);
-  await showSystemDialog('文本测试', formatSendRecv(payload, res));
-};
-
-const runObjectEcho = async () => {
-  const payload = {
-    type: 'object',
-    meta: { platform: 'Browser', from: 'frontend' },
-    list: [1, 2, 3],
-  };
-  const res = await ipc.invoke('controller.demo.echo', payload);
-  await showSystemDialog('对象测试', formatSendRecv(payload, res));
-};
-
-const loadSampleImage = async () => {
-  const payload = {};
-  const res = await ipc.invoke('controller.demo.getSampleImage', payload);
-  const displayRecv = res?.data?.dataUrl
-    ? { ...res, data: { ...res.data, dataUrl: '[base64 已省略]' } }
-    : res;
-  await showSystemDialog('图片测试', formatSendRecv(payload, displayRecv));
-};
-
-const sendPushRequest = async () => {
-  const payload = {
-    reason: 'manual-test',
-    page: 'Browser.vue',
-  };
-  const res = await ipc.invoke('controller.demo.pushNotify', payload);
-  await showSystemDialog('主进程推送', formatSendRecv(payload, res));
-};
-
-const onPushNotify = async (_event, payload) => {
-  const message =
-    '发送：\n（主进程主动推送，无前端请求体）\n\n收到：\n' +
-    JSON.stringify(payload, null, 2);
-  await showSystemDialog('主进程推送回调', message);
-};
-
-const runBareEcho = async () => {
-  const payload = { msg: 'bare-ipc echo from Browser.vue' };
-  const res = await ipc.invoke('bare-ipc.echo', payload);
-  await showSystemDialog('裸 IPC echo', '【bare-ipc.echo】\n' + formatSendRecv(payload, res));
-};
-
-const lastBarePingPayload = ref(null);
-
-const runBarePing = () => {
-  const payload = { tick: Date.now(), from: 'Browser.vue' };
-  lastBarePingPayload.value = payload;
-  ipc.send('bare-ipc.ping', payload);
-  showSystemDialog(
-    '裸 IPC ping',
-    '【bare-ipc.ping → bare-ipc.pong】\n发送：\n' +
-      JSON.stringify(payload, null, 2) +
-      '\n\n收到：（等待主进程推送…）'
-  );
-};
-
-const onBarePong = async (_event, data) => {
-  const sent = lastBarePingPayload.value;
-  await showSystemDialog('裸 IPC pong', '【bare-ipc.ping → bare-ipc.pong】\n' + formatSendRecv(sent, data));
-};
-
-function syncTopOverlayFromToolbar() {
-  const el = urlToolbarRef.value;
-  const h = el ? Math.ceil(el.getBoundingClientRect().height) : URL_TOOLBAR_HEIGHT_FALLBACK;
-  ipc.invoke('controller.window.setTopOverlayHeight', { height: h }).catch(() => {});
+function syncRightOverlayWidth() {
+  const drawerOpen = recordsDrawerVisible.value || translateSettingsVisible.value;
+  const width = drawerOpen ? RIGHT_SIDEBAR_WIDTH + DRAWER_WIDTH : RIGHT_SIDEBAR_WIDTH;
+  ipc.invoke('controller.window.setRightOverlayWidth', { width }).catch(() => {});
 }
+
+const normalizeUrl = (rawUrl) => {
+  const value = String(rawUrl || '').trim();
+  if (!value) return '';
+  if (/^(https?:\/\/|file:\/\/|about:blank)/i.test(value)) return value;
+  return `https://${value}`;
+};
+
+const getActiveCard = async () => {
+  const res = await ipc.invoke('controller.window.getSessions', {
+    platform: 'Browser',
+    accountId: accountId.value,
+  });
+  if (!res?.status || !Array.isArray(res?.data)) return null;
+  return res.data.find((card) => String(card.active_status) === 'true') || null;
+};
+
+const updateNavigationState = async () => {
+  if (!currentCardId.value) return;
+  const res = await jsOnActiveCard(`(() => {
+    try {
+      return {
+        status: true,
+        url: window.location.href,
+        canGoBack: window.history.length > 1,
+        canGoForward: true
+      };
+    } catch (e) {
+      return { status: false, message: e?.message || String(e) };
+    }
+  })()`, { silent: true });
+  if (!res?.status) return;
+  navState.canGoBack = !!res.canGoBack;
+  navState.canGoForward = !!res.canGoForward;
+  navState.url = String(res.url || '');
+};
 
 const handleLayoutChange = (val) => {
   isPlacedTop.value = val;
@@ -180,14 +220,10 @@ const handleOpenSettings = (data) => {
     isEditSettings.value = data.isEdit;
     currentSettingCard.value = data.card || null;
     showSettings.value = true;
-    if (asideCardRef.value) {
-      asideCardRef.value.hideWindow();
-    }
+    asideCardRef.value?.hideWindow?.();
   } else {
     showSettings.value = false;
-    if (asideCardRef.value) {
-      asideCardRef.value.setActiveStatus();
-    }
+    asideCardRef.value?.setActiveStatus?.();
   }
 };
 
@@ -195,7 +231,7 @@ const handleSettingsConfirm = async (payload) => {
   showSettings.value = false;
   if (asideCardRef.value) {
     await asideCardRef.value.getAllSessions();
-    if (payload && payload.isNew && payload.cardId) {
+    if (payload?.isNew && payload.cardId) {
       asideCardRef.value.selectAndRefreshCard(payload.cardId);
     }
   }
@@ -203,31 +239,17 @@ const handleSettingsConfirm = async (payload) => {
 
 const handleSettingsCancel = () => {
   showSettings.value = false;
-  if (asideCardRef.value) {
-    asideCardRef.value.setActiveStatus();
-  }
+  asideCardRef.value?.setActiveStatus?.();
 };
 
-const normalizeUrl = (rawUrl) => {
-  const value = String(rawUrl || '').trim();
-  if (!value) return '';
-  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
-};
-
-const getActiveCard = async () => {
-  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-  const accountId = userInfo.accountId;
-  const res = await ipc.invoke('controller.window.getSessions', { platform: 'Browser', accountId });
-  if (!res?.status || !Array.isArray(res?.data)) {
-    return null;
-  }
-  return res.data.find((card) => String(card.active_status) === 'true') || null;
-};
-
-const handleActiveCardChange = (card, _phase) => {
-  const activeUrl = String(card?.platform_url || '').trim();
-  urlInput.value = activeUrl && activeUrl !== 'about:blank' ? activeUrl : '';
+const handleActiveCardChange = (card) => {
+  const cardId = String(card?.card_id || card?.cardId || '').trim();
+  currentCardId.value = cardId;
+  navState.canGoBack = false;
+  navState.canGoForward = false;
   sessionSwitchLoading.value = false;
+  if (recordsDrawerVisible.value) loadRecords();
+  setTimeout(updateNavigationState, 450);
 };
 
 const openWithUrl = async (targetUrl) => {
@@ -241,94 +263,206 @@ const openWithUrl = async (targetUrl) => {
     ElMessage.warning('请输入有效 URL');
     return false;
   }
-
-  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-  const accountId = userInfo.accountId;
   const cardId = activeCard.card_id || activeCard.cardId;
   const result = await ipc.invoke('controller.window.openSessionWithUrl', {
     platform: 'Browser',
     cardId,
-    accountId,
+    accountId: accountId.value,
     url: normalizedUrl,
   });
   if (!result?.status) {
     ElMessage.error(result?.message || '打开浏览器失败');
     return false;
   }
-  urlInput.value = normalizedUrl;
-  ElMessage.success('浏览器会话已绑定并打开');
+  currentCardId.value = String(cardId);
+  ElMessage.success('已打开默认首页');
+  setTimeout(updateNavigationState, 600);
   return true;
 };
 
-const handleUrlConfirm = async () => {
-  confirmLoading.value = true;
-  try {
-    await openWithUrl(urlInput.value);
-  } finally {
-    confirmLoading.value = false;
+const jsOnActiveCard = async (code, options = {}) => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    if (!options.silent) ElMessage.warning(options.emptyTip || '请先在左侧选择一个浏览器会话');
+    return null;
   }
-};
-
-const handleUrlRefresh = async () => {
-  refreshLoading.value = true;
-  sessionSwitchLoading.value = true;
+  const cardId = activeCard.card_id || activeCard.cardId;
+  currentCardId.value = String(cardId);
   try {
-    const activeCard = await getActiveCard();
-    if (!activeCard) {
-      ElMessage.warning('请先在左侧选择一个浏览器会话');
-      return;
-    }
-
-    const cardId = activeCard.card_id || activeCard.cardId;
-    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-    const accountId = userInfo.accountId;
-
-    const refreshRes = await ipc.invoke('controller.window.refreshSession', {
-      platform: 'Browser',
-      cardId,
-      accountId,
+    const ret = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+      cardId: String(cardId),
+      code,
     });
-    if (!refreshRes?.status) {
-      ElMessage.error(refreshRes?.message || '刷新失败');
-      return;
+    if (!ret?.status) return ret;
+    if (ret.data && typeof ret.data === 'object' && Object.prototype.hasOwnProperty.call(ret.data, 'status')) {
+      return ret.data;
     }
-
-    if (String(urlInput.value || '').trim()) {
-      await openWithUrl(urlInput.value);
-    } else {
-      ElMessage.success('刷新成功');
-    }
-  } finally {
-    refreshLoading.value = false;
-    sessionSwitchLoading.value = false;
+    return { status: true, data: ret.data };
+  } catch (error) {
+    return { status: false, message: error?.message || String(error) };
   }
 };
+
+const handleHome = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning('请先选择一个浏览器会话');
+    return;
+  }
+  const homeUrl = String(activeCard.platform_url || '').trim();
+  if (!homeUrl || homeUrl === 'about:blank') {
+    ElMessage.warning('请先在会话设置中配置默认网址');
+    return;
+  }
+  await openWithUrl(homeUrl);
+};
+
+const handleGoBack = async () => {
+  const res = await jsOnActiveCard(`(() => {
+    try {
+      window.history.back();
+      return { status: true };
+    } catch (e) {
+      return { status: false, message: e?.message || String(e) };
+    }
+  })()`);
+  if (!res?.status) ElMessage.warning(res?.message || '无法后退');
+  setTimeout(updateNavigationState, 450);
+};
+
+const handleGoForward = async () => {
+  const res = await jsOnActiveCard(`(() => {
+    try {
+      window.history.forward();
+      return { status: true };
+    } catch (e) {
+      return { status: false, message: e?.message || String(e) };
+    }
+  })()`);
+  if (!res?.status) ElMessage.warning(res?.message || '无法前进');
+  setTimeout(updateNavigationState, 450);
+};
+
+const handleReload = async () => {
+  const res = await jsOnActiveCard(`(() => {
+    try {
+      window.location.reload();
+      return { status: true };
+    } catch (e) {
+      return { status: false, message: e?.message || String(e) };
+    }
+  })()`);
+  if (!res?.status) {
+    ElMessage.warning(res?.message || '刷新失败');
+  } else {
+    ElMessage.success('已触发页面刷新');
+  }
+};
+
+const handlePageTranslate = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning('请先在左侧选择一个浏览器会话');
+    return;
+  }
+  const cardId = activeCard.card_id || activeCard.cardId;
+  const res = await ipc.invoke('controller.window.sendToWv', {
+    chatId: String(cardId),
+    channel: 'browser-page-translate',
+    args: [{}],
+  });
+  if (!res?.status) {
+    ElMessage.error(res?.message || '页面翻译脚本未就绪');
+  } else {
+    ElMessage.success('已开始页面翻译');
+  }
+};
+
+const loadRecords = async () => {
+  recordsLoading.value = true;
+  try {
+    const res = await ipc.invoke('browser-translate-records', {
+      cardId: currentCardId.value,
+      limit: 100,
+    });
+    records.value = Array.isArray(res?.data) ? res.data : [];
+  } finally {
+    recordsLoading.value = false;
+  }
+};
+
+const toggleRecordsDrawer = async () => {
+  const nextVisible = !recordsDrawerVisible.value;
+  if (nextVisible) translateSettingsVisible.value = false;
+  recordsDrawerVisible.value = nextVisible;
+  if (recordsDrawerVisible.value) await loadRecords();
+};
+
+const toggleTranslateSettings = () => {
+  const nextVisible = !translateSettingsVisible.value;
+  if (nextVisible) recordsDrawerVisible.value = false;
+  translateSettingsVisible.value = nextVisible;
+};
+
+const clearRecords = async () => {
+  if (!currentCardId.value) return;
+  try {
+    await ElMessageBox.confirm('确定清空当前会话的翻译记录吗？', '提示', {
+      type: 'warning',
+    });
+  } catch (_) {
+    return;
+  }
+  const res = await ipc.invoke('browser-clear-translate-records', {
+    cardId: currentCardId.value,
+  });
+  if (res?.success) {
+    ElMessage.success('已清空');
+    await loadRecords();
+  }
+};
+
+const formatRecordType = (type) => {
+  const map = {
+    page: '页面',
+    image: '图片',
+    selection: '选中',
+    hover: '悬停',
+    input: '输入',
+    text: '文本',
+  };
+  return map[type] || '翻译';
+};
+
+const formatTime = (value) => {
+  const time = Number(value || 0);
+  if (!time) return '';
+  return new Date(time).toLocaleString();
+};
+
+const handleWebUrlChanged = (_event, payload = {}) => {
+  if (payload?.platform && String(payload.platform).toLowerCase() !== 'browser') return;
+  if (payload?.url) navState.url = String(payload.url);
+  updateNavigationState();
+};
+
+const handleWindowMaximizeChange = (_event, payload) => {
+  isMaximized.value = !!(payload?.isMaximized ?? payload);
+};
+
+watch([recordsDrawerVisible, translateSettingsVisible], syncRightOverlayWidth);
 
 onMounted(() => {
-  nextTick(() => {
-    syncTopOverlayFromToolbar();
-    if (urlToolbarRef.value && typeof ResizeObserver !== 'undefined') {
-      urlToolbarResizeObserver = new ResizeObserver(() => syncTopOverlayFromToolbar());
-      urlToolbarResizeObserver.observe(urlToolbarRef.value);
-    }
-  });
-  getActiveCard()
-    .then((card) => {
-      handleActiveCardChange(card);
-    })
-    .catch(() => {});
-  ipc.on('test-push-notify', onPushNotify);
-  ipc.on('bare-ipc.pong', onBarePong);
+  nextTick(syncRightOverlayWidth);
+  getActiveCard().then(handleActiveCardChange).catch(() => {});
+  ipc.on('webview-url-changed', handleWebUrlChanged);
+  ipc.on('window-maximize-change', handleWindowMaximizeChange);
 });
 
-onUnmounted(() => {
-  if (urlToolbarResizeObserver) {
-    urlToolbarResizeObserver.disconnect();
-    urlToolbarResizeObserver = null;
-  }
-  ipc.removeAllListeners('test-push-notify');
-  ipc.removeAllListeners('bare-ipc.pong');
-  ipc.invoke('controller.window.setTopOverlayHeight', { height: 0 }).catch(() => {});
+onBeforeUnmount(() => {
+  ipc.removeAllListeners('webview-url-changed');
+  ipc.removeAllListeners('window-maximize-change');
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
 });
 </script>
 
@@ -336,9 +470,26 @@ onUnmounted(() => {
 .container {
   display: flex;
   height: 100%;
+  width: 100%;
+  min-width: 0;
+  background: #f5f7fa;
 }
 
 .container.is-placed-top {
+  /* 保持横向布局，仅 main-content 内部改为上下结构，避免右侧工具栏错位 */
+  flex-direction: row;
+}
+
+.main-content {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  overflow: hidden;
+  order: 0;
+}
+
+.main-content.is-placed-top {
   flex-direction: column;
 }
 
@@ -353,15 +504,28 @@ onUnmounted(() => {
 }
 
 .right-div {
-  height: 100%;
-  flex-grow: 1;
-  background-color: #f5f7fa;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  overflow: hidden;
   position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f5f7fa;
+}
+
+.main-row,
+.content-area {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content-area {
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
 }
 
 .session-switch-overlay {
@@ -372,69 +536,240 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: rgba(245, 247, 250, 0.88);
-  backdrop-filter: blur(1px);
   pointer-events: auto;
 }
 
 .session-switch-overlay-text {
   padding: 10px 16px;
   border-radius: 8px;
-  
- 
   color: #334155;
   font-size: 14px;
   font-weight: 500;
 }
 
-.right-div::-webkit-scrollbar {
-  width: 0;
-}
-
-.url-toolbar {
-  width: 100%;
-  display: flex;
-  gap: 4px;
-  padding: 8px 12px;
+.browser-sidebar {
+  width: 70px;
+  flex: 0 0 70px;
+  height: 100%;
+  padding: 14px 0;
   box-sizing: border-box;
-  border-bottom: 1px solid #e5e7eb;
-  background: #fff;
-  z-index: 20;
-}
-
-.main-row {
-  flex: 1;
-  min-height: 0;
+  border-left: 1px solid #eee;
+  background: #f8f9fa;
   display: flex;
-  flex-direction: row;
-  align-items: stretch;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  user-select: none;
 }
 
-.content-area {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
+.tool-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: #606266;
+  cursor: pointer;
+}
+
+.tool-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #f0f2f5;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow-y: auto;
+  color: #303133;
+  font-size: 20px;
+  font-weight: 700;
+  transition: all 0.2s ease;
 }
 
-.ipc-test-rail {
-  flex-shrink: 0;
+.tool-label,
+.combo-label {
+  color: #606266;
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+}
+
+.tool-item:hover .tool-icon,
+.tool-item.active .tool-icon {
+  transform: translateY(-1px);
+  background: #5b6ef5;
+  color: #fff;
+  box-shadow: 0 6px 15px rgba(91, 110, 245, 0.28);
+}
+
+.translate .tool-icon {
+  background: #28c05d;
+  color: #fff;
+}
+
+.translate-settings .tool-icon {
+  background: #28c05d;
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(40, 192, 93, 0.2);
+}
+
+.translate-settings:hover .tool-icon,
+.translate-settings.active .tool-icon {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(40, 192, 93, 0.3);
+}
+
+.translate-settings-label,
+.translate-settings.active .tool-label {
+  color: #28c05d;
+  font-weight: 500;
+}
+
+.translate-settings-icon {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 10px 12px;
+  align-items: center;
+  justify-content: center;
+}
+
+.records .tool-icon {
+  background: #409eff;
+  color: #fff;
+}
+
+.nav-combo {
+  width: 48px;
+  height: 34px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid #dcdfe6;
+  background: #fff;
+}
+
+.nav-combo button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: #303133;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nav-combo button:first-child {
+  border-right: 1px solid #ebeef5;
+}
+
+.nav-combo button:disabled {
+  color: #c0c4cc;
+  cursor: not-allowed;
+}
+
+.records-drawer,
+.translate-settings-drawer {
+  width: 330px;
+  flex: 0 0 330px;
+  height: 100%;
+  overflow: hidden;
   border-left: 1px solid #e5e7eb;
   background: #fff;
-  box-sizing: border-box;
-  width: 75px;
-  font-size: 8px;
+  display: flex;
+  flex-direction: column;
 }
 
-.ipc-test-rail .el-button {
-  width: 100%;
-  margin: 0;
-  font-size: 11px;
+.translate-settings-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.translate-settings-drawer-body :deep(.browser-translate-global) {
+  max-width: none;
+  height: 100%;
+  padding: 12px 14px;
+}
+
+.records-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.records-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.records-subtitle {
+  margin-top: 4px;
+  color: #8a9099;
+  font-size: 12px;
+}
+
+.close-btn {
+  border: 0;
+  background: transparent;
+  color: #909399;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.records-actions {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.records-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.record-item {
+  padding: 10px;
+  margin-bottom: 10px;
+  border: 1px solid #eef0f3;
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+.record-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.record-source {
+  color: #606266;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.record-translated {
+  margin-top: 8px;
+  color: #1f2937;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.records-empty {
+  padding: 24px 16px;
+  color: #909399;
+  text-align: center;
+  font-size: 13px;
 }
 </style>

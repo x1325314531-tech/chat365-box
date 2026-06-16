@@ -6,6 +6,12 @@ const path = require('path');
 const { app } = require('electron');
 const { logger: Log } = require('ee-core/log');
 const TranslateWorkCtrController = require('./translateWorkCtr');
+const { getConfigJsonStorage } = require('../lib/config-json-storage');
+const { getTranslateConfigStorageKey } = require('../config/default-config-translate');
+const {
+  mergeBrowserTranslateConfig,
+  buildTranslateConfigNewFromBrowser,
+} = require('../config/default-config-browser-translate');
 
 const LOG_PREFIX = '[BrowserCtr]';
 const RECORD_TABLE = 'browser_translate_record';
@@ -34,9 +40,39 @@ const buildRecordId = (payload) => {
 
 const normalizeBrowserPlatform = (value) => String(value || 'Browser').trim() || 'Browser';
 
+const isInputScene = (args = {}) => {
+  const scene = String(args.scene || '').trim().toLowerCase();
+  const sourceType = String(args.sourceType || args.source_type || '').trim().toLowerCase();
+  return scene === 'send' || scene === 'input' || sourceType === 'input';
+};
+
+async function loadBrowserTranslateConfig(force = false) {
+  if (!force && app.browserTranslateConfigCache) {
+    return app.browserTranslateConfigCache;
+  }
+  try {
+    const configStorage = getConfigJsonStorage();
+    const storageKey = getTranslateConfigStorageKey('browser');
+    const raw = configStorage.getItem(storageKey);
+    const merged = mergeBrowserTranslateConfig(raw && typeof raw === 'object' ? raw : null);
+    app.browserTranslateConfigCache = merged;
+    return merged;
+  } catch (error) {
+    Log.warn(LOG_PREFIX, 'load browser translate config failed:', error?.message || error);
+    const fallback = mergeBrowserTranslateConfig(null);
+    app.browserTranslateConfigCache = fallback;
+    return fallback;
+  }
+}
+
 class BrowserCtrController {
   constructor(ctx) {
     this.ctx = ctx || {};
+  }
+
+  async getTranslateSettings(args = {}) {
+    const config = await loadBrowserTranslateConfig(!!args.force);
+    return { success: true, data: config };
   }
 
   async ensureRecordTable() {
@@ -140,14 +176,24 @@ class BrowserCtrController {
     if (!content) return { success: false, msg: 'content 为空' };
     const safeContent = content.slice(0, MAX_TEXT_LENGTH);
     const card = await this.resolveCard(args, event).catch(() => null);
-    const scene = args.scene === 'send' ? 'send' : 'receive';
+    const config = await loadBrowserTranslateConfig();
+    const inputMode = isInputScene(args);
+    const toggles = config.featureToggles || {};
+
+    if (inputMode && toggles.enableInputTranslate === false) {
+      return { success: false };
+    }
+    if (!inputMode && toggles.enableTextTranslate === false) {
+      return { success: false, msg: '文本翻译已关闭' };
+    }
+
+    const translateConfigNew = buildTranslateConfigNewFromBrowser(config, inputMode ? 'input' : 'display');
     const result = await translateWorkCtr.normalTranslate({
       ...args,
       content: safeContent,
-      scene,
+      scene: inputMode ? 'send' : 'receive',
       platform: 'browser',
-      fromLang: args.fromLang || 'auto',
-      toLang: args.toLang || (scene === 'receive' ? 'zh' : undefined),
+      translateConfigNew,
     });
     if (!result?.success) return result;
     const translatedText = String(result.data?.translatedContent || '').trim();
@@ -156,7 +202,7 @@ class BrowserCtrController {
       platform: 'Browser',
       page_url: args.pageUrl,
       page_title: args.pageTitle,
-      source_type: args.sourceType || args.source_type || (scene === 'send' ? 'input' : 'text'),
+      source_type: args.sourceType || args.source_type || (inputMode ? 'input' : 'text'),
       source_text: safeContent,
       translated_text: translatedText,
     }).catch((error) => Log.warn(LOG_PREFIX, 'save text record failed:', error?.message || error));
@@ -164,6 +210,10 @@ class BrowserCtrController {
   }
 
   async translateBatch(args = {}, event) {
+    const config = await loadBrowserTranslateConfig();
+    if (config?.featureToggles?.enableTextTranslate === false) {
+      return { success: false, msg: '文本翻译已关闭', data: [] };
+    }
     const rawItems = Array.isArray(args.items) ? args.items : [];
     const items = rawItems.slice(0, MAX_BATCH_ITEMS);
     const data = [];
@@ -180,6 +230,7 @@ class BrowserCtrController {
           ...item,
           content,
           sourceType: item?.sourceType || args.sourceType || 'page',
+          scene: 'receive',
         }, event);
         data.push({
           id,
@@ -212,7 +263,12 @@ class BrowserCtrController {
   }
 
   async translateImage(args = {}, event) {
+    const config = await loadBrowserTranslateConfig();
+    if (config?.featureToggles?.enableImageTranslate === false) {
+      return { success: false, msg: '图片翻译已关闭' };
+    }
     const card = await this.resolveCard(args, event).catch(() => null);
+    const displaySettings = config.displaySettings || {};
     const imageUrl = String(args.imageUrl || args.image_src || '').trim();
     let imagePath = String(args.imagePath || '').trim();
     if (!imagePath && !args.imageData && !args.base64 && imageUrl) {
@@ -222,7 +278,8 @@ class BrowserCtrController {
       ...args,
       imagePath,
       platform: 'browser',
-      targetLang: args.targetLang || args.toLang || 'zh',
+      targetLang: args.targetLang || args.toLang || displaySettings.languageTarget || 'zh',
+      translateConfigNew: buildTranslateConfigNewFromBrowser(config, 'display'),
       messageId: args.messageId || `browser_${Date.now()}`,
     });
     if (!result?.success) return result;

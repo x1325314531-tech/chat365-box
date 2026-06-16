@@ -160,4 +160,29 @@
   };
 
   ctx.ensureStyle();
+
+  let browserSettingsCache = null;
+  ctx.fetchBrowserSettings = async (force = false) => {
+    if (!force && browserSettingsCache) return browserSettingsCache;
+    try {
+      const res = await ctx.invoke('browser-get-translate-settings', { force: !!force });
+      browserSettingsCache = res?.data && typeof res.data === 'object' ? res.data : null;
+    } catch (_) {
+      browserSettingsCache = null;
+    }
+    return browserSettingsCache;
+  };
+  ctx.getBrowserSettingsSync = () => browserSettingsCache;
+  ctx.isInputTranslateEnabled = () => browserSettingsCache?.featureToggles?.enableInputTranslate !== false;
+  ctx.isTextTranslateEnabled = () => browserSettingsCache?.featureToggles?.enableTextTranslate !== false;
+  ctx.isImageTranslateEnabled = () => browserSettingsCache?.featureToggles?.enableImageTranslate !== false;
+  ctx.invalidateBrowserSettings = () => {
+    browserSettingsCache = null;
+  };
+  ctx.ipc.on('translate-config-updated', (_event, payload) => {
+    if (String(payload?.platform || '').toLowerCase() !== 'browser') return;
+    ctx.invalidateBrowserSettings();
+    ctx.fetchBrowserSettings(true).catch(() => {});
+  });
+  ctx.fetchBrowserSettings().catch(() => {});
 })();
