@@ -499,23 +499,22 @@ function registerWindowReadyIpc({
     const platforms = app.platforms ?? [];
     try {
       const senderWebContents = event.sender;
-      const fileName = resolvePlatformScriptNameByUrl(url, platforms);
-      Log.info(`[execute-js-operation] 收到注入请求: url=${url}, identified platform=${fileName}`);
+      const senderCard = await getCardBySenderId(app, senderWebContents?.id).catch(() => null);
+      const senderPlatform = String(senderCard?.platform || '').trim();
+      //const fileName = senderPlatform === 'Browser' ? 'Browser' : resolvePlatformScriptNameByUrl(url, platforms);
+      const fileName = senderPlatform;//直接是平台名字？resolvePlatformScriptNameByUrl可以删除？
+      // Log.info(`[execute-js-operation] 收到注入请求: url=${url}, identified platform=${fileName}`);
 
+      if (String(url || '').startsWith('chrome-error://')  ) {
+        Log.info('\r\n\r\nchrome-error/data=>>>>>>>>>>[execute-js-operation] 错误页，忽略注入请求：', url);
+        return;
+      }else if (  String(url || '').startsWith('data:text/html')  ) {//data:text/html 是因为我们现在的自定义网络错误页就是通过 data: URL 加载进去的。但这个页面不是 WhatsApp / Facebook / Browser 等平台页面，不需要注入业务脚本。如果不拦截，就会打印
+        Log.info('\r\n\r\nchrome-error/data=>>>>>>>>>>[execute-js-operation] 错误页，忽略注入请求=》data:text/html自定义网络错误页');
+        return;
+      }
       if (!fileName) {
         Log.warn('[execute-js-operation] 没有找到该地址对应的js代码：', url);
         return;
-      }
-
-
-
-      if (fileName === 'WhatsApp') {
-        const h2cPath = path.join(scriptsDir, 'html2canvas.min.js');
-        if (fs.existsSync(h2cPath)) {
-          Log.info('同步注入 html2canvas.min.js');
-          const h2cContent = fs.readFileSync(h2cPath, 'utf-8');
-          await senderWebContents.executeJavaScript(h2cContent);
-        }
       }
       // 通用脚本平台，注入 common_ui.js(优先级比较高)
       const use_common_script_platforms = new Set(['FaceBook', 'Telegram', 'Browser', 'X', 'WhatsApp']);
