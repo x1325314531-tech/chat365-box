@@ -75,8 +75,10 @@ service.interceptors.response.use(
                 error.isHandled = true;
                 return Promise.reject(error);
             }
-            const errorMessage = data?.msg || data?.message || `请求失败，状态码: ${status}`;
-            Notification.message({ message: errorMessage, type: 'error' });
+            const errorMessage = status === 500
+                ? '网络不稳定，请检查网络或代理设置（code:500）'
+                : (data?.msg || data?.message || `请求失败，状态码: ${status}`);
+            Notification.message({ message: errorMessage, type: 'error',duration: 3500,dedupeKey: 'session-load',dedupeMs: 1000*10 });
         } else {
             if (error.code !== 'ERR_CANCELED') {
                 const hint = error.message || error.code || '';
