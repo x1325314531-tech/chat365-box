@@ -135,7 +135,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
       }
     }
     if (Log) {
-      Log.error(`会话页面加载失败 cardId=${cardId} url=${url}:`, error);
+      Log.error(`会话页面加载失败#1 cardId=${cardId} url=${url}:`, error);
     }
     // 加载失败时优先保留已有正常页面；如果已落到 chrome-error，先尝试后退恢复旧页。
     let shouldDestroyView = true;
@@ -177,7 +177,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
   }
   if (isBrokenPageUrl(currentUrl)) {
     if (Log) {
-      Log.error(`会话页面加载失败 cardId=${cardId} url=${url}: 落到无效地址 ${currentUrl}`);
+      Log.error(`会话页面加载失败#2 cardId=${cardId} url=${url}: 落到无效地址 ${currentUrl}`);
     }
     let errorPageShown = false;
     if (!view.webContents.isDestroyed()) {

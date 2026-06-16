@@ -82,7 +82,7 @@ class WindowController extends Controller {
         try {
             return await getWindowService().selectCard(args);
         } catch (error) {
-            Log.error('选择会话时出错:', error);
+            Log.error('选择会话时出错#:', error);
             return { status: false, message: '选择会话时出现异常，请稍后重试' };
         }
     }
