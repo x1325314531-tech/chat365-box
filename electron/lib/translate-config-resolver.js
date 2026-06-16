@@ -8,6 +8,7 @@ const {
   getTranslateConfigStorageKey,
   normalizePlatformId,
 } = require('../config/default-config-translate');
+const { mergeBrowserTranslateConfig } = require('../config/default-config-browser-translate');
 
 const TRANSLATE_CONFIG_SESSION_TABLE = 'translate_config_session';
 
@@ -64,6 +65,20 @@ const deleteSessionConfigJson = async (sessionKey) => {
 /** 读取平台全局配置（config.json），可选传入临时对象覆盖 */
 const resolvePlatformConfig = (passedConfig, platform = 'facebook') => {
   const p = normalizePlatformId(platform || 'facebook');
+  if (p === 'browser') {
+    if (passedConfig && typeof passedConfig === 'object') {
+      if (passedConfig.sendSettings || passedConfig.receiveSettings) {
+        return mergeConfigTranslate(passedConfig);
+      }
+      return mergeBrowserTranslateConfig(passedConfig);
+    }
+    try {
+      const raw = getConfigJsonStorage().getItem(getTranslateConfigStorageKey(p));
+      return mergeBrowserTranslateConfig(raw && typeof raw === 'object' ? raw : null);
+    } catch (_) {
+      return mergeBrowserTranslateConfig(null);
+    }
+  }
   if (passedConfig && typeof passedConfig === 'object') {
     return mergeConfigTranslate(passedConfig);
   }

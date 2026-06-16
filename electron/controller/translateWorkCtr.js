@@ -13,6 +13,7 @@ const {
   getTranslateConfigStorageKey,
   normalizePlatformId,
 } = require('../config/default-config-translate');
+const { getDefaultBrowserTranslateConfig } = require('../config/default-config-browser-translate');
 const {
   resolvePlatformConfig,
   resolveTranslateConfigNew,
@@ -72,7 +73,9 @@ class TranslateWorkCtrController {
       const existing = storage.getItem(storageKey);
       const hasValidConfig = !!(existing && typeof existing === 'object');
       if (hasValidConfig) return { success: true, initialized: false, source };
-      const defaults = this._defaultTranslateConfigNew();
+      const defaults = platform === 'browser'
+        ? getDefaultBrowserTranslateConfig()
+        : this._defaultTranslateConfigNew();
       const nextConfig = { ...defaults, savedAt: new Date().toISOString() };
       storage.setItem(storageKey, nextConfig);
       return { success: true, initialized: true, source };
@@ -135,45 +138,40 @@ class TranslateWorkCtrController {
         Log.warn('[translateWorkCtr.receive] cache read failed:', error?.message || error);
       }
 
-      if (receiveTranslateInFlightMap.has(translateMsgCacheKey)) {
-        try {
-          const inflightTranslated = await receiveTranslateInFlightMap.get(translateMsgCacheKey);
-          return { success: true, data: this.normalTranslateResultSuccess(translateMsgCacheKey, toLang, sourcePreview, String(inflightTranslated || '').trim()) };
-        } catch (error) {
-          Log.warn('[translateWorkCtr.receive] inflight wait failed:', error?.message || error);
-        }
+      let translatePromise = receiveTranslateInFlightMap.get(translateMsgCacheKey);
+      if (!translatePromise) {
+        translatePromise = (async () => {
+          const result = await translateText(content.trim(), fromLang, toLang);
+          if (!result?.success) throw new Error(result?.msg || 'translate failed');
+          const rawTranslated = typeof result.data === 'string' ? result.data : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
+          const translatedText = String(rawTranslated || '').trim();
+          if (!translatedText) throw new Error('translatedContent empty');
+          try {
+            await app.sdb.replace(TRANSLATE_CACHE_RECEIVE_TABLE, {
+              cache_key: translateMsgCacheKey,
+              to_lang: toLang,
+              source_text: sourcePreview,
+              translated_text: translatedText,
+              hit_count: 1,
+              created_at: now,
+              updated_at: now,
+            });
+          } catch (error) {
+            Log.warn('[translateWorkCtr.receive] cache write failed:', error?.message || error);
+          }
+          return translatedText;
+        })();
+        receiveTranslateInFlightMap.set(translateMsgCacheKey, translatePromise);
+        translatePromise.finally(() => {
+          receiveTranslateInFlightMap.delete(translateMsgCacheKey);
+        });
       }
 
-      const translatePromise = (async () => {
-        const result = await translateText(content.trim(), fromLang, toLang);
-        if (!result?.success) throw new Error(result?.msg || 'translate failed');
-        const rawTranslated = typeof result.data === 'string' ? result.data : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
-        const translatedText = String(rawTranslated || '').trim();
-        if (!translatedText) throw new Error('translatedContent empty');
-        try {
-          await app.sdb.replace(TRANSLATE_CACHE_RECEIVE_TABLE, {
-            cache_key: translateMsgCacheKey,
-            to_lang: toLang,
-            source_text: sourcePreview,
-            translated_text: translatedText,
-            hit_count: 1,
-            created_at: now,
-            updated_at: now,
-          });
-        } catch (error) {
-          Log.warn('[translateWorkCtr.receive] cache write failed:', error?.message || error);
-        }
-        return translatedText;
-      })();
-
-      receiveTranslateInFlightMap.set(translateMsgCacheKey, translatePromise);
       try {
         const translatedText = await translatePromise;
         return { success: true, data: this.normalTranslateResultSuccess(translateMsgCacheKey, toLang, sourcePreview, translatedText) };
       } catch (error) {
         return { success: false, msg: error?.message || '翻译失败' };
-      } finally {
-        receiveTranslateInFlightMap.delete(translateMsgCacheKey);
       }
     }
 

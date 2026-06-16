@@ -11,6 +11,10 @@ const {
   getTranslateConfigStorageKey,
 } = require('../config/default-config-translate');
 const {
+  getDefaultBrowserTranslateConfig,
+  mergeBrowserTranslateConfig,
+} = require('../config/default-config-browser-translate');
+const {
   readSessionConfigJson,
   saveSessionConfigJson,
   deleteSessionConfigJson,
@@ -91,7 +95,7 @@ class TranslateConfigCtrController extends Controller {
           independentTranslateEnabled: true,
         },
       };
-      await this.saveTranslateCfgByPlatform_onFile({ platform, sessionKey, ...nextFile });
+      await this.saveTranslateCfgByPlatform_onFile({ platform, sessionKey, skipBroadcast: true, ...nextFile });
       app.translateConfigNew = await resolveTranslateConfigNew({ sessionKey, platform });
       broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
       return { success: true };
@@ -103,6 +107,8 @@ class TranslateConfigCtrController extends Controller {
         Log.warn('[translateConfigCtr._saveTranslateConfigNewInternal] clear session failed:', delRet?.msg || delRet);
       }
       if (mode === 'drawer') {
+        app.translateConfigNew = await resolveTranslateConfigNew({ sessionKey, platform });
+        broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
         return { success: true };
       }
     } else if (mode === 'drawer') {
@@ -113,7 +119,6 @@ class TranslateConfigCtrController extends Controller {
       const fileSave = await this.saveTranslateCfgByPlatform_onFile({ platform, sessionKey, ...payloadForArgs });
       if (fileSave?.success) {
         app.translateConfigNew = await this.getTranslateCfgByPlatform_onFile({ platform });
-        broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
       }
     }
     return { success: true };
@@ -157,8 +162,8 @@ class TranslateConfigCtrController extends Controller {
   }
 
   /**
-   * 按平台保存全局翻译配置（仅 config.json，键 translateConfigV2_{platform}）。
-   * args: { platform, ...configPayload }
+   * 按平台保存全局翻译配置（仅 config.json，键 translateConfig_V3_{platform}）。
+   * args: { platform, skipBroadcast?, ...configPayload }
    */
   async saveTranslateCfgByPlatform_onFile(args) {
     try {
@@ -168,6 +173,7 @@ class TranslateConfigCtrController extends Controller {
         return { success: false, error: 'platform is required' };
       }
       const sessionKey=String(raw.sessionKey || '').trim();
+      const skipBroadcast = raw.skipBroadcast === true;
       const configStorage = getConfigJsonStorage();
       const storageKey = getTranslateConfigStorageKey(platform);
       const prev = configStorage.getItem(storageKey);
@@ -175,29 +181,43 @@ class TranslateConfigCtrController extends Controller {
       const nextArg = { ...raw };
       delete nextArg.platform;
       delete nextArg.sessionKey;
+      delete nextArg.skipBroadcast;
 
       Log.info(`保存平台全局翻译配置到 config.json（键 ${storageKey}）`);
 
-      const merged = mergeConfigTranslate({
-        ...prevObj,
-        ...nextArg,
-        sendSettings: {
-          ...(prevObj.sendSettings || {}),
-          ...(nextArg.sendSettings || {}),
-        },
-        receiveSettings: {
-          ...(prevObj.receiveSettings || {}),
-          ...(nextArg.receiveSettings || {}),
-        },
-        uiState: {
-          ...(prevObj.uiState || {}),
-          ...(nextArg.uiState || {}),
-        },
-      });
+      const merged = platform === 'browser'
+        ? mergeBrowserTranslateConfig({
+          ...prevObj,
+          ...nextArg,
+          inputSettings: { ...(prevObj.inputSettings || {}), ...(nextArg.inputSettings || {}) },
+          displaySettings: { ...(prevObj.displaySettings || {}), ...(nextArg.displaySettings || {}) },
+          featureToggles: { ...(prevObj.featureToggles || {}), ...(nextArg.featureToggles || {}) },
+        })
+        : mergeConfigTranslate({
+          ...prevObj,
+          ...nextArg,
+          sendSettings: {
+            ...(prevObj.sendSettings || {}),
+            ...(nextArg.sendSettings || {}),
+          },
+          receiveSettings: {
+            ...(prevObj.receiveSettings || {}),
+            ...(nextArg.receiveSettings || {}),
+          },
+          uiState: {
+            ...(prevObj.uiState || {}),
+            ...(nextArg.uiState || {}),
+          },
+        });
       merged.IsIndependentConfig = false;
 
       configStorage.setItem(storageKey, merged);
-      broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
+      if (platform === 'browser') {
+        app.browserTranslateConfigCache = null;
+      }
+      if (!skipBroadcast) {
+        broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
+      }
       return { success: true, config: merged };
     } catch (err) {
       Log.error('保存平台全局翻译配置失败:', err);
@@ -219,13 +239,21 @@ class TranslateConfigCtrController extends Controller {
       const sessionKey=String(raw.sessionKey || '').trim();
       const configStorage = getConfigJsonStorage();
       const storageKey = getTranslateConfigStorageKey(platform);
-      const sysConfig = {
-        ...getDefaultConfigTranslate(),
-        savedAt: new Date().toISOString(),
-      };
+      const sysConfig = platform === 'browser'
+        ? {
+          ...getDefaultBrowserTranslateConfig(),
+          savedAt: new Date().toISOString(),
+        }
+        : {
+          ...getDefaultConfigTranslate(),
+          savedAt: new Date().toISOString(),
+        };
       delete sysConfig.sessionKey;
       Log.info(`重置平台翻译配置为系统默认（键 ${storageKey}）`);
       configStorage.setItem(storageKey, sysConfig);
+      if (platform === 'browser') {
+        app.browserTranslateConfigCache = null;
+      }
       broadcastTranslateConfigUpdated(platform,'translateConfigNew',sessionKey);
       return { success: true, data: sysConfig };
     } catch (err) {
@@ -252,7 +280,9 @@ class TranslateConfigCtrController extends Controller {
       const storageKey = getTranslateConfigStorageKey(platform);
       const raw = configStorage.getItem(storageKey);
       const hasStoredConfig = !!(raw && typeof raw === 'object' && Object.keys(raw).length > 0);
-      const mergedConfig = mergeConfigTranslate(hasStoredConfig ? raw : null);
+      const mergedConfig = platform === 'browser'
+        ? mergeBrowserTranslateConfig(hasStoredConfig ? raw : null)
+        : mergeConfigTranslate(hasStoredConfig ? raw : null);
       if (!wantsMeta) {
         return mergedConfig;
       }
@@ -279,7 +309,7 @@ class TranslateConfigCtrController extends Controller {
       }
       if (sk) {
         const rowObj = await readSessionConfigJson(sk);
-        if (rowObj?.IsIndependentConfig === true) {
+        if (rowObj?.uiState?.fyType != null) {
           return { success: true, sessionKey: sk, ...pickFyTypePayload(rowObj) };
         }
       }
@@ -294,11 +324,11 @@ class TranslateConfigCtrController extends Controller {
 
   /**
    * 按平台/会话保存翻译模式 fyType。
-   * 独立配置写 session.db；否则写 config.json（saveTranslateCfgByPlatform_onFile）。
+   * 独立配置写 session.db 全量；非独立仅写 session.db 中的 fyType，不改平台全局 config.json。
    * 输入：{ platform: string, sessionKey: string, fyType: number }
    * 返回：{ success: boolean, sessionKey: string, fyType: number, IsIndependentConfig: boolean }
    */
-  async saveFyTypeByPlatform(opts = {}) {//，platform, sessionKey, fyType
+  async saveFyTypeByPlatform(opts = {}) {
     try {
       const platform = normalizePlatformId(opts.platform);
       const sessionKey = String(opts.sessionKey || '').trim();
@@ -330,26 +360,26 @@ class TranslateConfigCtrController extends Controller {
         if (!dbRet?.success) {
           return { success: false, error: dbRet?.msg || 'db save failed' };
         }
-        return { success: true, config: dbRet.config };//主要：dbPayload没再从DB提取！！！
+        broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
+        return { success: true, config: dbRet.config };
       }
 
-      const prevObj = (await this.getTranslateCfgByPlatform_onFile({ platform: platform })) || {};
-      const fileSave = await this.saveTranslateCfgByPlatform_onFile({
-        platform: platform,
-        sessionKey: sessionKey,
+      const dbPayload = {
+        ...(rowObj && typeof rowObj === 'object' ? rowObj : {}),
+        IsIndependentConfig: false,
         uiState: {
-          ...(prevObj.uiState || {}),
+          ...(rowObj?.uiState || {}),
           fyType: nextFyType,
         },
         savedAt: new Date().toISOString(),
-      });
-      if (!fileSave?.success) {
-        return { success: false, error: fileSave?.error || 'file save failed' };
-      }
-      return {
-        success: true,
-        config: fileSave.config,
       };
+      delete dbPayload.uiState.independentTranslateEnabled;
+      const dbRet = await saveSessionConfigJson(sessionKey, dbPayload);
+      if (!dbRet?.success) {
+        return { success: false, error: dbRet?.msg || 'db save failed' };
+      }
+      broadcastTranslateConfigUpdated(platform, 'translateConfigNew', sessionKey);
+      return { success: true, config: dbRet.config };
     } catch (err) {
       Log.error('[translateConfigCtr.saveFyTypeByPlatform] failed:', err);
       return { success: false, error: err.message };
