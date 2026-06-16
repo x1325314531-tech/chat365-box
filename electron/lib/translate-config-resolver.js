@@ -107,18 +107,31 @@ const resolveTranslateConfigNew = async (opts = {}) => {
   if (!sessionKey) return base;
   try {
     const rowObj = await readSessionConfigJson(sessionKey);
-    if (!rowObj || rowObj.IsIndependentConfig !== true) return base;
-    return resolvePlatformConfig(
-      {
-        ...base,
-        ...rowObj,
-        sendSettings: { ...base.sendSettings, ...(rowObj.sendSettings || {}) },
-        receiveSettings: { ...base.receiveSettings, ...(rowObj.receiveSettings || {}) },
-        uiState: { ...base.uiState, ...(rowObj.uiState || {}) },
-        IsIndependentConfig: true,
-      },
-      platform,
-    );
+    if (!rowObj) return base;
+    if (rowObj.IsIndependentConfig === true) {
+      return resolvePlatformConfig(
+        {
+          ...base,
+          ...rowObj,
+          sendSettings: { ...base.sendSettings, ...(rowObj.sendSettings || {}) },
+          receiveSettings: { ...base.receiveSettings, ...(rowObj.receiveSettings || {}) },
+          uiState: { ...base.uiState, ...(rowObj.uiState || {}) },
+          IsIndependentConfig: true,
+        },
+        platform,
+      );
+    }
+    // 非独立配置：仅合并会话级 fyType，不影响 send/receive 全局设置
+    if (rowObj.uiState?.fyType != null) {
+      return resolvePlatformConfig(
+        {
+          ...base,
+          uiState: { ...base.uiState, fyType: rowObj.uiState.fyType },
+        },
+        platform,
+      );
+    }
+    return base;
   } catch (err) {
     Log.warn('[translate-config-resolver.resolveTranslateConfigNew] merge session failed:', err?.message || err);
     return base;
