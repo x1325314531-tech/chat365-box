@@ -402,71 +402,71 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
 
   const currentView = app.viewsMap.get(cardId);
 
-  if (currentView && !currentView.webContents.isDestroyed()) {
-    const loadHelpers = { cardId, destroyView, Log };
-    if (isBrokenPageUrl(currentView.webContents.getURL())) {
-      await loadConfig(cardId);
-      if (isStaleSessionToken(app, currentToken)) {
-        return staleResult(app, Log, '忽略过期切换请求（错误页重载 loadConfig 后）', currentToken);
+  if (currentView && !currentView.webContents.isDestroyed()) {//会话已存在
+      const loadHelpers = { cardId, destroyView, Log };
+      if (isBrokenPageUrl(currentView.webContents.getURL())) {
+        await loadConfig(cardId);
+        if (isStaleSessionToken(app, currentToken)) {
+          return staleResult(app, Log, '忽略过期切换请求（错误页重载 loadConfig 后）', currentToken);
+        }
+        const loadResult = await safeLoadSessionUrl(currentView, cardInfo.platform_url, loadHelpers);
+        if (!loadResult.ok) {
+          return { status: false, message: loadResult.message };
+        }
+        if (isStaleSessionToken(app, currentToken)) {
+          return staleResult(app, Log, '忽略过期切换请求（错误页重载后）', currentToken);
+        }
       }
-      const loadResult = await safeLoadSessionUrl(currentView, cardInfo.platform_url, loadHelpers);
+      if (canDisplaySessionView) {
+        const targetDisplayed = syncSessionViewDisplay(app, cardId);
+        Log.info(targetDisplayed
+          ? `切换会话：cardId=${cardId} 已显示，隐藏其他会话`
+          : `切换会话：cardId=${cardId} 未显示，隐藏其他并显示目标`);
+      } else {
+        currentView.setVisible(false);
+      }
+      await app.sdb.update('cards', { active_status: 'false' }, { platform });
+      await app.sdb.update('cards', { active_status: 'true', show_badge: 'false' }, { card_id: cardId, platform });
+      if (isStaleSessionToken(app, currentToken)) {
+        return staleResult(app, Log, '忽略过期切换请求（已有视图 DB 更新后）', currentToken);
+      }
+      return { status: true, message: canDisplaySessionView ? '切换会话成功' : '切换会话成功（当前页面不展示）' };
+  }else{// 新会话
+      Log.info('创建新会话：', cardId);
+      const view = createWebView(cardId, platform);
+      app.viewsMap.set(cardId, view);
+      const id = view.webContents.id;
+      await app.sdb.update('cards', { active_status: 'false' }, { platform });
+      await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform });
+      if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
+        view.setVisible(false);
+        return staleResult(app, Log, '忽略过期切换请求（新建视图 DB 后）', currentToken);
+      }
+      await loadConfig(cardId);
+      if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
+        view.setVisible(false);
+        return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
+      }
+      const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
       if (!loadResult.ok) {
+        if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) {
+          syncSessionViewDisplay(app, cardId);
+        }
         return { status: false, message: loadResult.message };
       }
-      if (isStaleSessionToken(app, currentToken)) {
-        return staleResult(app, Log, '忽略过期切换请求（错误页重载后）', currentToken);
+      if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
+        view.setVisible(false);
+        return staleResult(app, Log, '忽略过期切换请求（loadURL 后）', currentToken);
       }
-    }
-    if (canDisplaySessionView) {
-      const targetDisplayed = syncSessionViewDisplay(app, cardId);
-      Log.info(targetDisplayed
-        ? `切换会话：cardId=${cardId} 已显示，隐藏其他会话`
-        : `切换会话：cardId=${cardId} 未显示，隐藏其他并显示目标`);
-    } else {
-      currentView.setVisible(false);
-    }
-    await app.sdb.update('cards', { active_status: 'false' }, { platform });
-    await app.sdb.update('cards', { active_status: 'true', show_badge: 'false' }, { card_id: cardId, platform });
-    if (isStaleSessionToken(app, currentToken)) {
-      return staleResult(app, Log, '忽略过期切换请求（已有视图 DB 更新后）', currentToken);
-    }
-    return { status: true, message: canDisplaySessionView ? '切换会话成功' : '切换会话成功（当前页面不展示）' };
-  }
-
-  Log.info('创建新会话：', cardId);
-  const view = createWebView(cardId, platform);
-  app.viewsMap.set(cardId, view);
-  const id = view.webContents.id;
-  await app.sdb.update('cards', { active_status: 'false' }, { platform });
-  await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform });
-  if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
-    view.setVisible(false);
-    return staleResult(app, Log, '忽略过期切换请求（新建视图 DB 后）', currentToken);
-  }
-  await loadConfig(cardId);
-  if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
-    view.setVisible(false);
-    return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
-  }
-  const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
-  if (!loadResult.ok) {
-    if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) {
+      // 2026041315: 二次校验显示许可（加载完成后再判断一次），彻底拦截竞态导致的遮挡问题。
+      if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
+        view.setVisible(false);
+        return { status: true, message: '加载新会话成功（当前页面不展示）' };
+      }
       syncSessionViewDisplay(app, cardId);
-    }
-    return { status: false, message: loadResult.message };
+      return { status: true, message: '加载新会话成功' };
   }
-  if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
-    view.setVisible(false);
-    return staleResult(app, Log, '忽略过期切换请求（loadURL 后）', currentToken);
-  }
-  // 2026041315: 二次校验显示许可（加载完成后再判断一次），彻底拦截竞态导致的遮挡问题。
-  if (!canDisplaySessionView || app.allowSessionViewDisplay === false) {
-    view.setVisible(false);
-    return { status: true, message: '加载新会话成功（当前页面不展示）' };
-  }
-  syncSessionViewDisplay(app, cardId);
-  return { status: true, message: '加载新会话成功' };
-}
+}//end selectCard
 
 async function initCard(args, { app, createWebView, destroyView, loadConfig, Log }) {
   const { cardId, platform, accountId } = args;
