@@ -43,10 +43,19 @@ function registerElectronAppIpc({
 }) {
   ipcMain.handle('show-overlay-notification', async (event, opts = {}) => {
     try {
-      const { message = '', type = 'is-info', duration = 4500 } = opts;
+      const { message = '', type = 'is-info', duration = 3000 } = opts;
       Log.info(`[show-overlay-notification] received: type=${type}, message=${message}`);
 
-      let mainWin = getMainWindow();
+      const rawMainWin = typeof getMainWindow === 'function' ? getMainWindow() : null;
+      if (rawMainWin && !rawMainWin.isDestroyed()) {//主窗口最小化、隐藏时跳过通知。
+        const inactive = rawMainWin.isMinimized() || !rawMainWin.isVisible();// || !rawMainWin.isFocused();
+        if (inactive) {//不显示：已最小化、已隐藏或未显示
+          Log.info('[show-overlay-notification] skipped: main window inactive (minimized/hidden)');
+          return { status: true, skipped: true };
+        }
+      }
+
+      let mainWin = rawMainWin;
       if (!mainWin || mainWin.isDestroyed()) {
         mainWin = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible());
       }
@@ -111,7 +120,7 @@ function registerElectronAppIpc({
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { background: transparent; overflow: hidden; height: 100%; }
   .box {
-    width: 420px; min-height: 48px;
+    width: max-content; max-width: 680px; min-width: 280px; min-height: 48px;
     background: ${style.bg};
     border-radius: 4px;
     border: 1px solid ${style.border};
@@ -128,7 +137,7 @@ function registerElectronAppIpc({
     display: flex; align-items: center; justify-content: center;
     color: ${textColor}; flex-shrink: 0; margin-top: 1px;
   }
-  .msg { flex: 1; line-height: 1.4; }
+  .msg { flex: 1; line-height: 1.4; white-space: pre-line; }
   @keyframes slideDown {
     from { opacity:0; transform: translateY(-20px); }
     to { opacity:1; transform: translateY(0); }
@@ -143,7 +152,20 @@ function registerElectronAppIpc({
 
       await notifWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 
-      notifWin.once('ready-to-show', () => {
+      notifWin.once('ready-to-show', async () => {
+        try {
+          const size = await notifWin.webContents.executeJavaScript(`(() => {
+            const r = document.querySelector('.box')?.getBoundingClientRect();
+            return { width: Math.ceil(r?.width || 280), height: Math.ceil(r?.height || 48) };
+          })()`);
+          const w = Math.min(680, Math.max(280, size.width));
+          const h = Math.max(48, size.height);
+          notifWin.setSize(w, h);
+          if (mainWin && !mainWin.isDestroyed()) {
+            const bounds = mainWin.getNormalBounds ? mainWin.getNormalBounds() : mainWin.getBounds();
+            notifWin.setPosition(Math.round(bounds.x + (bounds.width - w) / 2), Math.round(bounds.y + 70));
+          }
+        } catch (_) {}
         notifWin.showInactive();
       });
 
