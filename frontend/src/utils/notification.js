@@ -4,7 +4,7 @@ import { ipc } from '@/utils/ipcRenderer';
 // ========== Electron 覆盖层通知（alwaysOnTop BrowserWindow）==========
 // WebContentsView 是 OS 原生层，z-index 无法穿透。
 // 最终方案：主进程创建一个独立的 alwaysOnTop 透明窗口，强制悬浮在所有视图之上。
-async function _showOverlayNotification(message, type) {
+async function _showOverlayNotification(message, type, duration) {
     // 强制使用 ipc，优先保证能够调用成功
     let activeIpc = ipc;
     if (!activeIpc && window.electronAPI) activeIpc = window.electronAPI.ipcRenderer;
@@ -21,19 +21,33 @@ async function _showOverlayNotification(message, type) {
 
     if (activeIpc && activeIpc.invoke) {
         try {
-            await activeIpc.invoke('show-overlay-notification', { message, type });
+            await activeIpc.invoke('show-overlay-notification', { message, type, duration });
         } catch (e) {
             console.error('[Notification] Overlay IPC failed:', e);
         }
     }
 }
 
+const _dedupeAt = new Map();
+
+/** 传入 dedupeKey 时，同 key 在 dedupeMs 内只弹一次 */
+function _dedupeSkip(dedupeKey, dedupeMs = 5000) {
+    const now = Date.now();
+    if (now - (_dedupeAt.get(dedupeKey) || 0) < dedupeMs) return true;
+    _dedupeAt.set(dedupeKey, now);
+    if (_dedupeAt.size > 10) {//定时清理 _dedupeAt
+        for (const [k, t] of _dedupeAt) if (now - t > 60000) _dedupeAt.delete(k);
+    }
+    return false;
+}
+
 // 封装消息提示类
 const Notification = {
     // 消息提示
-    message({ message = '操作成功', type = 'success', duration = 2000, offset = 42 }) {
+    message({ message = '操作成功', type = 'success', duration = 3000, offset = 42, dedupeKey, dedupeMs = 5000 }) {
         const text = typeof message === 'string' ? message : (message?.message || String(message));
-        _showOverlayNotification(text, type);
+        if (dedupeKey && _dedupeSkip(dedupeKey, dedupeMs)) return;
+        _showOverlayNotification(text, type, duration);
         // if (window.electronAPI) {
         //     _showOverlayNotification(message, type);
         // } else {
@@ -51,7 +65,7 @@ const Notification = {
     notify({ title = '提示', message = '操作成功', type = 'success', duration = 2000, offset = 42 }) {
 
         if (window.electronAPI) {
-            _showOverlayNotification(message, type);
+            _showOverlayNotification(message, type, duration);
         } else {
             ElNotification({
                 title,
