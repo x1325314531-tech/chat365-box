@@ -181,6 +181,7 @@
   },
   "session": {
     "tabs": {
+      "website": "网址设置",
       "fingerprint": "指纹配置",
       "proxy": "代理配置"
     },
