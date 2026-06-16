@@ -58,7 +58,7 @@
       try {
         const imageData = imageToDataUrl(img);
         const imageUrl = String(img.currentSrc || img.src || '').trim();
-        const res = await ctx.invoke('browser-translate-image', {
+        const res = await ctx.invokeBrowserCtr('translateImage', {
           imageData,
           imageUrl,
           imageSrc: imageUrl,

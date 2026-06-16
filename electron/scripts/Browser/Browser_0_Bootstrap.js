@@ -9,6 +9,15 @@
   ctx.ipc = ipc;
   ctx.cardId = String(window.electronAPI?.cardId || '').trim();
   ctx.platform = 'Browser';
+  const BROWSER_CTR_IPC = 'controller.browserCtr';
+  ctx.invokeBrowserCtr = (method, payload = {}) =>
+    ipc.invoke(`${BROWSER_CTR_IPC}.${method}`, {
+      ...(payload && typeof payload === 'object' ? payload : {}),
+      cardId: ctx.cardId,
+      platform: 'Browser',
+      pageUrl: window.location.href,
+      pageTitle: document.title || '',
+    });
   ctx.invoke = (channel, payload = {}) =>
     ipc.invoke(channel, {
       ...(payload && typeof payload === 'object' ? payload : {}),
@@ -18,7 +27,7 @@
       pageTitle: document.title || '',
     });
   ctx.translateText = (content, extra = {}) =>
-    ctx.invoke('browser-translate-text', { content, ...extra });
+    ctx.invokeBrowserCtr('translateText', { content, ...extra });
   ctx.notify = (message, type = 'is-info') => {
     try {
       window.electronAPI.showNotification({ message, type, duration: 1800 });
@@ -165,7 +174,7 @@
   ctx.fetchBrowserSettings = async (force = false) => {
     if (!force && browserSettingsCache) return browserSettingsCache;
     try {
-      const res = await ctx.invoke('browser-get-translate-settings', { force: !!force });
+      const res = await ctx.invokeBrowserCtr('getTranslateSettings', { force: !!force });
       browserSettingsCache = res?.data && typeof res.data === 'object' ? res.data : null;
     } catch (_) {
       browserSettingsCache = null;

@@ -58,7 +58,7 @@
     });
 
     try {
-      const res = await ctx.invoke('browser-translate-batch', {
+      const res = await ctx.invokeBrowserCtr('translateBatch', {
         sourceType: 'page',
         items,
       });

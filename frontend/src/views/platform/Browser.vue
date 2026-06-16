@@ -381,7 +381,7 @@ const handlePageTranslate = async () => {
 const loadRecords = async () => {
   recordsLoading.value = true;
   try {
-    const res = await ipc.invoke('browser-translate-records', {
+    const res = await ipc.invoke('controller.browserCtr.listRecords', {
       cardId: currentCardId.value,
       limit: 100,
     });
@@ -413,7 +413,7 @@ const clearRecords = async () => {
   } catch (_) {
     return;
   }
-  const res = await ipc.invoke('browser-clear-translate-records', {
+  const res = await ipc.invoke('controller.browserCtr.clearRecords', {
     cardId: currentCardId.value,
   });
   if (res?.success) {

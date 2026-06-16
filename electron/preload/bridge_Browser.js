@@ -144,12 +144,13 @@ function readChat365CardIdFromArgv() {
 }
 const CHAT365_CARD_ID = readChat365CardIdFromArgv();
 
+const BROWSER_CTR_IPC = 'controller.browserCtr';
 let browserSettingsCache = null;
 let browserSettingsLoaded = false;
 const fetchBrowserSettings = async (force = false) => {
   if (!force && browserSettingsCache) return browserSettingsCache;
   try {
-    const res = await ipcRenderer.invoke('browser-get-translate-settings', { force: !!force });
+    const res = await ipcRenderer.invoke(`${BROWSER_CTR_IPC}.getTranslateSettings`, { force: !!force });
     browserSettingsCache = res?.data && typeof res.data === 'object' ? res.data : null;
   } catch (_) {
     browserSettingsCache = null;
@@ -447,7 +448,7 @@ function installChat365BrowserInputFloat() {
     STATE.isTranslating = true;
     setCircleTranslating(true);
     try {
-      const res = await ipcRenderer.invoke('browser-translate-text', {
+      const res = await ipcRenderer.invoke(`${BROWSER_CTR_IPC}.translateText`, {
         content: source,
         scene: 'send',
         sourceType: 'input',
