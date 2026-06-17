@@ -21,7 +21,7 @@
     NORMAL_DIRECT: 1,
     NORMAL_PREVIEW: 2,
     AI_DIRECT: 5,
-    AI_PREVIEW: 7,
+    AI_PREVIEW: 7, 
     AI_POLISH: 6,
     /** 与 NONE 同为 0，别名 */
     LEGACY_NONE: 0,

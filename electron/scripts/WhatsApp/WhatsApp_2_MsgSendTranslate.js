@@ -25,7 +25,7 @@
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
-    { value: FT.AI_PREVIEW, label: 'AI翻译(预览)' },
+    { value: FT.AI_PREVIEW, label: 'AI翻译(预览)' }, 
     { value: FT.AI_POLISH, label: 'AI翻译(润色)' },
   ];
 

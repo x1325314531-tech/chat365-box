@@ -21,7 +21,7 @@ const {
   resolveTranslateConfigNew,
   mergeIndependentTranslatePayload,
 } = require('../lib/translate-config-resolver');
-const ALLOWED_FY_TYPES = new Set([0, 1, 2, 5, 6, 7, 9]);
+const ALLOWED_FY_TYPES = new Set([0, 1, 2, 5, 6, 7, 9]); 
 
 function normalizeFyTypeValue(value) {
   const raw = Number(value);
