@@ -7,6 +7,7 @@
  * - NORMAL_DIRECT(1)：普通直发（无预览浮层）
  * - NORMAL_PREVIEW(2)：普通预览 → showNormalTranslateDialog
  * - AI_DIRECT(5)：AI 直发（aiTranslate，无 UI）
+ * - AI_PREVIEW(7)：AI 预览 → showNormalTranslateDialog（接口同 AI 直发）
  * - AI_POLISH(6)：AI 润色 → showAiPolishTranslateDialog
  *
  * 使用：const ui = window.createChat365TranslateSendUi({ platform: 'X', ... });
@@ -20,6 +21,7 @@
     NORMAL_DIRECT: 1,
     NORMAL_PREVIEW: 2,
     AI_DIRECT: 5,
+    AI_PREVIEW: 7,
     AI_POLISH: 6,
     /** 与 NONE 同为 0，别名 */
     LEGACY_NONE: 0,
@@ -33,11 +35,11 @@
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
     { value: FT.AI_POLISH, label: 'AI翻译(润色)' },
   ];
-  /** 将 fyType 规范为合法值：仅允许 0、1、2、5、6、9 */
+  /** 将 fyType 规范为合法值：仅允许 0、1、2、5、6、7、9 */
   window.Chat365NormalizeFyType = function Chat365NormalizeFyType(value) {
     const raw = Number(value);
     if (!Number.isFinite(raw)) return FT.NORMAL_DIRECT;
-    const allowed = new Set([0, 1, 2, 5, 6, 9]);
+    const allowed = new Set([0, 1, 2, 5, 6, 7, 9]);
     return allowed.has(raw) ? raw : FT.NORMAL_DIRECT;
   };
 
@@ -826,8 +828,14 @@
             ev.stopPropagation();
             let value = Number(node.getAttribute('data-value'));
             value = await onBeforeFyTypeChange(value);
+            const prevFyType = getCurrentFyType();
             switchFyTypeForDoSomething(value);
-            if (value !== FT.NORMAL_PREVIEW) resetNormalTranslate();
+            const isPreviewMode = (v) => v === FT.NORMAL_PREVIEW || v === FT.AI_PREVIEW;
+            if (!isPreviewMode(value)) {
+              resetNormalTranslate();
+            } else if (isPreviewMode(prevFyType) && prevFyType !== value) {
+              resetNormalTranslate();
+            }
             if (value !== FT.AI_POLISH) hideAiPolishTranslateDialog();
             uiLog('fyType changed', value);
             onFyTypeChanged(value);
