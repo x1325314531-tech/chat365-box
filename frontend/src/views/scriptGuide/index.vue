@@ -8,7 +8,7 @@ import { ChatLineRound, CopyDocument, Promotion, Edit, InfoFilled } from '@eleme
 import { VueTelInput } from 'vue-tel-input';
 import 'vue-tel-input/vue-tel-input.css';
 import MessageTip from '@/views/components/MessageTip.vue';
-import { hydrateReferenceDataFromMainCache } from '@/utils/referenceDataRemote'
+import { hydrateReferenceDataFromMainCache, loadTranslationLanguageList } from '@/utils/referenceDataRemote'
 const messageTipRef = ref(null);
 const { t } = useI18n();
 const props = defineProps({
@@ -42,6 +42,7 @@ const whatsappTelMeta = ref(null);
 const whatsappCountryCode = ref('');
 const whatsappTelInputKey = ref(0);
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const currentAccountCacheId = ref('');
 const  isIndependent= ref(false)
 // 生成的话术列表
@@ -88,6 +89,18 @@ const getScriptGuideCacheKey = () => [
   getCurrentAccountCacheId(),
   getCurrentConversationCacheId()
 ].join(':');
+
+const getScriptGuideDbIdentity = () => {
+  const platform = String(props.platform || 'default_platform').trim() || 'default_platform';
+  const accountId = getCurrentAccountCacheId();
+  const sessionId = getCurrentConversationCacheId();
+  return {
+    platform,
+    accountId,
+    sessionId,
+    configKey: [SCRIPT_GUIDE_CACHE_PREFIX, platform, accountId, sessionId].join(':')
+  };
+};
 
 const normalizeWhatsappAccount = (value) => {
   const text = String(value || '').trim();
@@ -158,7 +171,7 @@ const readScriptGuideCache = () => {
   }
 };
 
-const saveScriptGuideCache = () => {
+const saveLegacyScriptGuideCache = () => {
   try {
     localStorage.setItem(getScriptGuideCacheKey(), JSON.stringify({
       selectedPersonaId: selectedPersonaId.value || '',
@@ -170,17 +183,76 @@ const saveScriptGuideCache = () => {
     }));
   } catch (_) {}
 };
+
+const parseScriptGuideCachePayload = (raw) => {
+  if (!raw) return null;
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (_) {
+    return null;
+  }
+};
+
+const buildScriptGuideCachePayload = () => ({
+  selectedPersonaId: selectedPersonaId.value || '',
+  // 号码和国家码必须一起保存，避免 vue-tel-input 重新挂载后按默认国家重新猜测区号。
+  whatsappAccount: getWhatsappAccountForCache(),
+  whatsappCountryCode: whatsappCountryCode.value || '',
+  targetLanguage: targetLanguage.value || 'en',
+  autoReply: autoReply.value !== false
+});
+
+const saveScriptGuideCache = async (cachePayload = buildScriptGuideCachePayload()) => {
+  const identity = getScriptGuideDbIdentity();
+  try {
+    await ipc.invoke('db-put', {
+      tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+      data: {
+        config_key: identity.configKey,
+        platform: identity.platform,
+        account_id: identity.accountId,
+        session_id: identity.sessionId,
+        config_json: JSON.stringify(cachePayload),
+        updated_at: Date.now()
+      }
+    });
+  } catch (error) {
+    console.warn('[scriptGuide] 保存人设话术缓存到 session.db 失败:', error);
+  }
+};
+
+const readScriptGuideCacheFromSessionDb = async () => {
+  const identity = getScriptGuideDbIdentity();
+  try {
+    const row = await ipc.invoke('db-get', {
+      tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+      conditions: {
+        config_key: identity.configKey
+      }
+    });
+    const cache = parseScriptGuideCachePayload(row?.config_json);
+    if (cache) return cache;
+  } catch (error) {
+    console.warn('[scriptGuide] 读取 session.db 人设话术缓存失败:', error);
+  }
+
+  const legacyCache = readScriptGuideCache();
+  if (legacyCache) {
+    await saveScriptGuideCache(legacyCache);
+  }
+  return legacyCache;
+};
 const closePanel = () => {
   emit('close');
 };
 
-const saveScriptGuide = () => {
+const saveScriptGuide = async () => {
   if (!validateWhatsappAccount(true)) return;
-  saveScriptGuideCache();
+  await saveScriptGuideCache();
   closePanel();
 };
-const restoreScriptGuideCache = () => {
-  const cache = readScriptGuideCache();
+const restoreScriptGuideCache = async () => {
+  const cache = await readScriptGuideCacheFromSessionDb();
   if (cache) {
     selectedPersonaId.value = String(cache.selectedPersonaId || '');
     whatsappAccount.value = normalizeWhatsappAccount(cache.whatsappAccount || '');
@@ -429,15 +501,21 @@ onMounted(async () => {
   await refreshCurrentAccountCacheId();
   const cached = await hydrateReferenceDataFromMainCache();
   if (cached.langs?.length) languageList.value = cached.langs;
-  restoreScriptGuideCache();
+  else {
+    try {
+      const list = await loadTranslationLanguageList();
+      if (list?.length) languageList.value = list;
+    } catch (_) {}
+  }
+  await restoreScriptGuideCache();
   fetchPersonaList();
 });
 watch(() => [props.appUserId, props.conversationId, props.chatId, props.platform], async () => {
   await refreshCurrentAccountCacheId();
-  restoreScriptGuideCache();
+  await restoreScriptGuideCache();
   suggestions.value = [];
 });
-watch([selectedPersonaId, whatsappAccount, targetLanguage, autoReply], () => {
+watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, autoReply], () => {
   saveScriptGuideCache();
 });
 </script>

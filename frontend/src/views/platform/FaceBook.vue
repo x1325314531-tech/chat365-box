@@ -198,6 +198,7 @@ const onSidebarDebugUnlockClick = () => {
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const pendingPersonaAutoReplyChatIds = new Set();
 
 const delay = (ms = 0) => new Promise((resolve) => {
@@ -235,6 +236,98 @@ const readScriptGuidePersonaConfig = (accountId, conversationId) => {
   } catch (_) {
     return null;
   }
+};
+
+const parseScriptGuidePersonaConfig = (raw) => {
+  if (!raw) return null;
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (_) {
+    return null;
+  }
+};
+
+const readScriptGuidePersonaConfigFromDb = async (accountId, conversationId) => {
+  const cacheKey = buildScriptGuideCacheKey(accountId, conversationId);
+  try {
+    const row = await ipc.invoke('db-get', {
+      tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+      conditions: {
+        config_key: cacheKey
+      }
+    });
+    const cache = parseScriptGuidePersonaConfig(row?.config_json);
+    return cache ? { cache, accountId, cacheKey } : null;
+  } catch (error) {
+    console.warn('[FaceBook.vue] read script guide cache from session.db failed:', error);
+    return null;
+  }
+};
+
+const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversationId) => {
+  const normalizedConversationId = String(conversationId || '').trim();
+  if (!normalizedConversationId) return { cache: null, accountId: '', cacheKey: '' };
+
+  const seen = new Set();
+  const accounts = accountCandidates
+    .concat([messengerUserIdFromWebview.value, getLocalAccountCacheId()])
+    .map((item) => String(item || '').trim())
+    .filter((item) => item && !seen.has(item) && seen.add(item));
+
+  for (const accountId of accounts) {
+    const result = await readScriptGuidePersonaConfigFromDb(accountId, normalizedConversationId);
+    if (result?.cache?.autoReply === true) return result;
+  }
+
+  try {
+    const rows = await ipc.invoke('db-get-all', {
+      tableName: SCRIPT_GUIDE_CONFIG_TABLE
+    });
+    const row = Array.isArray(rows)
+      ? rows.find((item) => (
+        String(item?.platform || '') === 'FaceBook'
+        && String(item?.session_id || '') === normalizedConversationId
+        && parseScriptGuidePersonaConfig(item?.config_json)?.autoReply === true
+      ))
+      : null;
+    if (row) {
+      const cache = parseScriptGuidePersonaConfig(row.config_json);
+      return {
+        cache,
+        accountId: String(row.account_id || '').trim(),
+        cacheKey: String(row.config_key || '').trim()
+      };
+    }
+  } catch (error) {
+    console.warn('[FaceBook.vue] scan script guide cache from session.db failed:', error);
+  }
+
+  for (const accountId of accounts) {
+    const cache = readScriptGuidePersonaConfig(accountId, normalizedConversationId);
+    if (cache?.autoReply === true) {
+      return {
+        cache,
+        accountId,
+        cacheKey: buildScriptGuideCacheKey(accountId, normalizedConversationId)
+      };
+    }
+  }
+
+  const keySuffix = `:${normalizedConversationId}`;
+  const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:FaceBook:`;
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const cacheKey = String(localStorage.key(i) || '');
+    if (!cacheKey.startsWith(keyPrefix) || !cacheKey.endsWith(keySuffix)) continue;
+    try {
+      const raw = localStorage.getItem(cacheKey);
+      const cache = raw ? JSON.parse(raw) : null;
+      if (cache?.autoReply !== true) continue;
+      const accountId = cacheKey.slice(keyPrefix.length, -keySuffix.length);
+      return { cache, accountId, cacheKey };
+    } catch (_) {}
+  }
+
+  return { cache: null, accountId: accounts[0] || getLocalAccountCacheId(), cacheKey: '' };
 };
 
 const formatPersonaHistory = (list) => {
@@ -320,17 +413,33 @@ const sendPersonaGuideReplyToFacebook = async (cardId, text) => {
 
 const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
   const conversationId = String(payload.conversationId || payload.chatId || sessionChatIdFromUrl.value || '').trim();
-  if (!conversationId || pendingPersonaAutoReplyChatIds.has(conversationId)) return;
+  const cardId = String(payload.cardId || currentCardId.value || '').trim();
+  const payloadAccountId = String(payload.userId || '').trim();
+  const currentAccountId = String(messengerUserIdFromWebview.value || '').trim();
+  const localAccountId = getLocalAccountCacheId();
+  const { cache, accountId, cacheKey } = await resolveScriptGuidePersonaConfig(
+    [payloadAccountId, currentAccountId, localAccountId],
+    conversationId
+  );
+  const pendingKey = [cardId || 'no_card', accountId || payloadAccountId || currentAccountId || localAccountId, conversationId].join(':');
+  if (!conversationId || pendingPersonaAutoReplyChatIds.has(pendingKey)) return;
 
-  const accountId = String(payload.userId || messengerUserIdFromWebview.value || getLocalAccountCacheId()).trim();
-  const cache = readScriptGuidePersonaConfig(accountId, conversationId);
-  if (!cache || cache.autoReply !== true) return;
+  if (!cache || cache.autoReply !== true) {
+    console.log('[FaceBook.vue] persona auto reply cache miss:', {
+      conversationId,
+      cardId,
+      payloadAccountId,
+      currentAccountId,
+      localAccountId
+    });
+    return;
+  }
 
   const personaId = String(cache.selectedPersonaId || '').trim();
   const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
   if (!personaId || !isValidScriptGuidePhone(whatsappNum)) return;
 
-  pendingPersonaAutoReplyChatIds.add(conversationId);
+  pendingPersonaAutoReplyChatIds.add(pendingKey);
   try {
     const params = {
       appId: 'FaceBook',
@@ -342,13 +451,12 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
       history: formatPersonaHistory(payload.history)
     };
 
-    console.log('handleFacebookUnreadPersonaAutoReply', params)
+    console.log('handleFacebookUnreadPersonaAutoReply', { params, cacheKey, pendingKey });
     const res = await post('/app/agentChat/personaGuide', params, { showError: false });
     if (!res || res.code !== 200) return;
     const replyQueue = extractPersonaGuideReplyQueue(res.data);
     if (!replyQueue.length) return;
 
-    const cardId = String(payload.cardId || currentCardId.value || '').trim();
     console.log('facebookcardId', cardId)
     console.log('personaGuide replyQueue', replyQueue);
     
@@ -361,7 +469,7 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
   } catch (error) {
     console.error(`${LOG_PREFIX} persona auto reply failed:`, error);
   } finally {
-    window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(conversationId), 3000);
+    window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
   }
 };
 

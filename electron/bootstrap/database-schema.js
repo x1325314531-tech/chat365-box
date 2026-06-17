@@ -167,6 +167,17 @@ const CHAT365_TABLES = {
     },
     constraints: [],
   },
+  script_guide_persona_config: {
+    columns: {
+      config_key: 'TEXT PRIMARY KEY',
+      platform: 'TEXT',
+      account_id: 'TEXT',
+      session_id: 'TEXT',
+      config_json: 'TEXT',
+      updated_at: 'INTEGER',
+    },
+    constraints: [],
+  },
   whatsapp_user_persona: {
     columns: {
       phone: 'TEXT PRIMARY KEY',

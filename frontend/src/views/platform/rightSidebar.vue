@@ -196,7 +196,7 @@ defineExpose({
       </div>
 
       <!-- 人设话术指引 -->
-      <div
+      <div style="display: none;"
         class="menu-item script-guide-item"
         :class="{ active: props.scriptGuideVisible }"
         @click="handleScriptGuideClick"
