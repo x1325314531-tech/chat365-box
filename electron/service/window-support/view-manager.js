@@ -239,7 +239,7 @@ function bindSessionNetworkErrorPage(view, cardId) {
     const failedUrl = String(validatedURL || '').startsWith('chrome-error://') ? '' : validatedURL;
     wc.loadURL(buildNetworkErrorPageDataUrl({
       retryUrl: failedUrl,
-      backUrl: wc.__chat365PlatformUrl || wc.__chat365LastGoodUrl,
+      backUrl: view.__chat365_platform_url || wc.__chat365LastGoodUrl,
     })).catch(() => {});
   });
 }
@@ -255,12 +255,15 @@ function resolvePreloadPath(platform) {
   const fileName = PRELOAD_FILE_BY_PLATFORM[key] || DEFAULT_PRELOAD_FILE;
   return path.join(__dirname, '../../preload', fileName);
 }
-
 /**创建 WebContentsView 时，无法显示注入 cardId 参数！
  * 所以需要借助 additionalArguments 注入 cardId 参数，然后在 preload/bridge.js 中读取 cardId。
  * additionalArguments 是 WebContentsView 的配置参数，用于注入额外的参数。
+ * 另外全局变量：
+ * view.__chat365_cardId  
+ * view.__chat365_platform
+ * view.__chat365_platform_url
  */
-function createWebView(cardId, platform) {
+function createWebView(cardId, platform, platformUrl) {
   const safeCardId = String(cardId || '').trim();
   const safePlatform = String(platform || '').trim();
   const view = new WebContentsView({
@@ -276,6 +279,7 @@ function createWebView(cardId, platform) {
   });
   view.__chat365_cardId = safeCardId;
   view.__chat365_platform = safePlatform;
+  view.__chat365_platform_url = String(platformUrl || '').trim();
   bindSessionNetworkErrorPage(view, safeCardId);
   return view;
 }

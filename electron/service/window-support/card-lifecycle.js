@@ -152,7 +152,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
   const failMessageFrom = (error) => formatLoadUrlErrorMessage(error);
   const sessionHomeUrl = String(homeUrl || url || '');
   if (view && !view.webContents.isDestroyed()) {
-    view.webContents.__chat365PlatformUrl = sessionHomeUrl;
+    view.__chat365_platform_url = sessionHomeUrl;
   }
   try {
     await loadUrlAfterExtensionsReady(view, url);
@@ -266,6 +266,8 @@ async function updateCardPlatformUrl(args, { app, Log }) {
       if (!matched) return { status: false, message: '未找到会话' };
       await app.sdb.update('cards', { platform_url: url }, { card_id: cardId, platform: matched.platform });
     }
+    const existingView = app.viewsMap.get(cardId);
+    if (existingView) existingView.__chat365_platform_url = url;
     return { status: true, message: '网址已更新', platformUrl: url };
   } catch (error) {
     Log?.error?.('更新 platform_url 失败:', error);
@@ -328,7 +330,7 @@ async function refreshCard(args, helpers) {
   try {
     Log.info('会话刷新：', cardId);
     destroyView(cardId);
-    const view = createWebView(cardId, cardInfo.platform);
+    const view = createWebView(cardId, cardInfo.platform, cardInfo.platform_url);
     app.viewsMap.set(cardId, view);
     const id = view.webContents.id;
     await app.sdb.update('cards', { window_id: id }, { card_id: cardId });
@@ -433,7 +435,7 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
       return { status: true, message: canDisplaySessionView ? '切换会话成功' : '切换会话成功（当前页面不展示）' };
   }else{// 新会话
       Log.info('创建新会话：', cardId);
-      const view = createWebView(cardId, platform);
+      const view = createWebView(cardId, platform, cardInfo.platform_url);
       app.viewsMap.set(cardId, view);
       const id = view.webContents.id;
       await app.sdb.update('cards', { active_status: 'false' }, { platform });
@@ -485,7 +487,7 @@ async function initCard(args, { app, createWebView, destroyView, loadConfig, Log
     destroyView(cardId);
   }
 
-  const view = createWebView(cardId, platform);
+  const view = createWebView(cardId, platform, cardInfo.platform_url);
   app.viewsMap.set(cardId, view);
   const id = view.webContents.id;
   await app.sdb.update('cards', { window_id: id }, { card_id: cardId, platform });
@@ -507,9 +509,12 @@ async function openCardWithUrl(args, { app, createWebView, destroyView, loadConf
   }
   const canDisplaySessionView = app.allowSessionViewDisplay !== false;
   const platformKey = cardInfo.platform;
+  const safeUrl = String(url || '').trim();
   const safeBackfillPlatformUrl = async () => {
     try {
-      await app.sdb.update('cards', { platform_url: url }, { card_id: cardId, platform: platformKey });
+      await app.sdb.update('cards', { platform_url: safeUrl }, { card_id: cardId, platform: platformKey });
+      const existingView = app.viewsMap.get(cardId);
+      if (existingView) existingView.__chat365_platform_url = safeUrl;
     } catch (error) {
       if (Log) Log.warn('回写 platform_url 失败:', error?.message || error);
     }
@@ -523,7 +528,7 @@ async function openCardWithUrl(args, { app, createWebView, destroyView, loadConf
     } else {
       currentView.setVisible(false);
     }
-    const loadResult = await safeLoadSessionUrl(currentView, url, { cardId, destroyView, Log });
+    const loadResult = await safeLoadSessionUrl(currentView, safeUrl, { cardId, destroyView, Log, homeUrl: safeUrl });
     Log.info(`[-----openCardWithUrl-----][reuse-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
     if (!loadResult.ok) {
       return { status: false, message: loadResult.message };
@@ -533,7 +538,7 @@ async function openCardWithUrl(args, { app, createWebView, destroyView, loadConf
       message: canDisplaySessionView ? '已打开指定 URL' : '已打开指定 URL（当前页面不展示）',
     };
   }
-  const view = createWebView(cardId, platformKey);
+  const view = createWebView(cardId, platformKey, safeUrl);
   app.viewsMap.set(cardId, view);
   const id = view.webContents.id;
   await loadConfig(cardId);
@@ -547,7 +552,7 @@ async function openCardWithUrl(args, { app, createWebView, destroyView, loadConf
     ),
     safeBackfillPlatformUrl(),
   ]);
-  const loadResult = await safeLoadSessionUrl(view, url, { cardId, destroyView, Log });
+  const loadResult = await safeLoadSessionUrl(view, safeUrl, { cardId, destroyView, Log, homeUrl: safeUrl });
   Log.info(`[-----openCardWithUrl-----][new-view] loadURL: ${nowMs() - tLoadUrlStart}ms`);
   if (!loadResult.ok) {
     if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) {

@@ -119,7 +119,7 @@ class WindowService extends Service {
     async refreshCard(args, event) {
         return reloadCard(args, {
             app,
-            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            createWebView: (cardId, platform, platformUrl) => this._createWebView(cardId, platform, platformUrl),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             Log,
@@ -137,7 +137,7 @@ class WindowService extends Service {
     async selectCard(args, event) {
         return activateCard(args, {
             app,
-            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            createWebView: (cardId, platform, platformUrl) => this._createWebView(cardId, platform, platformUrl),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             Log,
@@ -147,7 +147,7 @@ class WindowService extends Service {
     async initCard(args, event) {
         return initializeCard(args, {
             app,
-            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            createWebView: (cardId, platform, platformUrl) => this._createWebView(cardId, platform, platformUrl),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             Log,
@@ -156,7 +156,7 @@ class WindowService extends Service {
     async openSessionWithUrl(args, event) {
         return openCardByUrl(args, {
             app,
-            createWebView: (cardId, platform) => this._createWebView(cardId, platform),
+            createWebView: (cardId, platform, platformUrl) => this._createWebView(cardId, platform, platformUrl),
             destroyView: (cardId) => this._destroyView(cardId),
             loadConfig: (cardId) => this._loadConfig(cardId),
             Log,
@@ -405,8 +405,8 @@ class WindowService extends Service {
     async _applyProxySettings(webContents, config) {
         return applyProxySettings(webContents, config, Log);
     }
-    _createWebView(cardId, platform) {
-        return createWebView(cardId, platform);
+    _createWebView(cardId, platform, platformUrl) {
+        return createWebView(cardId, platform, platformUrl);
     }
     _generateRandomDesktopUA() {
         return generateRandomDesktopUA();
