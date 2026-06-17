@@ -1292,6 +1292,23 @@
     true
   );
 
+  ctx.sendFacebookNativeComposerText = async (text) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const composer = getFacebookComposerElement() || ctx.getElement_ChatInput?.();
+    if (!composer) return false;
+    const ready = await ensureTranslatedTextReadyToSend(null, composer, content);
+    if (!ready) return false;
+    let sendBtn = null;
+    for (let i = 0; i < 16; i++) {
+      sendBtn = getElement_ChatSendBtn();
+      if (sendBtn) break;
+      await delay(80);
+    }
+    if (!sendBtn) return false;
+    return nativeComposerSend(sendBtn, content, { sourceText: content });
+  };
+
   ctx.showTypeSelector = showTypeSelector;
   ctx.applyDefaultFyTypeFromPlatform = applyDefaultFyTypeFromPlatform;
 

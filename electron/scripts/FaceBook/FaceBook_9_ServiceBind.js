@@ -5,6 +5,209 @@
   (window._state_fb_ = window._state_fb_ || {}).servicesBound = true;//序号1-9业务逻辑的固定代码
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
+  const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+  const waitUntil = async (predicate, { timeoutMs = 8000, intervalMs = 150 } = {}) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      try {
+        const result = predicate();
+        if (result) return result;
+      } catch (_) {}
+      await delay(intervalMs);
+    }
+    return null;
+  };
+
+  const sendFacebookPlainTextMessage = async (text) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    if (typeof ctx.sendFacebookNativeComposerText === 'function') {
+      return ctx.sendFacebookNativeComposerText(content);
+    }
+    const initialSendBtn = ctx.getElement_ChatSendBtn?.();
+    const composer = ctx.getFacebookComposerElement?.(initialSendBtn) || ctx.getElement_ChatInput?.();
+    if (!composer) return false;
+    const replace = ctx.replaceFacebookComposerText || ctx.replaceFacebookComposerTextLight;
+    if (typeof replace !== 'function') return false;
+    const ok = await replace(composer, content);
+    if (!ok) return false;
+    await delay(180);
+    const sendBtn = ctx.getElement_ChatSendBtn?.() || initialSendBtn;
+    if (!sendBtn?.click) return false;
+    sendBtn.click();
+    return true;
+  };
+
+  const applyFacebookDraftText = async (text) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const composer = ctx.getFacebookComposerElement?.() || ctx.getElement_ChatInput?.();
+    if (!composer) return false;
+    const replace = ctx.replaceFacebookComposerText || ctx.replaceFacebookComposerTextLight;
+    if (typeof replace !== 'function') return false;
+    const ok = await replace(composer, content);
+    if (ok) {
+      composer.focus?.();
+    }
+    return !!ok;
+  };
+
+  ctx.sendFacebookPlainTextMessage = sendFacebookPlainTextMessage;
+  ctx.applyFacebookDraftText = applyFacebookDraftText;
+
+  const processedUnreadAutoReplyChatIds = new Map();
+  const UNREAD_AUTO_REPLY_DEDUPE_MS = 1000 * 60;
+  let unreadAutoReplyRunning = false;
+  let unreadAutoReplyTimer = null;
+  let currentChatAutoReplyTimer = null;
+  let currentChatAutoReplyState = {
+    chatId: '',
+    historySignature: '',
+  };
+
+  const pruneUnreadAutoReplyDedupe = () => {
+    const now = Date.now();
+    processedUnreadAutoReplyChatIds.forEach((time, chatId) => {
+      if (now - time > UNREAD_AUTO_REPLY_DEDUPE_MS) processedUnreadAutoReplyChatIds.delete(chatId);
+    });
+  };
+
+  const buildUnreadPersonaHistory = () => {
+    if (typeof ctx.getLatestConversationMessageTexts !== 'function') return [];
+    try {
+      const list = ctx.getLatestConversationMessageTexts(10, {
+        filterPureEmoji: true,
+        filterPureNumber: false,
+      });
+      return Array.isArray(list) ? list : [];
+    } catch (_) {
+      return [];
+    }
+  };
+
+  const buildPersonaHistorySignature = (history) => {
+    try {
+      return JSON.stringify(
+        (Array.isArray(history) ? history : []).map((item) => ({
+          type: String(item?.type || ''),
+          content: String(item?.content || '').trim(),
+        }))
+      );
+    } catch (_) {
+      return '';
+    }
+  };
+
+  const pushCurrentChatPersonaAutoReply = (chatId, history) => {
+    ipc.send('facebook-main-push', {
+      action: 'persona-auto-reply-unread',
+      source: 'current-chat-incoming',
+      platform: 'FaceBook',
+      chatId,
+      conversationId: chatId,
+      userId: String(ctx.getContent_UserId?.() || '').trim(),
+      friendId: String(ctx.getContent_FriendId_CurrentChat?.() || '').trim(),
+      friendName: String(ctx.getContent_FriendName_CurrentChat?.() || '').trim(),
+      history,
+    });
+  };
+
+  const processCurrentChatIncomingPersonaAutoReply = async () => {
+    const chatId = String(ctx.getContent_ChatId_CurrentChat?.() || '').trim();
+    if (!chatId) {
+      currentChatAutoReplyState = { chatId: '', historySignature: '' };
+      return;
+    }
+
+    const history = buildUnreadPersonaHistory();
+    if (!history.length) return;
+
+    const signature = buildPersonaHistorySignature(history);
+    if (!signature) return;
+
+    if (currentChatAutoReplyState.chatId !== chatId) {
+      currentChatAutoReplyState = { chatId, historySignature: signature };
+      return;
+    }
+
+    if (currentChatAutoReplyState.historySignature === signature) return;
+    currentChatAutoReplyState.historySignature = signature;
+
+    const latest = history[history.length - 1];
+    if (latest?.type !== 'user' || !String(latest?.content || '').trim()) return;
+    pushCurrentChatPersonaAutoReply(chatId, history);
+  };
+
+  const processOneUnreadPersonaAutoReply = async () => {
+    if (unreadAutoReplyRunning) return;
+    pruneUnreadAutoReplyDedupe();
+    const items =
+      typeof ctx.getElements_UnreadFriendListItem === 'function'
+        ? ctx.getElements_UnreadFriendListItem()
+        : [];
+    const target = items.find((item) => {
+      const chatId = ctx.getContent_ChatId_ByFriendListItem?.(item);
+      return chatId && !processedUnreadAutoReplyChatIds.has(String(chatId));
+    });
+    if (!target) return;
+
+    const chatId = String(ctx.getContent_ChatId_ByFriendListItem?.(target) || '').trim();
+    if (!chatId) return;
+    processedUnreadAutoReplyChatIds.set(chatId, Date.now());
+    unreadAutoReplyRunning = true;
+    try {
+      target.scrollIntoView?.({ block: 'center' });
+      target.click?.();
+      const openedChatId = await waitUntil(
+        () => String(ctx.getContent_ChatId_CurrentChat?.() || '').trim() === chatId && chatId,
+        { timeoutMs: 10000, intervalMs: 200 }
+      );
+      if (!openedChatId) return;
+      await waitUntil(
+        () => {
+          const history = buildUnreadPersonaHistory();
+          return history.length ? history : null;
+        },
+        { timeoutMs: 6000, intervalMs: 300 }
+      );
+      ipc.send('facebook-main-push', {
+        action: 'persona-auto-reply-unread',
+        platform: 'FaceBook',
+        chatId,
+        conversationId: chatId,
+        userId: String(ctx.getContent_UserId?.() || '').trim(),
+        friendId: String(ctx.getContent_FriendId_CurrentChat?.() || '').trim(),
+        friendName: String(ctx.getContent_FriendName_CurrentChat?.() || '').trim(),
+        history: buildUnreadPersonaHistory(),
+      });
+    } catch (error) {
+      console.error('[FaceBook_9_ServiceBind] unread persona auto reply failed:', error);
+    } finally {
+      unreadAutoReplyRunning = false;
+    }
+  };
+
+  const setupUnreadPersonaAutoReply = () => {
+    if (unreadAutoReplyTimer) return;
+    unreadAutoReplyTimer = window.setInterval(() => {
+      processOneUnreadPersonaAutoReply().catch((error) => {
+        console.error('[FaceBook_9_ServiceBind] unread persona auto reply tick failed:', error);
+      });
+    }, 3000);
+    processOneUnreadPersonaAutoReply().catch(() => {});
+  };
+
+  const setupCurrentChatIncomingPersonaAutoReply = () => {
+    if (currentChatAutoReplyTimer) return;
+    currentChatAutoReplyTimer = window.setInterval(() => {
+      processCurrentChatIncomingPersonaAutoReply().catch((error) => {
+        console.error('[FaceBook_9_ServiceBind] current chat persona auto reply tick failed:', error);
+      });
+    }, 1200);
+    processCurrentChatIncomingPersonaAutoReply().catch(() => {});
+  };
+
   let servicesStarted = false;
   const startServices = () => {
     if (servicesStarted) return;
@@ -16,6 +219,9 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.getContent_UnreadChatId?.();
+    setupUnreadPersonaAutoReply();
+    setupCurrentChatIncomingPersonaAutoReply();
   }; 
 
   const startServicesWhenPageReady = () => {
@@ -149,6 +355,33 @@
         ipc.send('execute-js-operation', url);
       }
     } catch (_) {}
+  });
+
+  ipc.on('facebook-send-persona-guide-reply', async (_event, text) => {
+    console.log('[FaceBook_9_ServiceBind] send persona guide reply:',_event, text);
+    try {
+      await sendFacebookPlainTextMessage(text);
+    } catch (error) {
+      console.error('[FaceBook_9_ServiceBind] send persona guide reply failed:', error);
+    }
+  });
+
+  // 接收右侧人设话术面板的“填入对话框”操作，只写入当前 Facebook 输入框，不点击发送。
+  ipc.on('apply-polish-to-draft', async (_event, text) => {
+    try {
+      await applyFacebookDraftText(text);
+    } catch (error) {
+      console.error('[FaceBook_9_ServiceBind] apply polish draft failed:', error);
+    }
+  });
+
+  // 接收右侧人设话术面板的“一键直接发送”操作，复用 Facebook 原生输入框发送逻辑。
+  ipc.on('send-polished-message', async (_event, text) => {
+    try {
+      await sendFacebookPlainTextMessage(text);
+    } catch (error) {
+      console.error('[FaceBook_9_ServiceBind] send polished message failed:', error);
+    }
   });
 })();
 

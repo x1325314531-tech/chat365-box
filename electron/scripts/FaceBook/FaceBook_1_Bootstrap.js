@@ -196,6 +196,60 @@
 
   const getElement_headImg_ByFriendListItem = (item) => (item && item.querySelector ? item.querySelector('img') : null);
 
+  const parseRgbColor_FB = (value) => {
+    const m = String(value || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    if (!m) return null;
+    return {
+      r: Number(m[1]),
+      g: Number(m[2]),
+      b: Number(m[3]),
+    };
+  };
+
+  const isBlueUnreadDotColor_FB = (value) => {
+    const rgb = parseRgbColor_FB(value);
+    if (!rgb) return false;
+    return rgb.b >= 140 && rgb.b > rgb.r + 25 && rgb.b >= rgb.g - 10;
+  };
+
+  const isRoundUnreadDotCandidate_FB = (item, node) => {
+    if (!item || !node || node === item || typeof node.getBoundingClientRect !== 'function') return false;
+    if (node.querySelector?.('img, svg, video, canvas')) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width < 5 || rect.height < 5 || rect.width > 18 || rect.height > 18) return false;
+    const ratio = rect.width / rect.height;
+    if (ratio < 0.72 || ratio > 1.38) return false;
+    const itemRect = item.getBoundingClientRect?.();
+    if (!itemRect || rect.left < itemRect.left - 1 || rect.right > itemRect.right + 1) return false;
+    if (rect.top < itemRect.top - 1 || rect.bottom > itemRect.bottom + 1) return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity || 1) <= 0) return false;
+    if (!isBlueUnreadDotColor_FB(style.backgroundColor)) return false;
+    const radius = String(style.borderRadius || '');
+    return radius.includes('%') || parseFloat(radius) >= Math.min(rect.width, rect.height) / 3;
+  };
+
+  const getElement_unreadNode_ByFriendListItem = (item) => {
+    if (!item || !item.querySelectorAll) return null;
+    const nodes = Array.from(item.querySelectorAll('div, span, i'));
+    return nodes.find((node) => isRoundUnreadDotCandidate_FB(item, node)) || null;
+  };
+
+  const hasUnread_ByFriendListItem = (item) => !!getElement_unreadNode_ByFriendListItem(item);
+
+  const getElements_UnreadFriendListItem = () =>
+    getElements_FriendListItem().filter((item) => hasUnread_ByFriendListItem(item));
+
+  const getContent_UnreadChatId = () => { 
+    console.log('未读信息',getElements_UnreadFriendListItem()
+      .map((item) => getContent_ChatId_ByFriendListItem(item))
+      .filter(Boolean));
+    return getElements_UnreadFriendListItem()
+      .map((item) => getContent_ChatId_ByFriendListItem(item))
+      .filter(Boolean);
+  }
+    
+
   const getContent_AllChatId = () => {
     const wrap = getElement_FriendListWrap();
     if (!wrap) return [];
@@ -215,8 +269,12 @@
   ctx.getElement_FriendListItem_ByChatId = getElement_FriendListItem_ByChatId;
   ctx.getElement_nickname_ByFriendListItem = getElement_nickname_ByFriendListItem;
   ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
+  ctx.getElement_unreadNode_ByFriendListItem = getElement_unreadNode_ByFriendListItem;
+  ctx.hasUnread_ByFriendListItem = hasUnread_ByFriendListItem;
+  ctx.getElements_UnreadFriendListItem = getElements_UnreadFriendListItem;
   ctx.getContent_ChatId_ByFriendListItem = getContent_ChatId_ByFriendListItem;
   ctx.getContent_AllChatId = getContent_AllChatId;
+  ctx.getContent_UnreadChatId = getContent_UnreadChatId;
   ctx.clearFriendListWrapSynced = clearFriendListWrapSynced;
   ctx.markFriendListWrapSynced = markFriendListWrapSynced;
   ctx.FB_FRIEND_LIST_WRAP_SYNC_ATTR = FB_FRIEND_LIST_WRAP_SYNC_ATTR;

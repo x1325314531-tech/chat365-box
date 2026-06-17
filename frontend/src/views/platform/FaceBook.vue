@@ -153,6 +153,7 @@ import drawerRightTranslateSetting from "@/views/drawerRight/drawerRightTranslat
 import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFaceBook.vue";
 import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
+import { post } from '@/utils/request';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
   openUrlByJs as runOpenUrlByJs,
@@ -196,6 +197,173 @@ const onSidebarDebugUnlockClick = () => {
 
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
+const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const pendingPersonaAutoReplyChatIds = new Set();
+
+const delay = (ms = 0) => new Promise((resolve) => {
+  window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
+});
+
+const normalizeScriptGuidePhone = (value) => {
+  const text = String(value || '').trim();
+  const digits = text.replace(/\D/g, '');
+  return text.startsWith('+') && digits ? `+${digits}` : digits;
+};
+
+const isValidScriptGuidePhone = (value) => /^\+[1-9]\d{6,14}$/.test(normalizeScriptGuidePhone(value));
+
+const getLocalAccountCacheId = () => {
+  try {
+    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+    return String(userInfo.accountId || userInfo.id || userInfo.userId || '').trim() || 'default_account';
+  } catch (_) {
+    return 'default_account';
+  }
+};
+
+const buildScriptGuideCacheKey = (accountId, conversationId) => [
+  SCRIPT_GUIDE_CACHE_PREFIX,
+  'FaceBook',
+  String(accountId || '').trim() || getLocalAccountCacheId(),
+  String(conversationId || '').trim() || 'default_session'
+].join(':');
+
+const readScriptGuidePersonaConfig = (accountId, conversationId) => {
+  try {
+    const raw = localStorage.getItem(buildScriptGuideCacheKey(accountId, conversationId));
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+const formatPersonaHistory = (list) => {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(item => ({
+      type: item?.type === 'assistant' ? 'assistant' : 'user',
+      content: String(item?.content || '').trim()
+    }))
+    .filter(item => item.content);
+};
+
+const extractPersonaGuideSuggestions = (data) => {
+  if (!data) return [];
+  if (typeof data === 'string') return data.trim() ? [data.trim()] : [];
+  if (Array.isArray(data)) {
+    return data
+      .map((item) => (typeof item === 'string' ? item : item?.content))
+      .map((text) => String(text || '').trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(data.replies) && data.replies.length > 0) {
+    return data.replies
+      .slice()
+      .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
+      .map((item) => String(item?.content || '').trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+    return data.suggestions
+      .map((item) => (typeof item === 'string' ? item : item?.content))
+      .map((text) => String(text || '').trim())
+      .filter(Boolean);
+  }
+  const content = String(data.content || '').trim();
+  return content ? [content] : [];
+};
+
+const extractPersonaGuideReplyQueue = (data) => {
+  if (!data || data.shouldReply === false) return [];
+  if (Array.isArray(data.replies) && data.replies.length > 0) {
+    return data.replies
+      .slice()
+      .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
+      .map((item) => ({
+        content: String(item?.content || '').trim(),
+        delayMs: Math.max(0, Number(item?.delayMs) || 0)
+      }))
+      .filter((item) => item.content);
+  }
+  return extractPersonaGuideSuggestions(data).map((content) => ({
+    content,
+    delayMs: Math.max(0, Number(data?.delayMs) || 0)
+  }));
+};
+
+const sendPersonaGuideReplyToFacebook = async (cardId, text) => {
+  const content = String(text || '').trim();
+  const targetCardId = String(cardId || '').trim();
+  if (!targetCardId || !content) return { status: false, message: 'empty cardId or content' };
+  const code = `
+    (() => Promise.resolve().then(async () => {
+      const ctx = window.__chat365_fb_ctx;
+      if (!ctx) return { ok: false, message: 'facebook ctx missing' };
+      const send = ctx.sendFacebookPlainTextMessage || ctx.sendFacebookNativeComposerText;
+      if (typeof send !== 'function') return { ok: false, message: 'facebook sender missing' };
+      const ok = await send(${JSON.stringify(content)});
+      return { ok: !!ok };
+    }).catch((error) => ({
+      ok: false,
+      message: error?.message || String(error)
+    })))();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    chatId: targetCardId,
+    code
+  });
+  if (!result?.status || result?.data?.ok === false) {
+    console.warn(`${LOG_PREFIX} send persona guide reply failed:`, result);
+  }
+  return result;
+};
+
+const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
+  const conversationId = String(payload.conversationId || payload.chatId || sessionChatIdFromUrl.value || '').trim();
+  if (!conversationId || pendingPersonaAutoReplyChatIds.has(conversationId)) return;
+
+  const accountId = String(payload.userId || messengerUserIdFromWebview.value || getLocalAccountCacheId()).trim();
+  const cache = readScriptGuidePersonaConfig(accountId, conversationId);
+  if (!cache || cache.autoReply !== true) return;
+
+  const personaId = String(cache.selectedPersonaId || '').trim();
+  const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
+  if (!personaId || !isValidScriptGuidePhone(whatsappNum)) return;
+
+  pendingPersonaAutoReplyChatIds.add(conversationId);
+  try {
+    const params = {
+      appId: 'FaceBook',
+      appUserId: accountId || 'default_user',
+      appSessionId: conversationId,
+      whatsappNum,
+      personaId,
+      targetLanguage: String(cache.targetLanguage || 'en'),
+      history: formatPersonaHistory(payload.history)
+    };
+
+    console.log('handleFacebookUnreadPersonaAutoReply', params)
+    const res = await post('/app/agentChat/personaGuide', params, { showError: false });
+    if (!res || res.code !== 200) return;
+    const replyQueue = extractPersonaGuideReplyQueue(res.data);
+    if (!replyQueue.length) return;
+
+    const cardId = String(payload.cardId || currentCardId.value || '').trim();
+    console.log('facebookcardId', cardId)
+    console.log('personaGuide replyQueue', replyQueue);
+    
+    if (!cardId) return;
+    for (const reply of replyQueue) {
+      // 接口返回多条回复时，每条都按自己的 delayMs 等待后再发送。
+      await delay(reply.delayMs);
+      await sendPersonaGuideReplyToFacebook(cardId, reply.content);
+    }
+  } catch (error) {
+    console.error(`${LOG_PREFIX} persona auto reply failed:`, error);
+  } finally {
+    window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(conversationId), 3000);
+  }
+};
 
 const showSystemDialog = async (title, text) => {
   try {
@@ -860,6 +1028,9 @@ onMounted(() => {
   ipc.removeAllListeners('facebook-main-push');
   ipc.on('facebook-main-push', (_event, payload) => {
     console.log('[FaceBook.vue] facebook-main-push:', payload);
+    if (payload?.action === 'persona-auto-reply-unread') {
+      handleFacebookUnreadPersonaAutoReply(payload);
+    }
   });
 
   ipc.on('webview-url-changed', handleWebUrlChanged);

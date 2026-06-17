@@ -40,7 +40,7 @@ const props = defineProps({
     default: ''
   }
 });
-
+const iSNotes = ref(true);
 const normalizedPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
 
 const platformHintText = computed(() => {
@@ -370,6 +370,7 @@ defineExpose({
       </div>
       <!-- 人设话术指引 -->
       <div
+      v-if="props.platform==='facebook'"
         class="menu-item script-guide-item"
         :class="{ active: props.scriptGuideVisible }"
         @click="handleScriptGuideClick"
@@ -390,7 +391,7 @@ defineExpose({
             <path d="M19 16.2v1.6M18 19.2h2" stroke="#f97316" stroke-width="1.2" stroke-linecap="round"/>
           </svg>
         </div>
-        <span class="label">话术</span>
+        <span class="label">人设</span>
       </div>
       <p v-if="platformHintText" class="platform-hint" role="alert">{{ platformHintText }}</p>
     </div>
@@ -499,7 +500,7 @@ defineExpose({
 }
 
 .script-guide-item.active .icon-wrapper {
-  outline: 2px solid #f97316;
+  outline: 2px solid #f97316 !important;
   outline-offset: 2px;
 }
 
