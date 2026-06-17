@@ -103,6 +103,7 @@ const fromType = ref('');
 const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
+const processingIncomingMessageKeys = new Set();
 let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
 // 窗口最大化状态追踪
 const isMaximized = ref(false);
@@ -380,6 +381,26 @@ const getMessageMergeKey = (msg) => {
   if (!msg) return '';
   if (msg.id != null) return `id:${msg.id}`;
   return `fallback:${msg.sendId || ''}:${msg.messageType || 0}:${msg.createTime || ''}:${msg.content || ''}`;
+};
+
+const getIncomingMessageKey = (msg, sessionId = '') => {
+  if (!msg) return '';
+  const sid = sessionId || msg.messageSessionId || msg.privateSessionId || msg.sessionId || '';
+  if (msg.id != null) return `${sid}:id:${msg.id}`;
+  if (msg.contextId) return `${sid}:context:${msg.contextId}`;
+  if (msg.messageId) return `${sid}:message:${msg.messageId}`;
+  return `${sid}:fallback:${msg.sendId || ''}:${msg.messageType || 0}:${msg.createTime || ''}:${msg.content || ''}`;
+};
+
+const hasRenderedMessage = (msg, sessionId = '') => {
+  if (!msg) return false;
+  const incomingKey = getIncomingMessageKey(msg, sessionId);
+  return messages.value.some((item) => {
+    if (msg.id != null && item.id === msg.id) return true;
+    if (msg.contextId && item.contextId === msg.contextId) return true;
+    if (msg.messageId && (item.messageId === msg.messageId || item.contextId === msg.messageId)) return true;
+    return getIncomingMessageKey(item, sessionId) === incomingKey;
+  });
 };
 
 const isTextMessage = (msg) => msg.messageType == 0 || !msg.messageType;
@@ -731,6 +752,11 @@ const refreshTranslatePanelsForInput = async () => {
     return;
   }
 
+  if (isTranslateSkippableText(content)) {
+    resetTranslatePanels();
+    return;
+  }
+
   if (fyType === Chat365FyType.NORMAL_PREVIEW) {
     aiPolishVisible.value = false;
     translatingInput.value = true;
@@ -1064,11 +1090,14 @@ const handlenfileSwitchRefresh = async (session) => {
 
 const hasChinese = (text) => /[\u4e00-\u9fa5]/.test(text);
 
-const isOnlyEmoji = async (text) => {
-  const cleanText = text.trim();
+const isTranslateSkippableText = (text) => {
+  const cleanText = String(text || '').trim();
   if (!cleanText) return false;
-  const remainingText = cleanText.replace(/\p{Extended_Pictographic}/gu, '');
-  return remainingText.length === 0;
+  const remainingText = cleanText
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/[\u200d\ufe0e\ufe0f\s]/g, '');
+  if (!remainingText) return true;
+  return /[0-9０-９]/.test(remainingText) && /^[0-9０-９.,，。+\-:%％/\\]+$/.test(remainingText);
 };
 
 const extractTranslatedText = (res) => {
@@ -1081,7 +1110,7 @@ const extractTranslatedText = (res) => {
 const translateText = async ({ text, targetLang, fromLang, useAi = false }) => {
   if (!text) return '';
   if (targetLang === fromLang) return text;
-  if (await isOnlyEmoji(text)) return text;
+  if (isTranslateSkippableText(text)) return '';
   try {
     const res = useAi
       ? await aiAgentChatTranslate({
@@ -1151,7 +1180,7 @@ const translateTypingContent = async (content, version) => {
   if (!translateSettingForm.translateToggle || !translateSettingForm.receiveTranslate) return '';
   const fromLang = translateSettingForm.targetLanguage;
   const targetLang = translateSettingForm.sourceLanguage;
-  if (!fromLang || !targetLang || fromLang === targetLang || await isOnlyEmoji(content)) return '';
+  if (!fromLang || !targetLang || fromLang === targetLang || isTranslateSkippableText(content)) return '';
 
   try {
     const history=[];
@@ -1495,6 +1524,12 @@ const onWSMessage = async (msgData) => {
       if (activeSid && incomingSid === activeSid) {
         clearTypingPreview(activeSid);
 
+        const incomingMessageKey = getIncomingMessageKey(realMsg, incomingSid || activeSid);
+        if (incomingMessageKey && processingIncomingMessageKeys.has(incomingMessageKey)) break;
+        if (incomingMessageKey) processingIncomingMessageKeys.add(incomingMessageKey);
+
+        try {
+
         // ── 情形一：自己发的消息（服务端回包），从 FIFO 队列出队匹配 temp 消息 ──
         if (isSelf(realMsg) && pendingSentContextIds.length > 0) {
           const pendingCtx = pendingSentContextIds.shift(); // FIFO 出队
@@ -1504,7 +1539,7 @@ const onWSMessage = async (msgData) => {
           const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx);
           if (reIdx !== -1) {
             messages.value.splice(reIdx, 1, displayMsg); // 原地替换 temp
-          } else if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
+          } else if (!hasRenderedMessage(realMsg, incomingSid)) {
             // temp 已被别处清理，但消息未存在则补 push
             messages.value.push(displayMsg);
             nextTick(scrollToBottom);
@@ -1515,17 +1550,20 @@ const onWSMessage = async (msgData) => {
 
         // ── 情形二：对方发来的真实新消息 ──
         // 先检查（await 前），再 await，再二次检查（防止并发竞态双 push）
-        if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
+        if (!hasRenderedMessage(realMsg, incomingSid)) {
           const displayMsg = await decorateIncomingMessage(realMsg);
           displayMsg.readList = true;
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
-          if (!messages.value.some(m => m.id != null && m.id === realMsg.id)) {
+          if (!hasRenderedMessage(realMsg, incomingSid)) {
             messages.value.push(displayMsg);
             await resolveSenderNames([displayMsg]);
             await idbUpsertMessage(incomingSid, displayMsg);
             nextTick(scrollToBottom);
             readSession(incomingSid).catch(() => {});
           }
+        }
+        } finally {
+          if (incomingMessageKey) processingIncomingMessageKeys.delete(incomingMessageKey);
         }
       }
       break;
@@ -1574,6 +1612,14 @@ const sendTextMessage = async () => {
   const fyType = normalizeFyType(translateSettingForm.fyType);
   const content = messageText.value.trim();
   const sessionKey = currentTranslateSessionKey.value;
+
+  if (isTranslateSkippableText(content)) {
+    sendMsg(content, '0');
+    messageText.value = '';
+    resetPendingTranslation();
+    resetTranslatePanels();
+    return;
+  }
 
   if (fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
     if (fyType === Chat365FyType.NONE_CHECK_CN && getSendBlockChinese() && hasChinese(content)) {

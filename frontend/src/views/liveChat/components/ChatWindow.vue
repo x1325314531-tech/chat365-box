@@ -9,6 +9,8 @@
         </div>
         <div class="header-ops">
           <div class="header-file">
+
+            <div class="file-label">是否允许插件端发图片</div>
             <div class="file-switch">
               <el-switch v-model="fileSwitch" class="ml-2" @change="handlenfileSwitch" style="--el-switch-on-color: #13ce66; --el-switch-off-color: #ff4949"/> 
             </div>
@@ -445,13 +447,16 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 14px;
   border-bottom: 1px solid #ebeef5;
 }
 
 .im-main .chat-header .header-user { 
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .im-main .chat-header .header-user .title {
@@ -459,6 +464,11 @@ onMounted(() => {
   font-size: 15px;
   color: #303133;
   display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 22px;
 }
 
 .im-main .chat-header .header-user .sub-title {
@@ -473,22 +483,39 @@ onMounted(() => {
 .im-main .chat-header .header-ops {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-width: 0;
 }
 
 .im-main .chat-header .header-file {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  flex: 0 0 auto;
   border-radius: 8px;
   overflow: hidden;
   height: 32px;
   border: 1px solid rgba(70, 99, 237, 0.1);
-  padding: 0 16px;
+  padding: 0 10px;
 }
-
+ .im-main .chat-header .header-file .file-label {
+   font-size: 12px;
+   color: #999;
+   margin-right: 10px;
+   max-width: 132px;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+ }
+.im-main .chat-header .header-file .file-switch {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
 .im-main .chat-header .header-file .file-refresh {
-  margin-left: 20px;
+  flex: 0 0 auto;
+  margin-left: 10px;
 }
 
 .im-main .chat-header .tools-translate {
