@@ -4,17 +4,11 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-const { Controller } = require('../lib/framework');
 const { logger: Log } = require('ee-core/log');
 const TranslateWorkCtrController = require('./translateWorkCtr');
-const { getConfigJsonStorage } = require('../lib/config-json-storage');
-const { getTranslateConfigStorageKey } = require('../config/default-config-translate');
-const {
-  mergeBrowserTranslateConfig,
-  buildTranslateConfigNewFromBrowser,
-} = require('../config/default-config-browser-translate');
+const { resolvePlatformConfig } = require('../lib/translate-config-resolver');
 
-const LOG_PREFIX = '[browserCtr]';
+const LOG_PREFIX = '[BrowserCtr]';
 const RECORD_TABLE = 'browser_translate_record';
 const MAX_BATCH_ITEMS = 180;
 const MAX_TEXT_LENGTH = 5000;
@@ -41,64 +35,9 @@ const buildRecordId = (payload) => {
 
 const normalizeBrowserPlatform = (value) => String(value || 'Browser').trim() || 'Browser';
 
-const isInputScene = (args = {}) => {
-  const scene = String(args.scene || '').trim().toLowerCase();
-  const sourceType = String(args.sourceType || args.source_type || '').trim().toLowerCase();
-  return scene === 'send' || scene === 'input' || sourceType === 'input';
-};
-
-function getIpcEventFromCtx(ctx) {
-  if (!ctx || typeof ctx !== 'object') return null;
-  return ctx.event || ctx.ipcEvent || ctx.request?.event || null;
-}
-
-async function loadBrowserTranslateConfig(force = false) {
-  if (!force && app.browserTranslateConfigCache) {
-    return app.browserTranslateConfigCache;
-  }
-  try {
-    const configStorage = getConfigJsonStorage();
-    const storageKey = getTranslateConfigStorageKey('browser');
-    const raw = configStorage.getItem(storageKey);
-    const merged = mergeBrowserTranslateConfig(raw && typeof raw === 'object' ? raw : null);
-    app.browserTranslateConfigCache = merged;
-    return merged;
-  } catch (error) {
-    Log.warn(LOG_PREFIX, 'load browser translate config failed:', error?.message || error);
-    const fallback = mergeBrowserTranslateConfig(null);
-    app.browserTranslateConfigCache = fallback;
-    return fallback;
-  }
-}
-
-/**
- * Browser 平台翻译、记录与导航。
- * IPC：controller.browserCtr.*
- */
-class BrowserCtrController extends Controller {
+class BrowserCtrController {
   constructor(ctx) {
-    super(ctx);
-  }
-
-  getIpcEvent() {
-    return getIpcEventFromCtx(this.ctx);
-  }
-
-  resolveSessionFromArgs(args = {}) {
-    const cardId = String(args.cardId || args.card_id || '').trim();
-    if (cardId) {
-      const view = app.viewsMap?.get(cardId);
-      if (view?.webContents && !view.webContents.isDestroyed()) {
-        return view.webContents.session;
-      }
-    }
-    const event = this.getIpcEvent();
-    return event?.sender?.session || null;
-  }
-
-  async getTranslateSettings(args = {}) {
-    const config = await loadBrowserTranslateConfig(!!args.force);
-    return { success: true, data: config };
+    this.ctx = ctx || {};
   }
 
   async ensureRecordTable() {
@@ -120,14 +59,13 @@ class BrowserCtrController extends Controller {
     return true;
   }
 
-  async resolveCard(args = {}) {
+  async resolveCard(args = {}, event) {
     const cardId = String(args.cardId || args.card_id || '').trim();
     if (cardId) {
       const card = await app.sdb.selectOne('cards', { card_id: cardId });
       if (card) return card;
       return { card_id: cardId, platform: 'Browser' };
     }
-    const event = this.getIpcEvent();
     const senderId = Number(event?.sender?.id);
     if (Number.isFinite(senderId) && app.viewsMap?.size) {
       for (const [id, view] of app.viewsMap) {
@@ -145,8 +83,8 @@ class BrowserCtrController extends Controller {
     return app.sdb.selectOne('cards', conditions);
   }
 
-  async resolveView(args = {}) {
-    const card = await this.resolveCard(args);
+  async resolveView(args = {}, event) {
+    const card = await this.resolveCard(args, event);
     const cardId = String(card?.card_id || args.cardId || args.card_id || '').trim();
     const view = cardId ? app.viewsMap?.get(cardId) : null;
     if (!view?.webContents || view.webContents.isDestroyed()) {
@@ -187,7 +125,7 @@ class BrowserCtrController extends Controller {
     return { success: true, data: rows };
   }
 
-  async clearRecords(args = {}) {
+  async clearRecords(args = {}) { 
     await this.ensureRecordTable();
     const cardId = String(args.cardId || args.card_id || '').trim();
     if (cardId) {
@@ -198,29 +136,29 @@ class BrowserCtrController extends Controller {
     return { success: true, deleted: info.changes || 0 };
   }
 
-  async translateText(args = {}) {
+  async getTranslateSettings(args = {}) {
+    const force = args?.force === true;
+    if (!force && app.browserTranslateConfigCache) {
+      return { success: true, data: app.browserTranslateConfigCache };
+    }
+    const config = resolvePlatformConfig(null, 'browser');
+    app.browserTranslateConfigCache = config;
+    return { success: true, data: config };
+  }
+
+  async translateText(args = {}, event) {
     const content = cleanText(args.content || args.text || args.sourceText);
     if (!content) return { success: false, msg: 'content 为空' };
     const safeContent = content.slice(0, MAX_TEXT_LENGTH);
-    const card = await this.resolveCard(args).catch(() => null);
-    const config = await loadBrowserTranslateConfig();
-    const inputMode = isInputScene(args);
-    const toggles = config.featureToggles || {};
-
-    if (inputMode && toggles.enableInputTranslate === false) {
-      return { success: false };
-    }
-    if (!inputMode && toggles.enableTextTranslate === false) {
-      return { success: false, msg: '文本翻译已关闭' };
-    }
-
-    const translateConfigNew = buildTranslateConfigNewFromBrowser(config, inputMode ? 'input' : 'display');
+    const card = await this.resolveCard(args, event).catch(() => null);
+    const scene = args.scene === 'send' ? 'send' : 'receive';
     const result = await translateWorkCtr.normalTranslate({
       ...args,
       content: safeContent,
-      scene: inputMode ? 'send' : 'receive',
+      scene,
       platform: 'browser',
-      translateConfigNew,
+      fromLang: args.fromLang || 'auto',
+      toLang: args.toLang || (scene === 'receive' ? 'zh' : undefined),
     });
     if (!result?.success) return result;
     const translatedText = String(result.data?.translatedContent || '').trim();
@@ -229,18 +167,14 @@ class BrowserCtrController extends Controller {
       platform: 'Browser',
       page_url: args.pageUrl,
       page_title: args.pageTitle,
-      source_type: args.sourceType || args.source_type || (inputMode ? 'input' : 'text'),
+      source_type: args.sourceType || args.source_type || (scene === 'send' ? 'input' : 'text'),
       source_text: safeContent,
       translated_text: translatedText,
     }).catch((error) => Log.warn(LOG_PREFIX, 'save text record failed:', error?.message || error));
     return { success: true, data: { ...result.data, translatedText, translatedContent: translatedText } };
   }
 
-  async translateBatch(args = {}) {
-    const config = await loadBrowserTranslateConfig();
-    if (config?.featureToggles?.enableTextTranslate === false) {
-      return { success: false, msg: '文本翻译已关闭', data: [] };
-    }
+  async translateBatch(args = {}, event) {
     const rawItems = Array.isArray(args.items) ? args.items : [];
     const items = rawItems.slice(0, MAX_BATCH_ITEMS);
     const data = [];
@@ -257,8 +191,7 @@ class BrowserCtrController extends Controller {
           ...item,
           content,
           sourceType: item?.sourceType || args.sourceType || 'page',
-          scene: 'receive',
-        });
+        }, event);
         data.push({
           id,
           success: !!res?.success,
@@ -272,12 +205,10 @@ class BrowserCtrController extends Controller {
     return { success: true, data };
   }
 
-  async imageUrlToTempPath(imageUrl, args = {}) {
+  async imageUrlToTempPath(imageUrl, event) {
     const url = String(imageUrl || '').trim();
     if (!/^https?:\/\//i.test(url)) return '';
-    const session = this.resolveSessionFromArgs(args);
-    if (!session?.fetch) throw new Error('当前会话不支持图片下载');
-    const response = await session.fetch(url);
+    const response = await event.sender.session.fetch(url);
     if (!response.ok) throw new Error(`图片下载失败: ${response.status}`);
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
@@ -291,24 +222,18 @@ class BrowserCtrController extends Controller {
     return filePath;
   }
 
-  async translateImage(args = {}) {
-    const config = await loadBrowserTranslateConfig();
-    if (config?.featureToggles?.enableImageTranslate === false) {
-      return { success: false, msg: '图片翻译已关闭' };
-    }
-    const card = await this.resolveCard(args).catch(() => null);
-    const displaySettings = config.displaySettings || {};
+  async translateImage(args = {}, event) {
+    const card = await this.resolveCard(args, event).catch(() => null);
     const imageUrl = String(args.imageUrl || args.image_src || '').trim();
     let imagePath = String(args.imagePath || '').trim();
     if (!imagePath && !args.imageData && !args.base64 && imageUrl) {
-      imagePath = await this.imageUrlToTempPath(imageUrl, args);
+      imagePath = await this.imageUrlToTempPath(imageUrl, event);
     }
     const result = await translateWorkCtr.translateImage({
       ...args,
       imagePath,
       platform: 'browser',
-      targetLang: args.targetLang || args.toLang || displaySettings.languageTarget || 'zh',
-      translateConfigNew: buildTranslateConfigNewFromBrowser(config, 'display'),
+      targetLang: args.targetLang || args.toLang || 'zh',
       messageId: args.messageId || `browser_${Date.now()}`,
     });
     if (!result?.success) return result;
@@ -326,8 +251,8 @@ class BrowserCtrController extends Controller {
     return { success: true, data: { ...result.data, translatedText, translatedContent: translatedText } };
   }
 
-  async navigationState(args = {}) {
-    const { card, cardId, view } = await this.resolveView(args);
+  async navigationState(args = {}, event) {
+    const { card, cardId, view } = await this.resolveView(args, event);
     if (!view) return { success: false, msg: '未找到浏览器会话' };
     const wc = view.webContents;
     return {
@@ -343,48 +268,36 @@ class BrowserCtrController extends Controller {
     };
   }
 
-  async goBack(args = {}) {
-    const { view } = await this.resolveView(args);
+  async goBack(args = {}, event) {
+    const { view } = await this.resolveView(args, event);
     if (!view) return { success: false, msg: '未找到浏览器会话' };
     if (!view.webContents.canGoBack()) return { success: false, msg: '没有可后退的页面' };
     view.webContents.goBack();
     return { success: true };
   }
 
-  async goForward(args = {}) {
-    const { view } = await this.resolveView(args);
+  async goForward(args = {}, event) {
+    const { view } = await this.resolveView(args, event);
     if (!view) return { success: false, msg: '未找到浏览器会话' };
     if (!view.webContents.canGoForward()) return { success: false, msg: '没有可前进的页面' };
     view.webContents.goForward();
     return { success: true };
   }
 
-  async reload(args = {}) {
-    const { view } = await this.resolveView(args);
+  async reload(args = {}, event) {
+    const { view } = await this.resolveView(args, event);
     if (!view) return { success: false, msg: '未找到浏览器会话' };
     view.webContents.reload();
     return { success: true };
   }
 
-  async home(args = {}) {
-    const { card, view } = await this.resolveView(args);
+  async home(args = {}, event) {
+    const { card, view } = await this.resolveView(args, event);
     if (!view) return { success: false, msg: '未找到浏览器会话' };
     const url = String(args.url || card?.platform_url || '').trim();
     if (!url || url === 'about:blank') return { success: false, msg: '当前会话没有设置 platform_url' };
     await view.webContents.loadURL(url);
     return { success: true, data: { url } };
-  }
-
-  async isBrowserCard(args = {}) {
-    const cardId = String(args?.cardId || args?.card_id || '').trim();
-    if (!cardId) return { success: false, isBrowser: false };
-    try {
-      const card = await app.sdb.selectOne('cards', { card_id: cardId });
-      return { success: true, isBrowser: String(card?.platform || '').trim() === 'Browser' };
-    } catch (error) {
-      Log.warn(LOG_PREFIX, 'isBrowserCard failed:', error?.message || error);
-      return { success: false, isBrowser: false };
-    }
   }
 }
 

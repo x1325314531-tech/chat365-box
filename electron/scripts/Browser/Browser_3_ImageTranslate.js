@@ -8,10 +8,61 @@
   let currentImg = null;
   let hideTimer = null;
 
+  const getImageSize = (img) => {
+    const rect = img?.getBoundingClientRect?.();
+    const w = Number(
+      img?.naturalWidth || img?.width || Math.round(rect?.width || 0) || 0
+    );
+    const h = Number(
+      img?.naturalHeight || img?.height || Math.round(rect?.height || 0) || 0
+    );
+    return { w, h };
+  };
+
   const imageSizeOk = (img) => {
-    const w = Number(img?.naturalWidth || img?.width || 0);
-    const h = Number(img?.naturalHeight || img?.height || 0);
+    const { w, h } = getImageSize(img);
     return w > MIN_SIZE && h > MIN_SIZE;
+  };
+
+  const pointInRect = (x, y, rect) =>
+    !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+
+  /**
+   * BBC 等站点常见结构：
+   * - <a><div ImageCard><img></div></div>，img 非 event.target
+   * - ImageCard 内 img 上叠 content-type-label/play 图标层，elementFromPoint 只命中 overlay
+   */
+  const findHoverImage = (event) => {
+    const x = event?.clientX;
+    const y = event?.clientY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+    const hitEls = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)].filter(Boolean);
+
+    for (const el of hitEls) {
+      if (el?.matches?.('[data-chat365-browser-ui="1"]')) return currentImg;
+      if (el?.tagName === 'IMG') return el;
+    }
+
+    const roots = new Set(hitEls);
+    let node = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+    for (let depth = 0; node && depth < 14; depth += 1, node = node.parentElement) {
+      roots.add(node);
+    }
+
+    for (const root of roots) {
+      if (!root?.querySelectorAll) continue;
+      const imgs = root.tagName === 'IMG' ? [root] : root.querySelectorAll('img');
+      for (const img of imgs) {
+        const rect = img.getBoundingClientRect?.();
+        if (rect && rect.width > MIN_SIZE && rect.height > MIN_SIZE && pointInRect(x, y, rect)) {
+          return img;
+        }
+      }
+    }
+    return null;
   };
 
   const imageToDataUrl = (img) => {
@@ -90,11 +141,11 @@
 
   document.addEventListener('chat365-browser-hide-floats', hideButton, true);
 
-  document.addEventListener('mouseover', (event) => {
-    const img = event.target?.closest?.('img');
-    if (!img || !imageSizeOk(img) || ctx.isSkipNode(img)) return;
+  const showButtonForImage = (img) => {
+    if (!img || !imageSizeOk(img) || ctx.isSkipNode(img) || ctx.isVisible?.(img) === false) return;
     ctx.fetchBrowserSettings?.().then((settings) => {
       if (settings && settings.featureToggles?.enableImageTranslate === false) return;
+      if (!img.isConnected) return;
       currentImg = img;
       window.clearTimeout(hideTimer);
       const btn = ensureButton();
@@ -102,13 +153,40 @@
       positionButton();
       ctx.markTranslateFloatVisible?.();
     }).catch(() => {});
+  };
+
+  document.addEventListener('mouseover', (event) => {
+    const img = findHoverImage(event);
+    if (!img) return;
+    if (!imageSizeOk(img)) {
+      if (!img.complete) {
+        img.addEventListener('load', () => showButtonForImage(img), { once: true });
+      }
+      return;
+    }
+    showButtonForImage(img);
+  }, true);
+
+  document.addEventListener('mousemove', (event) => {
+    if (currentImg) return;
+    const img = findHoverImage(event);
+    if (!img || !imageSizeOk(img)) return;
+    showButtonForImage(img);
   }, true);
 
   document.addEventListener('mouseout', (event) => {
-    const img = event.target?.closest?.('img');
-    if (!img || img !== currentImg) return;
+    if (!currentImg) return;
     const next = event.relatedTarget;
     if (next?.closest?.('[data-chat365-browser-ui="1"]')) return;
-    hideButton();
+    window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      hideTimer = null;
+      const hoverImg = findHoverImage(event);
+      if (hoverImg === currentImg) return;
+      const overUi = document.elementFromPoint(event.clientX, event.clientY)
+        ?.closest?.('[data-chat365-browser-ui="1"]');
+      if (overUi) return;
+      hideButton();
+    }, 60);
   }, true);
 })();

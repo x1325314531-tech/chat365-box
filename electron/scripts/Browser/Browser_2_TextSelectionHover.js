@@ -14,151 +14,16 @@
   const HOVER_HIDE_AFTER_MOVE_MS = 1000;
   const HOVER_MOVE_THRESHOLD_PX = 6;
 
-  const hideActions = () => {
-    ctx.removeNode(state.selectionActions);
-    state.selectionActions = null;
-  };
-
-  let selectionStartPointer = { x: 0, y: 0 };
-  let selectionEndPointer = { x: 0, y: 0 };
-
-  document.addEventListener('mousedown', (event) => {
-    selectionStartPointer.x = event.clientX;
-    selectionStartPointer.y = event.clientY;
-  }, true);
-
-  document.addEventListener('mouseup', (event) => {
-    selectionEndPointer.x = event.clientX;
-    selectionEndPointer.y = event.clientY;
-  }, true);
-
-  const isUsableRect = (rect) =>
-    !!rect && Number.isFinite(rect.left) && Number.isFinite(rect.top)
-    && (rect.width > 0 || rect.height > 0 || rect.right > rect.left || rect.bottom > rect.top);
-
-  const rectFromRangePoint = (range, toStart) => {
-    if (!range) return null;
-    try {
-      const probe = range.cloneRange();
-      probe.collapse(toStart);
-      const rects = Array.from(probe.getClientRects?.() || []);
-      const hit = rects.find((r) => r && (r.width > 0 || r.height > 0)) || rects[0];
-      if (hit && Number.isFinite(hit.left) && Number.isFinite(hit.top)) return hit;
-      const bound = probe.getBoundingClientRect?.();
-      if (isUsableRect(bound)) return bound;
-    } catch (_) {}
-    return null;
-  };
-
-  const rectFromCaretAtPoint = (x, y) => {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    if (typeof document.caretRangeFromPoint !== 'function') return null;
-    let range;
-    try {
-      range = document.caretRangeFromPoint(x, y);
-    } catch (_) {
-      return null;
-    }
-    return rectFromRangePoint(range, true);
-  };
-
-  const rectFromPointer = (pointer) => {
-    if (!pointer || (!pointer.x && !pointer.y)) return null;
-    const caretRect = rectFromCaretAtPoint(pointer.x, pointer.y);
-    if (caretRect) return caretRect;
-    return {
-      left: pointer.x,
-      top: pointer.y,
-      right: pointer.x,
-      bottom: pointer.y,
-      width: 0,
-      height: 0,
-    };
-  };
+  const hideActions = () => ctx.removeNode(state.selectionActions);
 
   const selectionRect = () => {
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount <= 0 || sel.isCollapsed) return null;
+    if (!sel || sel.rangeCount <= 0) return null;
     try {
-      const range = sel.getRangeAt(0);
-      const clientRects = Array.from(range.getClientRects?.() || []).filter(
-        (r) => r && (r.width > 0 || r.height > 0)
-      );
-      if (clientRects.length) {
-        const first = clientRects[0];
-        const last = clientRects[clientRects.length - 1];
-        let minTop = Infinity;
-        let minLeft = Infinity;
-        let maxRight = -Infinity;
-        let maxBottom = -Infinity;
-        for (const r of clientRects) {
-          minTop = Math.min(minTop, r.top);
-          minLeft = Math.min(minLeft, r.left);
-          maxRight = Math.max(maxRight, r.right);
-          maxBottom = Math.max(maxBottom, r.bottom);
-        }
-        return {
-          top: first.top,
-          left: first.left,
-          right: maxRight,
-          bottom: last.bottom,
-          width: maxRight - minLeft,
-          height: maxBottom - minTop,
-        };
-      }
-      const rect = range.getBoundingClientRect();
-      if (isUsableRect(rect)) {
-        return {
-          top: rect.top,
-          left: rect.left,
-          right: rect.right,
-          bottom: rect.bottom,
-          width: rect.width,
-          height: rect.height,
-        };
-      }
-      const startRect = rectFromRangePoint(range, true);
-      const endRect = rectFromRangePoint(range, false);
-      if (startRect) {
-        return {
-          top: startRect.top,
-          left: startRect.left,
-          right: endRect?.right ?? startRect.right,
-          bottom: endRect?.bottom ?? startRect.bottom,
-          width: Math.max((endRect?.right ?? startRect.right) - startRect.left, 0),
-          height: Math.max((endRect?.bottom ?? startRect.bottom) - startRect.top, 0),
-        };
-      }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (rect && rect.width >= 0 && rect.height >= 0) return rect;
     } catch (_) {}
-    const backward =
-      selectionEndPointer.x < selectionStartPointer.x
-      || (selectionEndPointer.x === selectionStartPointer.x && selectionEndPointer.y < selectionStartPointer.y);
-    const anchorPointer = backward ? selectionEndPointer : selectionStartPointer;
-    return rectFromPointer(anchorPointer) || rectFromPointer(selectionEndPointer);
-  };
-
-  const placeSelectionActionsBox = (box, rect) => {
-    const gap = 10;
-    box.style.position = 'fixed';
-    box.style.visibility = 'hidden';
-    box.style.left = '-9999px';
-    box.style.top = '0';
-    box.style.zIndex = '2147483646';
-    const boxRect = box.getBoundingClientRect();
-    const boxW = boxRect.width || 0;
-    const boxH = boxRect.height || 0;
-    const anchorLeft = Number.isFinite(rect.left) ? rect.left : 8;
-    const anchorTop = Number.isFinite(rect.top) ? rect.top : 8;
-    let left = anchorLeft;
-    left = Math.max(8, Math.min(left, window.innerWidth - boxW - 8));
-    let top = anchorTop - boxH - gap;
-    if (top < 8) {
-      top = (Number.isFinite(rect.bottom) ? rect.bottom : anchorTop) + gap;
-    }
-    top = Math.max(8, Math.min(top, window.innerHeight - boxH - 8));
-    box.style.left = `${left}px`;
-    box.style.top = `${top}px`;
-    box.style.visibility = '';
+    return null;
   };
 
   const showTranslation = async ({ text, x, y, sourceType }) => {
@@ -232,13 +97,6 @@
 
   const showSelectionActions = () => {
     const text = ctx.cleanText(window.getSelection?.().toString());
-    if (ctx.isFloatsDismissedByScroll?.()) {
-      if (!text || text === state.dismissedSelectionText) {
-        hideActions();
-        return;
-      }
-      ctx.clearScrollDismiss?.();
-    }
     if (!text || text.length < 2 || ctx.isEditable(document.activeElement)) {
       hideActions();
       return;
@@ -246,11 +104,6 @@
     const rect = selectionRect();
     if (!rect) return;
     ctx.ensureStyle();
-    if (state.selectionActions?.isConnected) {
-      placeSelectionActionsBox(state.selectionActions, rect);
-      ctx.markTranslateFloatVisible?.();
-      return;
-    }
     hideActions();
     const box = document.createElement('div');
     box.className = 'chat365-browser-actions';
@@ -260,49 +113,29 @@
       <button class="chat365-browser-btn secondary" data-action="copy">复制</button>
     `;
     document.body.appendChild(box);
-    placeSelectionActionsBox(box, rect);
+    const boxRect = box.getBoundingClientRect();
+    box.style.position = 'fixed';
+    box.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - boxRect.width - 8))}px`;
+    box.style.top = `${Math.max(8, rect.top - boxRect.height - 10)}px`;
     box.addEventListener('mousedown', (event) => event.preventDefault());
     box.addEventListener('click', async (event) => {
       const action = event.target?.getAttribute?.('data-action');
-      const selectedText = ctx.cleanText(window.getSelection?.().toString());
-      if (!selectedText) return;
-      const actionRect = selectionRect();
       if (action === 'copy') {
-        await navigator.clipboard?.writeText(selectedText).catch(() => {});
+        await navigator.clipboard?.writeText(text).catch(() => {});
         ctx.notify('已复制', 'is-success');
         hideActions();
       } else if (action === 'translate') {
         hideActions();
-        const x = actionRect?.left ?? selectionEndPointer.x;
-        const y = (actionRect?.bottom ?? selectionEndPointer.y) + 8;
-        await showTranslation({ text: selectedText, x, y, sourceType: 'selection' });
+        await showTranslation({ text, x: rect.left, y: rect.bottom + 8, sourceType: 'selection' });
       }
     });
     state.selectionActions = box;
-    ctx.markTranslateFloatVisible?.();
   };
 
-  const scheduleSelectionActions = () => {
+  document.addEventListener('selectionchange', () => {
     window.clearTimeout(selectionTimer);
-    selectionTimer = window.setTimeout(() => {
-      requestAnimationFrame(() => {
-        showSelectionActions();
-      });
-    }, 80);
-  };
-
-  const onHideAllFloats = () => {
-    state.dismissedSelectionText = ctx.cleanText(window.getSelection?.().toString()) || '';
-    window.clearTimeout(hoverTimer);
-    window.clearTimeout(selectionTimer);
-    stopHoverResultWatcher();
-    lastHoverKey = '';
-    hideActions();
-  };
-
-  document.addEventListener('selectionchange', scheduleSelectionActions, true);
-  document.addEventListener('mouseup', scheduleSelectionActions, true);
-  document.addEventListener('chat365-browser-hide-floats', onHideAllFloats, true);
+    selectionTimer = window.setTimeout(showSelectionActions, 120);
+  }, true);
   document.addEventListener('mousedown', (event) => {
     if (!event.target?.closest?.('[data-chat365-browser-ui="1"]')) hideActions();
   }, true);
@@ -317,28 +150,11 @@
     return text.length > MAX_HOVER_TEXT ? text.slice(0, MAX_HOVER_TEXT) : text;
   };
 
-  const isHoverTextCandidate = (el) => {
+  const isHoverTextElement = (el) => {
     if (!el || el.nodeType !== 1) return false;
     if (ctx.isEditable(el) || ctx.isSkipNode(el)) return false;
-    const tag = String(el.tagName || '').toUpperCase();
-    if (MEDIA_TAGS.has(tag) || tag === 'HTML' || tag === 'BODY') return false;
-    try {
-      const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
-    } catch (_) {}
-    return true;
-  };
-
-  const pickHoverInfoLegacy = (target) => {
-    if (!target || ctx.isEditable(target) || ctx.isSkipNode(target)) return null;
-    const candidates = [];
-    let node = target.nodeType === 1 ? target : target.parentElement;
-    for (let i = 0; node && i < 4; i += 1, node = node.parentElement) {
-      if (!isHoverTextCandidate(node)) continue;
-      const text = normalizeHoverText(ctx.getElementText(node));
-      if (text) candidates.push({ text, el: node });
-    }
-    return candidates.sort((a, b) => a.text.length - b.text.length)[0] || null;
+    if (MEDIA_TAGS.has(String(el.tagName || '').toUpperCase())) return false;
+    return ctx.isVisible(el);
   };
 
   const pushHoverCandidate = (candidates, seen, el, rawText) => {
@@ -360,7 +176,7 @@
     const container = range.startContainer;
     if (container?.nodeType === Node.TEXT_NODE) {
       const parent = container.parentElement;
-      if (!parent || !isHoverTextCandidate(parent)) return null;
+      if (!parent || !isHoverTextElement(parent)) return null;
       const full = String(container.textContent || '');
       if (full.length >= MIN_HOVER_TEXT && full.length <= MAX_HOVER_TEXT) {
         return { text: ctx.cleanText(full), el: parent };
@@ -373,7 +189,7 @@
       const chunk = normalizeHoverText(full.slice(start, end));
       if (chunk) return { text: chunk, el: parent };
     }
-    if (container?.nodeType === 1 && isHoverTextCandidate(container)) {
+    if (container?.nodeType === 1 && isHoverTextElement(container)) {
       const text = normalizeHoverText(ctx.getElementText(container));
       if (text) return { text, el: container };
     }
@@ -392,7 +208,7 @@
     const children = root.children ? Array.from(root.children) : [];
     for (const child of children) {
       if (!containsPoint(child, x, y)) continue;
-      if (isHoverTextCandidate(child)) {
+      if (isHoverTextElement(child)) {
         const text = normalizeHoverText(ctx.getElementText(child));
         if (text && (!best || text.length < best.text.length)) {
           best = { text, el: child };
@@ -405,9 +221,6 @@
   };
 
   const pickHoverInfoAtPoint = (x, y, target) => {
-    const legacy = pickHoverInfoLegacy(target);
-    if (legacy) return legacy;
-
     if (!target || ctx.isEditable(target) || ctx.isSkipNode(target)) return null;
     const candidates = [];
     const seen = new Set();
@@ -417,12 +230,18 @@
       : [document.elementFromPoint(x, y)].filter(Boolean);
 
     for (const el of stack) {
-      if (!isHoverTextCandidate(el)) continue;
+      if (!isHoverTextElement(el)) continue;
       pushHoverCandidate(candidates, seen, el, ctx.getElementText(el));
     }
 
     const caretInfo = getTextFromCaretAtPoint(x, y);
     if (caretInfo) pushHoverCandidate(candidates, seen, caretInfo.el, caretInfo.text);
+
+    let node = target.nodeType === 1 ? target : target.parentElement;
+    for (let i = 0; node && i < 6; i += 1, node = node.parentElement) {
+      if (!isHoverTextElement(node)) continue;
+      pushHoverCandidate(candidates, seen, node, ctx.getElementText(node));
+    }
 
     const topEl = stack[0] || (target.nodeType === 1 ? target : target.parentElement);
     if (topEl && MEDIA_TAGS.has(String(topEl.tagName || '').toUpperCase())) {
