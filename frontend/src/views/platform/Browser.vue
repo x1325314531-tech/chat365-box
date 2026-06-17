@@ -38,18 +38,20 @@
         <span class="tool-label">Home</span>
       </button>
 
-      <div class="nav-combo" title="后退 / 前进">
-        <button type="button" :disabled="!navState.canGoBack" @click="handleGoBack">‹</button>
-        <button type="button" :disabled="!navState.canGoForward" @click="handleGoForward">›</button>
+      <div class="nav-group" title="后退 / 前进">
+        <div class="nav-combo">
+          <button type="button" class="nav-btn" @click="handleGoBack">‹</button>
+          <button type="button" class="nav-btn" @click="handleGoForward">›</button>
+        </div>
+        <span class="combo-label">导航</span>
       </div>
-      <span class="combo-label">导航</span>
 
       <button class="tool-item" type="button" title="刷新" @click="handleReload">
         <span class="tool-icon">↻</span>
         <span class="tool-label">刷新</span>
       </button>
 
-      <button class="tool-item translate" type="button" title="页面翻译" @click="handlePageTranslate">
+      <button class="tool-item translate" type="button" title="页面翻译" @click="handlePageTranslate"  style="display: none;">
         <span class="tool-icon">文</span>
         <span class="tool-label">页面翻译</span>
       </button>
@@ -604,6 +606,11 @@ onBeforeUnmount(() => {
   box-shadow: 0 6px 15px rgba(91, 110, 245, 0.28);
 }
 
+.tool-item:active .tool-icon {
+  transform: translateY(0) scale(0.96);
+  box-shadow: 0 3px 10px rgba(91, 110, 245, 0.22);
+}
+
 .translate .tool-icon {
   background: #28c05d;
   color: #fff;
@@ -638,17 +645,31 @@ onBeforeUnmount(() => {
   color: #fff;
 }
 
-.nav-combo {
-  width: 48px;
-  height: 34px;
+.nav-group {
+  width: 100%;
   display: flex;
-  overflow: hidden;
-  border-radius: 18px;
-  border: 1px solid #dcdfe6;
-  background: #fff;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
-.nav-combo button {
+.nav-combo {
+  width: 48px;
+  height: 40px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 0;
+  background: #f0f2f5;
+  transition: all 0.2s ease;
+}
+
+.nav-group:hover .nav-combo {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(91, 110, 245, 0.28);
+}
+
+.nav-combo .nav-btn {
   flex: 1;
   border: 0;
   background: transparent;
@@ -656,15 +677,30 @@ onBeforeUnmount(() => {
   font-size: 22px;
   line-height: 1;
   cursor: pointer;
+  transition: all 0.2s ease;
 }
 
-.nav-combo button:first-child {
-  border-right: 1px solid #ebeef5;
+.nav-combo .nav-btn:first-child {
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
 }
 
-.nav-combo button:disabled {
-  color: #c0c4cc;
-  cursor: not-allowed;
+.nav-combo .nav-btn:hover {
+  background: #5b6ef5;
+  color: #fff;
+}
+
+.nav-combo .nav-btn:active {
+  background: #4a5dd4;
+  transform: scale(0.96);
+}
+
+.nav-group:hover .nav-combo .nav-btn:first-child {
+  border-right-color: rgba(255, 255, 255, 0.2);
+}
+
+.nav-group:active .nav-combo {
+  transform: translateY(0) scale(0.96);
+  box-shadow: 0 3px 10px rgba(91, 110, 245, 0.22);
 }
 
 .records-drawer,
