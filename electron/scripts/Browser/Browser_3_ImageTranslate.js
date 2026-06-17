@@ -88,6 +88,8 @@
     currentImg = null;
   }
 
+  document.addEventListener('chat365-browser-hide-floats', hideButton, true);
+
   document.addEventListener('mouseover', (event) => {
     const img = event.target?.closest?.('img');
     if (!img || !imageSizeOk(img) || ctx.isSkipNode(img)) return;
@@ -98,6 +100,7 @@
       const btn = ensureButton();
       btn.style.display = 'block';
       positionButton();
+      ctx.markTranslateFloatVisible?.();
     }).catch(() => {});
   }, true);
 
@@ -108,7 +111,4 @@
     if (next?.closest?.('[data-chat365-browser-ui="1"]')) return;
     hideButton();
   }, true);
-
-  document.addEventListener('scroll', positionButton, true);
-  window.addEventListener('resize', positionButton, true);
 })();
