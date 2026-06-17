@@ -30,7 +30,7 @@
           <div class="form-item">
             <div class="form-item-left">
               <div class="form-label">启用输入框翻译</div>
-              <div class="form-desc">使用输入翻译配置</div>
+              <div class="form-desc">页面输入框显示翻译按钮</div>
             </div>
             <el-switch
               v-model="form.featureToggles.enableInputTranslate"
@@ -40,8 +40,8 @@
 
           <div class="form-item">
             <div class="form-item-left">
-              <div class="form-label">启用文本翻译</div>
-              <div class="form-desc">使用显示翻译配置</div>
+              <div class="form-label">启用悬停翻译</div>
+              <div class="form-desc">鼠标移动到文本上时自动翻译</div>
             </div>
             <el-switch
               v-model="form.featureToggles.enableTextTranslate"
@@ -52,7 +52,7 @@
           <div class="form-item">
             <div class="form-item-left">
               <div class="form-label">启用图片翻译</div>
-              <div class="form-desc">使用显示翻译配置</div>
+              <div class="form-desc">鼠标移动到图片上显示翻译按钮</div>
             </div>
             <el-switch
               v-model="form.featureToggles.enableImageTranslate"
