@@ -130,9 +130,10 @@ const menuItems = ref([
   { id: 'tikTok', name: 'TikTok', icon: tiktokIcon, path: '/home/tiktok', unreadCount: 0  },
   { id: 'messenger', name: 'Messenger', icon: messengerIcon, path: '/home/messenger', unreadCount: 0 },
   { id: 'instagram', name: 'Instagram', icon: instagram, path: '/home/instagram', unreadCount: 0},
-  // { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
+  { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
+  { id: 'zalo', name: 'Zalo', icon: zaloIcon, path: '/home/zalo', unreadCount: 0, isBeta: true },
   { id: 'browser', name: '浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta: true},
-  //  { id: 'zalo', icon: zaloIcon, path: '/home/zalo', isBeta: true },
+
 ]);
 
 // 存储所有会话的未读数映射 { cardId: { platform, count } }

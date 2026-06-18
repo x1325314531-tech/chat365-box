@@ -15,6 +15,10 @@ const props = defineProps({
     type: Object,
     default: () => ({}),
   },
+  profilePlatform: {
+    type: String,
+    default: 'Messenger',
+  },
 });
 
 const emit = defineEmits(['close']);
@@ -51,7 +55,7 @@ const personaKey = computed(
     :key="personaKey"
     :chat-id="chatId"
     :conversation-id="fbConversationId"
-    profile-platform="Messenger"
+    :profile-platform="profilePlatform"
     :card-data="cardData"
     @close="emit('close')"
   />

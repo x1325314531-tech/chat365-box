@@ -8,6 +8,7 @@ import importSvg from '@/assets/svgs/import.svg';
 import userportrait from '@/assets/svgs/userportrait.svg';
 import whatsappDefaultIcon from '@/assets/svgs/whatsapp.svg';
 import facebookDefaultIcon from '@/assets/svgs/facebook.svg'
+import zaloDefaultIcon from '@/assets/svgs/zalo.svg'
 import defaultAvatar from '@/assets/svgs/defaultAvatar.svg'
 import refreshIcon from '@/assets/slide/refresh.png'
 import settingIcon from '@/assets/slide/setting.png'
@@ -634,7 +635,8 @@ async function syncSessionIdsFromBackend() {
 const getplatformDefaultIcon =( platform) => { 
   const map = {  
     'WhatsApp': whatsappDefaultIcon,
-    'FaceBook':facebookDefaultIcon
+    'FaceBook': facebookDefaultIcon,
+    'Zalo': zaloDefaultIcon,
   }
   return map[platform] || defaultAvatar //return map[platform] || defaultAvatar
 }

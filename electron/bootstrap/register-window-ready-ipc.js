@@ -318,6 +318,8 @@ function registerWindowReadyIpc({
       const needsUpdate = (card.online_status !== status)
         || (myPhone && card.my_phone !== myPhone)
         || (!card.my_phone && myPhone)
+        || (avatarUrl && card.avatar_url !== avatarUrl)
+        || (!card.avatar_url && avatarUrl)
         || (unreadCount !== undefined && card.unread_count !== unreadCount)
         || String(card.window_id) !== String(senderId);
 
