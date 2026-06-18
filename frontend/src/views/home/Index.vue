@@ -14,16 +14,26 @@
             @click="handleMenuSelect(item.id)"
         >
           <el-badge :value="item.unreadCount" :hidden="item.unreadCount <= 0" type="danger" class="menu-badge">
-            <el-tooltip
-            v-if="!isPlacedTop"
-             class="box-item"
-             effect="dark"
-             :content="item.name"
-             placement="right-start"
-            >
-            <el-icon><img :src="item.icon" class="platform-svg" draggable="false"></el-icon>
-            </el-tooltip>
-            <el-icon v-else><img :src="item.icon" class="platform-svg" :title="item.name" draggable="false"></el-icon>
+            <div class="platform-icon-wrap">
+              <el-tooltip
+                v-if="!isPlacedTop"
+                class="box-item"
+                effect="dark"
+                :content="item.isBeta ? `${item.name}（公测）` : item.name"
+                placement="right-start"
+              >
+                <el-icon><img :src="item.icon" class="platform-svg" draggable="false"></el-icon>
+              </el-tooltip>
+              <el-icon v-else>
+                <img
+                  :src="item.icon"
+                  class="platform-svg"
+                  :title="item.isBeta ? `${item.name}（公测）` : item.name"
+                  draggable="false"
+                >
+              </el-icon>
+              <span v-if="item.isBeta" class="platform-beta-tag" title="公测">公测</span>
+            </div>
           </el-badge>
         </div>
       </div>
@@ -109,20 +119,20 @@ const ipcApiRoute = {
 // 支持的平台列表
 const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser', 'TikTok', 'X'];
 
-// 菜单项配置
+// 菜单项配置；isBeta 为 true 时在图标旁显示公测角标
 const menuItems = ref([
-  { id: 'home',name:'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
-  {id:'liveChat', name:'TalkNow', icon:talkNowIcon, path:'/home/livechat', unreadCount:0},
-  { id: 'whatsApp', name:'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
-  { id: 'telegram', name:'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
-  { id:'faceBook', name:'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount:0},
+  { id: 'home', name: 'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
+  { id: 'liveChat', name: 'TalkNow', icon: talkNowIcon, path: '/home/livechat', unreadCount: 0  },
+  { id: 'whatsApp', name: 'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
+  { id: 'telegram', name: 'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
+  { id: 'faceBook', name: 'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount: 0 },
   { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
-  { id: 'tikTok', name:'TikTok', icon: tiktokIcon, path:'/home/tiktok', unreadCount:0},
-  { id: 'messenger', name:'Messenger', icon: messengerIcon, path:'/home/messenger', unreadCount:0},
-  { id: 'instagram', name:'Instagram', icon: instagram, path:'/home/instagram', unreadCount:0},
-  // { id: 'line', name:'Line', icon: lineIcon, path:'/home/line', unreadCount:0},
-  { id: 'browser', name:'浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 },
-  //  {id: 'zalo', icon:zaloIcon, path:'/home/zalo'},
+  { id: 'tikTok', name: 'TikTok', icon: tiktokIcon, path: '/home/tiktok', unreadCount: 0  },
+  { id: 'messenger', name: 'Messenger', icon: messengerIcon, path: '/home/messenger', unreadCount: 0 },
+  { id: 'instagram', name: 'Instagram', icon: instagram, path: '/home/instagram', unreadCount: 0},
+  // { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
+  { id: 'browser', name: '浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta: true},
+  //  { id: 'zalo', icon: zaloIcon, path: '/home/zalo', isBeta: true },
 ]);
 
 // 存储所有会话的未读数映射 { cardId: { platform, count } }
@@ -414,6 +424,40 @@ async function confirmLogout() {
 .platform-svg {
   height: 30px;
   width: 30px;
+}
+
+.platform-icon-wrap {
+  position: relative;
+  display: inline-block;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+.platform-icon-wrap :deep(.el-icon) {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.platform-beta-tag {
+  position: absolute;
+  right: -15px;
+  top: -15px;
+  padding: 1px 2px;
+  border-radius: 20%;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 1;
+  line-height: 11px;
+  text-align: center;
+  border: 1.5px solid #fff;
+  box-shadow: 0 0px 0px rgba(15, 23, 42, 0.12);
+  pointer-events: none;
+  z-index: 2;
 }
 
 :deep(.menu-badge .el-badge__content) {
