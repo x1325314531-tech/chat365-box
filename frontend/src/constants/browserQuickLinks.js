@@ -25,7 +25,7 @@ export const BROWSER_QUICK_LINK_GROUPS = [
       { name: 'Facebook', name_cn: '脸书', host: 'facebook.com', url: 'https://www.facebook.com', desc: '全球最大综合社交平台' },
       { name: 'Twitter/X', name_cn: '推特', host: 'x.com', url: 'https://x.com', desc: '短内容社交、热点话题、名人动态聚集地' },
       { name: 'Instagram', name_cn: '照片墙', host: 'instagram.com', url: 'https://www.instagram.com', desc: '图片 / 短视频社交，时尚、生活、博主为主' },
-      { name: 'Discord', name_cn: 'Discord', host: 'discord.com', url: 'https://discord.com', desc: '全球热门社群与语音聊天平台，游戏、兴趣小组聚集地' },
+      { name: 'Zalo', name_cn: 'Zalo', host: 'zalo.me', url: 'https://chat.zalo.me', desc: '越南主流即时通讯与社交应用，东南亚用户广泛使用' },
       { name: 'Reddit', name_cn: '红迪', host: 'reddit.com', url: 'https://www.reddit.com', desc: '全球大型论坛社区，分各类兴趣板块' },
       { name: 'LinkedIn', name_cn: '领英', host: 'linkedin.com', url: 'https://www.linkedin.com', desc: '职场社交、求职、商务人脉平台' },
     ],

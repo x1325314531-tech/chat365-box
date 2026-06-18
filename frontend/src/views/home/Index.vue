@@ -174,7 +174,7 @@ watch(() => route.path, () => {
   updateActiveMenu();
   
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
-  const isPlatformPage = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tikTok', 'messenger', 'instagram', 'browser'].includes(activeMenu.value);
+  const isPlatformPage = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tikTok', 'messenger', 'instagram', 'browser','line','zalo'].includes(activeMenu.value);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });

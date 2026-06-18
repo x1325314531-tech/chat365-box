@@ -16,7 +16,7 @@ async function initializeSystemServices() {
   getSecurityService().init();
   getTrayService().init();
   getAwakenService().init();
-  await getChromeExtensionService().init();
+  // await getChromeExtensionService().init();
   getUpdaterService().load();
 }
 
