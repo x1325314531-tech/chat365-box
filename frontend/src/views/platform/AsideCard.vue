@@ -1660,7 +1660,7 @@ const onTestTwoClick = async () => {
 .conversation-list-horizontal {
   flex: 1;
   display: flex;
-  gap: 12px;
+  gap: 1px;
   overflow-x: auto;
   overflow-y: hidden;
   align-items: center;
@@ -1680,14 +1680,14 @@ const onTestTwoClick = async () => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  padding: 4px 6px;
+  padding: 4px 0;
   border-radius: 12px;
   border: 2px solid transparent;
   box-sizing: border-box;
   transition: background-color 0.2s ease, box-shadow 0.2s ease;
-  width: 85px;
-  min-width: 85px;
-  flex: 0 0 85px;
+  width: 96px;
+  min-width: 96px;
+  flex: 0 0 96px;
 }
 .horizontal-card.drag-over {
   border-left-color: #2b91ff;
@@ -1702,6 +1702,14 @@ const onTestTwoClick = async () => {
   position: relative;
   cursor: move;
   touch-action: none;
+  padding: 0 6px;
+  box-sizing: border-box;
+}
+.horizontal-card .shrunk-label {
+  width: 100%;
+  padding-left: 0;
+  padding-right: 0;
+  box-sizing: border-box;
 }
 .horizontal-card.is-dragging .avatar-wrapper-horiz,
 .avatar-wrapper-horiz:active {
