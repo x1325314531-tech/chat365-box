@@ -1647,13 +1647,13 @@ const onTestTwoClick = async () => {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-right: 20px;
+  margin-right: 15px;
   flex-direction: column;
 }
 .top-main-btn {
   border-radius: 6px;
-  height: 38px;
-  min-width: 90px;
+  height: 35px;
+  min-width: 88px;
 }
 
 /* 横排头像列表 */
