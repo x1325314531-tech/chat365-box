@@ -184,7 +184,7 @@
     hintRoot.id = ROOT_ID;
     hintRoot.className = ROOT_CLASS;
     hintRoot.setAttribute('data-chat365-zalo-header-trans-hint', '1');
-    hintRoot.innerHTML = `<span class="hint-left">${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-right">${sendDisplay}</span>`;
+    hintRoot.innerHTML = `<span class="hint-left">收:${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-right">发:${sendDisplay}</span>`;
   };
 
   const renderHeaderTranslateHint = async (refreshConfig = false) => {
@@ -209,8 +209,8 @@
     const leftEl = hintRoot.querySelector('.hint-left');
     const rightEl = hintRoot.querySelector('.hint-right');
     const applyText = () => {
-      if (leftEl) leftEl.textContent = receiveDisplay;
-      if (rightEl) rightEl.textContent = sendDisplay;
+      if (leftEl) leftEl.textContent = `收:${receiveDisplay}`;
+      if (rightEl) rightEl.textContent = `发:${sendDisplay}`;
     };
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(applyText);
