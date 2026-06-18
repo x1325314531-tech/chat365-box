@@ -146,6 +146,7 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupWhatsAppFansSync?.();
+    ctx.renderHeaderTranslateHint?.(false);
     startProfileSyncScheduler();
     bindProfileSyncOnVisibilityChange();
   };

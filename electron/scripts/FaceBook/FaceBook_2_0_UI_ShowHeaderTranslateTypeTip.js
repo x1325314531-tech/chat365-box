@@ -1,7 +1,8 @@
 /**
  * FaceBook/Messenger 顶栏：只读展示收发语种（如「收:简体中文 - 发:英语」），数据来自 getTranslateConfigNew。
- * 挂载：提示条固定在 document.body，按顶栏锚点 getBoundingClientRect 定位。
- * 性能：切会话仅走短时 stabilize（位置变才写 DOM，稳定后提前结束）；配置变更单次防抖渲染。
+ * 挂载：当前会话 profile 链接向上 6 层父节点内 absolute 居中（与 Zalo 一致，随顶栏自动跟随缩放/布局）。
+ * 刷新策略（性能优先）：仅在首次注入、会话切换、路由变化、翻译配置 IPC 更新时渲染；
+ * 切会话时短重试等待新顶栏 DOM 就绪，重试期间不提前隐藏提示。
  */
 (() => {
   const ctx = window.__chat365_fb_ctx;
@@ -12,9 +13,6 @@
   const STYLE_ID = '__chat365_fb_header_trans_hint_style__';
   const ROOT_CLASS = '__chat365_fb_header_trans_hint__';
   const MOUNT_PARENT_LEVELS = 6;
-  const STABILIZE_INTERVAL_MS = 300;
-  const STABILIZE_MAX_TICKS = 12;
-  const STABILIZE_STABLE_HITS = 3;
 
   const SHORT_NAME_BY_CODE = {
     'zh-tw': '繁体中文',
@@ -68,10 +66,7 @@
   let renderTimer = 0;
   let retryTimer = 0;
   let retrySeq = 0;
-  let stabilizeGen = 0;
-  let stabilizeTimer = 0;
   let labelSyncGen = 0;
-  let lastPosKey = '';
   let receiveDisplay = '简体中文';
   let sendDisplay = '英语';
 
@@ -164,7 +159,7 @@
     sendDisplay = next.sendDisplay;
   };
 
-  const getMountAnchor = () => {
+  const getMount = () => {
     const getLink = ctx.getElement_FriendProfileLink_CurrentChat;
     if (typeof getLink !== 'function') return null;
     const link = getLink();
@@ -174,24 +169,16 @@
     return node?.isConnected ? node : null;
   };
 
-  const getMountRect = () => {
-    const anchor = getMountAnchor();
-    if (!anchor) return null;
-    const rect = anchor.getBoundingClientRect();
-    if (!rect || (rect.width <= 0 && rect.height <= 0)) return null;
-    return rect;
+  const isHintMounted = () => {
+    if (!hintRoot?.isConnected) return false;
+    const mount = getMount();
+    return !!(mount && mount.isConnected && mount.contains(hintRoot));
   };
 
   const hideHintRoot = () => {
     if (!hintRoot) return;
     hintRoot.style.opacity = '0';
     hintRoot.style.display = 'none';
-    lastPosKey = '';
-  };
-
-  const isHintVisible = () => {
-    if (!hintRoot?.isConnected || hintRoot.parentElement !== document.body) return false;
-    return hintRoot.style.display !== 'none' && hintRoot.style.opacity !== '0';
   };
 
   const ensureStyle = () => {
@@ -199,8 +186,8 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      .${ROOT_CLASS}{position:fixed;transform:translate3d(-50%,-50%,0);z-index:2147483000;display:inline-flex;align-items:center;gap:8px;min-width:10em;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 6px 20px rgba(0,0,0,.12);font:12px/1.2 Helvetica,Arial,sans-serif;color:#65676b;user-select:none;pointer-events:none;white-space:nowrap;box-sizing:border-box;justify-content:center;transition:opacity .12s ease}
-      .${ROOT_CLASS} .hint-left,.${ROOT_CLASS} .hint-right{padding:2px 4px;margin:0;font:inherit;color:#65676b;border-radius:6px;pointer-events:none}
+      .${ROOT_CLASS}{position:absolute;left:50%;top:50%;transform:translate3d(-50%,-50%,0);z-index:20;display:inline-flex;align-items:center;gap:8px;min-width:10em;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 6px 20px rgba(0,0,0,.12);font:12px/1.2 Helvetica,Arial,sans-serif;color:#65676b;user-select:none;pointer-events:none;white-space:nowrap;box-sizing:border-box;justify-content:center;transition:opacity .12s ease,transform .12s ease;will-change:transform}
+      .${ROOT_CLASS} .hint-left,.${ROOT_CLASS} .hint-right{padding:2px 4px;margin:0;font:inherit;color:#65676b;border-radius:6px;pointer-events:none;transition:color .1s ease}
       .${ROOT_CLASS} .hint-sep{opacity:.45;pointer-events:none}
     `;
     document.head.appendChild(style);
@@ -215,59 +202,43 @@
     hintRoot.innerHTML = `<span class="hint-left">收:${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-right">发:${sendDisplay}</span>`;
   };
 
-  const applyHintText = () => {
-    if (!hintRoot) return;
-    const leftEl = hintRoot.querySelector('.hint-left');
-    const rightEl = hintRoot.querySelector('.hint-right');
-    const leftText = `收:${receiveDisplay}`;
-    const rightText = `发:${sendDisplay}`;
-    if (leftEl && leftEl.textContent !== leftText) leftEl.textContent = leftText;
-    if (rightEl && rightEl.textContent !== rightText) rightEl.textContent = rightText;
-  };
-
-  const showHintRoot = () => {
-    if (!hintRoot) return;
-    if (hintRoot.style.display !== 'inline-flex') hintRoot.style.display = 'inline-flex';
-    if (hintRoot.style.opacity !== '1') hintRoot.style.opacity = '1';
-  };
-
-  const repositionHintIfNeeded = () => {
-    const rect = getMountRect();
-    if (!rect) return false;
-    const cx = Math.round(rect.left + rect.width / 2);
-    const cy = Math.round(rect.top + rect.height / 2);
-    const posKey = `${cx},${cy}`;
-    ensureStyle();
-    ensureHintRoot();
-    if (hintRoot.parentElement !== document.body) document.body.appendChild(hintRoot);
-    if (posKey !== lastPosKey) {
-      lastPosKey = posKey;
-      hintRoot.style.left = `${cx}px`;
-      hintRoot.style.top = `${cy}px`;
-    }
-    showHintRoot();
-    return true;
-  };
-
   const renderHeaderTranslateHint = async (refreshConfig = false, { hideIfNoMount = true } = {}) => {
     const routeKeyAtStart = sessionKey();
     if (refreshConfig) await syncHeaderLabels(true);
     else await syncHeaderLabels(false);
     if (routeKeyAtStart && sessionKey() !== routeKeyAtStart) return false;
 
-    if (!repositionHintIfNeeded()) {
+    const mount = getMount();
+    if (!mount) {
       if (hideIfNoMount) hideHintRoot();
       return false;
     }
-    applyHintText();
-    return isHintVisible();
+
+    ensureStyle();
+    ensureHintRoot();
+    if (hintRoot.parentElement !== mount) mount.appendChild(hintRoot);
+    if (getComputedStyle(mount).position === 'static') mount.style.position = 'relative';
+    hintRoot.style.display = 'inline-flex';
+    hintRoot.style.opacity = '1';
+    const leftEl = hintRoot.querySelector('.hint-left');
+    const rightEl = hintRoot.querySelector('.hint-right');
+    const applyText = () => {
+      if (leftEl) leftEl.textContent = `收:${receiveDisplay}`;
+      if (rightEl) rightEl.textContent = `发:${sendDisplay}`;
+    };
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(applyText);
+    } else {
+      applyText();
+    }
+    return isHintMounted();
   };
 
   const scheduleRender = (refreshConfig = false) => {
     if (renderTimer) window.clearTimeout(renderTimer);
     renderTimer = window.setTimeout(() => {
       renderTimer = 0;
-      renderHeaderTranslateHint(refreshConfig, { hideIfNoMount: true }).catch(() => {});
+      renderHeaderTranslateHint(refreshConfig).catch(() => {});
     }, 150);
   };
 
@@ -279,55 +250,7 @@
     }
   };
 
-  const stopStabilize = () => {
-    stabilizeGen += 1;
-    if (stabilizeTimer) {
-      window.clearTimeout(stabilizeTimer);
-      stabilizeTimer = 0;
-    }
-  };
-
-  const runStabilizeWatch = (routeKey = '', { refreshConfigOnce = true } = {}) => {
-    stopStabilize();
-    const seq = stabilizeGen;
-    const targetKey = String(routeKey || sessionKey() || '').trim();
-    let stableHits = 0;
-    let ticks = 0;
-    let configRefreshed = !refreshConfigOnce;
-
-    const step = async () => {
-      if (seq !== stabilizeGen) return;
-      ticks += 1;
-      if (targetKey && sessionKey() !== targetKey) {
-        stopStabilize();
-        return;
-      }
-
-      let ok = false;
-      if (!configRefreshed) {
-        configRefreshed = true;
-        ok = await renderHeaderTranslateHint(true, { hideIfNoMount: false }).catch(() => false);
-      } else {
-        ok = repositionHintIfNeeded();
-        if (ok) applyHintText();
-      }
-
-      if (ok) stableHits += 1;
-      else stableHits = 0;
-
-      if (stableHits >= STABILIZE_STABLE_HITS || ticks >= STABILIZE_MAX_TICKS) {
-        stopStabilize();
-        return;
-      }
-      stabilizeTimer = window.setTimeout(() => {
-        step().catch(() => {});
-      }, STABILIZE_INTERVAL_MS);
-    };
-
-    step().catch(() => {});
-  };
-
-  const scheduleRenderRetry = (refreshConfig = false, { attempts = 8, intervalMs = 200 } = {}) => {
+  const scheduleRenderRetry = (refreshConfig = false, { attempts = 12, intervalMs = 200 } = {}) => {
     stopRetry();
     const seq = retrySeq;
     let left = Math.max(1, Number(attempts) || 1);
@@ -336,23 +259,21 @@
       const shouldRefreshConfig = refreshConfig && left === attempts;
       const hideIfNoMount = left <= 1;
       await renderHeaderTranslateHint(shouldRefreshConfig, { hideIfNoMount }).catch(() => false);
-      if (seq !== retrySeq || isHintVisible() || left <= 1) return;
+      if (seq !== retrySeq || isHintMounted() || left <= 1) return;
       left -= 1;
       retryTimer = window.setTimeout(run, intervalMs);
     };
     run();
   };
 
-  const onRouteOrConversationSwitch = () => {
-    const key = sessionKey();
+  scheduleRenderRetry(false, { attempts: 8, intervalMs: 200 });
+
+  ctx.addEventListenerOnRouteChange?.(() => {
+    scheduleRender(false);
     window.requestAnimationFrame(() => {
-      runStabilizeWatch(key, { refreshConfigOnce: true });
+      scheduleRenderRetry(true, { attempts: 14, intervalMs: 200 });
     });
-  };
-
-  scheduleRenderRetry(false, { attempts: 6, intervalMs: 200 });
-
-  ctx.addEventListenerOnRouteChange?.(onRouteOrConversationSwitch);
+  });
 
   try {
     ctx.ipc.on('translate-config-updated', (_e, payload) => {
@@ -365,6 +286,6 @@
 
   ctx.renderHeaderTranslateHint = (refreshConfig = true) => {
     if (refreshConfig) scheduleRender(true);
-    else scheduleRenderRetry(false, { attempts: 6, intervalMs: 200 });
+    else scheduleRenderRetry(false, { attempts: 8, intervalMs: 200 });
   };
 })();
