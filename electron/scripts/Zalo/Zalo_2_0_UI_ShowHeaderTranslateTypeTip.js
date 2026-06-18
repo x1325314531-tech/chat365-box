@@ -1,7 +1,8 @@
 /**
- * Zalo 顶栏：只读展示收发语种（如「简体中文 - 英语」），数据来自 getTranslateConfigNew。
+ * Zalo 顶栏：只读展示收发语种（如「收:简体中文 - 发:英语」），数据来自 getTranslateConfigNew。
  * 挂载：#header
- * 配置变更：依赖 translate-config-updated IPC 触发重新拉取渲染。
+ * 刷新策略（性能优先）：仅在首次注入、会话切换、路由变化、翻译配置 IPC 更新时渲染；
+ * 不使用 MutationObserver / scroll / resize 常驻监听。
  */
 (() => {
   const ctx = window.__chat365_zalo_ctx;
@@ -166,6 +167,18 @@
     return header;
   };
 
+  const isHintMounted = () => {
+    if (!hintRoot?.isConnected) return false;
+    const mount = getMount();
+    return !!(mount && mount.isConnected && mount.contains(hintRoot));
+  };
+
+  const hideHintRoot = () => {
+    if (!hintRoot) return;
+    hintRoot.style.opacity = '0';
+    hintRoot.style.display = 'none';
+  };
+
   const ensureStyle = () => {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
@@ -187,16 +200,15 @@
     hintRoot.innerHTML = `<span class="hint-left">收:${receiveDisplay}</span><span class="hint-sep" aria-hidden="true">-</span><span class="hint-right">发:${sendDisplay}</span>`;
   };
 
-  const renderHeaderTranslateHint = async (refreshConfig = false) => {
+  const renderHeaderTranslateHint = async (refreshConfig = false, { hideIfNoMount = true } = {}) => {
+    const routeKeyAtStart = sessionKey();
     if (refreshConfig) await syncHeaderLabels(true);
     else await syncHeaderLabels(false);
+    if (routeKeyAtStart && sessionKey() !== routeKeyAtStart) return false;
 
     const mount = getMount();
     if (!mount) {
-      if (hintRoot) {
-        hintRoot.style.opacity = '0';
-        hintRoot.style.display = 'none';
-      }
+      if (hideIfNoMount) hideHintRoot();
       return false;
     }
 
@@ -217,7 +229,7 @@
     } else {
       applyText();
     }
-    return true;
+    return isHintMounted();
   };
 
   const scheduleRender = (refreshConfig = false) => {
@@ -225,7 +237,7 @@
     renderTimer = window.setTimeout(() => {
       renderTimer = 0;
       renderHeaderTranslateHint(refreshConfig).catch(() => {});
-    }, 100);
+    }, 150);
   };
 
   const stopRetry = () => {
@@ -236,54 +248,43 @@
     }
   };
 
-  const scheduleRenderRetry = (refreshConfig = false, { attempts = 20, intervalMs = 150 } = {}) => {
+  const scheduleRenderRetry = (refreshConfig = false, { attempts = 12, intervalMs = 200 } = {}) => {
     stopRetry();
     const seq = retrySeq;
     let left = Math.max(1, Number(attempts) || 1);
     const run = async () => {
       if (seq !== retrySeq) return;
       const shouldRefreshConfig = refreshConfig && left === attempts;
-      const mounted = await renderHeaderTranslateHint(shouldRefreshConfig).catch(() => false);
-      if (seq !== retrySeq || mounted || left <= 1) return;
+      const hideIfNoMount = left <= 1;
+      await renderHeaderTranslateHint(shouldRefreshConfig, { hideIfNoMount }).catch(() => false);
+      if (seq !== retrySeq || isHintMounted() || left <= 1) return;
       left -= 1;
       retryTimer = window.setTimeout(run, intervalMs);
     };
     run();
   };
 
-  const bindHeaderObserver = () => {
-    const header = document.querySelector('#header');
-    if (!header) {
-      window.setTimeout(bindHeaderObserver, 1500);
-      return;
-    }
-    new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        const el = m.target instanceof Element ? m.target : m.target?.parentElement;
-        if (el?.closest?.(`#${ROOT_ID}`)) continue;
-        scheduleRender(false);
-        break;
-      }
-    }).observe(header, { childList: true, subtree: true, characterData: true });
-  };
+  // 首次注入：短重试等待 #header 出现
+  scheduleRenderRetry(false, { attempts: 8, intervalMs: 200 });
 
-  scheduleRenderRetry(false);
-  bindHeaderObserver();
-
-  window.addEventListener('resize', () => scheduleRender(false), { passive: true });
-  window.addEventListener('scroll', () => scheduleRender(false), { passive: true });
-  ctx.addEventListenerOnRouteChange?.(() => scheduleRenderRetry(false));
-  ctx.addEventListenerOnConversationChange?.(() => scheduleRenderRetry(true, { attempts: 16, intervalMs: 120 }));
+  ctx.addEventListenerOnRouteChange?.(() => scheduleRender(false));
+  ctx.addEventListenerOnConversationChange?.(() => {
+    window.requestAnimationFrame(() => {
+      scheduleRenderRetry(true, { attempts: 14, intervalMs: 200 });
+    });
+  });
 
   try {
     ctx.ipc.on('translate-config-updated', (_e, payload) => {
       if (payload?.platform !== ctx.getPlatform()) return;
       if (payload?.type !== 'translateConfigNew') return;
       configCache = null;
-      scheduleRenderRetry(true);
+      scheduleRender(true);
     });
   } catch (_) {}
 
-  ctx.renderHeaderTranslateHint = (refreshConfig = true) =>
-    scheduleRenderRetry(refreshConfig, { attempts: 12, intervalMs: 150 });
+  ctx.renderHeaderTranslateHint = (refreshConfig = true) => {
+    if (refreshConfig) scheduleRender(true);
+    else scheduleRenderRetry(false, { attempts: 8, intervalMs: 200 });
+  };
 })();

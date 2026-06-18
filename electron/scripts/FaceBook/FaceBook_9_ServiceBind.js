@@ -219,6 +219,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.renderHeaderTranslateHint?.(false);
     ctx.getContent_UnreadChatId?.();
     setupUnreadPersonaAutoReply();
     setupCurrentChatIncomingPersonaAutoReply();
