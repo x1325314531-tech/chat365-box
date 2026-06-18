@@ -18,6 +18,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.renderHeaderTranslateHint?.(false);
   };
 
   const startWhenReady = () => {
@@ -33,10 +34,12 @@
     window.setTimeout(() => {
       ctx.emitZaloUrlToShell?.();
       ctx.showTypeSelector?.();
+      ctx.renderHeaderTranslateHint?.(false);
     }, 500);
   });
   ctx.addEventListenerOnConversationChange?.(() => {
     window.setTimeout(() => ctx.syncZaloProfileStatus?.(), 800);
+    window.setTimeout(() => ctx.renderHeaderTranslateHint?.(true), 300);
   });
 
   try {
