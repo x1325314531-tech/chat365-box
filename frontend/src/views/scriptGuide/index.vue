@@ -531,6 +531,7 @@ watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, 
     </div>
     <!-- 局部提示 -->
     <MessageTip ref="messageTipRef" top="60px" />
+    <template v-if="props.conversationId">
     <div class="panel-body">
       <div class="config-section" v-loading="isLoading" element-loading-text="加载人设列表中...">
         <!-- 人设选择 -->
@@ -698,6 +699,12 @@ watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, 
       <el-button @click="closePanel">关闭</el-button>
       <el-button type="primary" @click="saveScriptGuide">保存</el-button>
     </div>
+    </template>
+        <template v-else>
+      <div class="empty-state-wrapper">
+        <el-empty description="请选择一个会话" />
+      </div>
+    </template>
   </div>
 </template>
 <style scoped>
@@ -1055,5 +1062,12 @@ watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, 
   font-size: 12px;
   max-width: 200px;
   line-height: 1.4;
+}
+.empty-state-wrapper {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
 }
 </style>
