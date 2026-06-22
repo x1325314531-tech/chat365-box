@@ -11,6 +11,8 @@
   const TRANS_BLOCK_ATTR = 'data-chat365-line-msg-trans-block';
   const TRANS_KEY_ATTR = 'data-chat365-line-msg-trans-key';
   const TRANS_DONE_ATTR = 'data-chat365-line-msg-trans-done';
+  const TRANS_TEXT_ATTR = 'data-chat365-line-rendered-text';
+  const TRANS_DIRECTION_ATTR = 'data-chat365-line-rendered-direction';
   const TRANS_CLASS = '__chat365_line_msg_translate__';
   const TRANS_IN_CLASS = '__chat365_line_msg_translate_in__';
   const TRANS_OUT_CLASS = '__chat365_line_msg_translate_out__';
@@ -42,6 +44,22 @@
     const sessionKey = getSessionKey();
     const exact = sessionKey ? map.get(`${sessionKey}::${text}`) : '';
     return String(exact || map.get(text) || '').trim();
+  };
+
+  const getSentOriginalTextFromDatabase = async (sentText) => {
+    const content = normalizeCacheText(sentText);
+    if (!content) return '';
+    try {
+      const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.getReceiveTranslateCache', {
+        content,
+        toLang: currentTargetLang,
+        ...optionalSessionKeyPayload(),
+      });
+      return String(res?.found ? res?.data?.translatedContent || '' : '').trim();
+    } catch (error) {
+      console.error('[Line_3_MsgListTranslate] read sent original cache:', error);
+      return '';
+    }
   };
 
   const fetchTranslateConfigNew = async ({ force = false } = {}) => {
@@ -80,52 +98,100 @@
   };
 
   const ensureMessageTranslationStyle = () => {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
+    let style = document.getElementById(STYLE_ID);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = STYLE_ID;
+      (document.head || document.documentElement).appendChild(style);
+    }
     style.textContent = `
       .${TRANS_CLASS} { margin-top: 6px; padding-top: 6px; font-size: 12px; line-height: 1.42; word-break: break-word; opacity: .96; pointer-events: none; }
       .${TRANS_CLASS}.${TRANS_OUT_CLASS} { border-top: 1px dashed rgba(6,199,85,.35); color: #111; text-align: right; margin-right: 6px; }
       .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(6,199,85,.35); color: #111; text-align: left; margin-left: 8px; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; }
       .${RETRY_BTN_CLASS} { border: 0; cursor: pointer; border-radius: 999px; padding: 5px 9px; font-size: 12px; background: #06c755; color: #fff; }
+      pre[${TRANS_TEXT_ATTR}]::after {
+        content: attr(${TRANS_TEXT_ATTR});
+        display: block;
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px dashed rgba(6,199,85,.35);
+        color: #111;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 1.42;
+        white-space: pre-wrap;
+        word-break: break-word;
+        opacity: .96;
+        pointer-events: none;
+      }
+      pre[${TRANS_TEXT_ATTR}][${TRANS_DIRECTION_ATTR}="outgoing"]::after { text-align: right; }
+      pre[${TRANS_TEXT_ATTR}][${TRANS_DIRECTION_ATTR}="incoming"]::after { text-align: left; }
     `;
-    (document.head || document.documentElement).appendChild(style);
   };
 
   const getConversationMessageItems = () => ctx.getLineConversationMessageItems?.() || [];
 
   const getMsgItemText = (messageItem) => {
-    const textEl = ctx.getMsgItemTextEl?.(messageItem);
-    return String(textEl?.textContent || '').trim();
+    return String(ctx.getLineMessageText?.(messageItem) || '').trim();
   };
 
   const buildMessageKey = (messageItem, toLang) => {
-    const indexWrap = messageItem?.closest?.('[data-index]') || messageItem?.closest?.('[data-id]') || messageItem;
-    // 获取相对唯一的属性以避免错位
-    const index = String(indexWrap?.getAttribute('data-index') || indexWrap?.getAttribute('data-id') || indexWrap?.getAttribute('class') || '').trim();
+    const identityNode =
+      messageItem?.closest?.('[data-message-select-id]') ||
+      messageItem?.querySelector?.('[data-message-id]') ||
+      messageItem?.closest?.('[data-index]') ||
+      messageItem?.closest?.('[data-id]') ||
+      messageItem;
+    const index = String(
+      identityNode?.getAttribute('data-message-select-id') ||
+      identityNode?.getAttribute('data-message-id') ||
+      identityNode?.getAttribute('data-index') ||
+      identityNode?.getAttribute('data-id') ||
+      identityNode?.getAttribute('data-timestamp') ||
+      identityNode?.getAttribute('class') ||
+      '',
+    ).trim();
     const source = getMsgItemText(messageItem);
     return `${ctx.getContent_ChatId_CurrentChat?.() || ''}|${index}|${toLang}|${source}`;
   };
 
-  const resolveMessageTranslationHost = (messageItem) =>
-    ctx.getMsgItemTextEl?.(messageItem)?.parentElement || messageItem;
+  const resolveMessageTranslationHost = (messageItem) => {
+    const textEl = ctx.getMsgItemTextEl?.(messageItem);
+    return (
+      textEl?.closest?.('[class*="textMessageContent-module__content_wrap__"]') ||
+      textEl?.closest?.('[data-message-id]') ||
+      textEl?.parentElement ||
+      messageItem
+    );
+  };
+
+  const resolveStableTranslationTarget = (messageItem) => {
+    const textEl = ctx.getMsgItemTextEl?.(messageItem);
+    return textEl?.closest?.('pre[class*="textMessageContent-module__text"]') || null;
+  };
 
   const mountTranslationBlock = (messageItem, host, wrapper) => {
-    const textWrap = ctx.getMsgItemTextEl?.(messageItem);
-    if (textWrap?.parentElement) {
-      textWrap.parentElement.appendChild(wrapper);
-      return;
-    }
     host.appendChild(wrapper);
   };
 
   const removeTranslationBlock = (messageItem) => {
     messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    const target = resolveStableTranslationTarget(messageItem);
+    target?.removeAttribute?.(TRANS_TEXT_ATTR);
+    target?.removeAttribute?.(TRANS_DIRECTION_ATTR);
   };
 
   const insertTranslationBlock = (messageItem, host, realText, messageKey) => {
     const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
+    const stableTarget = resolveStableTranslationTarget(messageItem);
+    if (stableTarget) {
+      stableTarget.setAttribute(TRANS_TEXT_ATTR, String(realText || '').trim());
+      stableTarget.setAttribute(TRANS_DIRECTION_ATTR, direction);
+      stableTarget.setAttribute(TRANS_KEY_ATTR, messageKey);
+      return;
+    }
     const wrapper = document.createElement('div');
     wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
     wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
@@ -180,17 +246,25 @@
     messageItem.setAttribute(TRANS_KEY_ATTR, messageKey);
     const host = resolveMessageTranslationHost(messageItem);
     if (!host) return;
+    const stableTarget = resolveStableTranslationTarget(messageItem);
+    if (!options.force && stableTarget?.hasAttribute(TRANS_TEXT_ATTR)) return;
 
     const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
     if (direction === 'outgoing') {
-      const originalText = getSentOriginalTextFromMemory(sourceText);
+      const originalText =
+        getSentOriginalTextFromMemory(sourceText) ||
+        (await getSentOriginalTextFromDatabase(sourceText));
       if (originalText) {
+        const map = (ctx.lineSentOriginalTextCache = ctx.lineSentOriginalTextCache || new Map());
+        const sessionKey = getSessionKey();
+        if (sessionKey) map.set(`${sessionKey}::${normalizeCacheText(sourceText)}`, originalText);
+        map.set(normalizeCacheText(sourceText), originalText);
         translationResultCache.set(messageKey, originalText);
         completedTranslationKeys.add(messageKey);
         messageItem.setAttribute(TRANS_DONE_ATTR, '1');
         insertTranslationBlock(messageItem, host, originalText, messageKey);
-        return;
       }
+      return;
     }
 
     const cfg = await fetchTranslateConfigNew();
@@ -240,6 +314,10 @@
 
   const clearRenderedTranslations = () => {
     document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    document.querySelectorAll(`[${TRANS_TEXT_ATTR}]`).forEach((node) => {
+      node.removeAttribute(TRANS_TEXT_ATTR);
+      node.removeAttribute(TRANS_DIRECTION_ATTR);
+    });
   };
 
   const onTranslateConfigNewUpdated = async () => {
@@ -276,6 +354,8 @@
     };
 
     const listRoot = () =>
+      document.querySelector('div.message_list[role="log"]') ||
+      document.querySelector('div.message_list') ||
       document.querySelector('div[class*="messageList-module__list__"]') ||
       document.querySelector('div[class*="messageList-module__"]') ||
       document.querySelector('div[class*="chat-list" i]') ||
@@ -303,6 +383,8 @@
         childList: true,
         subtree: true,
         characterData: true,
+        attributes: true,
+        attributeFilter: [TRANS_TEXT_ATTR, TRANS_DIRECTION_ATTR],
       });
     };
     bindObserver();

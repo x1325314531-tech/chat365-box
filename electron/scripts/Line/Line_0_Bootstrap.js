@@ -510,8 +510,23 @@
     );
   };
 
+  const getLineMessageText = (messageItem) => {
+    const textEl = getMsgItemTextEl(messageItem);
+    if (!textEl) return '';
+    const readNode = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) return String(node.nodeValue || '');
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      if (node.tagName === 'IMG') return String(node.getAttribute('alt') || '');
+      if (node.tagName === 'BR') return '\n';
+      return Array.from(node.childNodes || []).map(readNode).join('');
+    };
+    return String(readNode(textEl) || '').trim();
+  };
+
   const getLineConversationMessageItems = () => {
     const list =
+      document.querySelector('div.message_list[role="log"]') ||
+      document.querySelector('div.message_list') ||
       document.querySelector('div[class*="messageList-module__list__"]') ||
       document.querySelector('div[class*="messageList-module__"]') ||
       document.querySelector('div[class*="chat-list" i]') ||
@@ -531,9 +546,7 @@
       )
     );
     return items.filter((item) => {
-      const textEl = getMsgItemTextEl(item);
-      if (!textEl) return false;
-      const text = String(textEl.textContent || '').trim();
+      const text = getLineMessageText(item);
       return text && !shouldSkipMessageText(text);
     });
   };
@@ -541,12 +554,13 @@
   const getMessageDirection = (messageItem) => {
     if (!messageItem) return 'incoming';
     const directionNode =
+      (messageItem.matches?.('[data-direction]') ? messageItem : null) ||
       messageItem.closest?.('[data-direction]') ||
       messageItem.querySelector?.('[data-direction]') ||
       null;
     const direction = String(directionNode?.getAttribute?.('data-direction') || '').trim().toLowerCase();
-    if (direction === 'reverse') return 'outgoing';
-    if (directionNode) return 'incoming';
+    if (['reverse', 'outgoing', 'sender', 'sent', 'right'].includes(direction)) return 'outgoing';
+    if (['normal', 'incoming', 'receiver', 'received', 'left'].includes(direction)) return 'incoming';
 
     const cls = String(messageItem.className || '').toLowerCase();
     if (
@@ -559,6 +573,20 @@
     ) {
       return 'outgoing';
     }
+    try {
+      const textEl = getMsgItemTextEl(messageItem);
+      const list =
+        messageItem.closest?.('div[class*="messageList-module__"]') ||
+        document.querySelector('div[class*="messageList-module__list__"]');
+      const textRect = textEl?.getBoundingClientRect?.();
+      const listRect = list?.getBoundingClientRect?.();
+      if (textRect && listRect && textRect.width > 0 && listRect.width > 0) {
+        const textCenter = textRect.left + textRect.width / 2;
+        const listCenter = listRect.left + listRect.width / 2;
+        if (textCenter > listCenter) return 'outgoing';
+        if (textCenter < listCenter) return 'incoming';
+      }
+    } catch (_) {}
     try {
       const style = window.getComputedStyle(messageItem);
       if (style.justifyContent === 'flex-end' || style.textAlign === 'right' || style.alignItems === 'flex-end') {
@@ -618,10 +646,9 @@
     if (!count) return [];
     return getLineConversationMessageItems()
       .map((item) => {
-        const textEl = getMsgItemTextEl(item);
         return {
           type: getMessageDirection(item) === 'outgoing' ? 'assistant' : 'user',
-          content: String(textEl?.textContent || '').trim(),
+          content: getLineMessageText(item),
         };
       })
       .filter((item) => item.content && !shouldSkipMessageText(item.content))
@@ -676,6 +703,7 @@
   ctx.getContent_AllChatId = getContent_AllChatId;
   ctx.getLineConversationMessageItems = getLineConversationMessageItems;
   ctx.getMsgItemTextEl = getMsgItemTextEl;
+  ctx.getLineMessageText = getLineMessageText;
   ctx.getMessageDirection = getMessageDirection;
   ctx.isPureNumberText = isPureNumberText;
   ctx.isPureEmojiText = isPureEmojiText;
