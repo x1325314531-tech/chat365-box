@@ -146,7 +146,7 @@
     style.textContent = `
       .${INSTAGRAM_MSG_TRANSLATION_CLASS} { margin-top: 6px; padding-top: 6px; font-size: 12px; line-height: 1.4; word-break: break-word; opacity: 0.96; pointer-events: none; }
       .${INSTAGRAM_MSG_TRANSLATION_CLASS}.${INSTAGRAM_MSG_TRANSLATION_OUTGOING_CLASS} { border-top: 1px dashed rgba(255, 255, 255, 0.72); color: #ffffff; }
-      .${INSTAGRAM_MSG_TRANSLATION_CLASS}.${INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS} { border-top: 1px dashed rgba(255, 255, 255, 0.72); color: #ffffff; }
+      .${INSTAGRAM_MSG_TRANSLATION_CLASS}.${INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS} { border-top: 1px dashed rgba(0, 0, 0, 0.55); color: #1c1e21; }
       .${INSTAGRAM_MSG_TRANSLATION_CLASS}.${INSTAGRAM_MSG_TRANSLATION_DEBUG_CLASS}.${INSTAGRAM_MSG_TRANSLATION_OUTGOING_CLASS},
       .${INSTAGRAM_MSG_TRANSLATION_CLASS}.${INSTAGRAM_MSG_TRANSLATION_DEBUG_CLASS}.${INSTAGRAM_MSG_TRANSLATION_INCOMING_CLASS} { margin-top: 4px; padding-top: 4px; border-top: none; font-size: 11px; line-height: 1.35; opacity: 0.88; }
       .${INSTAGRAM_MSG_TRANSLATION_CLASS}.${INSTAGRAM_MSG_TRANSLATION_RETRY_CLASS} { pointer-events: auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
