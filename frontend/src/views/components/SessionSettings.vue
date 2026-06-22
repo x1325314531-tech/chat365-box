@@ -289,13 +289,125 @@ const normalizeBrowserUrl = (rawUrl) => {
   return `https://${value}`;
 };
 
-const pickBrowserQuickUrl = (link) => {
-  const item = typeof link === 'string' ? { url: link, name: '' } : link;
-  configForm.platformUrl = String(item?.url || '').trim();
-  //const displayName = [item?.name, item?.name_cn].filter(Boolean).join(' ').trim();
-  const displayName = item?.name;
-  if (displayName) configForm.name = displayName;
+const extractBrowserMainHost = (rawUrl) => {
+  const value = String(rawUrl || '').trim();
+  if (!value) return '';
+  try {
+    const url = /^(https?:\/\/|file:\/\/|about:)/i.test(value)
+      ? new URL(value)
+      : new URL(`https://${value}`);
+    return url.hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return value
+      .replace(/^https?:\/\//i, '')
+      .split('/')[0]
+      .split('?')[0]
+      .split('#')[0]
+      .replace(/^www\./i, '')
+      .toLowerCase();
+  }
 };
+
+const selectedBrowserQuickHost = ref('');
+/** 用户是否手动改过会话名称；为 true 时 URL 变化不再自动改名称 */
+const browserSessionNameManual = ref(false);
+/** 程序正在写入名称，避免 v-model 回写误判为用户输入 */
+let browserSessionNameProgrammatic = false;
+
+const markBrowserSessionNameManual = () => {
+  if (browserSessionNameProgrammatic) return;
+  browserSessionNameManual.value = true;
+};
+
+const setBrowserSessionName = (name) => {
+  browserSessionNameProgrammatic = true;
+  configForm.name = name;
+  nextTick(() => {
+    browserSessionNameProgrammatic = false;
+  });
+};
+
+const findBrowserQuickLinkByHost = (host) => {
+  const normalizedHost = String(host || '').toLowerCase();
+  if (!normalizedHost) return null;
+  return browserQuickLinkGroups
+    .flatMap((group) => group.links || [])
+    .find((link) => {
+      const linkHost = String(link.host || extractBrowserMainHost(link.url)).toLowerCase();
+      return linkHost === normalizedHost;
+    }) || null;
+};
+
+const applyBrowserSessionNameFromUrl = () => {
+  if (!isBrowserPlatform.value || browserSessionNameManual.value) return;
+  const currentHost = extractBrowserMainHost(configForm.platformUrl);
+  if (!currentHost) return;
+  const matched = findBrowserQuickLinkByHost(currentHost);
+  if (matched?.name) {
+    setBrowserSessionName(matched.name);
+    return;
+  }
+  setBrowserSessionName(currentHost);
+};
+
+const syncBrowserSessionNameManualFlag = () => {
+  if (!isBrowserPlatform.value) return;
+  const host = extractBrowserMainHost(configForm.platformUrl);
+  const savedName = String(configForm.name || '').trim();
+  if (!savedName) {
+    browserSessionNameManual.value = false;
+    return;
+  }
+  if (host && savedName.toLowerCase() === host) {
+    browserSessionNameManual.value = false;
+    return;
+  }
+  const matched = findBrowserQuickLinkByHost(host);
+  browserSessionNameManual.value = !(matched && savedName === matched.name);
+};
+
+const syncBrowserQuickLinkSelection = () => {
+  if (!isBrowserPlatform.value) return;
+  const currentHost = extractBrowserMainHost(configForm.platformUrl);
+  if (!currentHost) {
+    selectedBrowserQuickHost.value = '';
+    return;
+  }
+  const allLinks = browserQuickLinkGroups.flatMap((group) => group.links || []);
+  const matched = allLinks.find((link) => {
+    const linkHost = String(link.host || extractBrowserMainHost(link.url)).toLowerCase();
+    return linkHost === currentHost;
+  });
+  selectedBrowserQuickHost.value = matched
+    ? String(matched.host || currentHost).toLowerCase()
+    : '';
+};
+
+const isBrowserQuickLinkSelected = (link) => {
+  if (!selectedBrowserQuickHost.value || !link) return false;
+  const linkHost = String(link.host || extractBrowserMainHost(link.url)).toLowerCase();
+  return linkHost === selectedBrowserQuickHost.value.toLowerCase();
+};
+
+const pickBrowserQuickUrl = (link) => {
+  const item = typeof link === 'string' ? { url: link, name: '', host: '' } : link;
+  configForm.platformUrl = String(item?.url || '').trim();
+  browserSessionNameManual.value = false;
+  selectedBrowserQuickHost.value = String(
+    item?.host || extractBrowserMainHost(item?.url)
+  ).toLowerCase();
+  const displayName = item?.name;
+  if (displayName) setBrowserSessionName(displayName);
+};
+
+watch(
+  () => configForm.platformUrl,
+  () => {
+    if (!isBrowserPlatform.value) return;
+    syncBrowserQuickLinkSelection();
+    applyBrowserSessionNameFromUrl();
+  }
+);
 
 /** 「多线路(本地)」专用：强制走代理通道，参数来自本页代理区（与代理开关无关） */
 function buildMultiLineProxyPayloadFromForm() {
@@ -606,6 +718,8 @@ const fetchConfig = async () => {
         configForm.name = sessionData.sessionName || '';
         configForm.platformUrl = String(props.card?.platform_url || moreOptions.platformUrl || '').trim();
         if (configForm.platformUrl === 'about:blank') configForm.platformUrl = '';
+        syncBrowserQuickLinkSelection();
+        syncBrowserSessionNameManualFlag();
 
         if (Object.keys(moreOptions).length > 0) {
           // 代理配置
@@ -765,6 +879,8 @@ const fetchConfig = async () => {
     configForm.battery = '隐私';
     configForm.portScanProtection = true;
     configForm.platformUrl = '';
+    selectedBrowserQuickHost.value = '';
+    browserSessionNameManual.value = false;
     if (isBrowserPlatform.value) activeTab.value = 'website';
   }
 };
@@ -1548,6 +1664,7 @@ const cancelClick = () => {
                       :key="link.url"
                       type="button"
                       class="shortcut-item"
+                      :class="{ 'is-selected': isBrowserQuickLinkSelected(link) }"
                       @click="pickBrowserQuickUrl(link)"
                     >
                       <span class="shortcut-name">
@@ -1566,7 +1683,11 @@ const cancelClick = () => {
             <div class="scroll-area">
               <el-form :model="configForm" label-width="120px" label-position="left">
                 <el-form-item :label="$t('session.config.nickname')" required>
-                  <el-input v-model="configForm.name" :placeholder="$t('session.config.nicknamePlaceholder')"></el-input>
+                  <el-input
+                    v-model="configForm.name"
+                    :placeholder="$t('session.config.nicknamePlaceholder')"
+                    @input="markBrowserSessionNameManual"
+                  ></el-input>
                 </el-form-item>
 
                 <el-form-item :label="$t('session.config.fingerprintSwitch')">
@@ -2844,6 +2965,16 @@ const cancelClick = () => {
 .shortcut-item:hover {
   border-color: #5b6ef5;
   box-shadow: 0 4px 14px rgba(91, 110, 245, 0.12);
+  transform: translateY(-1px);
+}
+
+.shortcut-item.is-selected {
+  border-color: #5b6ef5;
+  background: #f4f6ff;
+  box-shadow: 0 4px 14px rgba(91, 110, 245, 0.12);
+}
+
+.shortcut-item.is-selected:hover {
   transform: translateY(-1px);
 }
 
