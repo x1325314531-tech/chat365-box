@@ -21,7 +21,7 @@
   };
 
   const getContent_FriendName_CurrentChat =
-    typeof ctx.getContent_FriendName_CurrentChat === 'function'
+    typeof ctx.getContent_FriendName_CurrentChat === 'function' 
       ? ctx.getContent_FriendName_CurrentChat
       : () => '';
   const shouldSkipTranslateContent = ctx.shouldSkipTranslateContent;
