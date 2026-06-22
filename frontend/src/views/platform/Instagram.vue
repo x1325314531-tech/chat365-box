@@ -140,7 +140,7 @@ const instagramUserIdFromWebview = ref('');
 const sidebarDebugVisible = ref(false);
 const sidebarDebugUnlockCount = ref(0);
 
-const INSTAGRAM_HOME_URL = 'https://www.instagram.com/';
+const INSTAGRAM_HOME_URL = 'https://www.instagram.com/direct/inbox/';
 
 const onSidebarDebugUnlockClick = () => {
   if (sidebarDebugVisible.value) return;
