@@ -121,16 +121,15 @@
     }
 
     const history = buildUnreadPersonaHistory();
-    if (!history.length) return;
-
     const signature = buildPersonaHistorySignature(history);
-    if (!signature) return;
 
     if (currentChatAutoReplyState.chatId !== chatId) {
+      // 当前联系人没有历史消息时也要记录空基线，否则第一条新消息会被当成初始化状态吞掉。
       currentChatAutoReplyState = { chatId, historySignature: signature };
       return;
     }
 
+    if (!history.length || !signature) return;
     if (currentChatAutoReplyState.historySignature === signature) return;
     currentChatAutoReplyState.historySignature = signature;
 
