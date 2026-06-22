@@ -141,7 +141,7 @@
   /** 仅作用于 __chat365_* 类，恢复虚线分隔与收发颜色（不影响 Instagram 其它节点）。 */
   const ensureMessageTranslationStyle = () => {
     if (document.getElementById(INSTAGRAM_MSG_TRANSLATION_STYLE_ID)) return;
-    const style = document.createElement('style');
+    const style = document.createElement('style'); 
     style.id = INSTAGRAM_MSG_TRANSLATION_STYLE_ID;
     style.textContent = `
       .${INSTAGRAM_MSG_TRANSLATION_CLASS} { margin-top: 6px; padding-top: 6px; font-size: 12px; line-height: 1.4; word-break: break-word; opacity: 0.96; pointer-events: none; }
