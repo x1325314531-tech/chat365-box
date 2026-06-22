@@ -6,6 +6,16 @@
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
   const FT = window.Chat365FyType;
 
+  /** Messenger 下拉项：与 WhatsApp/Zalo 一致，含 AI翻译(预览) */
+  const MESSENGER_FY_OPTIONS = [
+    { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
+    { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
+    { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
+    { value: FT.AI_PREVIEW, label: 'AI翻译(预览)' },
+    { value: FT.AI_POLISH, label: 'AI翻译(润色)' }, 
+  ];
+
   let currentFyType = FT.NORMAL_PREVIEW;
 
   /** 独立翻译配置 sessionKey，与 Messenger_1_Bootstrap `ctx.buildMessengerTranslateSessionKey` 同源（messenger_${userId}_${chatId}） */
@@ -80,7 +90,7 @@
       : (value) => {
           const raw = Number(value);
           if (!Number.isFinite(raw)) return FT.NORMAL_DIRECT;
-          return [0, 1, 2, 5, 6, 9].includes(raw) ? raw : FT.NORMAL_DIRECT;
+          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : FT.NORMAL_DIRECT;
         };
   // 获取当前翻译模式（返回规范化后的值）。
   const getCurrentFyType = () => normalizeFyType(currentFyType);
@@ -142,7 +152,7 @@
     restoreComposerTextVisible();
   };
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
 
 
   /** 仅更新当前翻译模式（内存），供 setDefaultFyTypeUi 使用 */
@@ -267,6 +277,7 @@
           FT.NORMAL_DIRECT,
           FT.NORMAL_PREVIEW,
           FT.AI_DIRECT,
+          FT.AI_PREVIEW,
           FT.AI_POLISH,
           FT.NONE,
         ].includes(savedFyType)
@@ -279,7 +290,11 @@
         account.translated === 0
       ) {
         currentFyType = FT.NONE_CHECK_CN;
-      } else if (currentFyType === FT.AI_DIRECT && account && account.aiTranslated === 0) {
+      } else if (
+        (currentFyType === FT.AI_DIRECT || currentFyType === FT.AI_PREVIEW) &&
+        account &&
+        account.aiTranslated === 0
+      ) {
         currentFyType = FT.NONE_CHECK_CN;
       } else if (currentFyType === FT.AI_POLISH && account && account.aiPolishing === 0) {
         currentFyType = FT.NONE_CHECK_CN;
@@ -387,7 +402,7 @@
   };
 
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(fyType);
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
 
   const isSendInteractionBlocked = () =>
     isBlock ||
@@ -806,6 +821,7 @@
   if (typeof window.createChat365TranslateSendUi === 'function') {
     translateUi = window.createChat365TranslateSendUi({
       platform: 'Messenger',
+      fyOptions: MESSENGER_FY_OPTIONS,
       getCurrentFyType,
       setFyType,
       switchFyTypeForDoSomething,
@@ -829,7 +845,7 @@
           window.electronAPI?.showNotification?.({ message: '无普通翻译权限，请联系管理员开启', type: 'is-danger', duration: 1500 });
           return FT.NONE_CHECK_CN;
         }
-        if (value === FT.AI_DIRECT && account?.aiTranslated === 0) {
+        if ((value === FT.AI_DIRECT || value === FT.AI_PREVIEW) && account?.aiTranslated === 0) {
           window.electronAPI?.showNotification?.({ message: '无Ai翻译权限，请联系管理员开启', type: 'is-danger', duration: 1500 });
           return FT.NONE_CHECK_CN;
         }
@@ -921,7 +937,7 @@
     debugMessengerTranslate('fyType/config selected', {
       fyType,
       sendLanguageChannel:
-        fyType === FT.AI_DIRECT || fyType === FT.AI_POLISH
+        fyType === FT.AI_DIRECT || fyType === FT.AI_PREVIEW || fyType === FT.AI_POLISH
           ? sendSettings.send_ai_LanguageChannel
           : sendSettings.send_normal_LanguageChannel,
       sendLanguageSource: sendSettings.send_languageSource,
@@ -985,7 +1001,7 @@
 
     const translate = (p) => ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', p);
     const composer = getMessengerComposerElement(sendBtnEl);
-    if (fyType === FT.AI_DIRECT) {
+    if (fyType === FT.AI_DIRECT || fyType === FT.AI_PREVIEW) {
       resetNormalTranslate();
       const aiTranslateSimple = (p) => ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslateSimple', p);
       let history = [];
@@ -1028,6 +1044,11 @@
       }
       logTranslateTiming(translateMs);
       hideAiPolishTranslateDialog();
+      if (fyType === FT.AI_PREVIEW) {
+        translateUi.setNormalTranslateState(source, aiContent, aiContent);
+        showNormalTranslateDialog(aiContent, composer);
+        return;
+      }
       const aiReady = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, aiContent);
       if (!aiReady) {
         window.electronAPI?.showNotification?.({ message: '译文写入失败，已取消发送', type: 'is-warning' });
@@ -1133,7 +1154,7 @@
     let text;
     if (currentFyType === FT.NONE_CHECK_CN || currentFyType === FT.NONE || currentFyType === FT.LEGACY_NONE) {
       text = '翻译已关闭';
-    } else if (currentFyType === FT.AI_DIRECT || currentFyType === FT.AI_POLISH) {
+    } else if (currentFyType === FT.AI_DIRECT || currentFyType === FT.AI_PREVIEW || currentFyType === FT.AI_POLISH) {
       text = 'Ai翻译已开启';
     } else {
       text = '翻译已开启';
@@ -1207,7 +1228,7 @@
       const currentInput = (getMessengerComposerText(el) || '').trim();
       const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
       if (
-        fyType === FT.NORMAL_PREVIEW &&
+        (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
         normalTranslateTranslation &&
         normalTranslateSource &&
         currentInput &&
@@ -1255,7 +1276,13 @@
       console.log('------keydown------',fyType);
       const currentInput = (getMessengerComposerText(sendBtn) || '').trim();
       const { normalTranslateSource: previewSrc, normalTranslateTranslation: previewTrans } = translateUi.getNormalTranslateState();
-      if (fyType === FT.NORMAL_PREVIEW && previewTrans && previewSrc && currentInput && currentInput === previewSrc) {
+      if (
+        (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
+        previewTrans &&
+        previewSrc &&
+        currentInput &&
+        currentInput === previewSrc
+      ) {
         e.stopImmediatePropagation();
         e.preventDefault();
         isBlock = true;
