@@ -7,10 +7,27 @@
   if (window._state_line_?.servicesBound) return;
   (window._state_line_ = window._state_line_ || {}).servicesBound = true;
 
+  const TRANSLATE_PANEL_WIDTH_STYLE_ID = '__chat365_line_translate_panel_width_style__';
+  const ensureTranslatePanelWidthStyle = () => {
+    if (document.getElementById(TRANSLATE_PANEL_WIDTH_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = TRANSLATE_PANEL_WIDTH_STYLE_ID;
+    style.textContent = `
+      #__chat365_line_normal_translate__,
+      #__chat365_line_ai_polish_translate__ {
+        width: min(760px, calc(100vw - 150px)) !important;
+        max-width: calc(100vw - 24px) !important;
+        box-sizing: border-box !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  };
+
   let servicesStarted = false;
   const startServices = () => {
     if (servicesStarted) return;
     servicesStarted = true;
+    ensureTranslatePanelWidthStyle();
     ctx.emitLineUrlToShell?.();
     ctx.showTypeSelector?.();
     ctx.applyDefaultFyTypeFromPlatform?.();
@@ -29,6 +46,7 @@
   startWhenReady();
   ctx.addEventListenerOnRouteChange?.(() => {
     window.setTimeout(() => {
+      ensureTranslatePanelWidthStyle();
       ctx.emitLineUrlToShell?.();
       ctx.showTypeSelector?.();
     }, 500);

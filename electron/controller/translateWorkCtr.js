@@ -107,6 +107,53 @@ class TranslateWorkCtrController {
     };
   }
 
+  /** 只读取接收翻译缓存，不触发新的翻译请求。 */
+  async getReceiveTranslateCache(args = {}) {
+    const content = String(args.content || '').trim();
+    if (!content) return { success: false, found: false, msg: 'content 为空' };
+    if (!app.sdb) return { success: false, found: false, msg: 'database unavailable' };
+
+    const sk = String(args.sessionKey || '').trim();
+    const platform = normalizePlatformId(args.platform || 'facebook');
+    let config;
+    if (sk) config = await this.getTranslateConfigNewResolved({ sessionKey: sk, platform });
+    else if (args.translateConfigNew && typeof args.translateConfigNew === 'object') {
+      config = this._resolveTranslateConfigNew(args.translateConfigNew, platform);
+    } else config = this._resolveTranslateConfigNew(null, platform);
+
+    const sourceNorm = normalizeSourceTextForCache(content);
+    const sourcePreview = buildSourceTextPreview(sourceNorm);
+    const receive = config?.receiveSettings || {};
+    const toLang =
+      args.toLang != null && String(args.toLang).trim() !== ''
+        ? this._normalizeLangCode(args.toLang, 'zh')
+        : this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
+    const translateMsgCacheKey = buildReceiveCacheKey(sourceNorm, toLang);
+
+    try {
+      const cached = await app.sdb.selectOne(TRANSLATE_CACHE_RECEIVE_TABLE, {
+        cache_key: translateMsgCacheKey,
+      });
+      const translatedContent = String(cached?.translated_text || '').trim();
+      if (!translatedContent) {
+        return { success: true, found: false, data: null };
+      }
+      return {
+        success: true,
+        found: true,
+        data: this.normalTranslateResultSuccess(
+          translateMsgCacheKey,
+          toLang,
+          sourcePreview,
+          translatedContent,
+        ),
+      };
+    } catch (error) {
+      Log.warn('[translateWorkCtr.getReceiveTranslateCache] failed:', error?.message || error);
+      return { success: false, found: false, msg: error?.message || String(error) };
+    }
+  }
+
   async normalTranslate(args = {}) {
     const { content, fyType, scene } = args;
     if (typeof content !== 'string' || !content.trim()) return { success: false, msg: 'content 为空' };
