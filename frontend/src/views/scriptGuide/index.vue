@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ipc } from "@/utils/ipcRenderer";
 import Notification from "@/utils/notification";
 import { post, get } from "@/utils/request";
@@ -45,6 +45,8 @@ const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const currentAccountCacheId = ref('');
 const  isIndependent= ref(false)
+let autoSaveTimer = null;
+let saveQueue = Promise.resolve();
 // 生成的话术列表
 const suggestions = ref([]);
 // 语言选项
@@ -111,8 +113,9 @@ const normalizeWhatsappAccount = (value) => {
 const getWhatsappCountryCodeFromPayload = (payload) =>
   String(payload?.country?.iso2 || payload?.countryCode || payload?.country || '').trim().toUpperCase();
 
+// 保存必须以当前 v-model 为准；validate.formatted 可能比输入框少一个输入事件。
 const getWhatsappAccountForCache = () =>
-  normalizeWhatsappAccount(whatsappTelMeta.value?.formatted || whatsappAccount.value);
+  normalizeWhatsappAccount(whatsappAccount.value);
 
 const remountWhatsappTelInput = () => {
   whatsappTelInputKey.value += 1;
@@ -147,6 +150,7 @@ const handleWhatsappInput = (value) => {
 };
 
 const handleWhatsappValidate = (payload) => {
+  console.log('payload', payload);
   whatsappTelMeta.value = payload || null;
   const nextCountryCode = getWhatsappCountryCodeFromPayload(payload);
   if (nextCountryCode) {
@@ -204,21 +208,32 @@ const buildScriptGuideCachePayload = () => ({
 
 const saveScriptGuideCache = async (cachePayload = buildScriptGuideCachePayload()) => {
   const identity = getScriptGuideDbIdentity();
-  try {
-    await ipc.invoke('db-put', {
+  const payloadSnapshot = JSON.parse(JSON.stringify(cachePayload));
+  saveQueue = saveQueue
+    .catch(() => {})
+    .then(() => ipc.invoke('db-put', {
       tableName: SCRIPT_GUIDE_CONFIG_TABLE,
       data: {
         config_key: identity.configKey,
         platform: identity.platform,
         account_id: identity.accountId,
         session_id: identity.sessionId,
-        config_json: JSON.stringify(cachePayload),
+        config_json: JSON.stringify(payloadSnapshot),
         updated_at: Date.now()
       }
+    }))
+    .catch((error) => {
+      console.warn('[scriptGuide] 保存人设话术缓存到 session.db 失败:', error);
     });
-  } catch (error) {
-    console.warn('[scriptGuide] 保存人设话术缓存到 session.db 失败:', error);
-  }
+  return saveQueue;
+};
+
+const scheduleScriptGuideCacheSave = () => {
+  if (autoSaveTimer) window.clearTimeout(autoSaveTimer);
+  autoSaveTimer = window.setTimeout(() => {
+    autoSaveTimer = null;
+    saveScriptGuideCache();
+  }, 300);
 };
 
 const readScriptGuideCacheFromSessionDb = async () => {
@@ -248,6 +263,10 @@ const closePanel = () => {
 
 const saveScriptGuide = async () => {
   if (!validateWhatsappAccount(true)) return;
+  if (autoSaveTimer) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
   await saveScriptGuideCache();
   closePanel();
 };
@@ -516,7 +535,13 @@ watch(() => [props.appUserId, props.conversationId, props.chatId, props.platform
   suggestions.value = [];
 });
 watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, autoReply], () => {
-  saveScriptGuideCache();
+  scheduleScriptGuideCacheSave();
+});
+onBeforeUnmount(() => {
+  if (autoSaveTimer) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
 });
 </script>
 <template>
