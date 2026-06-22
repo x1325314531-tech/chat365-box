@@ -48,15 +48,23 @@
           @pointercancel="onPluginPointerUp($event, index, item)"
           @dragstart.prevent.stop
         >
-          <div class="avatar-wrapper">
-            <el-avatar class="avatar" :size="42">
-              <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
-            </el-avatar>
-            <span
-              class="online-status"
-              :class="{ 'online-status-online': isPluginOnline(item) }"
-            ></span>
-          </div>
+          <el-badge
+            :value="getPluginUnreadCount(item)"
+            :hidden="getPluginUnreadCount(item) <= 0"
+            :max="99"
+            class="plugin-avatar-badge"
+            type="danger"
+          >
+            <div class="avatar-wrapper">
+              <el-avatar class="avatar" :size="42">
+                <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
+              </el-avatar>
+              <span
+                class="online-status"
+                :class="{ 'online-status-online': isPluginOnline(item) }"
+              ></span>
+            </div>
+          </el-badge>
           <div v-if="openSidebar" class="shrunk-label">
             {{ getPluginDisplayName(item) }}
           </div>
@@ -113,6 +121,7 @@
         <el-badge
           v-if="getPluginUnreadCount(item) > 0"
           :value="getPluginUnreadCount(item)"
+          :max="99"
           type="danger"
         >
           <div
@@ -224,14 +233,33 @@ const sortedPlugins = reactive([]);
 watch(
   () => props.plugins,
   (newVal) => {
-    // 保留已有顺序，只更新数据；首次加载直接同步
-    const newIds = newVal.map((p) => p.id);
-    const oldIds = sortedPlugins.map((p) => p.id);
-    if (oldIds.length === 0 || JSON.stringify(newIds) !== JSON.stringify(oldIds)) {
+    // 保留本地拖拽顺序，同时同步未读数、在线状态等实时字段。
+    if (sortedPlugins.length === 0) {
       sortedPlugins.splice(0, sortedPlugins.length, ...newVal.map((p) => ({ ...p })));
+      return;
     }
+
+    const pluginMap = new Map(newVal.map((plugin) => [String(plugin.id), plugin]));
+
+    for (let index = sortedPlugins.length - 1; index >= 0; index -= 1) {
+      const current = sortedPlugins[index];
+      const latest = pluginMap.get(String(current.id));
+      if (!latest) {
+        sortedPlugins.splice(index, 1);
+        continue;
+      }
+      Object.assign(current, latest);
+      pluginMap.delete(String(current.id));
+    }
+
+    newVal.forEach((plugin) => {
+      if (pluginMap.has(String(plugin.id))) {
+        sortedPlugins.push({ ...plugin });
+        pluginMap.delete(String(plugin.id));
+      }
+    });
   },
-  { immediate: true, deep: false }
+  { immediate: true, deep: true }
 );
 
 // ========== 拖拽轴与尺寸计算 ==========
@@ -663,6 +691,14 @@ const isPluginOnline = (item) => {
   position: relative;
   display: inline-block;
   line-height: normal;
+}
+
+:deep(.plugin-avatar-badge .el-badge__content) {
+  top: 0;
+  right: 0;
+  border: 2px solid #fff;
+  transform: translate(45%, -35%);
+  z-index: 2;
 }
 
 .online-status {

@@ -19,7 +19,13 @@
         :class="{ 'is-active': activeSession && activeSession.id === item.id }"
         @click="handleSelectSession(item)"
       >
-        <el-badge :value="item.user2Unread" :hidden="!item.user2Unread || item.user2Unread <= 0" class="avatar-badge">
+        <el-badge
+          :value="getSessionUnreadCount(item)"
+          :hidden="getSessionUnreadCount(item) <= 0"
+          :max="99"
+          class="avatar-badge"
+          type="danger"
+        >
           <div class="avatar">{{ item.user1Id.substring(0, 1).toUpperCase() }}</div>
         </el-badge>
         <div class="session-info">
@@ -93,6 +99,8 @@ const handleSelectSession = (item) => {
 const handleEditRemark = (item) => {
   emit('edit-remark', item);
 };
+
+const getSessionUnreadCount = (session) => Number(session?.user2Unread || 0);
 
 const getSessionDisplayName = (session) => {
   if (!session) return '';
@@ -186,6 +194,13 @@ const formatSessionTime = (item) => {
   justify-content: center;
   font-weight: bold;
   font-size: 18px;
+}
+
+:deep(.avatar-badge .el-badge__content) {
+  top: 0;
+  right: 0;
+  border: 2px solid #fff;
+  transform: translate(45%, -35%);
 }
 
 .session-item .session-info {
