@@ -16,8 +16,18 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
+
+  /** TikTok 下拉项：与 WhatsApp/Zalo 一致，含 AI翻译(预览) */
+  const TIKTOK_FY_OPTIONS = [
+    { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
+    { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
+    { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
+    { value: FT.AI_PREVIEW, label: 'AI翻译(预览)' },
+    { value: FT.AI_POLISH, label: 'AI翻译(润色)' },
+  ];
 
   let currentFyType = FT.NORMAL_PREVIEW;
   let translateConfigNewCache = null;
@@ -62,10 +72,10 @@
     sendTranslateLoadingOverlay.hideImmediate?.();
   };
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
 
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(fyType);
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
 
   const composerTextEquals = (a, b) => {
     const left = normalizeComposerText(a);
@@ -385,7 +395,7 @@
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
     if (
-      [FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(
+      [FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(
         saved,
       )
     ) {
@@ -563,7 +573,7 @@
 
   const shouldConfirmNormalPreviewSend = (sourceText) => {
     const fyType = getCurrentFyType();
-    if (fyType !== FT.NORMAL_PREVIEW) return false;
+    if (fyType !== FT.NORMAL_PREVIEW && fyType !== FT.AI_PREVIEW) return false;
     const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
     const current = String(sourceText || ctx.getTikTokComposerText?.() || '').trim();
     return !!(normalTranslateTranslation && normalTranslateSource && current && current === normalTranslateSource);
@@ -573,6 +583,7 @@
     platform: 'TikTok',
     idPrefix: 'tiktok',
     themeColor: '#161823',
+    fyOptions: TIKTOK_FY_OPTIONS,
     getCurrentFyType,
     setFyType,
     switchFyTypeForDoSomething,
@@ -747,6 +758,21 @@
     await sendTranslatedTextDirectly(ctx.getTikTokComposerElement?.(), translated, { sourceText });
   };
 
+  const handleAiPreview = async (sourceText) => {
+    if (shouldConfirmNormalPreviewSend(sourceText)) {
+      await confirmPreviewAndSend();
+      return;
+    }
+    const res = await aiTranslateSimple(sourceText);
+    const translated = String(res?.data?.content || res?.data?.translatedContent || '').trim();
+    if (!res?.success || !translated) {
+      notify(res?.msg || 'AI 翻译失败', 'is-danger');
+      return;
+    }
+    translateUi.setNormalTranslateState(sourceText, translated, translated);
+    translateUi.showNormalTranslateDialog(translated, ctx.getTikTokComposerElement?.());
+  };
+
   const handleAiPolish = async (sourceText) => {
     if (hasActiveAiPolishTranslateDialog()) {
       await sendAiPolishSelectedText();
@@ -783,6 +809,7 @@
       else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
       else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
+      else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);
     } finally {
       isProcessingSend = false;
