@@ -1,6 +1,6 @@
 /**
  * WhatsApp 顶栏：只读展示收发语种（如「收:简体中文 - 发:英语」），数据来自 getTranslateConfigNew。
- * 挂载：header[data-testid="conversation-header"] 内 absolute 居中（与 Zalo 一致，随顶栏自动跟随缩放/布局）。
+ * 挂载：header[data-testid="conversation-header"] 内，顶栏底边水平居中（不遮挡标题/头像）。
  * 刷新策略（性能优先）：仅在首次注入、会话切换、路由变化、翻译配置 IPC 更新时渲染；
  * 不使用 MutationObserver / scroll / resize 常驻监听。
  */
@@ -181,7 +181,7 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      .${ROOT_CLASS}{position:absolute;left:50%;top:50%;transform:translate3d(-50%,-50%,0);z-index:20;display:inline-flex;align-items:center;gap:8px;min-width:10em;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 6px 20px rgba(0,0,0,.12);font:12px/1.2 Helvetica,Arial,sans-serif;color:#65676b;user-select:none;pointer-events:none;white-space:nowrap;box-sizing:border-box;justify-content:center;transition:opacity .12s ease,transform .12s ease;will-change:transform}
+      .${ROOT_CLASS}{position:absolute;left:50%;top:100%;transform:translate3d(-50%,-32px,0);z-index:20;display:inline-flex;align-items:center;gap:8px;min-width:10em;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid rgba(0,0,0,.08);box-shadow:0 6px 20px rgba(0,0,0,.12);font:12px/1.2 Helvetica,Arial,sans-serif;color:#65676b;user-select:none;pointer-events:none;white-space:nowrap;box-sizing:border-box;justify-content:center;transition:opacity .12s ease,transform .12s ease;will-change:transform}
       .${ROOT_CLASS} .hint-left,.${ROOT_CLASS} .hint-right{padding:2px 4px;margin:0;font:inherit;color:#65676b;border-radius:6px;pointer-events:none;transition:color .1s ease}
       .${ROOT_CLASS} .hint-sep{opacity:.45;pointer-events:none}
     `;
@@ -213,6 +213,7 @@
     ensureHintRoot();
     if (hintRoot.parentElement !== mount) mount.appendChild(hintRoot);
     if (getComputedStyle(mount).position === 'static') mount.style.position = 'relative';
+    if (getComputedStyle(mount).overflow === 'hidden') mount.style.overflow = 'visible';
     hintRoot.style.display = 'inline-flex';
     hintRoot.style.opacity = '1';
     const leftEl = hintRoot.querySelector('.hint-left');

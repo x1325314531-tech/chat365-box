@@ -16,8 +16,18 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
+
+  /** X 下拉项：与 WhatsApp/Zalo 一致，含 AI翻译(预览) */
+  const X_FY_OPTIONS = [
+    { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
+    { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
+    { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
+    { value: FT.AI_PREVIEW, label: 'AI翻译(预览)' },
+    { value: FT.AI_POLISH, label: 'AI翻译(润色)' },
+  ];
 
   let currentFyType = FT.NORMAL_PREVIEW;
   let translateConfigNewCache = null;
@@ -40,7 +50,7 @@
   const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
   const hideSendTranslateLoadingOverlayImmediate = () => sendTranslateLoadingOverlay.hideImmediate?.();
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
 
   const getSessionKey = () => String(ctx.buildXTranslateSessionKey?.() || '').trim();
   const optionalSessionKeyPayload = () => {
@@ -102,7 +112,7 @@
   const hydrateFyTypeFromConfigNew = async () => {
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
-    if ([FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(saved)) {
+    if ([FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(saved)) {
       currentFyType = saved;
     }
     return currentFyType;
@@ -193,6 +203,7 @@
     platform: 'X',
     idPrefix: 'x',
     themeColor: '#000000',
+    fyOptions: X_FY_OPTIONS,
     getCurrentFyType,
     setFyType,
     switchFyTypeForDoSomething,
@@ -341,6 +352,27 @@
     nativeSend();
   };
 
+  const handleAiPreview = async (sourceText) => {
+    const state = translateUi.getNormalTranslateState();
+    const previewSource = String(state.normalTranslateSource || '').trim();
+    const previewText = String(state.normalTranslateCurrentText || state.normalTranslateTranslation || '').trim();
+    if (previewSource && previewSource === sourceText && previewText) {
+      if (!(await validateTranslatedTextBeforeSend(previewText))) return;
+      await replaceComposerText(previewText);
+      translateUi.resetNormalTranslate();
+      nativeSend();
+      return;
+    }
+    const res = await aiTranslateSimple(sourceText);
+    const translated = String(res?.data?.content || res?.data?.translatedContent || res?.data?.translation || res?.data?.text || '').trim();
+    if (!res?.success || !translated) {
+      notify(res?.msg || 'AI 翻译失败', 'is-danger');
+      return;
+    }
+    translateUi.setNormalTranslateState(sourceText, translated, translated);
+    translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.());
+  };
+
   const handleAiPolish = async (sourceText) => {
     if (translateUi.hasActiveAiPolishTranslateDialog?.()) {
       await sendAiPolishSelectedText();
@@ -375,6 +407,7 @@
       else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
       else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
+      else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);
     } finally {
       isProcessingSend = false;
