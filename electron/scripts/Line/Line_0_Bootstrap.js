@@ -555,7 +555,14 @@
     );
     return items.filter((item) => {
       const text = getLineMessageText(item);
-      return text && !shouldSkipMessageText(text);
+      const hasMessageImage = !!item.querySelector(
+        [
+          '[class*="imageMessageContent-module__item__"] img',
+          '[class*="imageMessageContent-module__thumbnail__"] img',
+          'button[aria-label="Show image"] img',
+        ].join(','),
+      );
+      return hasMessageImage || (text && !shouldSkipMessageText(text));
     });
   };
 

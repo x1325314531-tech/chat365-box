@@ -4,8 +4,13 @@
 (() => {
   const ctx = window.__chat365_line_ctx;
   if (!ctx?.ipc) return;
-  if (window._state_line_?.msgListTranslateBound) return;
+  const SCRIPT_VERSION = '20260623-image-translate-v4';
+  if (window._state_line_?.msgListTranslateVersion === SCRIPT_VERSION) return;
+  document
+    .querySelectorAll('[data-chat365-line-image-translate-wrap="1"]')
+    .forEach((node) => node.remove());
   (window._state_line_ = window._state_line_ || {}).msgListTranslateBound = true;
+  window._state_line_.msgListTranslateVersion = SCRIPT_VERSION;
 
   const STYLE_ID = '__chat365_line_msg_translate_style__';
   const TRANS_BLOCK_ATTR = 'data-chat365-line-msg-trans-block';
@@ -18,6 +23,12 @@
   const TRANS_OUT_CLASS = '__chat365_line_msg_translate_out__';
   const RETRY_CLASS = '__chat365_line_msg_translate_retry__';
   const RETRY_BTN_CLASS = '__chat365_line_msg_translate_retry_btn__';
+  const IMAGE_WRAP_ATTR = 'data-chat365-line-image-translate-wrap';
+  const IMAGE_BTN_ATTR = 'data-chat365-line-image-translate-btn';
+  const IMAGE_RESULT_ATTR = 'data-chat365-line-image-translate-result';
+  const IMAGE_WRAP_CLASS = '__chat365_line_image_translate_wrap__';
+  const IMAGE_ROW_CLASS = '__chat365_line_image_translate_row__';
+  const IMAGE_RESULT_CLASS = '__chat365_line_image_translate_result__';
 
   const translationResultCache = new Map();
   const completedTranslationKeys = new Set();
@@ -110,6 +121,12 @@
       .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(6,199,85,.35); color: #111; text-align: left; margin-left: 8px; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; }
       .${RETRY_BTN_CLASS} { border: 0; cursor: pointer; border-radius: 999px; padding: 5px 9px; font-size: 12px; background: #06c755; color: #fff; }
+      .${RETRY_BTN_CLASS} svg { display: block; width: 16px; height: 16px; }
+      .${IMAGE_WRAP_CLASS} { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; max-width: 300px; pointer-events: auto; }
+      .${IMAGE_WRAP_CLASS}.${TRANS_OUT_CLASS} { align-self: flex-end; align-items: flex-end; margin-left: auto; text-align: right; }
+      .${IMAGE_WRAP_CLASS}.${TRANS_IN_CLASS} { align-self: flex-start; align-items: flex-start; margin-right: auto; text-align: left; }
+      .${IMAGE_ROW_CLASS} { display: flex; width: 100%; justify-content: flex-end; }
+      .${IMAGE_RESULT_CLASS} { box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 12px; background: #fff; color: #111; font-size: 13px; line-height: 18px; text-align: left; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
       pre[${TRANS_TEXT_ATTR}]::after {
         content: attr(${TRANS_TEXT_ATTR});
         display: block;
@@ -131,10 +148,242 @@
     `;
   };
 
-  const getConversationMessageItems = () => ctx.getLineConversationMessageItems?.() || [];
+  const getConversationMessageItems = () => {
+    const items = new Set(ctx.getLineConversationMessageItems?.() || []);
+    document
+      .querySelectorAll(
+        [
+          '[class*="imageMessageContent-module__item__"] img',
+          '[class*="imageMessageContent-module__thumbnail__"] img',
+          'button[aria-label="Show image"] img',
+        ].join(','),
+      )
+      .forEach((imageEl) => {
+        const messageItem =
+          imageEl.closest?.('div[data-message-content-prefix][data-message-select-id]') ||
+          imageEl.closest?.('div[class*="message-module__message_"]') ||
+          imageEl.closest?.('div[class*="messageLayout-module__message__"]') ||
+          null;
+        if (messageItem) items.add(messageItem);
+      });
+    return [...items];
+  };
 
   const getMsgItemText = (messageItem) => {
     return String(ctx.getLineMessageText?.(messageItem) || '').trim();
+  };
+
+  const getMsgItemImage = (messageItem) => {
+    if (!messageItem?.querySelector) return null;
+    return (
+      messageItem.querySelector('[class*="imageMessageContent-module__item__"] img') ||
+      messageItem.querySelector('[class*="imageMessageContent-module__thumbnail__"] img') ||
+      messageItem.querySelector('button[aria-label="Show image"] img') ||
+      null
+    );
+  };
+
+  const extractTranslatedText = (value) => {
+    if (value == null) return '';
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text.startsWith('{') || text.startsWith('[')) {
+        try {
+          return extractTranslatedText(JSON.parse(text));
+        } catch (_) {}
+      }
+      return text;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const text = extractTranslatedText(item);
+        if (text) return text;
+      }
+      return '';
+    }
+    if (typeof value === 'object') {
+      const keys = [
+        'translatedContent',
+        'translatedText',
+        'sumDst',
+        'translation',
+        'targetText',
+        'text',
+        'result',
+        'content',
+        'dst',
+        'data',
+        'raw',
+      ];
+      for (const key of keys) {
+        const text = extractTranslatedText(value[key]);
+        if (text) return text;
+      }
+    }
+    return '';
+  };
+
+  const fetchAccountInfo = async () => {
+    try {
+      const res =
+        typeof window.electronAPI?.getUserInfo === 'function'
+          ? await window.electronAPI.getUserInfo()
+          : await ctx.invokeWithPlatform('controller.login.getUserInfo', {});
+      if (!res || typeof res !== 'object') return null;
+      if (res.status === true || res.code === 200) return res.data && typeof res.data === 'object' ? res.data : null;
+    } catch (_) {}
+    return null;
+  };
+
+  const blobToDataUrl = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('读取图片数据失败'));
+      reader.readAsDataURL(blob);
+    });
+
+  const getImageDataUrlForTranslate = async (imageEl) => {
+    const src = String(imageEl?.currentSrc || imageEl?.src || imageEl?.getAttribute?.('src') || '').trim();
+    if (src.startsWith('data:image/')) return src;
+
+    if (src) {
+      try {
+        const response = await fetch(src, { credentials: 'include' });
+        if (response?.ok) {
+          const blob = await response.blob();
+          if (blob?.size > 0) return await blobToDataUrl(blob);
+        }
+      } catch (error) {
+        console.warn('[LINE图片翻译] 读取图片地址失败，尝试画布读取:', error);
+      }
+    }
+
+    const width = Number(imageEl?.naturalWidth || imageEl?.clientWidth || 0);
+    const height = Number(imageEl?.naturalHeight || imageEl?.clientHeight || 0);
+    if (!width || !height) throw new Error('图片尚未加载完成');
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const canvasContext = canvas.getContext('2d');
+    canvasContext.drawImage(imageEl, 0, 0, width, height);
+    return canvas.toDataURL('image/png', 0.92);
+  };
+
+  const getMessageId = (messageItem) => {
+    const idNode =
+      messageItem?.querySelector?.('[data-message-id]') ||
+      messageItem?.closest?.('[data-message-select-id]') ||
+      messageItem;
+    return String(
+      idNode?.getAttribute?.('data-message-id') ||
+        idNode?.getAttribute?.('data-message-select-id') ||
+        idNode?.getAttribute?.('data-timestamp') ||
+        '',
+    ).trim();
+  };
+
+  const mountImageTranslateWrapper = (messageItem, imageEl, wrapper) => {
+    const contentWrap = imageEl.closest?.('[class*="imageMessageContent-module__content_wrap__"]');
+    if (contentWrap && messageItem.contains(contentWrap)) {
+      contentWrap.style.overflow = 'visible';
+      wrapper.style.width = 'auto';
+      wrapper.style.maxWidth = '100%';
+      wrapper.style.alignSelf =
+        ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'flex-end' : 'flex-start';
+      contentWrap.appendChild(wrapper);
+      return;
+    }
+
+    const imageArea =
+      imageEl.closest?.('[class*="imageMessageContent-module__image_group__"]') ||
+      imageEl.closest?.('[class*="imageMessageContent-module__item__"]') ||
+      imageEl.closest?.('button') ||
+      imageEl;
+    const width = Math.round(imageEl.getBoundingClientRect?.().width || imageEl.clientWidth || 0);
+    if (width > 0) wrapper.style.width = `${Math.min(width, 300)}px`;
+    const parent = imageArea?.parentElement;
+    if (parent && messageItem.contains(parent)) {
+      if (imageArea.nextSibling) parent.insertBefore(wrapper, imageArea.nextSibling);
+      else parent.appendChild(wrapper);
+      return;
+    }
+    messageItem.appendChild(wrapper);
+  };
+
+  const ensureMsgItemTranslateImage = (messageItem) => {
+    if (!messageItem?.isConnected || messageItem.querySelector(`[${IMAGE_BTN_ATTR}="1"]`)) return;
+    const imageEl = getMsgItemImage(messageItem);
+    if (!imageEl) return;
+
+    const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
+    const wrapper = document.createElement('div');
+    wrapper.className = `${IMAGE_WRAP_CLASS} ${direction === 'outgoing' ? TRANS_OUT_CLASS : TRANS_IN_CLASS}`;
+    wrapper.setAttribute(IMAGE_WRAP_ATTR, '1');
+
+    const buttonRow = document.createElement('div');
+    buttonRow.className = IMAGE_ROW_CLASS;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = RETRY_BTN_CLASS;
+    button.setAttribute(IMAGE_BTN_ATTR, '1');
+    button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 8l6 6"></path>
+      <path d="M4 14l6-6 2-3"></path>
+      <path d="M2 5h12"></path>
+      <path d="M7 2h1"></path>
+      <path d="M22 22l-5-10-5 10"></path>
+      <path d="M14 18h6"></path>
+    </svg>`;
+    button.title = '点击翻译图片';
+    button.setAttribute('aria-label', '点击翻译图片');
+    button.addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (button.disabled) return;
+
+      const account = await fetchAccountInfo();
+      if (account && Number(account.imageTranslated) === 0) {
+        window.electronAPI?.showNotification?.({
+          message: '无图片翻译权限，请联系管理员开启',
+          type: 'is-danger',
+          duration: 1500,
+        });
+        return;
+      }
+
+      button.disabled = true;
+      let result = wrapper.querySelector(`[${IMAGE_RESULT_ATTR}="1"]`);
+      if (!result) {
+        result = document.createElement('div');
+        result.className = IMAGE_RESULT_CLASS;
+        result.setAttribute(IMAGE_RESULT_ATTR, '1');
+        wrapper.appendChild(result);
+      }
+      result.textContent = '正在识别图片并翻译...';
+
+      try {
+        const imageData = await getImageDataUrlForTranslate(imageEl);
+        const response = await ctx.invokeWithPlatform('controller.translateWorkCtr.translateImage', {
+          imageData,
+          messageId: getMessageId(messageItem),
+          ...optionalSessionKeyPayload(),
+        });
+        if (!response?.success) throw new Error(response?.msg || '图片翻译失败');
+        result.textContent = extractTranslatedText(response.data) || '图片翻译无返回内容';
+      } catch (error) {
+        console.error('[LINE图片翻译] 翻译失败:', error);
+        result.textContent = `图片翻译失败：${error?.message || '服务异常'}`;
+      } finally {
+        button.disabled = false;
+        button.title = '重新翻译图片';
+        button.setAttribute('aria-label', '重新翻译图片');
+      }
+    });
+
+    buttonRow.appendChild(button);
+    wrapper.appendChild(buttonRow);
+    mountImageTranslateWrapper(messageItem, imageEl, wrapper);
   };
 
   const buildMessageKey = (messageItem, toLang) => {
@@ -239,6 +488,7 @@
     if (options.force) removeTranslationBlock(messageItem);
     else if (messageItem.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
 
+    ensureMsgItemTranslateImage(messageItem);
     const sourceText = getMsgItemText(messageItem);
     if (ctx.shouldSkipMessageText?.(sourceText)) return;
 
@@ -314,6 +564,7 @@
 
   const clearRenderedTranslations = () => {
     document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    document.querySelectorAll(`[${IMAGE_WRAP_ATTR}="1"]`).forEach((node) => node.remove());
     document.querySelectorAll(`[${TRANS_TEXT_ATTR}]`).forEach((node) => {
       node.removeAttribute(TRANS_TEXT_ATTR);
       node.removeAttribute(TRANS_DIRECTION_ATTR);
@@ -333,8 +584,9 @@
   };
 
   const setupMessageTranslationUi = () => {
-    if (window._state_line_?.msgTranslationUiStarted) return;
+    if (window._state_line_?.msgTranslationUiVersion === SCRIPT_VERSION) return;
     (window._state_line_ = window._state_line_ || {}).msgTranslationUiStarted = true;
+    window._state_line_.msgTranslationUiVersion = SCRIPT_VERSION;
 
     let scheduled = false;
     const run = () => {
@@ -406,4 +658,5 @@
   langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
 
   ctx.setupMessageTranslationUi = setupMessageTranslationUi;
+  window.setTimeout(() => setupMessageTranslationUi(), 0);
 })();
