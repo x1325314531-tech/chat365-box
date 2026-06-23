@@ -462,6 +462,32 @@ function registerWindowReadyIpc({
       Log.error('[facebook-main-push] forward failed:', error);
     }
   });
+
+  // 通用人设话术事件转发。各平台注入脚本统一发送该频道，
+  // 主窗口根据 payload.platform 交给对应平台页面处理。
+  ipcMain.on('script-guide-main-push', async (event, payload) => {
+    try {
+      const processId = event.sender?.id;
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const mainWin = getMainWindow();
+      if (!mainWin?.webContents) return;
+
+      const card = await getCardBySenderId(app, processId);
+      if (!card?.card_id) {
+        Log.warn(`[script-guide-main-push] viewsMap/DB not found. processId=${processId}`);
+        return;
+      }
+
+      mainWin.webContents.send('script-guide-main-push', {
+        ...data,
+        platform: String(data.platform || card.platform || ''),
+        cardId: String(card.card_id),
+        cardStatus: card.active_status,
+      });
+    } catch (error) {
+      Log.error('[script-guide-main-push] forward failed:', error);
+    }
+  });
   //@electron/bootstrap/register-window-ready-ipc.js 的  ipcMain.on('session-geo-update', handleSessionGeoUpdate);  和@frontend/src/views/platform/AsideCard.vue 的  ipc.on('session-geo-update', handleSessionGeoUpdate); 是不是重复了？
   //不是重复，是一前一后的转发链路，都需要。是主进程接收端：接收 WebView/注入脚本发上来的 geo 数据（ipc.send），再定位到对应 cardId，然后 mainWin.webContents.send('session-geo-update', ...) 发给前端页面。
   const handleSessionGeoUpdate = async (event, payload) => {

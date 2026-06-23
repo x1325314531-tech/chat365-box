@@ -394,10 +394,11 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
   // 2026041315: 读取“显示许可”快照，避免会话加载中用户已切到 Home 时仍被异步回调重新显示。
   const canDisplaySessionView = app.allowSessionViewDisplay !== false;//允许显示（含 undefined / true），包括「未设置 / 默认允许」，避免漏判
   
-  const cardInfo = await app.sdb.selectOne('cards', { card_id: cardId, platform, account_id: accountId });
+  const cardInfo = await findCardWithPlatformFallback(app, { cardId, platform, accountId });
   if (!cardInfo) {
     return { status: false, message: '没有找到该会话信息' };
   }
+  const platformKey = cardInfo.platform;
 
   // 20260420【解决会话新旧交叉叠加】selectOne 会 await，若期间用户已切到别的卡片，token 已变；必须在此之后立刻判断，否则下面会 hide 全部视图，把新会话也藏起来，表现为仍像「上一个会话」或空白。
   if (isStaleSessionToken(app, currentToken)) {
@@ -429,19 +430,19 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
       } else {
         currentView.setVisible(false);
       }
-      await app.sdb.update('cards', { active_status: 'false' }, { platform });
-      await app.sdb.update('cards', { active_status: 'true', show_badge: 'false' }, { card_id: cardId, platform });
+      await app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey });
+      await app.sdb.update('cards', { active_status: 'true', show_badge: 'false' }, { card_id: cardId, platform: platformKey });
       if (isStaleSessionToken(app, currentToken)) {
         return staleResult(app, Log, '忽略过期切换请求（已有视图 DB 更新后）', currentToken);
       }
       return { status: true, message: canDisplaySessionView ? '切换会话成功' : '切换会话成功（当前页面不展示）' };
   }else{// 新会话
       Log.info('创建新会话：', cardId);
-      const view = createWebView(cardId, platform, cardInfo.platform_url);
+      const view = createWebView(cardId, platformKey, cardInfo.platform_url);
       app.viewsMap.set(cardId, view);
       const id = view.webContents.id;
-      await app.sdb.update('cards', { active_status: 'false' }, { platform });
-      await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform });
+      await app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey });
+      await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform: platformKey });
       if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
         view.setVisible(false);
         return staleResult(app, Log, '忽略过期切换请求（新建视图 DB 后）', currentToken);

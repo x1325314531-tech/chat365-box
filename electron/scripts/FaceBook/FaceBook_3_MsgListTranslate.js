@@ -227,10 +227,29 @@
       }  else{
         return 'incoming';
       }
-    }else{
-      return 'incoming';//匹配到，就黑色自填吧，免得白色。
     }
-    
+
+    // aria-label 会随 Messenger 语言和版本变化。标签无法确认时，再按气泡在整行中的位置判断；
+    // 仍无法确认则返回 unknown，自动回复历史会跳过它，避免把我方消息误当成对方新消息。
+    try {
+      const candidates = Array.from(messageItem?.querySelectorAll?.('div[dir="auto"]') || [])
+        .filter((node) => {
+          if (node.closest(`.${FB_MSG_TRANSLATION_CLASS}`)) return false;
+          if (node.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
+          return String(node.textContent || '').trim();
+        });
+      const body = candidates[candidates.length - 1];
+      const rowRect = messageItem?.getBoundingClientRect?.();
+      const bodyRect = body?.getBoundingClientRect?.();
+      if (rowRect?.width >= 120 && bodyRect?.width > 0) {
+        const offset = bodyRect.left + bodyRect.width / 2 - (rowRect.left + rowRect.width / 2);
+        const threshold = Math.max(24, rowRect.width * 0.08);
+        if (offset > threshold) return 'outgoing';
+        if (offset < -threshold) return 'incoming';
+      }
+    } catch (_) {}
+
+    return 'unknown';
   };
 
   const toShortHash = (input = '') => {
@@ -761,8 +780,12 @@
    * - type `user`：对方发的消息（incoming）
    * - type `assistant`：本人发的消息（outgoing）
    */
-  const historyTypeFromMessageItem = (messageItem) =>
-    getMessageDirection(messageItem) === 'outgoing' ? 'assistant' : 'user';
+  const historyTypeFromMessageItem = (messageItem) => {
+    const direction = getMessageDirection(messageItem);
+    if (direction === 'outgoing') return 'assistant';
+    if (direction === 'incoming') return 'user';
+    return '';
+  };
 
   /**
    * 当前会话气泡正文中，文档顺序下最新的 N 条（列表末尾更接近当前输入）。
@@ -782,7 +805,9 @@
       if (!t) continue;
       if (filterPureNumber && isPureNumberText(t)) continue;
       if (filterPureEmoji && isPureEmojiText(t)) continue;
-      pickedNewestFirst.push({ type: historyTypeFromMessageItem(el), content: t });
+      const type = historyTypeFromMessageItem(el);
+      if (!type) continue;
+      pickedNewestFirst.push({ type, content: t });
     }
     return pickedNewestFirst.reverse();
   };

@@ -261,14 +261,60 @@ const closePanel = () => {
   emit('close');
 };
 
+const showAutoReplyReadyDialog = () =>
+  Notification.alert({
+    message: `
+      <div class="auto-reply-ready-content">
+        <p class="auto-reply-ready-lead">人设话术自动回复已为您接管当前聊天窗口。</p>
+        <p><strong>有效范围：</strong>仅限当前对话窗口。</p>
+        <p><strong>退出机制：</strong>当您点击其他聊天列表或关闭当前页面时，自动回复将即刻停止。</p>
+        <p class="auto-reply-ready-status"><strong>当前状态：</strong><span>监控中...</span></p>
+      </div>
+    `,
+    title: '人设话术自动回复已就绪',
+    type: 'success',
+    confirmButtonText: '我知道了',
+    dangerouslyUseHTMLString: true,
+    customClass: 'auto-reply-ready-dialog',
+    closeOnClickModal: false,
+    closeOnPressEscape: false,
+    showClose: false
+  });
+
+const returnToCurrentChatWindow = async () => {
+  const cardId = String(props.chatId || '').trim();
+  const platform = String(props.platform || '').trim();
+  if (!cardId || !platform) return;
+
+  try {
+    await ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: true });
+    const accountId = getLocalAccountCacheId();
+    const result = await ipc.invoke('controller.window.selectSession', {
+      cardId,
+      platform,
+      accountId
+    });
+    if (!result?.status) {
+      console.warn('[scriptGuide] 返回当前会话失败:', result?.message || result);
+    }
+  } catch (error) {
+    console.warn('[scriptGuide] 返回当前会话异常:', error);
+  }
+};
+
 const saveScriptGuide = async () => {
   if (!validateWhatsappAccount(true)) return;
   if (autoSaveTimer) {
     window.clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
   }
-  await saveScriptGuideCache();
+  const cachePayload = buildScriptGuideCachePayload();
+  await saveScriptGuideCache(cachePayload);
   closePanel();
+  if (cachePayload.autoReply === true) {
+    await showAutoReplyReadyDialog();
+    await returnToCurrentChatWindow();
+  }
 };
 const restoreScriptGuideCache = async () => {
   const cache = await readScriptGuideCacheFromSessionDb();
@@ -733,6 +779,51 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
+:global(.auto-reply-ready-dialog) {
+  width: min(440px, calc(100vw - 32px));
+  border-radius: 12px;
+}
+
+:global(.auto-reply-ready-dialog .el-message-box__title) {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+:global(.auto-reply-ready-dialog .el-message-box__message) {
+  padding-top: 4px;
+}
+
+:global(.auto-reply-ready-content) {
+  color: #4b5563;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+:global(.auto-reply-ready-content p) {
+  margin: 8px 0;
+}
+
+:global(.auto-reply-ready-content strong) {
+  color: #1f2937;
+}
+
+:global(.auto-reply-ready-lead) {
+  margin-top: 0 !important;
+  color: #374151;
+}
+
+:global(.auto-reply-ready-status span) {
+  color: #16a34a;
+  font-weight: 600;
+}
+
+:global(.auto-reply-ready-dialog .el-message-box__btns .el-button--primary) {
+  min-width: 96px;
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
 .script-guide-panel {
   display: flex;
   flex-direction: column;

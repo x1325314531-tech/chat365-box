@@ -276,7 +276,9 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
 
   for (const accountId of accounts) {
     const result = await readScriptGuidePersonaConfigFromDb(accountId, normalizedConversationId);
-    if (result?.cache?.autoReply === true) return result;
+    // 当前账号、当前会话只要已经保存过配置，无论 autoReply 是 true 还是 false，
+    // 都必须作为最终结果，不能在 false 时继续回退命中其他账号的旧 true 配置。
+    if (result?.cache) return result;
   }
 
   try {
@@ -284,11 +286,13 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
       tableName: SCRIPT_GUIDE_CONFIG_TABLE
     });
     const row = Array.isArray(rows)
-      ? rows.find((item) => (
-        String(item?.platform || '') === 'FaceBook'
-        && String(item?.session_id || '') === normalizedConversationId
-        && parseScriptGuidePersonaConfig(item?.config_json)?.autoReply === true
-      ))
+      ? rows
+        .filter((item) => (
+          String(item?.platform || '') === 'FaceBook'
+          && String(item?.session_id || '') === normalizedConversationId
+          && parseScriptGuidePersonaConfig(item?.config_json)
+        ))
+        .sort((a, b) => Number(b?.updated_at || 0) - Number(a?.updated_at || 0))[0]
       : null;
     if (row) {
       const cache = parseScriptGuidePersonaConfig(row.config_json);
@@ -304,7 +308,7 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
 
   for (const accountId of accounts) {
     const cache = readScriptGuidePersonaConfig(accountId, normalizedConversationId);
-    if (cache?.autoReply === true) {
+    if (cache) {
       return {
         cache,
         accountId,
@@ -321,7 +325,7 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
     try {
       const raw = localStorage.getItem(cacheKey);
       const cache = raw ? JSON.parse(raw) : null;
-      if (cache?.autoReply !== true) continue;
+      if (!cache) continue;
       const accountId = cacheKey.slice(keyPrefix.length, -keySuffix.length);
       return { cache, accountId, cacheKey };
     } catch (_) {}
@@ -464,12 +468,27 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
     for (const reply of replyQueue) {
       // 接口返回多条回复时，每条都按自己的 delayMs 等待后再发送。
       await delay(reply.delayMs);
+      // 接口请求期间用户可能已经关闭自动回复；发送前重新读取当前会话配置，
+      // 避免在途请求继续把旧回复发出去。
+      const latestConfig = await resolveScriptGuidePersonaConfig(
+        [payloadAccountId, currentAccountId, localAccountId],
+        conversationId
+      );
+      if (latestConfig?.cache?.autoReply !== true) return;
       await sendPersonaGuideReplyToFacebook(cardId, reply.content);
     }
   } catch (error) {
     console.error(`${LOG_PREFIX} persona auto reply failed:`, error);
   } finally {
     window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
+  }
+};
+
+const handleScriptGuideMainPush = (_event, payload) => {
+  if (String(payload?.platform || '').toLowerCase() !== 'facebook') return;
+  console.log('[FaceBook.vue] script-guide-main-push:', payload);
+  if (payload?.action === 'persona-auto-reply-unread') {
+    handleFacebookUnreadPersonaAutoReply(payload);
   }
 };
 
@@ -1133,13 +1152,7 @@ onMounted(() => {
     sessionChatIdFromUrl.value = String(nextSessionChatId || '');
   });
 
-  ipc.removeAllListeners('facebook-main-push');
-  ipc.on('facebook-main-push', (_event, payload) => {
-    console.log('[FaceBook.vue] facebook-main-push:', payload);
-    if (payload?.action === 'persona-auto-reply-unread') {
-      handleFacebookUnreadPersonaAutoReply(payload);
-    }
-  });
+  ipc.on('script-guide-main-push', handleScriptGuideMainPush);
 
   ipc.on('webview-url-changed', handleWebUrlChanged);
 
@@ -1160,10 +1173,10 @@ watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], 
 
 onBeforeUnmount(() => {
   ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
-  // ipc.removeAllListeners('facebook-main-push');
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
+  ipc.removeListener('script-guide-main-push', handleScriptGuideMainPush);
   ipc.removeListener('webview-url-changed', handleWebUrlChanged);
 });
 

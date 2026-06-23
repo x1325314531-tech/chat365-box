@@ -89,24 +89,35 @@ const Notification = {
                 cancelButtonText: '取消',
                 type,
             }
-        ).finally(() => {
-            ipc.invoke('controller.window.restoreActiveViews');
-        });
+        ).finally(() => ipc.invoke('controller.window.restoreActiveViews'));
     },
 
     // 警告提示框
-    alert({ message = '这是一个警告', title = '警告', type = 'warning' }) {
+    alert({
+        message = '这是一个警告',
+        title = '警告',
+        type = 'warning',
+        confirmButtonText = '确定',
+        dangerouslyUseHTMLString = false,
+        customClass = '',
+        closeOnClickModal = false,
+        closeOnPressEscape = true,
+        showClose = true,
+    }) {
         ipc.invoke('controller.window.hideWindow');
         return ElMessageBox.alert(
             message,
             title,
             {
-                confirmButtonText: '确定',
+                confirmButtonText,
                 type,
+                dangerouslyUseHTMLString,
+                customClass,
+                closeOnClickModal,
+                closeOnPressEscape,
+                showClose,
             }
-        ).finally(() => {
-            ipc.invoke('controller.window.restoreActiveViews');
-        });
+        ).finally(() => ipc.invoke('controller.window.restoreActiveViews'));
     },
 
     // 提示框

@@ -7,18 +7,6 @@
 
   const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-  const waitUntil = async (predicate, { timeoutMs = 8000, intervalMs = 150 } = {}) => {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      try {
-        const result = predicate();
-        if (result) return result;
-      } catch (_) {}
-      await delay(intervalMs);
-    }
-    return null;
-  };
-
   const sendFacebookPlainTextMessage = async (text) => {
     const content = String(text || '').trim();
     if (!content) return false;
@@ -56,157 +44,6 @@
   ctx.sendFacebookPlainTextMessage = sendFacebookPlainTextMessage;
   ctx.applyFacebookDraftText = applyFacebookDraftText;
 
-  const processedUnreadAutoReplyChatIds = new Map();
-  const UNREAD_AUTO_REPLY_DEDUPE_MS = 1000 * 60;
-  let unreadAutoReplyRunning = false;
-  let unreadAutoReplyTimer = null;
-  let currentChatAutoReplyTimer = null;
-  let currentChatAutoReplyState = {
-    chatId: '',
-    historySignature: '',
-  };
-
-  const pruneUnreadAutoReplyDedupe = () => {
-    const now = Date.now();
-    processedUnreadAutoReplyChatIds.forEach((time, chatId) => {
-      if (now - time > UNREAD_AUTO_REPLY_DEDUPE_MS) processedUnreadAutoReplyChatIds.delete(chatId);
-    });
-  };
-
-  const buildUnreadPersonaHistory = () => {
-    if (typeof ctx.getLatestConversationMessageTexts !== 'function') return [];
-    try {
-      const list = ctx.getLatestConversationMessageTexts(10, {
-        filterPureEmoji: true,
-        filterPureNumber: false,
-      });
-      return Array.isArray(list) ? list : [];
-    } catch (_) {
-      return [];
-    }
-  };
-
-  const buildPersonaHistorySignature = (history) => {
-    try {
-      return JSON.stringify(
-        (Array.isArray(history) ? history : []).map((item) => ({
-          type: String(item?.type || ''),
-          content: String(item?.content || '').trim(),
-        }))
-      );
-    } catch (_) {
-      return '';
-    }
-  };
-
-  const pushCurrentChatPersonaAutoReply = (chatId, history) => {
-    ipc.send('facebook-main-push', {
-      action: 'persona-auto-reply-unread',
-      source: 'current-chat-incoming',
-      platform: 'FaceBook',
-      chatId,
-      conversationId: chatId,
-      userId: String(ctx.getContent_UserId?.() || '').trim(),
-      friendId: String(ctx.getContent_FriendId_CurrentChat?.() || '').trim(),
-      friendName: String(ctx.getContent_FriendName_CurrentChat?.() || '').trim(),
-      history,
-    });
-  };
-
-  const processCurrentChatIncomingPersonaAutoReply = async () => {
-    const chatId = String(ctx.getContent_ChatId_CurrentChat?.() || '').trim();
-    if (!chatId) {
-      currentChatAutoReplyState = { chatId: '', historySignature: '' };
-      return;
-    }
-
-    const history = buildUnreadPersonaHistory();
-    const signature = buildPersonaHistorySignature(history);
-
-    if (currentChatAutoReplyState.chatId !== chatId) {
-      // 当前联系人没有历史消息时也要记录空基线，否则第一条新消息会被当成初始化状态吞掉。
-      currentChatAutoReplyState = { chatId, historySignature: signature };
-      return;
-    }
-
-    if (!history.length || !signature) return;
-    if (currentChatAutoReplyState.historySignature === signature) return;
-    currentChatAutoReplyState.historySignature = signature;
-
-    const latest = history[history.length - 1];
-    if (latest?.type !== 'user' || !String(latest?.content || '').trim()) return;
-    pushCurrentChatPersonaAutoReply(chatId, history);
-  };
-
-  const processOneUnreadPersonaAutoReply = async () => {
-    if (unreadAutoReplyRunning) return;
-    pruneUnreadAutoReplyDedupe();
-    const items =
-      typeof ctx.getElements_UnreadFriendListItem === 'function'
-        ? ctx.getElements_UnreadFriendListItem()
-        : [];
-    const target = items.find((item) => {
-      const chatId = ctx.getContent_ChatId_ByFriendListItem?.(item);
-      return chatId && !processedUnreadAutoReplyChatIds.has(String(chatId));
-    });
-    if (!target) return;
-
-    const chatId = String(ctx.getContent_ChatId_ByFriendListItem?.(target) || '').trim();
-    if (!chatId) return;
-    processedUnreadAutoReplyChatIds.set(chatId, Date.now());
-    unreadAutoReplyRunning = true;
-    try {
-      target.scrollIntoView?.({ block: 'center' });
-      target.click?.();
-      const openedChatId = await waitUntil(
-        () => String(ctx.getContent_ChatId_CurrentChat?.() || '').trim() === chatId && chatId,
-        { timeoutMs: 10000, intervalMs: 200 }
-      );
-      if (!openedChatId) return;
-      await waitUntil(
-        () => {
-          const history = buildUnreadPersonaHistory();
-          return history.length ? history : null;
-        },
-        { timeoutMs: 6000, intervalMs: 300 }
-      );
-      ipc.send('facebook-main-push', {
-        action: 'persona-auto-reply-unread',
-        platform: 'FaceBook',
-        chatId,
-        conversationId: chatId,
-        userId: String(ctx.getContent_UserId?.() || '').trim(),
-        friendId: String(ctx.getContent_FriendId_CurrentChat?.() || '').trim(),
-        friendName: String(ctx.getContent_FriendName_CurrentChat?.() || '').trim(),
-        history: buildUnreadPersonaHistory(),
-      });
-    } catch (error) {
-      console.error('[FaceBook_9_ServiceBind] unread persona auto reply failed:', error);
-    } finally {
-      unreadAutoReplyRunning = false;
-    }
-  };
-
-  const setupUnreadPersonaAutoReply = () => {
-    if (unreadAutoReplyTimer) return;
-    unreadAutoReplyTimer = window.setInterval(() => {
-      processOneUnreadPersonaAutoReply().catch((error) => {
-        console.error('[FaceBook_9_ServiceBind] unread persona auto reply tick failed:', error);
-      });
-    }, 3000);
-    processOneUnreadPersonaAutoReply().catch(() => {});
-  };
-
-  const setupCurrentChatIncomingPersonaAutoReply = () => {
-    if (currentChatAutoReplyTimer) return;
-    currentChatAutoReplyTimer = window.setInterval(() => {
-      processCurrentChatIncomingPersonaAutoReply().catch((error) => {
-        console.error('[FaceBook_9_ServiceBind] current chat persona auto reply tick failed:', error);
-      });
-    }, 1200);
-    processCurrentChatIncomingPersonaAutoReply().catch(() => {});
-  };
-
   let servicesStarted = false;
   const startServices = () => {
     if (servicesStarted) return;
@@ -220,8 +57,7 @@
     ctx.setupFriendListPersonaSync?.();
     ctx.renderHeaderTranslateHint?.(false);
     ctx.getContent_UnreadChatId?.();
-    setupUnreadPersonaAutoReply();
-    setupCurrentChatIncomingPersonaAutoReply();
+    ctx.setupScriptGuideAutoReply?.();
   }; 
 
   const startServicesWhenPageReady = () => {
