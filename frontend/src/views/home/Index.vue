@@ -275,28 +275,40 @@ function onDbgTap() {
     heightPercent: 70,
     initialScript: `
 (async () => {
-  //案例：获取信息：会话ID
+  //【案例】获取信息：会话ID、平台、平台URL
   const cardId = String(window.electronAPI?.cardId || '');
-  console.log('打印cardId', cardId);
-  //案例：获取信息：用户信息
-  const userInfo :await window.electronAPI.getUserInfo(),
+  const platform = String(window.electronAPI?.platform || '');
+  const platformUrl = String(window.electronAPI?.platformUrl || '');
+  const sessionMeta = await window.electronAPI?.getSessionMeta();
+  console.log('打印cardId', sessionMeta);
+  //【案例】获取信息：用户信息
+  const userInfo =await window.electronAPI?.getUserInfo();
   console.log('打印userInfo', userInfo);
-  //案例：执行命令：通知
+  //【案例】执行命令：通知在线
   const payload_notifyOnline = {
-        platform: 'Zalo',
+        platform: platform,
         online: true,
         avatarUrl:  'https://chat365.cc/assets/logo-V5M0TWog.png',
         //myPhone,
         unreadCount: 66,
         cardId: String(window.electronAPI?.cardId || ''),
   };
-  await window.electronAPI.notifyOnline(payload_notifyOnline);
-  
+  await window.electronAPI?.notifyOnline(payload_notifyOnline);
+  //【案例】执行命令：消息通知
+  await window.electronAPI?.showNotification?.({
+    message: '无语音翻译权限，请联系管理员开启',
+    type: 'is-danger',
+    duration: 3000,
+  });
+  //【输出】返回结果
   return {
     ok: true,
     href: String(window.location && window.location.href || ''),
     title: String(document.title || ''),
     cardId: cardId,
+    platform: platform,
+    platformUrl: platformUrl,
+    sessionMeta: sessionMeta,
     userInfo :userInfo,
     payload_notifyOnline:payload_notifyOnline,
   };

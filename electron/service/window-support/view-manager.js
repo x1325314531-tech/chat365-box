@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const { buildChat365AdditionalArguments } = require('../../lib/chat365-session-meta');
 const { BrowserWindow, WebContentsView } = require('electron');
 const { logger: Log } = require('ee-core/log');
 const { resolveMainWindow } = require('../../lib/main-window');
@@ -267,23 +268,19 @@ function resolvePreloadPath(platform) {
   const fileName = PRELOAD_FILE_BY_PLATFORM[key] || DEFAULT_PRELOAD_FILE;
   return path.join(__dirname, '../../preload', fileName);
 }
-/**创建 WebContentsView 时，无法显示注入 cardId 参数！
- * 所以需要借助 additionalArguments 注入 cardId 参数，然后在 preload/bridge.js 中读取 cardId。
- * additionalArguments 是 WebContentsView 的配置参数，用于注入额外的参数。
- * 另外全局变量：
- * view.__chat365_cardId  
- * view.__chat365_platform
- * view.__chat365_platform_url
+/**创建 WebContentsView 时，通过 additionalArguments 注入会话元数据，preload 中读取并暴露给页面脚本。
+ * 主进程 view 上同时挂载 __chat365_*，与 argv 注入值在创建时一致；platform_url 变更后可走 getSessionMeta IPC 取最新值。
  */
 function createWebView(cardId, platform, platformUrl) {
   const safeCardId = String(cardId || '').trim();
   const safePlatform = String(platform || '').trim();
+  const safePlatformUrl = String(platformUrl || '').trim();
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
       devTools: true,
       partition: `persist:${safeCardId}`,
-      additionalArguments: safeCardId ? [`--chat365-card-id=${safeCardId}`] : [],
+      additionalArguments: buildChat365AdditionalArguments(safeCardId, safePlatform, safePlatformUrl),
       nodeIntegration: false,
       contextIsolation: true,
       preload: resolvePreloadPath(platform),
@@ -291,7 +288,7 @@ function createWebView(cardId, platform, platformUrl) {
   });
   view.__chat365_cardId = safeCardId;
   view.__chat365_platform = safePlatform;
-  view.__chat365_platform_url = String(platformUrl || '').trim();
+  view.__chat365_platform_url = safePlatformUrl;
   bindSessionNetworkErrorPage(view, safeCardId);
   loadingWave_bindSessionLoadingWaveListeners(view, safeCardId, { resolveMainWindow });
   return view;
