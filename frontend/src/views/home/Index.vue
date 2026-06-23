@@ -133,7 +133,7 @@ const menuItems = ref([
   { id: 'zalo', name: 'Zalo', icon: zaloIcon, path: '/home/zalo', unreadCount: 0 },
   { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
 
-  { id: 'browser', name: '浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta:false},
+  { id: 'browser', name: 'Browser', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta:false},
   
 ]);
 
@@ -296,7 +296,7 @@ function onDbgTap() {
   await window.electronAPI?.notifyOnline(payload_notifyOnline);
   //【案例】执行命令：消息通知
   await window.electronAPI?.showNotification?.({
-    message: '无语音翻译权限，请联系管理员开启',
+    message: '收到消息：'+sessionMeta?.cardId,
     type: 'is-danger',
     duration: 3000,
   });
