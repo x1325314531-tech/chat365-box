@@ -81,7 +81,7 @@
       class="persona-drawer-container"
       :style="{ order: isMaximized ? 1 : 3 }"
     >
-      <UserPersonaMessenger
+      <UserPersonaLine
         v-if="currentCardId"
         :chat-id="currentCardId"
         :conversation-id="sessionChatIdFromUrl"
@@ -130,7 +130,7 @@ import AsideCard from '@/views/platform/AsideCard.vue';
 import SessionSettings from '@/views/components/SessionSettings.vue';
 import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
-import UserPersonaMessenger from "@/views/drawerRight/UserPersona/UserPersonaMessenger.vue";
+import UserPersonaLine from "@/views/drawerRight/UserPersona/UserPersonaLine.vue";
 import ScriptGuide from '@/views/scriptGuide/index.vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
@@ -231,35 +231,19 @@ const jsOnActiveCard = async (code, emptyTip = '请先在左侧选择一个 Line
   });
 };
 
-const parseLineThreadIdFromUrl = (href) => {
-  const s = String(href || '').trim();
-  if (!s) return '';
-  try {
-    const u = new URL(s);
-    const p = u.pathname || '';
-    const m = p.match(/\/(?:messages\/(?:e2ee\/)?t\/|t\/)?(\d{8,})(?:\/|$)/i);
-    if (m && m[1]) return String(m[1]).trim();
-    const q = u.searchParams.get('conversation_id') || u.searchParams.get('cid') || u.searchParams.get('thread_id');
-    if (q) return String(q).trim();
-  } catch (_) {
-    const m = s.match(/\/(?:messages\/(?:e2ee\/)?t\/|t\/)?(\d{8,})(?:\/|$)/i);
-    if (m) return String(m[1]).trim();
-  }
-  return '';
-};
-
 const syncThreadFromActiveWebviewForPersona = async () => {
   const jsRes = await jsOnActiveCard(`(() => {
     try {
-      return { ok: true, href: String(window.location && window.location.href || '') };
+      const ctx = window.__chat365_line_ctx;
+      const chatId = String(ctx?.getContent_ChatId_CurrentChat?.() || '').trim();
+      return { ok: !!chatId, chatId };
     } catch (e) {
-      return { ok: false, href: '' };
+      return { ok: false, chatId: '' };
     }
   })()`);
   if (!jsRes?.status) return;
   const d = jsRes.data;
-  const href = d && typeof d === 'object' && d.href != null ? String(d.href) : '';
-  const tid = parseLineThreadIdFromUrl(href);
+  const tid = d && typeof d === 'object' && d.chatId != null ? String(d.chatId).trim() : '';
   if (!tid) return;
   sessionChatIdFromUrl.value = tid;
 };
@@ -741,9 +725,9 @@ onMounted(() => {
   });
 
   ipc.on('chat-id-change', (_event, data) => {
-    const raw = String(data?.conversationId || data?.chatId || '').trim();
-    // 主进程 chat-id-change 可能优先带 sessionKey；这里只接收纯数字会话 ID。
-    if (!raw || !/^\d{8,}$/.test(raw)) return;
+    const raw = String(data?.chatId || data?.conversationId || '').trim();
+    // Line 会话 ID 是 MID（通常以 U 开头），不能沿用 Facebook 的纯数字线程规则。
+    if (!raw || raw.startsWith('line_')) return;
     const nextCardId = data?.cardId || currentCardId.value;
     currentCardId.value = String(nextCardId || '');
     sessionChatIdFromUrl.value = raw;
