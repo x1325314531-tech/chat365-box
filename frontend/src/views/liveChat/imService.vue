@@ -105,6 +105,9 @@ let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
 const processingIncomingMessageKeys = new Set();
 let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
+// 按插件记录已经见过的会话。首次加载只建立基线；后续新增会话自动开启文件上传权限。
+const knownSessionIdsByPlugin = new Map();
+const enablingUploadSessionIds = new Set();
 // 窗口最大化状态追踪
 const isMaximized = ref(false);
 const RIGHT_SIDEBAR_WIDTH = 70;
@@ -161,7 +164,8 @@ const remarkForm = reactive({
   sessionId: null,
   remark: ''
 });
-const fileSwitch = ref(false);
+// 插件端发送图片权限默认开启；只有接口明确返回关闭状态时才关闭。
+const fileSwitch = ref(true);
 
 const translationDrawerVisible = ref(false);
 const drawerTranslateSettingTarget = ref('send');
@@ -881,11 +885,51 @@ const persistTranslateSettingCache = (sessionId) => {
   }
 };
 
+const enableUploadForNewSessions = async (pluginKey, sessionList = []) => {
+  const key = String(pluginKey || 'default');
+  const nextIds = new Set(
+    (Array.isArray(sessionList) ? sessionList : [])
+      .map((session) => String(session?.id || '').trim())
+      .filter(Boolean)
+  );
+  const knownIds = knownSessionIdsByPlugin.get(key);
+
+  // 进入插件时只记录现有会话，避免把用户以前明确关闭的会话重新打开。
+  if (!knownIds) {
+    knownSessionIdsByPlugin.set(key, nextIds);
+    return;
+  }
+
+  const newIds = [...nextIds].filter(
+    (sessionId) => !knownIds.has(sessionId) && !enablingUploadSessionIds.has(sessionId)
+  );
+  knownSessionIdsByPlugin.set(key, nextIds);
+
+  await Promise.all(newIds.map(async (sessionId) => {
+    enablingUploadSessionIds.add(sessionId);
+    try {
+      await allowUpload(sessionId);
+      if (String(activeSession.value?.id || '') === sessionId) {
+        fileSwitch.value = true;
+      }
+    } catch (error) {
+      console.error('新会话默认开启上传权限失败:', sessionId, error);
+      // 下次刷新列表时允许再次尝试。
+      knownSessionIdsByPlugin.get(key)?.delete(sessionId);
+    } finally {
+      enablingUploadSessionIds.delete(sessionId);
+    }
+  }));
+};
+
 // 业务方法
 const loadSessions = async (params = {}) => {
   if (!getToken()) return; // 账号已退出，不发起请求
   const res = await getLatestSessionList(params);
-  sessions.value = res.data || [];
+  const nextSessions = res.data || [];
+  const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
+  await enableUploadForNewSessions(pluginKey, nextSessions);
+  sessions.value = nextSessions;
   syncActivePluginUnreadCount();
   return sessions.value;
 };
@@ -969,7 +1013,7 @@ const clearActiveConversation = () => {
   messages.value = [];
   senderNameMap.value = {};
   messageText.value = '';
-  fileSwitch.value = false;
+  fileSwitch.value = true;
   pagination.pageNum = 1;
   pagination.hasMore = true;
   pagination.loading = false;
@@ -1080,11 +1124,23 @@ const handlenfileSwitch = async (val) => {
 
 const handlenfileSwitchRefresh = async (session) => {
   if (!session || !session.id) return;
+  const sessionId = String(session.id);
   try {
     const res = await canUpload(session.id);
-    fileSwitch.value = !!(res.data);
+    if (String(activeSession.value?.id || '') !== sessionId) return;
+    const value = res?.data;
+    fileSwitch.value = !(
+      value === false ||
+      value === 0 ||
+      String(value).trim().toLowerCase() === 'false' ||
+      String(value).trim() === '0'
+    );
   } catch (e) {
     console.error('获取上传权限失败:', e);
+    // 查询失败时保留默认开启状态，避免接口异常把开关误显示为关闭。
+    if (String(activeSession.value?.id || '') === sessionId) {
+      fileSwitch.value = true;
+    }
   }
 };
 

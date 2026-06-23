@@ -12,7 +12,14 @@
 
             <div class="file-label">是否允许插件端发图片</div>
             <div class="file-switch">
-              <el-switch v-model="fileSwitch" class="ml-2" @change="handlenfileSwitch" style="--el-switch-on-color: #13ce66; --el-switch-off-color: #ff4949"/> 
+              <el-switch
+                v-model="fileSwitch"
+                :active-value="true"
+                :inactive-value="false"
+                class="ml-2"
+                @change="handlenfileSwitch"
+                style="--el-switch-on-color: #13ce66; --el-switch-off-color: #ff4949"
+              />
             </div>
             <div class="file-refresh">
               <el-button :icon="Refresh" class="custom-refresh-btn" circle @click="handlenfileSwitchRefresh(activeSession)"></el-button>
