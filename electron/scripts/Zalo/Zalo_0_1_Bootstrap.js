@@ -292,16 +292,105 @@
     );
   };
 
+  const ZALO_IMAGE_TRANSLATE_WRAP_ATTR = 'data-chat365-zalo-image-translate-wrap';
+
+  const getMsgItemImage = (messageItem) => {
+    if (!messageItem || typeof messageItem.querySelector !== 'function') return null;
+    if (isMsgItemVoice(messageItem)) return null;
+    try {
+      const isPhotoImage = (img) => {
+        if (!img || !messageItem.contains(img)) return false;
+        if (img.closest(`[${ZALO_IMAGE_TRANSLATE_WRAP_ATTR}="1"]`)) return false;
+        if (img.closest('.react-icon, .reaction-emoji-list, .emoji-sizer, .msg-reaction-icon')) return false;
+        if (img.closest('.zavatar, [idelement="avatar"], .avatar')) return false;
+        const width = Number(
+          img.getAttribute('width') ||
+            Math.round(img.getBoundingClientRect?.().width || 0) ||
+            img.naturalWidth ||
+            0,
+        );
+        const height = Number(
+          img.getAttribute('height') ||
+            Math.round(img.getBoundingClientRect?.().height || 0) ||
+            img.naturalHeight ||
+            0,
+        );
+        return width >= 80 && height >= 80;
+      };
+
+      const photoRoot = messageItem.querySelector(
+        '[data-id="div_SentMsg_Photo"], [data-id="div_LastSentMsg_Photo"], .chatImageMessage--audit, .photo-message-v2, .img-msg-v2',
+      );
+      if (photoRoot) {
+        const img =
+          photoRoot.querySelector('img.zimg-el[data-z-element-type="image"]') ||
+          photoRoot.querySelector('img.zimg-el');
+        if (isPhotoImage(img)) return img;
+      }
+
+      const imgs = Array.from(
+        messageItem.querySelectorAll('img.zimg-el[data-z-element-type="image"], img.zimg-el'),
+      ).filter(isPhotoImage);
+      return imgs[0] || null;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const isMsgItemImage = (messageItem) => !!getMsgItemImage(messageItem);
+
+  const isMsgItemVoice = (messageItem) => {
+    if (!messageItem || typeof messageItem.querySelector !== 'function') return false;
+    return !!messageItem.querySelector(
+      '.voice-message-old, .voice-message-normal-old, [id^="voice-mCntr_"], .voice-message-normal-old__player-control-wrapper',
+    );
+  };
+
+  const getMsgItemVoiceEl = (messageItem) => {
+    if (!messageItem) return null;
+    return (
+      messageItem.querySelector('.voice-message-old') ||
+      messageItem.querySelector('[id^="voice-mCntr_"]') ||
+      messageItem.querySelector('.voice-message-normal-old')?.closest?.('.voice-message-old') ||
+      messageItem.querySelector('.voice-message-normal-old')
+    );
+  };
+
+  const getZaloVoiceBlobUrl = (messageItem) => {
+    if (typeof window.getZaloVoiceBlobUrlFromMessageItem === 'function') {
+      return String(window.getZaloVoiceBlobUrlFromMessageItem(messageItem) || '').trim();
+    }
+    const voiceEl = messageItem?.querySelector?.('.voice-message-normal-old');
+    const id = String(voiceEl?.id || voiceEl?.getAttribute?.('id') || '').trim();
+    return id.startsWith('blob:') ? id : '';
+  };
+
   const getZaloConversationMessageItems = () => {
     const root = document.querySelector('#messageViewScroll') || document.querySelector('#messageView');
     if (!root) return [];
-    return Array.from(root.querySelectorAll('.chat-message[data-component="bubble-message"], .chat-message.chat-message-v2')).filter(
-      (item) => {
-        const textEl = getMsgItemTextEl(item);
-        const text = String(textEl?.textContent || '').trim();
-        return text && !shouldSkipMessageText(text);
-      },
-    );
+    const itemSet = new Set();
+    Array.from(
+      root.querySelectorAll('.chat-message[data-component="bubble-message"], .chat-message.chat-message-v2'),
+    ).forEach((item) => {
+      if (isMsgItemImage(item) || isMsgItemVoice(item)) {
+        itemSet.add(item);
+        return;
+      }
+      const textEl = getMsgItemTextEl(item);
+      const text = String(textEl?.textContent || '').trim();
+      if (text && !shouldSkipMessageText(text)) itemSet.add(item);
+    });
+    Array.from(root.querySelectorAll('img.zimg-el[data-z-element-type="image"], img.zimg-el')).forEach((img) => {
+      const item = img.closest('.chat-message[data-component="bubble-message"], .chat-message.chat-message-v2');
+      if (item && isMsgItemImage(item)) itemSet.add(item);
+    });
+    Array.from(
+      root.querySelectorAll('.voice-message-old, .voice-message-normal-old, [id^="voice-mCntr_"]'),
+    ).forEach((node) => {
+      const item = node.closest('.chat-message[data-component="bubble-message"], .chat-message.chat-message-v2');
+      if (item && isMsgItemVoice(item)) itemSet.add(item);
+    });
+    return Array.from(itemSet);
   };
 
   const getMessageDirection = (messageItem) => {
@@ -375,9 +464,41 @@
   ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
   ctx.getContent_AllChatId = getContent_AllChatId;
   ctx.collectPersonaKeysForConversation = collectPersonaKeysForConversation;
+  let accountInfoCache = null;
+  const normalizeAccountInfoPayload = (res) => {
+    if (!res || typeof res !== 'object') return null;
+    const ok = res.status === true || res.code === 200;
+    const data = res.data;
+    if (data && typeof data === 'object' && !Array.isArray(data) && ok) return data;
+    return null;
+  };
+
+  const fetchAccountInfo = async (opts = {}) => {
+    const force = !!opts?.force;
+    if (!force && accountInfoCache) return accountInfoCache;
+    try {
+      const res =
+        typeof window.electronAPI?.getUserInfo === 'function'
+          ? await window.electronAPI.getUserInfo()
+          : await ctx.invokeWithPlatform('controller.login.getUserInfo', {});
+      const data = normalizeAccountInfoPayload(res);
+      if (data) {
+        accountInfoCache = data;
+        return accountInfoCache;
+      }
+    } catch (_) {}
+    return accountInfoCache;
+  };
+
   ctx.getZaloConversationMessageItems = getZaloConversationMessageItems;
   ctx.getMsgItemTextEl = getMsgItemTextEl;
+  ctx.getMsgItemImage = getMsgItemImage;
+  ctx.isMsgItemImage = isMsgItemImage;
+  ctx.isMsgItemVoice = isMsgItemVoice;
+  ctx.getMsgItemVoiceEl = getMsgItemVoiceEl;
+  ctx.getZaloVoiceBlobUrl = getZaloVoiceBlobUrl;
   ctx.getMessageDirection = getMessageDirection;
+  ctx.fetchAccountInfo = fetchAccountInfo;
   ctx.isPureNumberText = isPureNumberText;
   ctx.isPureEmojiText = isPureEmojiText;
   ctx.shouldSkipTranslateContent = shouldSkipTranslateContent;
