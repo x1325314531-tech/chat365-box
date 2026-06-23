@@ -1319,13 +1319,19 @@
     true
   );
 
-  ctx.sendFacebookNativeComposerText = async (text) => {
+  ctx.sendFacebookNativeComposerText = async (text, typingMs = 80) => {
+    console.log( '---sendFacebookNativeComposerText', typingMs);
+    
     const content = String(text || '').trim();
     if (!content) return false;
     const composer = getFacebookComposerElement() || ctx.getElement_ChatInput?.();
     if (!composer) return false;
     const ready = await ensureTranslatedTextReadyToSend(null, composer, content);
     if (!ready) return false;
+    const waitTypingMs = Math.max(0, Number(typingMs) || 0);
+    if (waitTypingMs > 0) {
+      await delay(waitTypingMs);
+    }
     let sendBtn = null;
     for (let i = 0; i < 16; i++) {
       sendBtn = getElement_ChatSendBtn();

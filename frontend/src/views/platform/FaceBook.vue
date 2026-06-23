@@ -378,17 +378,19 @@ const extractPersonaGuideReplyQueue = (data) => {
       .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
       .map((item) => ({
         content: String(item?.content || '').trim(),
-        delayMs: Math.max(0, Number(item?.delayMs) || 0)
+        delayMs: Math.max(0, Number(item?.delayMs) || 0),
+        typingMs: Math.max(0, Number(item?.typingMs) || 0),
       }))
       .filter((item) => item.content);
   }
   return extractPersonaGuideSuggestions(data).map((content) => ({
     content,
-    delayMs: Math.max(0, Number(data?.delayMs) || 0)
+    delayMs: Math.max(0, Number(data?.delayMs) || 0),
+    typingMs: Math.max(0, Number(data?.typingMs) || 0),
   }));
 };
 
-const sendPersonaGuideReplyToFacebook = async (cardId, text) => {
+const sendPersonaGuideReplyToFacebook = async (cardId, text, typingMs) => {
   const content = String(text || '').trim();
   const targetCardId = String(cardId || '').trim();
   if (!targetCardId || !content) return { status: false, message: 'empty cardId or content' };
@@ -398,7 +400,7 @@ const sendPersonaGuideReplyToFacebook = async (cardId, text) => {
       if (!ctx) return { ok: false, message: 'facebook ctx missing' };
       const send = ctx.sendFacebookPlainTextMessage || ctx.sendFacebookNativeComposerText;
       if (typeof send !== 'function') return { ok: false, message: 'facebook sender missing' };
-      const ok = await send(${JSON.stringify(content)});
+      const ok = await send(${ JSON.stringify(content) }, ${typingMs});
       return { ok: !!ok };
     }).catch((error) => ({
       ok: false,
@@ -467,7 +469,9 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
     if (!cardId) return;
     for (const reply of replyQueue) {
       // 接口返回多条回复时，每条都按自己的 delayMs 等待后再发送。
+      console.log('延迟', reply.delayMs);
       await delay(reply.delayMs);
+      console.log("2秒后执行：计时结束！");
       // 接口请求期间用户可能已经关闭自动回复；发送前重新读取当前会话配置，
       // 避免在途请求继续把旧回复发出去。
       const latestConfig = await resolveScriptGuidePersonaConfig(
@@ -475,7 +479,7 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
         conversationId
       );
       if (latestConfig?.cache?.autoReply !== true) return;
-      await sendPersonaGuideReplyToFacebook(cardId, reply.content);
+      await sendPersonaGuideReplyToFacebook(cardId, reply.content, reply.typingMs );
     }
   } catch (error) {
     console.error(`${LOG_PREFIX} persona auto reply failed:`, error);

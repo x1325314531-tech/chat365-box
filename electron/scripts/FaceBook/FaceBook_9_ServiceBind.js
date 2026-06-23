@@ -7,11 +7,13 @@
 
   const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-  const sendFacebookPlainTextMessage = async (text) => {
+  const sendFacebookPlainTextMessage = async (text, typingMs) => {
+    console.log('acebookPlainTextMessage', text,typingMs);
+    
     const content = String(text || '').trim();
     if (!content) return false;
     if (typeof ctx.sendFacebookNativeComposerText === 'function') {
-      return ctx.sendFacebookNativeComposerText(content);
+      return ctx.sendFacebookNativeComposerText(content, typingMs);
     }
     const initialSendBtn = ctx.getElement_ChatSendBtn?.();
     const composer = ctx.getFacebookComposerElement?.(initialSendBtn) || ctx.getElement_ChatInput?.();
@@ -20,7 +22,7 @@
     if (typeof replace !== 'function') return false;
     const ok = await replace(composer, content);
     if (!ok) return false;
-    await delay(180);
+    await delay(typingMs);
     const sendBtn = ctx.getElement_ChatSendBtn?.() || initialSendBtn;
     if (!sendBtn?.click) return false;
     sendBtn.click();
