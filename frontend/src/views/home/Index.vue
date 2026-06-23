@@ -19,7 +19,7 @@
                 v-if="!isPlacedTop"
                 class="box-item"
                 effect="dark"
-                :content="item.isBeta ? `${item.name}（公测）` : item.name"
+                :content="item.isBeta ? `${item.name}（BETA）` : item.name"
                 placement="right-start"
               >
                 <el-icon><img :src="item.icon" class="platform-svg" draggable="false"></el-icon>
@@ -28,11 +28,11 @@
                 <img
                   :src="item.icon"
                   class="platform-svg"
-                  :title="item.isBeta ? `${item.name}（公测）` : item.name"
+                  :title="item.isBeta ? `${item.name}（BETA）` : item.name"
                   draggable="false"
                 >
               </el-icon>
-              <span v-if="item.isBeta" class="platform-beta-tag" title="公测">公测</span>
+              <span v-if="item.isBeta" class="platform-beta-tag" title="BETA">BETA</span>
             </div>
           </el-badge>
         </div>
@@ -119,7 +119,7 @@ const ipcApiRoute = {
 // 支持的平台列表
 const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser', 'TikTok', 'X'];
 
-// 菜单项配置；isBeta 为 true 时在图标旁显示公测角标
+// 菜单项配置；isBeta 为 true 时在图标旁显示BETA角标
 const menuItems = ref([
   { id: 'home', name: 'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
   { id: 'liveChat', name: 'TalkNow', icon: talkNowIcon, path: '/home/livechat', unreadCount: 0  },
@@ -131,7 +131,7 @@ const menuItems = ref([
   { id: 'messenger', name: 'Messenger', icon: messengerIcon, path: '/home/messenger', unreadCount: 0 },
   { id: 'instagram', name: 'Instagram', icon: instagram, path: '/home/instagram', unreadCount: 0},
   { id: 'zalo', name: 'Zalo', icon: zaloIcon, path: '/home/zalo', unreadCount: 0 },
-  { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
+  { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: false },
 
   { id: 'browser', name: 'Browser', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta:false},
   
