@@ -24,6 +24,8 @@ const { t } = useI18n()
 const route = useRoute();
 const router = useRouter();
 const activeButtonLoading = ref(false)
+const sessionsListLoading = ref(true)
+const sessionsInitialLoaded = ref(false)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const accountId = userInfo.accountId;
 const jsCode = ref('')
@@ -448,6 +450,7 @@ onMounted(async () => {
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('new-message-notify');
   ipc.removeAllListeners('session-geo-update');
+  ipc.removeAllListeners('chat365-session-loading');
   
   // 使用防抖处理高频事件，避免接口风暴
   const debouncedRefresh = debounce(() => {
@@ -493,6 +496,14 @@ onMounted(async () => {
   };
   ipc.on('session-geo-update', handleSessionGeoUpdate);
 
+  const handleSessionPageLoading = (_event, payload) => {
+    const cardId = String(payload?.cardId || '');
+    if (!cardId) return;
+    const card = conversations.find((c) => String(c.card_id || c.cardId) === cardId);
+    if (card) setCardPageLoading(card, !!payload?.isLoading);
+  };
+  ipc.on('chat365-session-loading', handleSessionPageLoading);
+
   geoFreshTimerId = setInterval(() => {
     geoFreshClock.value += 1
   }, 30_000)
@@ -524,6 +535,7 @@ onUnmounted(() => {
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
+  ipc.removeAllListeners('chat365-session-loading');
   document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('contextmenu', onDocumentClick)
 });
@@ -549,8 +561,15 @@ watch([importPanel, userPortraitPanel], ([newImport, newUserPortrait]) => {
     setActiveStatus();
   }
 });
+function setCardPageLoading(card, isLoading) {
+  if (!card || isPlacedTop.value) return;
+  card.loading = isLoading;
+}
+
 // 获取所有会话数据 (本地库同步)
 async function getAllSessions() {
+  const isInitial = !sessionsInitialLoaded.value;
+  if (isInitial) sessionsListLoading.value = true;
   try {
     // 1. 记录当前已有的 sessionId，防止刷新时丢失后端同步的数据
     const sessionIdMap = new Map();
@@ -594,6 +613,11 @@ async function getAllSessions() {
     }
   } catch (error) {
     console.error('获取所有会话出错:', error);
+  } finally {
+    if (isInitial) {
+      sessionsListLoading.value = false;
+      sessionsInitialLoaded.value = true;
+    }
   }
 }
 
@@ -650,12 +674,15 @@ function setActiveStatus() {
   emits('active-card-change', activeCard || null, ACTIVE_CARD_CHANGE_PHASE.SYNC);
   
   if (activeCard) {
+    setCardPageLoading(activeCard, true);
     ipc.invoke(ipcApiRoute.selectSession, {cardId:activeCard.card_id, platform:props.title, accountId: accountId}).then(res => {
       if (!res?.status && res?.message) {
         Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
       }
     }).catch((error) => {
       Notification.message({ message: error?.message || '恢复会话显示失败，请重试', ...sessionNetworkNotifOpts });
+    }).finally(() => {
+      setCardPageLoading(activeCard, false);
     });
   }
 }
@@ -1005,7 +1032,12 @@ const onTestTwoClick = async () => {
     </div>
     
     <!-- 会话列表 -->
-    <div class="conversation-list" ref="conversationListRef">
+    <div
+        class="conversation-list"
+        ref="conversationListRef"
+        v-loading="sessionsListLoading"
+        :element-loading-text="t('aside.loadingSessions')"
+    >
       <div
           v-for="(card, index) in conversations"
           :key="card.card_id"
@@ -1080,6 +1112,7 @@ const onTestTwoClick = async () => {
              class="subtitle-ip"
              :class="{ 'subtitle-ip--fresh': isSessionGeoFresh(card) }"
              v-if="card.geo_ip"
+             :title="card.geo_ip"
            >{{ card.geo_ip }}</div>
            <div
              class="subtitle-geo"
@@ -1133,7 +1166,12 @@ const onTestTwoClick = async () => {
       </el-button>
     </div>
 
-    <div class="conversation-list-horizontal" ref="conversationListRef">
+    <div
+        class="conversation-list-horizontal"
+        ref="conversationListRef"
+        v-loading="sessionsListLoading"
+        :element-loading-text="t('aside.loadingSessions')"
+    >
       <div 
         v-for="(card, index) in conversations" 
         :key="card.card_id"
@@ -1337,6 +1375,8 @@ const onTestTwoClick = async () => {
   padding: 12px;
   transition: background-color 0.2s ease, box-shadow 0.2s ease;
   background-color: transparent;
+  min-width: 0;
+  overflow: hidden;
 
   border-bottom: 1px solid #D3D9DF;
 }
@@ -1398,8 +1438,9 @@ const onTestTwoClick = async () => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-width: 0; 
-  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  align-items: flex-start;
 }
 .avatar {
   width: 42px;
@@ -1457,6 +1498,7 @@ const onTestTwoClick = async () => {
   justify-content: space-between;
   align-items: flex-start;
   width: 100%;
+  align-self: stretch;
   margin-bottom: 2px;
 }
 .title {
@@ -1516,20 +1558,38 @@ const onTestTwoClick = async () => {
   font-size: 13px;
   color: #afb1b4;
   margin-bottom: 2px;
+  align-self: flex-start;
+  width: 100%;
+  text-align: left;
 }
 .subtitle-desc {
   font-size: 12px;
   color: #6a7178;
+  align-self: flex-start;
+  width: 100%;
+  text-align: left;
 }
 .subtitle-ip {
   font-size: 12px;
   color: #4b5563;
   line-height: 1.35;
+  display: block;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
 }
 .subtitle-geo {
   font-size: 12px;
   color: #7a8088;
   line-height: 1.35;
+  align-self: flex-start;
+  width: 100%;
+  text-align: left;
 }
 /* session-geo-update 推送的新数据（非列表加载时的本地缓存展示） */
 .subtitle-ip--fresh {
@@ -1546,6 +1606,9 @@ const onTestTwoClick = async () => {
   line-height: 1.3;
   margin-top: 2px;
   opacity: 0.92;
+  align-self: flex-start;
+  width: 100%;
+  text-align: left;
 }
 
 /* 底部功能区 */
@@ -1647,7 +1710,7 @@ const onTestTwoClick = async () => {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-right: 15px;
+  margin-right: 10px;
   flex-direction: column;
 }
 .top-main-btn {

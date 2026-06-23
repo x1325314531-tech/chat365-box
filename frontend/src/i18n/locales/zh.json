@@ -63,6 +63,8 @@
   "aside": {
     "sessionCount": "会话数量:{count}",
     "newSession": "新建会话",
+    "loadingSessions": "正在加载会话列表…",
+    "sessionPageLoading": "正在加载会话页面…",
     "startAll": "一键启动",
     "deleteSuccess": "删除会话成功",
     "deleteSession": "提示",

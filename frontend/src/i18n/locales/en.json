@@ -63,6 +63,8 @@
   "aside": {
     "sessionCount": "Sessions: {count}",
     "newSession": "New Session",
+    "loadingSessions": "Loading sessions…",
+    "sessionPageLoading": "Loading session page…",
     "startAll": "Start All",
     "deleteSuccess": "Session deleted",
     "deleteSession": "Tips",

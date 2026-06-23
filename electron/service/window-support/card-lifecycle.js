@@ -2,6 +2,8 @@
 const ChromeExtensionService = require('../system/chrome-extension');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
 const { syncSessionViewDisplay } = require('./view-manager');
+const { loadingWave_setSessionLoadingWave } = require('./ui-overlay-loading-wave');
+const { resolveMainWindow } = require('../../lib/main-window');
 
 const LINE_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
 const LINE_EXTENSION_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
@@ -448,6 +450,11 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
       if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
         view.setVisible(false);
         return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
+      }
+      // 尽早展示会话区域，避免 loadURL 完成前长时间空白；顶部波浪条由 loadingWave 监听 did-start-loading 驱动
+      if (canDisplaySessionView) {
+        syncSessionViewDisplay(app, cardId);
+        loadingWave_setSessionLoadingWave(cardId, view, true, { resolveMainWindow });
       }
       const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
       if (!loadResult.ok) {

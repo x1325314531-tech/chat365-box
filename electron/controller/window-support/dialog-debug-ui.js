@@ -649,7 +649,7 @@ function collectChildViewSnapshot(view, index) {
     inViewsMap: !!cardId,
     bounds: safeRead(() => (typeof view?.getBounds === 'function' ? view.getBounds() : null)),
     visible: safeRead(() => (typeof view?.getVisible === 'function' ? view.getVisible() : null)),
-    hasWaveOverlay: !!view?.__chat365WaveOverlay,
+    hasWaveOverlay: !!view?.__chat365_isGlobalLoadingWave,
   };
 
   const wc = view?.webContents;
@@ -665,14 +665,15 @@ function collectChildViewSnapshot(view, index) {
     };
   }
 
-  if (!cardId && view?.webContents && !view.webContents.isDestroyed()) {
-    for (const [sessionCardId, sessionView] of app.viewsMap || []) {
-      if (sessionView?.__chat365WaveOverlay === view) {
-        info.overlayForCardId = sessionCardId;
+  if (!cardId && view?.__chat365_isGlobalLoadingWave) {
+    try {
+      const { loadingWave_getOwnerCardId } = require('../../service/window-support/ui-overlay-loading-wave');
+      const ownerCardId = loadingWave_getOwnerCardId();
+      if (ownerCardId) {
+        info.overlayForCardId = ownerCardId;
         info.isLoadingWaveOverlay = true;
-        break;
       }
-    }
+    } catch (_) {}
   }
 
   return info;

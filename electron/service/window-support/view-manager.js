@@ -7,6 +7,12 @@ const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
 const {
+  loadingWave_bindSessionLoadingWaveListeners,
+  loadingWave_onActiveSessionChanged,
+  loadingWave_onSessionDestroyed,
+  loadingWave_syncLoadingWaveOverlayBounds,
+} = require('./ui-overlay-loading-wave');
+const {
   gost_getSystemProxyForUrl, // 读 Windows 系统代理，按 URL 协议选出一条节点（不发起网络请求）
   gost_buildProxyNodeUrl, // 把会话代理配置拼成 gost 可用的上游节点 URL
   gost_ensureGostProxyChain, // 在 ctx 上起本地 gost：系统代理 -> 会话代理，返回 http://127.0.0.1:port
@@ -193,7 +199,11 @@ function addListener(view, app, cardId) {
     : () => ({});
   const isPackaged = app.isPackaged;
   const resolvedCardId = String(cardId || view.__chat365_cardId || '').trim();
-  const doResize = () => resizeView(mainWin, view, getLayoutState());
+  const waveHelpers = { resolveMainWindow };
+  const doResize = () => {
+    resizeView(mainWin, view, getLayoutState());
+    loadingWave_syncLoadingWaveOverlayBounds(resolvedCardId, view);
+  };
 
   // 20260606【解决输入框频繁失去焦点】目标 cardId 已可见：只更新布局，避免 visibilitychange 抖动
   if (resolvedCardId && isCardViewDisplayed(app, resolvedCardId)) {
@@ -202,6 +212,7 @@ function addListener(view, app, cardId) {
     mainWin.removeAllListeners('resize');
     mainWin.on('resize', doResize);
     doResize();
+    loadingWave_onActiveSessionChanged(resolvedCardId, view, waveHelpers);
     return;
   }
 
@@ -222,6 +233,7 @@ function addListener(view, app, cardId) {
   if (!isPackaged) {
     view.webContents.openDevTools();
   }
+  loadingWave_onActiveSessionChanged(resolvedCardId, view, waveHelpers);
 }
 
 function isHttpUrl(url) {
@@ -281,6 +293,7 @@ function createWebView(cardId, platform, platformUrl) {
   view.__chat365_platform = safePlatform;
   view.__chat365_platform_url = String(platformUrl || '').trim();
   bindSessionNetworkErrorPage(view, safeCardId);
+  loadingWave_bindSessionLoadingWaveListeners(view, safeCardId, { resolveMainWindow });
   return view;
 }
 
@@ -510,6 +523,7 @@ function destroyView(cardId, { app, Log }) {
     }
     if (view.webContents.isDestroyed()) {
       // 加载失败等路径可能已销毁 webContents，仅清理 viewsMap 残留
+      loadingWave_onSessionDestroyed(cardId);
       app.viewsMap.delete(cardId);
       return;
     }
@@ -519,6 +533,7 @@ function destroyView(cardId, { app, Log }) {
     view.setVisible(false);
     const mainWindow = resolveMainWindow();
     if (mainWindow) {
+      loadingWave_onSessionDestroyed(cardId);
       view.webContents.destroy();
       mainWindow.contentView.removeChildView(view);
       app.viewsMap.delete(cardId);
