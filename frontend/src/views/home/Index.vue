@@ -139,7 +139,7 @@ const menuItems = ref([
 
 // 存储所有会话的未读数映射 { cardId: { platform, count } }
 const sessionCounts = ref({});
-const isPlacedTop = ref(false)
+const isPlacedTop = ref(true)
 const isLogout = ref(false)
 // 计算并更新各平台的总未读数
 const updatePlatformUnreadCounts = () => {
@@ -240,6 +240,7 @@ onMounted(async () => {
     console.log('获取侧边栏状态', res);
     if (res) {
       isPlacedTop.value = res.isPlacedTop;
+      isPlacedTop.value = true;//使用一种样式，另外一个样式会被会话视图遮挡，所以不用，后面再删。
     }
   });
 
@@ -248,6 +249,7 @@ onMounted(async () => {
     console.log('收到侧边栏状态变更:', state);
     if (state) {
       isPlacedTop.value = state.isPlacedTop;
+      isPlacedTop.value = true;//使用一种样式，另外一个样式会被会话视图遮挡，所以不用，后面再删。
     }
   });
   
