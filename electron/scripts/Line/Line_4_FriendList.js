@@ -8,12 +8,27 @@
   (window._state_line_ = window._state_line_ || {}).friendListBound = true;
 
   const PERSONA_DEBOUNCE_MS = 500;
+  const PERSONA_STYLE_ID = '__chat365_line_persona_style__';
+  const PERSONA_PREFIX_ATTR = 'data-chat365-line-persona-prefix';
   const SYSTEM_NAME_ATTR = 'data-chat365-line-system-name';
   const PERSONA_ITEM_ID_ATTR = 'chat_365_line_friend_item_id';
   const PERSONA_ITEM_NICK_ATTR = 'chat_365_line_friend_item_nickName';
 
   const personaNickByKey = new Map();
   let lastShellChatId = '';
+
+  const ensurePersonaStyle = () => {
+    if (document.getElementById(PERSONA_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = PERSONA_STYLE_ID;
+    style.textContent = `
+      [${PERSONA_PREFIX_ATTR}]::before {
+        content: attr(${PERSONA_PREFIX_ATTR}) " ";
+        white-space: pre;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  };
 
   const getUidCached = () => String(ctx.getContent_UserIdCached?.() || ctx.getContent_UserId?.() || '').trim();
 
@@ -53,8 +68,13 @@
     let stored = nickEl.getAttribute(SYSTEM_NAME_ATTR);
     if (stored) return stored;
     const raw = String(nickEl.textContent || '').trim();
-    const m = raw.match(/^([\s\S]+?)（([\s\S]+)）\s*$/);
-    stored = m ? m[2].trim() : raw;
+    const currentFormat = raw.match(/^\(([\s\S]+?)\)\s+([\s\S]+)$/);
+    const legacyFormat = raw.match(/^([\s\S]+?)（([\s\S]+)）\s*$/);
+    stored = currentFormat
+      ? currentFormat[2].trim()
+      : legacyFormat
+        ? legacyFormat[2].trim()
+        : raw;
     nickEl.setAttribute(SYSTEM_NAME_ATTR, stored);
     return stored;
   };
@@ -62,7 +82,7 @@
   const formatPersonaLabel = (systemName, nickRemark) => {
     const remark = String(nickRemark || '').trim();
     const sys = String(systemName || '').trim();
-    return remark ? `${remark}（${sys || remark}）` : sys;
+    return remark ? `(${remark}) ${sys || remark}` : sys;
   };
 
   const syncChatHeaderNickname = (nextLabel) => {
@@ -70,11 +90,10 @@
     if (!headerName) return { synced: false, reason: '未找到 Line 聊天头部昵称节点' };
     const label = String(nextLabel || '').trim();
     if (!label) return { synced: false };
-    if (!headerName.getAttribute(SYSTEM_NAME_ATTR)) {
-      headerName.setAttribute(SYSTEM_NAME_ATTR, String(headerName.textContent || '').trim());
-    }
-    if (String(headerName.textContent || '').trim() === label) return { synced: true };
-    headerName.textContent = label;
+    ensurePersonaStyle();
+    const match = label.match(/^\(([\s\S]+?)\)\s+/);
+    if (!match) return { synced: false, reason: '画像昵称格式不正确' };
+    headerName.setAttribute(PERSONA_PREFIX_ATTR, `(${match[1].trim()})`);
     return { synced: true };
   };
 
@@ -86,14 +105,11 @@
     const systemName = resolveSystemNameForNickEl(nickEl);
     const nextText = formatPersonaLabel(systemName, nickRemark);
     if (!nextText) return false;
-    if (String(nickEl.textContent || '').trim() === nextText) {
-      item.setAttribute(PERSONA_ITEM_ID_ATTR, convId);
-      item.setAttribute(PERSONA_ITEM_NICK_ATTR, String(nickRemark || '').trim());
-      return true;
-    }
-    nickEl.textContent = nextText;
+    ensurePersonaStyle();
+    const remark = String(nickRemark || '').trim();
+    nickEl.setAttribute(PERSONA_PREFIX_ATTR, `(${remark})`);
     item.setAttribute(PERSONA_ITEM_ID_ATTR, convId);
-    item.setAttribute(PERSONA_ITEM_NICK_ATTR, String(nickRemark || '').trim());
+    item.setAttribute(PERSONA_ITEM_NICK_ATTR, remark);
     const cur = String(ctx.getContent_ChatId_CurrentChat?.() || '').trim();
     if (cur && conversationMatchesAppId(cur, convId || appId)) {
       syncChatHeaderNickname(nextText);
@@ -189,9 +205,11 @@
     if (!chatId) return false;
     const item = findListItemForPersonaRow(chatId);
     if (item) {
-      const nickEl = ctx.getElement_nickname_ByFriendListItem?.(item);
-      const label = String(nickEl?.textContent || '').trim();
-      if (label) return syncChatHeaderNickname(label).synced;
+      const remark = String(item.getAttribute(PERSONA_ITEM_NICK_ATTR) || '').trim();
+      if (remark) {
+        const headerName = ctx.getElement_CurrentChatHeaderName?.();
+        return syncChatHeaderNickname(formatPersonaLabel(resolveSystemNameForNickEl(headerName), remark)).synced;
+      }
     }
     for (const key of collectKeysForConversation(chatId)) {
       const nick = personaNickByKey.get(key);
@@ -210,6 +228,7 @@
   const setupFriendListPersonaSync = () => {
     if (window._state_line_?.friendListPersonaSync) return;
     (window._state_line_ = window._state_line_ || {}).friendListPersonaSync = true;
+    ensurePersonaStyle();
 
     let timer = 0;
     let listObserver = null;
@@ -258,6 +277,10 @@
       listObserver = new MutationObserver((mutations) => {
         let hit = false;
         for (const m of mutations) {
+          if (m.type === 'childList' && (m.addedNodes?.length || m.removedNodes?.length)) {
+            hit = true;
+            break;
+          }
           if (m.type === 'attributes' && (m.attributeName === 'aria-selected' || m.attributeName === 'aria-current')) {
             hit = true;
             break;
@@ -280,6 +303,7 @@
         true,
       );
       listObserver.observe(wrap, {
+        childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['aria-selected', 'aria-current'],
@@ -309,9 +333,18 @@
           .catch(() => {});
       } catch (_) {}
       const item = findListItemForPersonaRow(appId);
-      if (item) applyPersonaLabelToListItem(item, appId, nickname);
       const cur = String(ctx.getContent_ChatId_CurrentChat?.() || '').trim();
+      const currentItem = cur ? ctx.getElement_FriendListItem_ByChatId?.(cur) : null;
+      const targetItem = item || currentItem;
+      if (targetItem) {
+        const targetId = String(ctx.getContent_ChatId_ByFriendListItem?.(targetItem) || appId).trim();
+        rememberPersonaNick(targetId, nickname);
+        applyPersonaLabelToListItem(targetItem, targetId, nickname);
+      }
       if (cur && conversationMatchesAppId(cur, appId)) {
+        const headerName = ctx.getElement_CurrentChatHeaderName?.();
+        syncChatHeaderNickname(formatPersonaLabel(resolveSystemNameForNickEl(headerName), nickname));
+      } else if (currentItem && targetItem === currentItem) {
         const headerName = ctx.getElement_CurrentChatHeaderName?.();
         syncChatHeaderNickname(formatPersonaLabel(resolveSystemNameForNickEl(headerName), nickname));
       }

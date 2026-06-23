@@ -203,6 +203,8 @@ const parseRawId = (cid) => {
   if (!cid) return '';
   const strId = String(cid).trim();
   if (!strId) return '';
+  // Line 使用字母数字 MID，必须原样作为画像 appId。
+  if (String(props.profilePlatform || '').toLowerCase() === 'line') return strId;
   // TikTok 会话 ID 形如 0:1:peerUid:myUid，整串作为 appId
   if (props.profilePlatform === 'TikTok'  || props.profilePlatform === 'tikTok'  || props.profilePlatform === 'tiktok') return strId;
   // 新格式：whatsapp:myPhone:contactPhone

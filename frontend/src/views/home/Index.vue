@@ -133,7 +133,7 @@ const menuItems = ref([
   { id: 'zalo', name: 'Zalo', icon: zaloIcon, path: '/home/zalo', unreadCount: 0 },
   { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
 
-  { id: 'browser', name: '浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta: true},
+  { id: 'browser', name: '浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta:false},
 
 ]);
 

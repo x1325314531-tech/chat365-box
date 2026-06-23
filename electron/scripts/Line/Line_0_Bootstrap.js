@@ -444,6 +444,9 @@
 
   const getElement_CurrentChatHeaderName = () => {
     return (
+      document.querySelector('[class*="chatroomHeader-module__name__"] pre > span') ||
+      document.querySelector('[class*="chatroomHeader-module__name__"] pre') ||
+      document.querySelector('[class*="chatroomHeader-module__name__"]') ||
       document.querySelector('div[class*="chatroomHeader-module__title__"]') ||
       document.querySelector('[class*="chatroomHeader" i] [class*="title" i]') ||
       document.querySelector('div[class*="header__"] div[class*="title__"]') ||
@@ -470,6 +473,11 @@
 
   const getElement_nickname_ByFriendListItem = (item) => {
     return (
+      item?.querySelector?.('[class*="chatlistItem-module__title_box__"] [class*="chatlistItem-module__text__"] pre > span') ||
+      item?.querySelector?.('[class*="chatlistItem-module__title_box__"] [class*="chatlistItem-module__text__"] pre') ||
+      item?.querySelector?.('[class*="chatlistItem-module__title_box__"] [class*="chatlistItem-module__text__"]') ||
+      item?.querySelector?.('[class*="friendlistItem-module__text__"]') ||
+      item?.querySelector?.('[class*="name_box" i] [class*="text" i]') ||
       item?.querySelector?.('div[class*="name" i]') ||
       item?.querySelector?.('span[class*="name" i]') ||
       item?.querySelector?.('div[class*="title" i]') ||
@@ -547,7 +555,14 @@
     );
     return items.filter((item) => {
       const text = getLineMessageText(item);
-      return text && !shouldSkipMessageText(text);
+      const hasMessageImage = !!item.querySelector(
+        [
+          '[class*="imageMessageContent-module__item__"] img',
+          '[class*="imageMessageContent-module__thumbnail__"] img',
+          'button[aria-label="Show image"] img',
+        ].join(','),
+      );
+      return hasMessageImage || (text && !shouldSkipMessageText(text));
     });
   };
 
@@ -671,9 +686,9 @@
       });
       ipc.send('chat-id-change', {
         platform: ctx.SHELL_PLATFORM,
-        conversationId: sessionKey || chatId,
+        conversationId: chatId,
         chatId,
-        sessionKey,
+        translateSessionKey: sessionKey,
       });
     } catch (_) {}
   };
