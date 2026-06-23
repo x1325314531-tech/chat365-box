@@ -134,15 +134,31 @@ ipcRenderer.on('show-notify', (_event, args) => {
   _showNotification({ message, type, position, duration, hoverDuration });
 });
 
-// ========== 会话 cardId（createWebView 通过 additionalArguments 注入，与 partition persist:cardId 一致） ==========
+// ========== 会话元数据（createWebView 通过 additionalArguments 注入；勿 require 外部文件，沙箱 preload 不支持） ==========
 const CHAT365_CARD_ID_ARG_PREFIX = '--chat365-card-id=';
-function readChat365CardIdFromArgv() {
-  const arg = (process.argv || []).find(
-    (item) => typeof item === 'string' && item.startsWith(CHAT365_CARD_ID_ARG_PREFIX)
+const CHAT365_PLATFORM_ARG_PREFIX = '--chat365-platform=';
+const CHAT365_PLATFORM_URL_ARG_PREFIX = '--chat365-platform-url=';
+function readChat365ArgValue(argv, prefix, decode) {
+  const arg = (argv || []).find(
+    (item) => typeof item === 'string' && item.startsWith(prefix)
   );
-  return arg ? arg.slice(CHAT365_CARD_ID_ARG_PREFIX.length) : '';
+  if (!arg) return '';
+  const raw = arg.slice(prefix.length);
+  if (!decode) return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch (_) {
+    return raw;
+  }
 }
-const CHAT365_CARD_ID = readChat365CardIdFromArgv();
+const CHAT365_SESSION_META = {
+  cardId: readChat365ArgValue(process.argv, CHAT365_CARD_ID_ARG_PREFIX, false),
+  platform: readChat365ArgValue(process.argv, CHAT365_PLATFORM_ARG_PREFIX, true),
+  platformUrl: readChat365ArgValue(process.argv, CHAT365_PLATFORM_URL_ARG_PREFIX, true),
+};
+const CHAT365_CARD_ID = CHAT365_SESSION_META.cardId;
+const CHAT365_PLATFORM = CHAT365_SESSION_META.platform;
+const CHAT365_PLATFORM_URL = CHAT365_SESSION_META.platformUrl;
 
 const BROWSER_CTR_IPC = 'controller.browserCtr';
 let browserSettingsCache = null;
@@ -566,8 +582,23 @@ function initChat365BrowserInputFloatInPreload() {
 }
 
 // ========== contextBridge：暴露 API 给渲染进程 ==========
+/*
+（1）脚本可以通过直接获取（静态值），不需要通过 IPC 调用，也不用await：
+window.electronAPI?.cardId 会话ID
+window.electronAPI?.platform 平台
+window.electronAPI?.platformUrl 平台URL
+(2)也可以通过IPC调用：get-session-meta，获取会话元数据，需要await：
+const sessionMeta = await window.electronAPI.getSessionMeta();
+console.log('打印sessionMeta', sessionMeta);
+注意两者区别：
+A:WhatsApp、Messenger、Line、X等平台，platformUrl不会变化，是固定的url，直接通过（1）方案获取
+B:Browser平台，platformUrl可能会变化（允许修改），可通过（2）方案获取最新值
+*/
 contextBridge.exposeInMainWorld('electronAPI', {
   cardId: CHAT365_CARD_ID,
+  platform: CHAT365_PLATFORM,
+  platformUrl: CHAT365_PLATFORM_URL,
+  getSessionMeta: () => ipcRenderer.invoke('get-session-meta'),
   ipcRenderer: {
     send: (channel, ...args) => ipcRenderer.send(channel, ...args),
     invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),

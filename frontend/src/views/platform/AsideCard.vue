@@ -1729,14 +1729,12 @@ const onTestTwoClick = async () => {
   align-items: center;
   height: 100%;
   min-width: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #f6f6f8 rgba(255, 255, 255, 0.1);
 }
 .conversation-list-horizontal::-webkit-scrollbar {
-  height: 4px;
+  height: 3px;
 }
-.conversation-list-horizontal::-webkit-scrollbar-thumb {
-  background-color: #eaeaea;
-}
-
 .horizontal-card {
   display: flex;
   flex-direction: column;

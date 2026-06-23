@@ -112,6 +112,30 @@ function registerWindowReadyIpc({
   ipcMain.handle('session-media-to-data-url', (event, args = {}) =>
     platformInstagramCtr.sessionMediaToDataUrl(event, args)
   );
+    /*
+    （1）脚本可以通过直接获取（静态值），不需要通过 IPC 调用，也不用await：
+    window.electronAPI?.cardId 会话ID
+    window.electronAPI?.platform 平台
+    window.electronAPI?.platformUrl 平台URL
+    (2)也可以通过IPC调用：get-session-meta，获取会话元数据，需要await：
+    const sessionMeta = await window.electronAPI.getSessionMeta();
+    console.log('打印sessionMeta', sessionMeta);
+    注意两者区别：
+    A:WhatsApp、Messenger、Line、X等平台，platformUrl不会变化，是固定的url，直接通过（1）方案获取
+    B:Browser平台，platformUrl可能会变化（允许修改），可通过（2）方案获取最新值
+   */
+  ipcMain.handle('get-session-meta', (event) => {
+    const matched = getCardIdBySenderId(app, event.sender.id);
+    if (!matched?.view) {
+      return { cardId: '', platform: '', platformUrl: '' };
+    }
+    const { cardId, view } = matched;
+    return {
+      cardId: String(view.__chat365_cardId || cardId || '').trim(),
+      platform: String(view.__chat365_platform || '').trim(),
+      platformUrl: String(view.__chat365_platform_url || '').trim(),
+    };
+  });
 
   ipcMain.handle('translate-image', async (event, args) => {
     const { imagePath, imageData, from, target } = args;
