@@ -134,7 +134,7 @@ const menuItems = ref([
   { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: true },
 
   { id: 'browser', name: '浏览器', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta:false},
-
+  
 ]);
 
 // 存储所有会话的未读数映射 { cardId: { platform, count } }
@@ -273,13 +273,35 @@ function onDbgTap() {
     title: '系统调试',
     widthPercent: 60,
     heightPercent: 70,
-    initialScript: `(() => {
+    initialScript: `
+(async () => {
+  //案例：获取信息：会话ID
+  const cardId = String(window.electronAPI?.cardId || '');
+  console.log('打印cardId', cardId);
+  //案例：获取信息：用户信息
+  const userInfo :await window.electronAPI.getUserInfo(),
+  console.log('打印userInfo', userInfo);
+  //案例：执行命令：通知
+  const payload_notifyOnline = {
+        platform: 'Zalo',
+        online: true,
+        avatarUrl:  'https://chat365.cc/assets/logo-V5M0TWog.png',
+        //myPhone,
+        unreadCount: 66,
+        cardId: String(window.electronAPI?.cardId || ''),
+  };
+  await window.electronAPI.notifyOnline(payload_notifyOnline);
+  
   return {
     ok: true,
     href: String(window.location && window.location.href || ''),
     title: String(document.title || ''),
+    cardId: cardId,
+    userInfo :userInfo,
+    payload_notifyOnline:payload_notifyOnline,
   };
-})()`,
+})()
+`,
   });
 }
 
