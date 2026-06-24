@@ -9,6 +9,9 @@ const { getWindowService } = require('../lib/runtime');
 const ReferenceDataCtrController = require('./referenceDataCtr');
 const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
 const { readFrontendSelectionFromDom } = require('../service/window-support/frontend-selection');
+const {
+  loadingWave_onSessionViewDisplayAllowedChanged,
+} = require('../service/window-support/ui-overlay-loading-wave');
 class WindowController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -291,6 +294,7 @@ class WindowController extends Controller {
         // allowed=false 时立即隐藏所有会话视图；allowed=true 时仅恢复“可显示”状态，由后续业务按需展示。
         const allowed = args?.allowed !== false;
         app.allowSessionViewDisplay = allowed;
+        loadingWave_onSessionViewDisplayAllowedChanged(allowed);
         if (!allowed) {
             app.viewsMap.forEach((view) => {
                 if (view && !view.webContents.isDestroyed()) {

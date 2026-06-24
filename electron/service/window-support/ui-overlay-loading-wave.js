@@ -1,6 +1,6 @@
 'use strict';
 
-const { WebContentsView } = require('electron');
+const { WebContentsView, app: electronApp } = require('electron');
 
 /** 顶部波浪叠加层高度（px） */
 const LOADING_WAVE_OVERLAY_HEIGHT = 2;
@@ -22,6 +22,11 @@ function normalizeCardId(cardId) {
 
 function resolveCardId(cardId, sessionView) {
   return normalizeCardId(cardId || sessionView?.__chat365_cardId);
+}
+
+/** 与 card-lifecycle 一致：Home / TalkNow 等非会话页为 false */
+function canDisplaySessionWave() {
+  return electronApp.allowSessionViewDisplay !== false;
 }
 
 /** data: 内联样式，不受目标页 CSP 限制 */
@@ -124,7 +129,7 @@ function showWaveForCard(cardId, sessionView, resolveMainWindow) {
   if (!safeCardId || !sessionView || sessionView.webContents.isDestroyed()) {
     return;
   }
-  if (!isSessionViewVisible(sessionView)) {
+  if (!canDisplaySessionWave() || !isSessionViewVisible(sessionView)) {
     return;
   }
   const mainWin = resolveMainWindow();
@@ -157,7 +162,7 @@ function scheduleHideForCard(cardId) {
 /** 会话切换为当前可见时：仅当该 cardId 仍在 loading 才展示波浪，避免串到其他会话 */
 function loadingWave_onActiveSessionChanged(cardId, sessionView, { resolveMainWindow }) {
   const safeCardId = normalizeCardId(cardId);
-  if (!safeCardId) {
+  if (!safeCardId || !canDisplaySessionWave()) {
     hideGlobalWaveImmediate();
     return;
   }
@@ -209,7 +214,12 @@ function loadingWave_setSessionLoadingWave(cardId, sessionView, isLoading, { res
   if (isLoading) {
     clearHideTimer(safeCardId);
     sessionLoadingState.set(safeCardId, { isLoading: true, shownAt: Date.now() });
-    if (sessionView && !sessionView.webContents.isDestroyed() && isSessionViewVisible(sessionView)) {
+    if (
+      canDisplaySessionWave()
+      && sessionView
+      && !sessionView.webContents.isDestroyed()
+      && isSessionViewVisible(sessionView)
+    ) {
       showWaveForCard(safeCardId, sessionView, resolveMainWindow);
     }
     return;
@@ -232,6 +242,9 @@ function loadingWave_bindSessionLoadingWaveListeners(sessionView, cardId, { reso
     if (!sessionView.webContents.isDestroyed()) {
       loadingWave_setSessionLoadingWave(safeCardId, sessionView, true, { resolveMainWindow });
     }
+    if (!canDisplaySessionWave() || !isSessionViewVisible(sessionView)) {
+      return;
+    }
     const mainWin = resolveMainWindow();
     if (mainWin && mainWin.webContents && !mainWin.webContents.isDestroyed()) {
       mainWin.webContents.send('chat365-session-loading', { cardId: safeCardId, isLoading: true });
@@ -241,11 +254,25 @@ function loadingWave_bindSessionLoadingWaveListeners(sessionView, cardId, { reso
     if (!sessionView.webContents.isDestroyed()) {
       loadingWave_setSessionLoadingWave(safeCardId, sessionView, false, { resolveMainWindow });
     }
+    if (!canDisplaySessionWave() || !isSessionViewVisible(sessionView)) {
+      return;
+    }
     const mainWin = resolveMainWindow();
     if (mainWin && mainWin.webContents && !mainWin.webContents.isDestroyed()) {
       mainWin.webContents.send('chat365-session-loading', { cardId: safeCardId, isLoading: false });
     }
   });
+}
+
+/** Home / TalkNow 等切走时：立即隐藏波浪（保留 cardId loading 状态，回平台页可恢复） */
+function loadingWave_onSessionViewDisplayAllowedChanged(allowed) {
+  if (allowed === false) {
+    hideGlobalWaveImmediate();
+  }
+}
+
+function loadingWave_hideGlobalOverlay() {
+  hideGlobalWaveImmediate();
 }
 
 function loadingWave_getGlobalWaveView() {
@@ -262,9 +289,11 @@ module.exports = {
   loadingWave_ensureLoadingWaveOnTop,
   loadingWave_getGlobalWaveView,
   loadingWave_getOwnerCardId,
+  loadingWave_hideGlobalOverlay,
   loadingWave_hideLoadingWaveOverlay,
   loadingWave_onActiveSessionChanged,
   loadingWave_onSessionDestroyed,
+  loadingWave_onSessionViewDisplayAllowedChanged,
   loadingWave_setSessionLoadingWave,
   loadingWave_syncLoadingWaveOverlayBounds,
 };
