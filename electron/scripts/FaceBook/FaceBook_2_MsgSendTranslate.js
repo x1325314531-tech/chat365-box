@@ -131,11 +131,11 @@
     getElement_ChatInput()?.removeAttribute(FB_COMPOSER_SUPPRESS_ATTR);
   };
 
-  const beginSendTranslateLoadingSession = () => {
+  const beginSendTranslateLoadingSession = (text, { suppressText = true } = {}) => {
     sendTranslateBlockDepth++;
     sendTranslateBlockUntil = 0;
-    suppressComposerTextVisible();
-    sendTranslateLoadingOverlay.beginSession();
+    if (suppressText) suppressComposerTextVisible();
+    sendTranslateLoadingOverlay.beginSession(text);
   };
   const endSendTranslateLoadingSession = () => {
     sendTranslateBlockDepth = Math.max(0, sendTranslateBlockDepth - 1);
@@ -344,6 +344,100 @@
       }
     }
     return false;
+  };
+   //人设话术自动回复： 分割文本
+  const  splitTextForNativeTyping= (text) => {
+    try {
+      if (typeof Intl?.Segmenter === 'function') {
+        return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(String(text || '')), (item) => item.segment);
+      }
+    } catch (_) {}
+    return Array.from(String(text || ''));
+  };
+  // 人设话术自动回复：分发输入事件
+  const dispatchNativeComposerInput = (composer, text, inputType = 'insertText') => {
+    try {
+      composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: text, inputType }));
+    } catch (_) {}
+    try {
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType }));
+    } catch (_) {}
+  };
+  //人设话术自动回复： 插入文本
+  const insertNativeComposerText = (composer, text) => {
+    const chunk = String(text || '');
+    if (!chunk) return true;
+    try {
+      if (document.execCommand('insertText', false, chunk)) return true;
+    } catch (_) {}
+    try {
+      const sel = window.getSelection();
+      const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
+      if (range) {
+        range.deleteContents();
+        range.insertNode(document.createTextNode(chunk));
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        composer.appendChild(document.createTextNode(chunk));
+      }
+      dispatchNativeComposerInput(composer, chunk, 'insertText');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+  //人设话术自动回复： 清空文本
+  const clearNativeComposerText = async (composer) => {
+    if (!composer) return false;
+    try {
+      composer.focus();
+      const range = document.createRange();
+      range.selectNodeContents(composer);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      try {
+        document.execCommand('selectAll', false, null);
+      } catch (_) {}
+      try {
+        document.execCommand('delete', false, null);
+      } catch (_) {}
+      dispatchNativeComposerInput(composer, '', 'deleteContent');
+      await delay(30);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+  //人设话术自动回复： 打字输入
+  const typeFacebookComposerText = async (composer, text, { totalTypingMs = 0 } = {}) => {
+    const expected = normalizeComposerText(text);
+    if (!expected || !composer) return false;
+    const letters = splitTextForNativeTyping(expected);
+    const safeTotalTypingMs = Math.max(0, Number(totalTypingMs) || 0);
+    const perLetterDelayMs = letters.length > 1
+      ? Math.max(18, Math.min(180, Math.floor(safeTotalTypingMs / letters.length)))
+      : 0;
+
+    await clearNativeComposerText(composer);
+    composer.focus();
+    ctx.focusFacebookComposerCaretEnd?.(composer);
+
+    for (const letter of letters) {
+      if (!insertNativeComposerText(composer, letter)) return false;
+      ctx.focusFacebookComposerCaretEnd?.(composer);
+      if (perLetterDelayMs > 0) await delay(perLetterDelayMs);
+    }
+
+    await delay(80);
+    const current = normalizeComposerText(getFacebookComposerText(null));
+    if (current === expected || normalizeComposerTextLoose(current) === normalizeComposerTextLoose(expected)) return true;
+    await replaceFacebookComposerText(composer, expected);
+    await delay(80);
+    const fallbackCurrent = normalizeComposerText(getFacebookComposerText(null));
+    return fallbackCurrent === expected || normalizeComposerTextLoose(fallbackCurrent) === normalizeComposerTextLoose(expected);
   };
 
   // 直发模式：写入译文成功后立即触发发送。
@@ -1318,28 +1412,30 @@
     },
     true
   );
-
-  ctx.sendFacebookNativeComposerText = async (text, typingMs = 80) => {
+ //人设话术自动回复：发送文本
+  ctx.sendFacebookNativeComposerText = async (text, typingMs = 80, totalDuration) => {
     console.log( '---sendFacebookNativeComposerText', typingMs);
     
     const content = String(text || '').trim();
     if (!content) return false;
     const composer = getFacebookComposerElement() || ctx.getElement_ChatInput?.();
     if (!composer) return false;
-    const ready = await ensureTranslatedTextReadyToSend(null, composer, content);
-    if (!ready) return false;
-    const waitTypingMs = Math.max(0, Number(typingMs) || 0);
-    if (waitTypingMs > 0) {
-      await delay(waitTypingMs);
+    beginSendTranslateLoadingSession('AI 正在为您输入话术...', { suppressText: false });
+    try {
+      const waitTypingMs = Math.max(0, Number(totalDuration) || 0);
+      const ready = await typeFacebookComposerText(composer, content, { totalTypingMs: waitTypingMs });
+      if (!ready) return false;
+      let sendBtn = null;
+      for (let i = 0; i < 16; i++) {
+        sendBtn = getElement_ChatSendBtn();
+        if (sendBtn) break;
+        await delay(80);
+      }
+      if (!sendBtn) return false;
+      return nativeComposerSend(sendBtn, content, { sourceText: content });
+    } finally {
+      endSendTranslateLoadingSession();
     }
-    let sendBtn = null;
-    for (let i = 0; i < 16; i++) {
-      sendBtn = getElement_ChatSendBtn();
-      if (sendBtn) break;
-      await delay(80);
-    }
-    if (!sendBtn) return false;
-    return nativeComposerSend(sendBtn, content, { sourceText: content });
   };
 
   ctx.showTypeSelector = showTypeSelector;

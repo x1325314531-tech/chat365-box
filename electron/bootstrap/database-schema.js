@@ -172,6 +172,7 @@ const CHAT365_TABLES = {
       config_key: 'TEXT PRIMARY KEY',
       platform: 'TEXT',
       account_id: 'TEXT',
+      user_id: 'TEXT',
       session_id: 'TEXT',
       config_json: 'TEXT',
       updated_at: 'INTEGER',

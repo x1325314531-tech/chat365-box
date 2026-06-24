@@ -43,7 +43,7 @@
       box-sizing: border-box;
     `;
 
-    const show = () => {
+    const show = (text) => {
       const mountRoot = getOverlayMountRoot();
       if (!mountRoot) return;
       try {
@@ -63,8 +63,8 @@
         }
       }
       floatDiv.style.cssText = OVERLAY_STYLE;
-      floatDiv.innerText = '翻译中...';
       floatDiv.style.display = 'flex';
+      floatDiv.innerText = String(text || '翻译中...');
     };
 
     const clearTimers = () => {
@@ -104,10 +104,10 @@
       }, hideDelayMs);
     };
 
-    const beginSession = () => {
+    const beginSession = (text) => {
       token++;
       clearTimers();
-      show();
+      show(text);
       const sessionToken = token;
       maxTimer = window.setTimeout(() => {
         maxTimer = null;

@@ -7,7 +7,7 @@
 
   const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-  const sendFacebookPlainTextMessage = async (text, typingMs) => {
+  const sendFacebookPlainTextMessage = async (text, typingMs, totalDuration = 0) => {
     console.log('acebookPlainTextMessage', text,typingMs);
     
     const content = String(text || '').trim();

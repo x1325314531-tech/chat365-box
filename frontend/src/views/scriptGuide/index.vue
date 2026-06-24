@@ -92,15 +92,30 @@ const getScriptGuideCacheKey = () => [
   getCurrentConversationCacheId()
 ].join(':');
 
+const buildScriptGuideDbConfigKey = (platform, accountId, sessionId, userId = '') => {
+  const parts = [
+    SCRIPT_GUIDE_CACHE_PREFIX,
+    String(platform || 'default_platform').trim() || 'default_platform',
+    String(accountId || 'default_account').trim() || 'default_account'
+  ];
+  const normalizedUserId = String(userId || '').trim();
+  if (normalizedUserId) parts.push(normalizedUserId);
+  parts.push(String(sessionId || 'default_session').trim() || 'default_session');
+  return parts.join(':');
+};
+
 const getScriptGuideDbIdentity = () => {
   const platform = String(props.platform || 'default_platform').trim() || 'default_platform';
-  const accountId = getCurrentAccountCacheId();
+  const accountId = getLocalAccountCacheId();
   const sessionId = getCurrentConversationCacheId();
+  const userId = getCurrentAccountCacheId();
   return {
     platform,
     accountId,
     sessionId,
-    configKey: [SCRIPT_GUIDE_CACHE_PREFIX, platform, accountId, sessionId].join(':')
+    userId,
+    configKey: buildScriptGuideDbConfigKey(platform, accountId, sessionId, userId),
+    legacyConfigKey: buildScriptGuideDbConfigKey(platform, userId, sessionId)
   };
 };
 
@@ -217,6 +232,7 @@ const saveScriptGuideCache = async (cachePayload = buildScriptGuideCachePayload(
         config_key: identity.configKey,
         platform: identity.platform,
         account_id: identity.accountId,
+        user_id: identity.userId,
         session_id: identity.sessionId,
         config_json: JSON.stringify(payloadSnapshot),
         updated_at: Date.now()
@@ -239,14 +255,16 @@ const scheduleScriptGuideCacheSave = () => {
 const readScriptGuideCacheFromSessionDb = async () => {
   const identity = getScriptGuideDbIdentity();
   try {
-    const row = await ipc.invoke('db-get', {
-      tableName: SCRIPT_GUIDE_CONFIG_TABLE,
-      conditions: {
-        config_key: identity.configKey
-      }
-    });
-    const cache = parseScriptGuideCachePayload(row?.config_json);
-    if (cache) return cache;
+    const configKeys = [identity.configKey, identity.legacyConfigKey]
+      .filter((key, index, list) => key && list.indexOf(key) === index);
+    for (const configKey of configKeys) {
+      const row = await ipc.invoke('db-get', {
+        tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+        conditions: { config_key: configKey }
+      });
+      const cache = parseScriptGuideCachePayload(row?.config_json);
+      if (cache) return cache;
+    }
   } catch (error) {
     console.warn('[scriptGuide] 读取 session.db 人设话术缓存失败:', error);
   }

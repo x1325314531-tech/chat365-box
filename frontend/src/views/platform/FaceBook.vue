@@ -222,16 +222,21 @@ const getLocalAccountCacheId = () => {
   }
 };
 
-const buildScriptGuideCacheKey = (accountId, conversationId) => [
-  SCRIPT_GUIDE_CACHE_PREFIX,
-  'FaceBook',
-  String(accountId || '').trim() || getLocalAccountCacheId(),
-  String(conversationId || '').trim() || 'default_session'
-].join(':');
+const buildScriptGuideCacheKey = (accountId, conversationId, userId = '') => {
+  const parts = [
+    SCRIPT_GUIDE_CACHE_PREFIX,
+    'FaceBook',
+    String(accountId || '').trim() || getLocalAccountCacheId()
+  ];
+  const normalizedUserId = String(userId || '').trim();
+  if (normalizedUserId) parts.push(normalizedUserId);
+  parts.push(String(conversationId || '').trim() || 'default_session');
+  return parts.join(':');
+};
 
-const readScriptGuidePersonaConfig = (accountId, conversationId) => {
+const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
   try {
-    const raw = localStorage.getItem(buildScriptGuideCacheKey(accountId, conversationId));
+    const raw = localStorage.getItem(buildScriptGuideCacheKey(accountId, conversationId, userId));
     return raw ? JSON.parse(raw) : null;
   } catch (_) {
     return null;
@@ -247,17 +252,28 @@ const parseScriptGuidePersonaConfig = (raw) => {
   }
 };
 
-const readScriptGuidePersonaConfigFromDb = async (accountId, conversationId) => {
-  const cacheKey = buildScriptGuideCacheKey(accountId, conversationId);
+const readScriptGuidePersonaConfigFromDb = async (accountId, conversationId, userId = '') => {
+  const legacyCacheKey = buildScriptGuideCacheKey(userId || accountId, conversationId);
+  const cacheKeys = [
+    buildScriptGuideCacheKey(accountId, conversationId, userId),
+    legacyCacheKey
+  ].filter((key, index, list) => key && list.indexOf(key) === index);
   try {
-    const row = await ipc.invoke('db-get', {
-      tableName: SCRIPT_GUIDE_CONFIG_TABLE,
-      conditions: {
-        config_key: cacheKey
+    for (const cacheKey of cacheKeys) {
+      const row = await ipc.invoke('db-get', {
+        tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+        conditions: { config_key: cacheKey }
+      });
+      const cache = parseScriptGuidePersonaConfig(row?.config_json);
+      if (cache) {
+        return {
+          cache,
+          accountId: String(row?.user_id || userId || accountId || '').trim(),
+          cacheKey
+        };
       }
-    });
-    const cache = parseScriptGuidePersonaConfig(row?.config_json);
-    return cache ? { cache, accountId, cacheKey } : null;
+    }
+    return null;
   } catch (error) {
     console.warn('[FaceBook.vue] read script guide cache from session.db failed:', error);
     return null;
@@ -273,11 +289,17 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
     .concat([messengerUserIdFromWebview.value, getLocalAccountCacheId()])
     .map((item) => String(item || '').trim())
     .filter((item) => item && !seen.has(item) && seen.add(item));
+  const localAccountId = getLocalAccountCacheId();
+
+  for (const userId of accounts) {
+    const result = await readScriptGuidePersonaConfigFromDb(localAccountId, normalizedConversationId, userId);
+    // 当前账号、当前会话只要已经保存过配置，无论 autoReply 是 true 还是 false，
+    // 都必须作为最终结果，不能在 false 时继续回退命中其他账号的旧 true 配置。
+    if (result?.cache) return result;
+  }
 
   for (const accountId of accounts) {
     const result = await readScriptGuidePersonaConfigFromDb(accountId, normalizedConversationId);
-    // 当前账号、当前会话只要已经保存过配置，无论 autoReply 是 true 还是 false，
-    // 都必须作为最终结果，不能在 false 时继续回退命中其他账号的旧 true 配置。
     if (result?.cache) return result;
   }
 
@@ -298,12 +320,23 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
       const cache = parseScriptGuidePersonaConfig(row.config_json);
       return {
         cache,
-        accountId: String(row.account_id || '').trim(),
+        accountId: String(row.user_id || row.account_id || '').trim(),
         cacheKey: String(row.config_key || '').trim()
       };
     }
   } catch (error) {
     console.warn('[FaceBook.vue] scan script guide cache from session.db failed:', error);
+  }
+
+  for (const userId of accounts) {
+    const cache = readScriptGuidePersonaConfig(localAccountId, normalizedConversationId, userId);
+    if (cache) {
+      return {
+        cache,
+        accountId: userId,
+        cacheKey: buildScriptGuideCacheKey(localAccountId, normalizedConversationId, userId)
+      };
+    }
   }
 
   for (const accountId of accounts) {
@@ -383,14 +416,20 @@ const extractPersonaGuideReplyQueue = (data) => {
       }))
       .filter((item) => item.content);
   }
-  return extractPersonaGuideSuggestions(data).map((content) => ({
-    content,
-    delayMs: Math.max(0, Number(data?.delayMs) || 0),
-    typingMs: Math.max(0, Number(data?.typingMs) || 0),
-  }));
+  return extractPersonaGuideSuggestions(data).map((content) =>{
+     const delay = Math.max(0, Number(data?.delayMs) || 0)
+     const typing  =  Math.max(0, Number(data?.typingMs) || 0)
+     return {
+           content,
+           delayMs: delay,
+           typingMs: typing,
+           totalDuration: delay + typing  // 专门用于遮罩层展示的时长
+     }
+
+  });
 };
 
-const sendPersonaGuideReplyToFacebook = async (cardId, text, typingMs) => {
+const sendPersonaGuideReplyToFacebook = async (cardId, text, typingMs, totalDuration) => {
   const content = String(text || '').trim();
   const targetCardId = String(cardId || '').trim();
   if (!targetCardId || !content) return { status: false, message: 'empty cardId or content' };
@@ -400,7 +439,7 @@ const sendPersonaGuideReplyToFacebook = async (cardId, text, typingMs) => {
       if (!ctx) return { ok: false, message: 'facebook ctx missing' };
       const send = ctx.sendFacebookPlainTextMessage || ctx.sendFacebookNativeComposerText;
       if (typeof send !== 'function') return { ok: false, message: 'facebook sender missing' };
-      const ok = await send(${ JSON.stringify(content) }, ${typingMs});
+      const ok = await send(${ JSON.stringify(content) }, ${typingMs}, ${totalDuration});
       return { ok: !!ok };
     }).catch((error) => ({
       ok: false,
@@ -479,7 +518,7 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
         conversationId
       );
       if (latestConfig?.cache?.autoReply !== true) return;
-      await sendPersonaGuideReplyToFacebook(cardId, reply.content, reply.typingMs );
+      await sendPersonaGuideReplyToFacebook(cardId, reply.content, reply.typingMs, reply.totalDuration );
     }
   } catch (error) {
     console.error(`${LOG_PREFIX} persona auto reply failed:`, error);
