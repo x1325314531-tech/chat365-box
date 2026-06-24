@@ -45,6 +45,8 @@ const autoReply= ref(true)
 const whatsappTelMeta = ref(null);
 const whatsappCountryCode = ref('');
 const whatsappTelInputKey = ref(0);
+const lastValidWhatsappAccount = ref('');
+const lastValidWhatsappCountryCode = ref('');
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const currentAccountCacheId = ref('');
@@ -142,8 +144,26 @@ const getWhatsappCountryCodeFromPayload = (payload) =>
   String(payload?.country?.iso2 || payload?.countryCode || payload?.country || '').trim().toUpperCase();
 
 // 保存必须以当前 v-model 为准；validate.formatted 可能比输入框少一个输入事件。
-const getWhatsappAccountForCache = () =>
-  normalizeWhatsappAccount(whatsappAccount.value);
+const isNormalizedWhatsappPhoneNumber = (phone) =>
+  /^\+[1-9]\d{6,14}$/.test(String(phone || '').trim());
+
+const getWhatsappAccountForCache = () => {
+  const phone = normalizeWhatsappAccount(whatsappAccount.value);
+  if (isNormalizedWhatsappPhoneNumber(phone)) {
+    lastValidWhatsappAccount.value = phone;
+    lastValidWhatsappCountryCode.value = String(whatsappCountryCode.value || '').trim().toUpperCase();
+    return phone;
+  }
+  return lastValidWhatsappAccount.value;
+};
+
+const getWhatsappCountryCodeForCache = () => {
+  const phone = normalizeWhatsappAccount(whatsappAccount.value);
+  if (isNormalizedWhatsappPhoneNumber(phone)) {
+    return String(whatsappCountryCode.value || '').trim().toUpperCase();
+  }
+  return lastValidWhatsappCountryCode.value;
+};
 
 const remountWhatsappTelInput = () => {
   whatsappTelInputKey.value += 1;
@@ -151,7 +171,7 @@ const remountWhatsappTelInput = () => {
 
 const isValidWhatsappPhoneNumber = (value) => {
   const phone = normalizeWhatsappAccount(value);
-  return /^\+[1-9]\d{6,14}$/.test(phone);
+  return isNormalizedWhatsappPhoneNumber(phone);
 };
 
 const validateWhatsappAccount = (showTip = false) => {
@@ -209,7 +229,7 @@ const saveLegacyScriptGuideCache = () => {
       selectedPersonaId: selectedPersonaId.value || '',
       // 号码和国家必须一起保存，否则组件重挂载时会按默认国家重新猜测区号。
       whatsappAccount: getWhatsappAccountForCache(),
-      whatsappCountryCode: whatsappCountryCode.value || '',
+      whatsappCountryCode: getWhatsappCountryCodeForCache(),
       targetLanguage: targetLanguage.value || 'en',
       autoReply: autoReply.value !== false
     }));
@@ -229,12 +249,15 @@ const buildScriptGuideCachePayload = () => ({
   selectedPersonaId: selectedPersonaId.value || '',
   // 号码和国家码必须一起保存，避免 vue-tel-input 重新挂载后按默认国家重新猜测区号。
   whatsappAccount: getWhatsappAccountForCache(),
-  whatsappCountryCode: whatsappCountryCode.value || '',
+  whatsappCountryCode: getWhatsappCountryCodeForCache(),
   targetLanguage: targetLanguage.value || 'en',
   autoReply: autoReply.value !== false
 });
 
 const saveScriptGuideCache = async (cachePayload = buildScriptGuideCachePayload()) => {
+  if (!isValidWhatsappPhoneNumber(cachePayload?.whatsappAccount)) {
+    return false;
+  }
   const identity = getScriptGuideDbIdentity();
   const payloadSnapshot = JSON.parse(JSON.stringify(cachePayload));
   saveQueue = saveQueue
@@ -348,11 +371,16 @@ const saveScriptGuide = async () => {
   }
 };
 const restoreScriptGuideCache = async () => {
+  lastValidWhatsappAccount.value = '';
+  lastValidWhatsappCountryCode.value = '';
   const cache = await readScriptGuideCacheFromSessionDb();
   if (cache) {
+    const restoredWhatsappAccount = normalizeWhatsappAccount(cache.whatsappAccount || '');
     selectedPersonaId.value = String(cache.selectedPersonaId || '');
-    whatsappAccount.value = normalizeWhatsappAccount(cache.whatsappAccount || '');
+    whatsappAccount.value = isValidWhatsappPhoneNumber(restoredWhatsappAccount) ? restoredWhatsappAccount : '';
+    lastValidWhatsappAccount.value = whatsappAccount.value;
     whatsappCountryCode.value = String(cache.whatsappCountryCode || '').trim().toUpperCase();
+    lastValidWhatsappCountryCode.value = whatsappAccount.value ? whatsappCountryCode.value : '';
     targetLanguage.value = String(cache.targetLanguage || 'en');
     autoReply.value = cache.autoReply !== false;
     whatsappAccountError.value = '';
@@ -361,6 +389,8 @@ const restoreScriptGuideCache = async () => {
   }
 
   selectedPersonaId.value = personaList.value[0]?.personaId || '';
+  lastValidWhatsappAccount.value = '';
+  lastValidWhatsappCountryCode.value = '';
   whatsappAccount.value = '';
   whatsappCountryCode.value = '';
   targetLanguage.value = 'en';
