@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ipc } from "@/utils/ipcRenderer";
 import Notification from "@/utils/notification";
 import { post, get } from "@/utils/request";
@@ -27,6 +27,10 @@ const props = defineProps({
   appUserId: {
     type: [String, Object],
     default: ''
+  },
+  guideTipTitle: {
+    type: [String, Object],
+    default: ''
   }
 });
 const emit = defineEmits(['close']);
@@ -47,6 +51,15 @@ const currentAccountCacheId = ref('');
 const  isIndependent= ref(false)
 let autoSaveTimer = null;
 let saveQueue = Promise.resolve();
+const guideTipText = computed(() => {
+  const source = props.guideTipTitle;
+  if (typeof source === 'string') return source.trim();
+  if (!source || typeof source !== 'object') return '';
+
+  const conversationId = String(props.conversationId || '').trim();
+  const chatId = String(props.chatId || '').trim();
+  return String(source[conversationId] || source[chatId] || '').trim();
+});
 // 生成的话术列表
 const suggestions = ref([]);
 // 语言选项
@@ -706,6 +719,10 @@ onBeforeUnmount(() => {
             inactive-text="关闭"
           />
         </div>
+        <div v-if="guideTipText" class="guide-tip">
+          <el-icon class="guide-tip-icon"><InfoFilled /></el-icon>
+          <span>{{ guideTipText }}</span>
+        </div>
         <template v-if="!autoReply&&isIndependent">
         <!-- 生成动作 -->
         <div class="action-btn-row">
@@ -947,6 +964,26 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 16px;
   color: #f56c6c;
+}
+.guide-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: 12px;
+  line-height: 18px;
+}
+.guide-tip-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.guide-tip span {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
 }
 .custom-tel-input {
   position: relative;

@@ -109,6 +109,7 @@
         :chat-id="currentCardId"
         :conversation-id="sessionChatIdFromUrl"
         :app-user-id="messengerUserIdFromWebview"
+        :guide-tip-title="guideTipTitleByConversation"
         platform="FaceBook"
         @close="scriptGuideVisible = false"
       />
@@ -200,7 +201,11 @@ const DRAWER_WIDTH = 330;
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const pendingPersonaAutoReplyChatIds = new Set();
-
+const personaGuideNonReplyTipAt = new Map();
+const PERSONA_GUIDE_NON_REPLY_TIPS = {
+  age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
+};
+const guideTipTitleByConversation = ref({});
 const delay = (ms = 0) => new Promise((resolve) => {
   window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
 });
@@ -429,6 +434,41 @@ const extractPersonaGuideReplyQueue = (data) => {
   });
 };
 
+const getPersonaGuideNonReplyTip = (data) => {
+  const reason = String(data?.nonReplyReason || '').trim();
+  return PERSONA_GUIDE_NON_REPLY_TIPS[reason] || '';
+};
+
+const showPersonaGuideNonReplyTip = (data, conversationId = '', key = '') => {
+  const tip = getPersonaGuideNonReplyTip(data);
+  if (!tip) return false;
+
+  const reason = String(data?.nonReplyReason || '').trim();
+  const normalizedConversationId = String(conversationId || '').trim();
+  const dedupeKey = [reason, key].filter(Boolean).join(':') || reason || tip;
+  const now = Date.now();
+  if (now - (personaGuideNonReplyTipAt.get(dedupeKey) || 0) < 10000) return true;
+
+  personaGuideNonReplyTipAt.set(dedupeKey, now);
+  if (personaGuideNonReplyTipAt.size > 20) {
+    for (const [itemKey, itemTime] of personaGuideNonReplyTipAt) {
+      if (now - itemTime > 60000) personaGuideNonReplyTipAt.delete(itemKey);
+    }
+  }
+  if (normalizedConversationId) {
+    guideTipTitleByConversation.value = {
+      ...guideTipTitleByConversation.value,
+      [normalizedConversationId]: tip
+    };
+  }
+  // Notification.message({
+  //   message: tip,
+  //   type: 'warning',
+  //   duration: 3000
+  // });
+  return true;
+};
+
 const sendPersonaGuideReplyToFacebook = async (cardId, text, typingMs, totalDuration) => {
   const content = String(text || '').trim();
   const targetCardId = String(cardId || '').trim();
@@ -499,6 +539,7 @@ const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
     console.log('handleFacebookUnreadPersonaAutoReply', { params, cacheKey, pendingKey });
     const res = await post('/app/agentChat/personaGuide', params, { showError: false });
     if (!res || res.code !== 200) return;
+    if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) return;
     const replyQueue = extractPersonaGuideReplyQueue(res.data);
     if (!replyQueue.length) return;
 
