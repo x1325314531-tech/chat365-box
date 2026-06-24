@@ -181,6 +181,7 @@ const electronAPI = {
   platform: CHAT365_PLATFORM,
   platformUrl: CHAT365_PLATFORM_URL,
   getSessionMeta: () => ipcRenderer.invoke('get-session-meta'),
+  getFrontendSelection: () => ipcRenderer.invoke('controller.window.getFrontendSelection'),
   ipcRenderer: {
     send: (channel, ...args) => ipcRenderer.send(channel, ...args),
     invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),

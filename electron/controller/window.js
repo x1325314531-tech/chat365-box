@@ -8,6 +8,7 @@ const fs = require('fs');
 const { getWindowService } = require('../lib/runtime');
 const ReferenceDataCtrController = require('./referenceDataCtr');
 const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
+const { readFrontendSelectionFromDom } = require('../service/window-support/frontend-selection');
 class WindowController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -298,6 +299,16 @@ class WindowController extends Controller {
             });
         }
         return { status: true, allowed };
+    }
+
+    async getFrontendSelection(args, event) {
+        try {
+            const data = await readFrontendSelectionFromDom();
+            return { status: true, data };
+        } catch (error) {
+            Log.error('读取前端选中位置失败:', error);
+            return { status: false, message: error?.message || '读取失败', data: { platform: '', cardId: '' } };
+        }
     }
 
     async showConfirmDialog(args, event) {
