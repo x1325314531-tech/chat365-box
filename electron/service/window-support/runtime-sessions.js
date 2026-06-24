@@ -1,11 +1,14 @@
 'use strict';
 
+const { loadingWave_hideGlobalOverlay } = require('./ui-overlay-loading-wave');
+
 async function hideAllWindow({ app }) {
   app.viewsMap.forEach((view) => {
     if (view && !view.webContents.isDestroyed()) {
       view.setVisible(false);
     }
   });
+  loadingWave_hideGlobalOverlay();
 }
 
 async function logOut(args, { app, session, resolveMainWindow, destroyView, Log }) {

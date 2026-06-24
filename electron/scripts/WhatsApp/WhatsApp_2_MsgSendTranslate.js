@@ -658,7 +658,8 @@
       const cfg = await fetchTranslateConfigNew();
       const now = getComparableComposerText();
       if (cfg?.sendSettings?.send_blockChinese && containsChineseText(now)) {
-        notify('译文写入未完成，未发送', 'is-warning');
+        //notify('译文写入未完成，未发送', 'is-warning');//不弹窗！！！
+        console.log('译文写入未完成，未发送');
         return false;
       }
       console.warn('[WhatsApp_2_MsgSendTranslate] 译文已写入，DOM 读取未即时确认，继续发送。');

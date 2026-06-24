@@ -8,6 +8,10 @@ const fs = require('fs');
 const { getWindowService } = require('../lib/runtime');
 const ReferenceDataCtrController = require('./referenceDataCtr');
 const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
+const { readFrontendSelectionFromDom } = require('../service/window-support/frontend-selection');
+const {
+  loadingWave_onSessionViewDisplayAllowedChanged,
+} = require('../service/window-support/ui-overlay-loading-wave');
 class WindowController extends Controller {
     constructor(ctx) {
         super(ctx);
@@ -290,6 +294,7 @@ class WindowController extends Controller {
         // allowed=false 时立即隐藏所有会话视图；allowed=true 时仅恢复“可显示”状态，由后续业务按需展示。
         const allowed = args?.allowed !== false;
         app.allowSessionViewDisplay = allowed;
+        loadingWave_onSessionViewDisplayAllowedChanged(allowed);
         if (!allowed) {
             app.viewsMap.forEach((view) => {
                 if (view && !view.webContents.isDestroyed()) {
@@ -298,6 +303,16 @@ class WindowController extends Controller {
             });
         }
         return { status: true, allowed };
+    }
+
+    async getFrontendSelection(args, event) {
+        try {
+            const data = await readFrontendSelectionFromDom();
+            return { status: true, data };
+        } catch (error) {
+            Log.error('读取前端选中位置失败:', error);
+            return { status: false, message: error?.message || '读取失败', data: { platform: '', cardId: '' } };
+        }
     }
 
     async showConfirmDialog(args, event) {

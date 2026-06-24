@@ -1041,6 +1041,8 @@ const onTestTwoClick = async () => {
       <div
           v-for="(card, index) in conversations"
           :key="card.card_id"
+          :data-chat365-card-id="card.card_id"
+          :data-chat365-card-selected="card.active_status === 'true' ? 'true' : 'false'"
           :class="{
             'selected-card': card.active_status === 'true',
             'loading-card': card.loading,
@@ -1176,6 +1178,8 @@ const onTestTwoClick = async () => {
         v-for="(card, index) in conversations" 
         :key="card.card_id"
         class="horizontal-card"
+        :data-chat365-card-id="card.card_id"
+        :data-chat365-card-selected="card.active_status === 'true' ? 'true' : 'false'"
         :class="{
           'selected-card': card.active_status === 'true',
           'loading-card': card.loading,

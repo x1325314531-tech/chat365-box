@@ -11,6 +11,8 @@
             :key="item.id"
             class="nav-item"
             :class="{ active: activeMenu === item.id }"
+            :data-chat365-platform-id="item.id"
+            :data-chat365-platform-selected="activeMenu === item.id ? 'true' : 'false'"
             @click="handleMenuSelect(item.id)"
         >
           <el-badge :value="item.unreadCount" :hidden="item.unreadCount <= 0" type="danger" class="menu-badge">
@@ -302,6 +304,11 @@ function onDbgTap() {
     type: 'is-danger',
     duration: 3000,
   });
+  //【案例】获取信息：前端选中的平台与会话（主窗口 DOM）
+  const frontendSelectionRes = await window.electronAPI?.getFrontendSelection?.();
+  const frontendSelection = frontendSelectionRes?.data || { platform: '', cardId: '' };
+  console.log('打印frontendSelection', frontendSelection);
+
   //【输出】返回结果
   return {
     ok: true,
@@ -313,6 +320,7 @@ function onDbgTap() {
     sessionMeta: sessionMeta,
     userInfo :userInfo,
     payload_notifyOnline:payload_notifyOnline,
+    frontendSelection: frontendSelection,
   };
 })()
 `,
