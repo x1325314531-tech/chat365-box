@@ -203,8 +203,11 @@ const parseRawId = (cid) => {
   if (!cid) return '';
   const strId = String(cid).trim();
   if (!strId) return '';
+  const platform = String(props.profilePlatform || '').toLowerCase();
   // Line 使用字母数字 MID，必须原样作为画像 appId。
-  if (String(props.profilePlatform || '').toLowerCase() === 'line') return strId;
+  if (platform === 'line') return strId;
+  // Telegram 私聊/群组/频道 peer id 可能为负数，必须原样保留。
+  if (platform === 'telegram' || platform === 'telegramk') return strId;
   // TikTok 会话 ID 形如 0:1:peerUid:myUid，整串作为 appId
   if (props.profilePlatform === 'TikTok'  || props.profilePlatform === 'tikTok'  || props.profilePlatform === 'tiktok') return strId;
   // 新格式：whatsapp:myPhone:contactPhone

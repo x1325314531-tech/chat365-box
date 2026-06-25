@@ -1,40 +1,83 @@
 <template>
   <div class="container" :class="{ 'is-placed-top': isPlacedTop }">
-    <div class="left-div">
-      <AsideCard 
-        ref="asideCardRef"
-        title="Telegram"
-        @open-settings="handleOpenSettings"
-        @layout-change="handleLayoutChange"
-      ></AsideCard>
-    </div>
-    <div class="right-div">
-      <div class="main-row">
-        <div class="content-area">
-          <SessionSettings 
-            v-if="showSettings"
-            :is-edit="isEditSettings"
-            :card="currentSettingCard"
-            platform="Telegram"
-            @confirm="handleSettingsConfirm"
-            @cancel="handleSettingsCancel"
-          />
-          <el-empty v-else description="没有打开任何会话" />
-        </div>
-        <div class="ipc-test-rail" aria-label="Telegram 功能面板"  style="display: none;">
-          <el-button size="small" type="primary" @click="handleLocationMonitor">定位监听</el-button>
-          <el-button size="small" @click="handleBehaviorMonitor">账号信息</el-button>
-          <el-button size="small" type="success" @click="handleAutoHandle">发送消息</el-button>
+    <div class="main-content" :class="{ 'is-placed-top': isPlacedTop }">
+      <div class="left-div">
+        <AsideCard
+          ref="asideCardRef"
+          title="Telegram"
+          @open-settings="handleOpenSettings"
+          @layout-change="handleLayoutChange"
+          @active-card-change="handleActiveTelegramCardChange"
+        />
+      </div>
+      <div class="right-div">
+        <div class="main-row">
+          <div class="content-area">
+            <SessionSettings
+              v-if="showSettings"
+              :is-edit="isEditSettings"
+              :card="currentSettingCard"
+              platform="Telegram"
+              @confirm="handleSettingsConfirm"
+              @cancel="handleSettingsCancel"
+            />
+            <el-empty v-else description="没有打开任何会话" />
+          </div>
         </div>
       </div>
     </div>
+
+    <div class="sidebar-div" :style="{ order: 2 }">
+      <rightSidebar2
+        class="sidebar-main"
+        ref="rightSidebarRef"
+        platform="telegram"
+        :ai-visible="isVisibleForTranslateSetting"
+        :persona-visible="personaDrawerVisible"
+        :session-chat-id="telegramChatIdFromUrl"
+        :session-key="telegramSessionKeyFromWebview"
+        @open-drawer="handleOpenDrawer"
+      />
+    </div>
+
+    <div
+      v-if="personaDrawerVisible"
+      class="persona-drawer-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <UserPersonaTelegram
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="telegramChatIdFromUrl"
+        @close="personaDrawerVisible = false"
+      />
+    </div>
+
+    <div
+      v-if="isVisibleForTranslateSetting"
+      class="drawer-right-translate-setting-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <drawerRightTranslateSetting
+        v-if="currentCardId"
+        :key="`${currentCardId}-${String(telegramChatIdFromUrl || '')}-${String(telegramSessionKeyFromWebview || '')}-${aiDrawerNavNonce}`"
+        platform="telegram"
+        :card-id="currentCardId"
+        :session-key="telegramSessionKeyFromWebview"
+        :target="drawerTranslateSettingTarget"
+        @close="isVisibleForTranslateSetting = false"
+      />
+    </div>
   </div>
 </template>
+
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
-import AsideCard from "@/views/platform/AsideCard.vue";
-import SessionSettings from "@/views/components/SessionSettings.vue";
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import AsideCard from '@/views/platform/AsideCard.vue';
+import SessionSettings from '@/views/components/SessionSettings.vue';
+import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
+import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
+import UserPersonaTelegram from '@/views/drawerRight/UserPersona/UserPersonaTelegram.vue';
 import { ipc } from '@/utils/ipcRenderer';
 
 const asideCardRef = ref(null);
@@ -42,90 +85,105 @@ const showSettings = ref(false);
 const isEditSettings = ref(false);
 const currentSettingCard = ref(null);
 const isPlacedTop = ref(false);
+const isVisibleForTranslateSetting = ref(false);
+const personaDrawerVisible = ref(false);
+const currentCardId = ref('');
+const isMaximized = ref(false);
+const drawerTranslateSettingTarget = ref('send');
+const aiDrawerNavNonce = ref(0);
+const telegramChatIdFromUrl = ref('');
+const telegramSessionKeyFromWebview = ref('');
 
-const showSystemDialog = async (title, text) => {
-  try {
-    await ipc.invoke('controller.window.showCustomDialog', {
-      title,
-      message: text,
-      showCancel: false,
-      confirmText: '确定',
-      width: 560,
-      height: 0,
-    });
-  } catch (_) {
-    ElMessage.error('显示系统对话框失败');
-  }
-};
-
-const formatGeoMessage = (geo) => {
-  const data = geo?.data || {};
-  return [
-    `状态：${geo?.status ? '成功' : '失败'}`,
-    `IP：${data.ip || '-'}`,
-    `国家/地区：${data.country || '-'}`,
-    `城市：${data.city || '-'}`,
-    `经纬度：${data.latitude || '-'}, ${data.longitude || '-'}`,
-    `时区：${data.timezone || '-'}`,
-    `语言：${data.languages || '-'}`,
-    `来源：${data.url || '-'}`,
-  ].join('\n');
-};
+const RIGHT_SIDEBAR_WIDTH = 70;
+const DRAWER_WIDTH = 330;
 
 const getActiveCard = async () => {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   const accountId = userInfo.accountId;
   const res = await ipc.invoke('controller.window.getSessions', { platform: 'Telegram', accountId });
-  if (!res?.status || !Array.isArray(res?.data)) {
-    return null;
-  }
+  if (!res?.status || !Array.isArray(res?.data)) return null;
   return res.data.find((card) => String(card.active_status) === 'true') || null;
 };
 
-const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左侧选择一个 Telegram 会话') => {
+const jsOnActiveCard = async (code, emptyTip = '请先在左侧选择一个 Telegram 会话') => {
   const activeCard = await getActiveCard();
-  if (!activeCard) {
-    ElMessage.warning(emptyTip);
-    return null;
-  }
+  if (!activeCard) return null;
   const cardId = activeCard.card_id || activeCard.cardId;
-  return ipc.invoke('controller.window.sendToWv', {
-    chatId: String(cardId),
-    channel,
-    args: [payload],
+  return ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    cardId: String(cardId),
+    code,
   });
 };
 
-const handleLocationMonitor = async () => {
-  const injectResult = await sendToActiveCard('telegram-location-monitor', {
-    from: 'Telegram.vue',
-    triggeredAt: Date.now(),
-  });
-  if (!injectResult) return;
-  if (!injectResult?.status) {
-    await showSystemDialog('定位监听失败', `事件发送失败：${injectResult?.message || '未知错误'}`);
-  }
+const handleTelegramUrlChanged = async (_event, payload) => {
+  if (payload?.platform != null && payload.platform !== 'Telegram') return;
+  const cid = String(payload?.chatId || '').trim();
+  telegramChatIdFromUrl.value = cid;
+  telegramSessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
 };
 
-const handleBehaviorMonitor = async () => {
-  const injectResult = await sendToActiveCard('telegram-behavior-monitor', {
-    from: 'Telegram.vue',
-    triggeredAt: Date.now(),
-  });
-  if (!injectResult) return;
-  if (!injectResult?.status) {
-    await showSystemDialog('行为监听失败', `事件发送失败：${injectResult?.message || '未知错误'}`);
-  }
+const syncActiveChatId = async () => {
+  try {
+    const active = await getActiveCard();
+    const activeId = active?.card_id || active?.cardId || '';
+    currentCardId.value = activeId ? String(activeId) : '';
+  } catch (_) {}
 };
 
-const handleAutoHandle = async () => {
-  const injectResult = await sendToActiveCard('telegram-auto-handle', {
-    from: 'Telegram.vue',
-    triggeredAt: Date.now(),
-  });
-  if (!injectResult) return;
-  if (!injectResult?.status) {
-    await showSystemDialog('自动处理失败', `事件发送失败：${injectResult?.message || '未知错误'}`);
+const syncConversationFromActiveWebviewForPersona = async () => {
+  const jsRes = await jsOnActiveCard(`(() => {
+    try {
+      const ctx = window.__chat365_telegram_ctx || {};
+      const chatId =
+        typeof ctx.getContent_ChatId_CurrentChat === 'function'
+          ? String(ctx.getContent_ChatId_CurrentChat() || '').trim()
+          : '';
+      return { ok: true, chatId };
+    } catch (e) {
+      return { ok: false, chatId: '', message: e?.message || String(e) };
+    }
+  })()`);
+  if (!jsRes?.status) return;
+  const d = jsRes.data;
+  const chatId = d && typeof d === 'object' ? String(d.chatId || '').trim() : '';
+  if (chatId) telegramChatIdFromUrl.value = chatId;
+};
+
+const initTelegramSessionUiForActiveCard = async (targetCard) => {
+  personaDrawerVisible.value = false;
+  isVisibleForTranslateSetting.value = false;
+  aiDrawerNavNonce.value += 1;
+  drawerTranslateSettingTarget.value = 'send';
+  telegramChatIdFromUrl.value = '';
+  telegramSessionKeyFromWebview.value = '';
+  const fromEmit = targetCard ? String(targetCard.card_id || targetCard.cardId || '').trim() : '';
+  if (fromEmit) currentCardId.value = fromEmit;
+  else await syncActiveChatId();
+};
+
+const handleActiveTelegramCardChange = async (card) => {
+  const nextId = card ? String(card.card_id || card.cardId || '').trim() : '';
+  const prevId = String(currentCardId.value || '').trim();
+  if (nextId && prevId && nextId === prevId) return;
+  await initTelegramSessionUiForActiveCard(card);
+};
+
+const handleOpenDrawer = async (id) => {
+  if (id === 'ai') {
+    const nextVisible = !isVisibleForTranslateSetting.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      personaDrawerVisible.value = false;
+    }
+    isVisibleForTranslateSetting.value = nextVisible;
+  } else if (id === 'persona') {
+    const nextVisible = !personaDrawerVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      await syncConversationFromActiveWebviewForPersona();
+      isVisibleForTranslateSetting.value = false;
+    }
+    personaDrawerVisible.value = nextVisible;
   }
 };
 
@@ -138,14 +196,10 @@ const handleOpenSettings = (data) => {
     isEditSettings.value = data.isEdit;
     currentSettingCard.value = data.card || null;
     showSettings.value = true;
-    if (asideCardRef.value) {
-      asideCardRef.value.hideWindow();
-    }
+    asideCardRef.value?.hideWindow();
   } else {
     showSettings.value = false;
-    if (asideCardRef.value) {
-      asideCardRef.value.setActiveStatus();
-    }
+    asideCardRef.value?.setActiveStatus();
   }
 };
 
@@ -153,7 +207,7 @@ const handleSettingsConfirm = async (payload) => {
   showSettings.value = false;
   if (asideCardRef.value) {
     await asideCardRef.value.getAllSessions();
-    if (payload && payload.isNew && payload.cardId) {
+    if (payload?.isNew && payload.cardId) {
       asideCardRef.value.selectAndRefreshCard(payload.cardId);
     }
   }
@@ -161,39 +215,72 @@ const handleSettingsConfirm = async (payload) => {
 
 const handleSettingsCancel = () => {
   showSettings.value = false;
-  if (asideCardRef.value) {
-    asideCardRef.value.setActiveStatus();
-  }
+  asideCardRef.value?.setActiveStatus();
 };
 
-// # 定义通信频道，即路由
-const ipcApiRoute = {
-  addSession: 'controller.window.addSession',  
-}
-const receiveCardId = (card)=> {
-  const args = {cardId:card.cardId,title:card.title,online:card.online,platform:'Telegram',activeStatus:true}
-  //初始化机器码
-  ipc.invoke(ipcApiRoute.addSession, args).then(res => {
-    // console.log('收到数据�?,res)
-  })
-}
-
 onMounted(() => {
-  ipc.invoke('controller.window.setRightOverlayWidth', { width: 70 }).catch(() => {});
+  ipc.invoke('controller.window.getWindowStatus').then((status) => {
+    isMaximized.value = !!status?.isMaximized;
+  }).catch(() => {});
+
+  ipc.on('window-maximize-change', (_event, data) => {
+    isMaximized.value = !!data?.isMaximized;
+  });
+
+  ipc.on('open-ai-polish-drawer', (_event, data) => {
+    if (String(data?.platform || '').trim() && data.platform !== 'Telegram') return;
+    currentCardId.value = String(data?.cardId || currentCardId.value || '');
+    drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
+    aiDrawerNavNonce.value += 1;
+    isVisibleForTranslateSetting.value = true;
+    personaDrawerVisible.value = false;
+  });
+
+  ipc.on('chat-id-change', (_event, data) => {
+    if (String(data?.platform || '').trim() && data.platform !== 'Telegram') return;
+    const nextCardId = data?.cardId || currentCardId.value;
+    currentCardId.value = String(nextCardId || '');
+    const cid = String(data?.conversationId || data?.chatId || '').trim();
+    if (cid) telegramChatIdFromUrl.value = cid;
+  });
+
+  ipc.on('webview-url-changed', handleTelegramUrlChanged);
 });
+
+watch([isVisibleForTranslateSetting, personaDrawerVisible], ([aiVis, personaVis]) => {
+  const reservedWidth = aiVis || personaVis ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH : RIGHT_SIDEBAR_WIDTH;
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: reservedWidth }).catch(() => {});
+}, { immediate: true });
 
 onBeforeUnmount(() => {
-  ipc.invoke('controller.window.setRightOverlayWidth', { width: 70 }).catch(() => {});
+  ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
+  ipc.removeAllListeners('open-ai-polish-drawer');
+  ipc.removeAllListeners('chat-id-change');
+  ipc.removeAllListeners('window-maximize-change');
+  ipc.removeListener('webview-url-changed', handleTelegramUrlChanged);
 });
-
 </script>
+
 <style scoped>
 .container {
-  display: flex; /* 使用 flex 布局 */
-  height: 100%; /* 高度占满视口 */
+  display: flex;
+  height: 100%;
+  width: 100%;
 }
 
 .container.is-placed-top {
+  flex-direction: row;
+}
+
+.main-content {
+  flex: 1;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  order: 0;
+}
+
+.main-content.is-placed-top {
   flex-direction: column;
 }
 
@@ -209,7 +296,7 @@ onBeforeUnmount(() => {
 
 .right-div {
   height: 100%;
-  flex-grow: 1; /* 占据剩余空间 */
+  flex-grow: 1;
   background-color: #f5f7fa;
   display: flex;
   flex-direction: column;
@@ -234,27 +321,35 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
-.content-area::-webkit-scrollbar {
-  width: 0;
+.sidebar-div {
+  width: 70px;
+  height: 100%;
+  background-color: #f8f9fa;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 3;
 }
 
-.ipc-test-rail {
+.sidebar-main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.persona-drawer-container,
+.drawer-right-translate-setting-container {
+  width: 330px;
+  height: 100%;
+  min-height: 0;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 10px 12px;
-  border-left: 1px solid #e5e7eb;
   background: #fff;
-  box-sizing: border-box;
-  width: 75px;
-  font-size: 8px;
+  border-left: 1px solid #eee;
+  overflow: hidden;
+  position: relative;
+  z-index: 2;
 }
-
-.ipc-test-rail .el-button {
-  width: 100%;
-  margin: 0;
-  font-size: 11px;
-}
-
 </style>
