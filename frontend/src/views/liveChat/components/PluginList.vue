@@ -1,5 +1,5 @@
 <template>
-  <div v-if="!isPlacedTop" class="sidebar" :class="{ 'sidebar-shrink': openSidebar }">
+  <div v-if="!effectivePlacedTop" class="sidebar" :class="{ 'sidebar-shrink': openSidebar }">
     <div class="header">
       <div class="header-shrink">
         <span v-if="!openSidebar" class="header-title-text">TalkNow</span>
@@ -168,7 +168,7 @@
     </div>
     <div v-else class="plugin-empty plugin-empty--horizontal">暂无插件</div>
 
-    <div class="top-stacked-actions">
+    <div v-if="!forcePlacedTop" class="top-stacked-actions">
       <div class="top-outline-btn" @click="placedLeft">
         <i class="iconfont icon-sidebar" style="margin-right: 2px; font-size: 14px;"></i>
         置于左侧
@@ -195,12 +195,17 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  forcePlacedTop: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const emit = defineEmits(['refresh', 'select-plugin', 'layout-change', 'reorder']);
 
 const openSidebar = ref(false);
 const isPlacedTop = ref(false);
+const effectivePlacedTop = computed(() => props.forcePlacedTop || isPlacedTop.value);
 const conversationListRef = ref(null);
 
 // ========== 拖拽相关状态（参考 AsideCard.vue） ==========
@@ -264,11 +269,11 @@ watch(
 
 // ========== 拖拽轴与尺寸计算 ==========
 function getDragAxis() {
-  return isPlacedTop.value ? 'x' : 'y';
+  return effectivePlacedTop.value ? 'x' : 'y';
 }
 
 function getDragCardSelector() {
-  return isPlacedTop.value ? '.horizontal-card' : '.conversation-card';
+  return effectivePlacedTop.value ? '.horizontal-card' : '.conversation-card';
 }
 
 function getListGapSize() {

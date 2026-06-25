@@ -12,6 +12,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  historyVisible: {
+    type: Boolean,
+    default: false,
+  },
   conversationId: {
     type: String,
     default: '',
@@ -75,6 +79,10 @@ const handleTranslationClick = () => {
   emits('open-drawer', 'translation');
 };
 
+const handleHistoryClick = () => {
+  emits('open-drawer', 'history');
+};
+
 onMounted(async () => {
   await initConfig();
   ipc.on('config-updated', debouncedInitConfig);
@@ -113,6 +121,22 @@ defineExpose({
           </div>
         </div>
         <span class="label">{{ $t('aside.tabs.translate') }}</span>
+      </div>
+
+      <div
+        class="menu-item history-item"
+        :class="{ active: props.historyVisible }"
+        @click="handleHistoryClick"
+      >
+        <div class="icon-wrapper history-icon-bg">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 5h18"/>
+            <path d="M3 12h18"/>
+            <path d="M3 19h12"/>
+            <path d="M17 16l3 3 3-3"/>
+          </svg>
+        </div>
+        <span class="label">历史消息</span>
       </div>
     </div>
   </div>
@@ -186,6 +210,22 @@ defineExpose({
   font-weight: 500;
 }
 
+.history-icon-bg {
+  background: #409eff !important;
+  color: white !important;
+  box-shadow: 0 4px 10px rgba(64, 158, 255, 0.2);
+}
+
+.history-item:hover .icon-wrapper {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(64, 158, 255, 0.3);
+}
+
+.history-item .label {
+  color: #409eff;
+  font-weight: 500;
+}
+
 .translate-logo {
   display: flex;
   justify-content: center;
@@ -196,5 +236,9 @@ defineExpose({
 .menu-item.active .icon-wrapper {
   outline: 2px solid #28c05d;
   outline-offset: 2px;
+}
+
+.history-item.active .icon-wrapper {
+  outline-color: #409eff;
 }
 </style>

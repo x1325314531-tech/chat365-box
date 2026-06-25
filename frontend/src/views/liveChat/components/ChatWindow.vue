@@ -116,6 +116,9 @@
           :key="msg.id || msg.tempId"
           class="message-wrapper"
           :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 || msg.messageStatus == 2 }]"
+          :data-message-id="msg.id || msg.messageId || ''"
+          :data-context-id="msg.contextId || ''"
+          :data-create-time="msg.createTime || ''"
           @contextmenu.prevent="isSelf(msg) && msg.messageStatus != 2 && handleContextMenu($event, msg)"
         >
           <div v-if="msg.messageType == 21" class="msg-system-text">
@@ -167,7 +170,7 @@
                   </template>
                 </el-image>
 
-                <div v-else-if="msg.messageType == '2'" class="file-content">
+                <div v-else-if="msg.messageType == '6'" class="file-content">
                   <div class="file-info">
                     <i class="el-icon-document"></i>
                     <span class="file-name">{{ msg.content.split('/').pop() }}</span>
@@ -175,7 +178,7 @@
                   <el-link :href="msg.content" target="_blank" type="primary" :underline="false">下载文件</el-link>
                 </div>
 
-                <div v-else-if="msg.messageType == '3'" class="audio-content">
+                <div v-else-if="msg.messageType == '2'" class="audio-content">
                   <audio :src="msg.content" controls style="height: 30px; max-width: 200px;"/>
                 </div>
 
@@ -264,8 +267,53 @@
               <component :is="uploadingImage ? Loading : Picture" />
             </el-icon>
           </el-upload>
+          <el-popover
+            v-model:visible="emojiPickerVisible"
+            placement="top-start"
+            trigger="click"
+            popper-class="emoji-popover"
+          >
+            <Picker
+              v-if="emojiPickerVisible"
+              :data="emojiIndex"
+              set="apple"
+              :native="true"
+              :show-preview="false"
+              :show-skin-tones="false"
+              :emoji-size="20"
+              :per-line="8"
+              :picker-styles="{ height: '300px' }"
+              title=""
+              @select="sendEmojiSticker"
+            />
+            <template #reference>
+              <el-icon title="表情包" :size="20" class="tool-icon">
+                <ChatDotRound />
+              </el-icon>
+            </template>
+          </el-popover>
+          <el-icon
+            :title="isRecordingVoice ? `停止录音 ${recordingDurationText}` : '录制语音'"
+            :size="20"
+            class="tool-icon voice-tool"
+            :class="{ 'is-recording': isRecordingVoice, 'is-loading': uploadingVoice }"
+            @click="toggleVoiceRecording"
+          >
+            <component :is="uploadingVoice ? Loading : Microphone" />
+          </el-icon>
           <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
-                     :on-success="(res) => handleUploadSuccess(res, '2')" name="file"
+                     :before-upload="() => handleUploadStart('4')"
+                     :on-success="(res) => handleUploadSuccess(res, '4')"
+                     :on-error="() => handleUploadError('4')"
+                     name="file"
+                     accept="video/*"
+          >
+            <el-icon title="视频" :size="20" class="tool-icon">
+              <VideoCamera />
+            </el-icon>
+          </el-upload>
+          <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
+                     :on-success="(res) => handleUploadSuccess(res, '6')" name="file"
           >
            <el-icon title="文件" :size="20" class="folder-icon">
           <FolderAdd />
@@ -356,8 +404,12 @@
 </template>
 
 <script setup>
-import { computed, inject, toRefs, ref, onMounted } from 'vue';
-import { Refresh, Loading, Picture, FolderAdd } from '@element-plus/icons-vue';
+import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
+import { ElMessage } from 'element-plus';
+import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera, ChatDotRound } from '@element-plus/icons-vue';
+import { Picker, EmojiIndex } from 'emoji-mart-vue-fast/src';
+import data from 'emoji-mart-vue-fast/data/all.json';
+import 'emoji-mart-vue-fast/css/emoji-mart.css';
 import FyTypeSelector from './FyTypeSelector.vue';
 import TranslateNormalPreviewPanel from './TranslateNormalPreviewPanel.vue';
 import TranslateAiPolishPanel from './TranslateAiPolishPanel.vue';
@@ -386,11 +438,130 @@ const {
   handleFyTypeChange, handleFyTypeGearClick,
   sendFromNormalPreviewPanel, sendFromAiPolishPanel,
   closeNormalPreviewPanel, closeAiPolishPanel,
-  retryAiPolishZhLine, handleAiPolishShowZhChange
+  retryAiPolishZhLine, handleAiPolishShowZhChange,
+  sendMsg
 } = ctx.methods;
 
 const messageList = ref(null);
 const previewInput = ref(null);
+const emojiPickerVisible = ref(false);
+const isRecordingVoice = ref(false);
+const uploadingVoice = ref(false);
+const recordingSeconds = ref(0);
+const voiceChunks = [];
+let voiceRecorder = null;
+let voiceStream = null;
+let recordingTimer = null;
+const emojiIndex = new EmojiIndex(data);
+
+const recordingDurationText = computed(() => {
+  const minutes = Math.floor(recordingSeconds.value / 60);
+  const seconds = recordingSeconds.value % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+});
+
+const stopVoiceStream = () => {
+  if (recordingTimer) {
+    clearInterval(recordingTimer);
+    recordingTimer = null;
+  }
+  if (voiceStream) {
+    voiceStream.getTracks().forEach((track) => track.stop());
+    voiceStream = null;
+  }
+};
+
+const uploadRecordedVoice = async (blob) => {
+  const formData = new FormData();
+  const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type || 'audio/webm' });
+  formData.append('file', file);
+  uploadingVoice.value = true;
+  try {
+    const res = await fetch(uploadUrl.value, {
+      method: 'POST',
+      headers: headers.value,
+      body: formData,
+    });
+    const data = await res.json();
+    handleUploadSuccess(data, '2');
+  } catch (error) {
+    console.error('[ChatWindow] upload voice failed:', error);
+    ElMessage.error('语音上传失败');
+  } finally {
+    uploadingVoice.value = false;
+  }
+};
+
+const startVoiceRecording = async () => {
+  if (!activeSession.value?.user2Id) {
+    ElMessage.warning('请先接入会话');
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    ElMessage.warning('当前环境不支持录音');
+    return;
+  }
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    voiceChunks.length = 0;
+    voiceRecorder = new MediaRecorder(voiceStream);
+    voiceRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) voiceChunks.push(event.data);
+    };
+    voiceRecorder.onstop = () => {
+      const blob = new Blob(voiceChunks, { type: voiceRecorder?.mimeType || 'audio/webm' });
+      stopVoiceStream();
+      voiceRecorder = null;
+      isRecordingVoice.value = false;
+      if (blob.size <= 0) {
+        ElMessage.warning('未录到语音');
+        return;
+      }
+      void uploadRecordedVoice(blob);
+    };
+    voiceRecorder.start();
+    isRecordingVoice.value = true;
+    recordingSeconds.value = 0;
+    recordingTimer = setInterval(() => {
+      recordingSeconds.value += 1;
+    }, 1000);
+  } catch (error) {
+    console.error('[ChatWindow] start voice recording failed:', error);
+    stopVoiceStream();
+    isRecordingVoice.value = false;
+    ElMessage.warning('无法访问麦克风');
+  }
+};
+
+const stopVoiceRecording = () => {
+  if (voiceRecorder && voiceRecorder.state !== 'inactive') {
+    voiceRecorder.stop();
+  } else {
+    stopVoiceStream();
+    isRecordingVoice.value = false;
+  }
+};
+
+const toggleVoiceRecording = () => {
+  if (uploadingVoice.value) return;
+  if (isRecordingVoice.value) {
+    stopVoiceRecording();
+  } else {
+    void startVoiceRecording();
+  }
+};
+
+const sendEmojiSticker = (emoji) => {
+  if (!activeSession.value?.user2Id) {
+    ElMessage.warning('请先接入会话');
+    return;
+  }
+  const content = String(emoji?.native || emoji?.colons || emoji || '').trim();
+  messageText.value += content;
+  // if (!content) return;
+  // sendMsg(content, '0');
+  emojiPickerVisible.value = false;
+};
 
 const normalizeLangCode = (code, fallback = '') => {
   if (code === undefined || code === null || String(code).trim() === '') return fallback;
@@ -435,6 +606,10 @@ onMounted(() => {
     ctx.domRefs.messageList = messageList;
     ctx.domRefs.previewInput = previewInput;
   }
+});
+
+onBeforeUnmount(() => {
+  stopVoiceRecording();
 });
 </script>
 
@@ -965,8 +1140,20 @@ onMounted(() => {
 
 .im-main .chat-footer .footer-tools {
   display: flex;
+  align-items: center;
   gap: 18px;
   margin-bottom: 8px;
+}
+
+.im-main .chat-footer .footer-tools .tool-icon,
+.im-main .chat-footer .footer-tools :deep(.el-upload) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: #606266;
+  cursor: pointer;
 }
 
 .im-main .chat-footer .footer-tools i {
@@ -979,6 +1166,37 @@ onMounted(() => {
 .im-main .chat-footer .footer-tools i:hover {
   color: #409eff;
   transform: scale(1.1);
+}
+
+.im-main .chat-footer .footer-tools .voice-tool.is-recording {
+  color: #f56c6c;
+  animation: record-pulse 1s ease-in-out infinite;
+}
+
+.im-main .chat-footer .footer-tools .voice-tool.is-loading {
+  color: #409eff;
+  animation: image-loading-spin 0.9s linear infinite;
+}
+
+:global(.emoji-popover) {
+  width: auto !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+}
+
+:global(.emoji-popover .emoji-mart) {
+  border: 0;
+}
+
+:global(.emoji-popover .emoji-mart-scroll) {
+  height: 238px;
+}
+
+@keyframes record-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.12); opacity: 0.75; }
 }
 
 .im-main .chat-footer .footer-input {

@@ -1,11 +1,12 @@
 <template>
   <div class="im-service-layout">
     <div class="im-service-main" :style="{ order: 0 }">
-      <div class="im-service-container" :class="{ 'is-placed-top': isPluginListPlacedTop }">
+      <div class="im-service-container" :class="{ 'is-placed-top': effectivePluginListPlacedTop }">
         <PluginList 
           :plugins="plugins" 
           :activePluginId="activePluginId" 
           :loading="loading" 
+          :force-placed-top="forcePluginListPlacedTop"
           @refresh="handleRefresh" 
           @select-plugin="handleSelectPlugin"
           @layout-change="handlePluginLayoutChange"
@@ -40,11 +41,25 @@
       />
     </div>
 
+    <div
+      v-if="historyDrawerVisible"
+      class="history-drawer-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <HistoryDrawer
+        :visible="historyDrawerVisible"
+        :active-session="activeSession"
+        @close="historyDrawerVisible = false"
+        @locate="locateHistoryMessage"
+      />
+    </div>
+
     <div class="sidebar-div" :style="{ order: 2 }">
       <RightSidebar
         ref="rightSidebarRef"
         platform="talknow"
         :translation-visible="translationDrawerVisible"
+        :history-visible="historyDrawerVisible"
         :conversation-id="currentTranslateSessionKey"
         :chat-id="currentTranslateCardId"
         @open-drawer="handleOpenDrawer"
@@ -59,6 +74,7 @@ import PluginList from './components/PluginList.vue';
 import SessionList from './components/SessionList.vue';
 import ChatWindow from './components/ChatWindow.vue';
 import RightSidebar from './components/rightSidebar.vue';
+import HistoryDrawer from './components/HistoryDrawer.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import { 
   getLatestSessionList, getMessageList, readSession, acceptSession, 
@@ -112,6 +128,7 @@ const enablingUploadSessionIds = new Set();
 const isMaximized = ref(false);
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
+const HISTORY_DRAWER_WIDTH = 480;
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const currentUserId = ref(userInfo.accountId || '114');
@@ -168,6 +185,7 @@ const remarkForm = reactive({
 const fileSwitch = ref(true);
 
 const translationDrawerVisible = ref(false);
+const historyDrawerVisible = ref(false);
 const drawerTranslateSettingTarget = ref('send');
 const translateDrawerNonce = ref(0);
 const rightSidebarRef = ref(null);
@@ -186,15 +204,28 @@ const currentTranslateSessionKey = computed(() => {
   if (!activeSession.value?.id || !activePluginId.value) return '';
   return `talknow_${activePluginId.value}_${activeSession.value.id}`;
 });
+const forcePluginListPlacedTop = computed(() => false);
+const effectivePluginListPlacedTop = computed(() => isPluginListPlacedTop.value);
 
 const handleOpenDrawer = (id) => {
-  if (id !== 'translation') return;
-  const nextVisible = !translationDrawerVisible.value;
-  if (nextVisible) {
-    translateDrawerNonce.value += 1;
-    drawerTranslateSettingTarget.value = 'send';
+  if (id === 'translation') {
+    const nextVisible = !translationDrawerVisible.value;
+    if (nextVisible) {
+      historyDrawerVisible.value = false;
+      translateDrawerNonce.value += 1;
+      drawerTranslateSettingTarget.value = 'send';
+    }
+    translationDrawerVisible.value = nextVisible;
+    return;
   }
-  translationDrawerVisible.value = nextVisible;
+
+  if (id === 'history') {
+    const nextVisible = !historyDrawerVisible.value;
+    if (nextVisible) {
+      translationDrawerVisible.value = false;
+    }
+    historyDrawerVisible.value = nextVisible;
+  }
 };
 
 // Template Refs
@@ -1788,6 +1819,70 @@ const handleScroll = async (e) => {
   }
 };
 
+const getHistoryMessageId = (msg) => String(msg?.id || msg?.messageId || '').trim();
+const getHistoryContextId = (msg) => String(msg?.contextId || '').trim();
+const getHistoryCreateTime = (msg) => String(msg?.createTime || msg?.sendTime || msg?.time || '').trim();
+const getHistoryContent = (msg) => String(msg?.content || msg?.message || msg?.text || '').trim();
+
+const isSameHistoryMessage = (msg, target) => {
+  const targetId = getHistoryMessageId(target);
+  if (targetId && targetId === getHistoryMessageId(msg)) return true;
+
+  const targetContextId = getHistoryContextId(target);
+  if (targetContextId && targetContextId === getHistoryContextId(msg)) return true;
+
+  const targetTime = getHistoryCreateTime(target);
+  const targetContent = getHistoryContent(target);
+  return !!targetTime && targetTime === getHistoryCreateTime(msg) && targetContent === getHistoryContent(msg);
+};
+
+const findHistoryMessageElement = (target) => {
+  const container = domRefs.messageList?.value;
+  if (!container) return null;
+  const targetId = getHistoryMessageId(target);
+  const targetContextId = getHistoryContextId(target);
+  const targetTime = getHistoryCreateTime(target);
+  const nodes = container.querySelectorAll('.message-wrapper');
+  return Array.from(nodes).find((node) => (
+    (targetId && String(node.dataset.messageId || '') === targetId)
+    || (targetContextId && String(node.dataset.contextId || '') === targetContextId)
+    || (targetTime && String(node.dataset.createTime || '') === targetTime)
+  )) || null;
+};
+// 定位消息元素
+const scrollToHistoryMessageElement = async (target) => {
+  await nextTick();
+  const node = findHistoryMessageElement(target);
+  if (!node) return false;
+  node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  node.classList.add('history-locate-highlight');
+  window.setTimeout(() => node.classList.remove('history-locate-highlight'), 1600);
+  return true;
+};
+
+const locateHistoryMessage = async (target) => {
+  if (!activeSession.value || !target) return;
+  if (String(target.sessionId || activeSession.value.id) !== String(activeSession.value.id)) {
+    ElMessage.warning('该历史消息不属于当前会话');
+    return;
+  }
+
+  let matched = messages.value.find((msg) => isSameHistoryMessage(msg, target));
+  let attempts = 0;
+  while (!matched && pagination.hasMore && attempts < 20) {
+    attempts += 1;
+    await loadHistoryMessages();
+    matched = messages.value.find((msg) => isSameHistoryMessage(msg, target));
+  }
+
+  const ok = await scrollToHistoryMessageElement(matched || target);
+  console.log('OKKK', ok);
+  
+  if (!ok) {
+    ElMessage.warning('未能定位到该历史消息，可能已不在当前会话记录中');
+  }
+};
+
 
 const formatMsgTime = (t, isChatRoom = true, baseTime = Date.now()) => {
   return formatChatTime(t, isChatRoom, baseTime);
@@ -1827,9 +1922,12 @@ onMounted(async () => {
   ipc.on('config-updated', onTranslateConfigUpdated);
 });
 
-watch(translationDrawerVisible, (visible) => {
-  const reservedWidth = visible
-    ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH
+watch([translationDrawerVisible, historyDrawerVisible, isMaximized], ([translationVisible, historyVisible, maximized]) => {
+  const drawerWidth = historyVisible
+    ? HISTORY_DRAWER_WIDTH
+    : (translationVisible ? DRAWER_WIDTH : 0);
+  const reservedWidth = drawerWidth
+    ? drawerWidth + RIGHT_SIDEBAR_WIDTH
     : RIGHT_SIDEBAR_WIDTH;
 
   ipc.invoke('controller.window.setRightOverlayWidth', {
@@ -1871,7 +1969,8 @@ const imContext = {
     handleFyTypeChange, handleFyTypeGearClick, openTranslationDrawer,
     sendFromNormalPreviewPanel, sendFromAiPolishPanel,
     closeNormalPreviewPanel, closeAiPolishPanel,
-    retryAiPolishZhLine, handleAiPolishShowZhChange, reloadTalknowTranslateConfig
+    retryAiPolishZhLine, handleAiPolishShowZhChange, reloadTalknowTranslateConfig,
+    sendMsg
   },
   domRefs
 };
@@ -1911,6 +2010,43 @@ provide('imContext', imContext);
   overflow: hidden;
   position: relative;
   z-index: 2;
+}
+
+.history-drawer-container {
+  width: clamp(360px, 34vw, 480px);
+  height: 100%;
+  flex-shrink: 0;
+  background: #fff;
+  border-left: 1px solid #eee;
+  overflow: hidden;
+  position: relative;
+  z-index: 2;
+}
+
+@media (max-width: 1280px) {
+  .history-drawer-container {
+    width: clamp(360px, 38vw, 420px);
+  }
+
+  .translation-drawer-container {
+    width: 300px;
+    max-width: 34vw;
+  }
+}
+
+:deep(.history-locate-highlight) {
+  animation: history-locate-pulse 1.6s ease;
+}
+
+@keyframes history-locate-pulse {
+  0%, 100% {
+    filter: none;
+    box-shadow: none;
+  }
+  20%, 80% {
+    filter: drop-shadow(0 0 10px rgba(175, 176, 177, 0.45));
+    box-shadow: inset 0 0 0 999px rgba(242, 242, 242, 0.92);
+  }
 }
 
 .ai-polish-drawer-auto {

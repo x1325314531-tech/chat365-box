@@ -1,0 +1,1526 @@
+<template>
+  <div class="history-drawer">
+    <div class="drawer-header">
+      <div class="header-info">
+        <div class="drawer-title">客服系统历史消息</div>
+        <div class="drawer-subtitle">
+          <span class="subtitle-icon">●</span>
+          {{ sessionLabel }}
+        </div>
+      </div>
+      <el-button :icon="Close" circle text class="close-btn" @click="$emit('close')" />
+    </div>
+       <!-- 消息类型选择器 -->
+      <div class="filter-row tabs-row">
+        <div class="message-type-segmented">
+          <button
+            v-for="item in messageTypeOptions"
+            :key="item.value"
+            type="button"
+            class="segment-item"
+            :class="{ 'is-active': filters.messageType === item.value }"
+            @click="handleSegmentChange(item.value)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+      </div>
+    <div class="drawer-filters">
+      <!-- 搜索输入框 -->
+      <div class="filter-row">
+        <el-input
+          v-model="filters.content"
+          clearable
+          placeholder="搜索消息内容..."
+          :prefix-icon="Search"
+          class="search-input"
+          @keyup.enter="handleSearch"
+        />
+      </div>
+      <!--日期选择器 -->
+         <div class="filter-row time-action-row date-shortcut-row">
+            <div class="date-filter">
+              <button type="button" class="date-shortcut-btn" @click="toggleDatePicker">
+                <span>日期</span>
+                <span class="date-shortcut-arrow"></span>
+              </button>
+              <div v-if="datePickerVisible" class="send-date-panel">
+                <div class="send-date-arrow"></div>
+                <div class="send-date-title">选择发送日期</div>
+                <div class="send-date-range-status">{{ pendingRangeLabel }}</div>
+                <div class="send-date-controls">
+                  <el-select
+                    v-model="datePickerYear"
+                    class="send-date-select"
+                    popper-class="history-date-select-popper"
+                    :teleported="true"
+                  >
+                    <el-option v-for="year in yearOptions" :key="year" :label="`${year}年`" :value="year" />
+                  </el-select>
+                  <el-select
+                    v-model="datePickerMonth"
+                    class="send-date-select"
+                    popper-class="history-date-select-popper"
+                    :teleported="true"
+                  >
+                    <el-option
+                      v-for="month in monthOptions"
+                      :key="month"
+                      :label="`${month}月`"
+                      :value="month"
+                      :disabled="isFutureMonth(month)"
+                    />
+                  </el-select>
+                </div>
+                <div class="send-date-weekdays">
+                  <span v-for="day in weekdayLabels" :key="day">{{ day }}</span>
+                </div>
+                <div class="send-date-grid">
+                  <button
+                    v-for="day in calendarDays"
+                    :key="day.key"
+                    type="button"
+                    class="send-date-day"
+                    :class="{
+                      'is-muted': !day.inMonth || day.isFuture,
+                      'is-disabled': day.isFuture,
+                      'is-selected': isSelectedCalendarDay(day),
+                      'is-in-range': isCalendarDayInRange(day),
+                      'is-range-start': isRangeStartDay(day),
+                      'is-range-end': isRangeEndDay(day)
+                    }"
+                    :disabled="day.isFuture"
+                    @click="selectCalendarDay(day)"
+                  >
+                    {{ day.label }}
+                  </button>
+                </div>
+                <div class="send-date-actions">
+                  <button type="button" class="send-date-cancel" @click="cancelDatePicker">取消</button>
+                  <button type="button" class="send-date-confirm" @click="confirmDatePicker">确定</button>
+                </div>
+              </div>
+            </div>
+          </div>
+    
+       <div class="filter-row time-action-row"> 
+                {{ selectedDateLabel }}
+       </div>
+      <!-- 会话/来源信息展示 (只读) -->
+      <!-- <div class="filter-row source-row">
+        <div class="source-label">筛选会话</div>
+        <el-input :model-value="sourceFilterLabel" disabled class="source-input" placeholder="来源/会话类型" />
+      </div> -->
+
+      <!-- 时间选择器与查询按钮 -->
+      <!-- <div class="filter-row time-action-row">
+        <el-button :icon="Refresh" :loading="loading" type="primary" class="query-btn" @click="handleSearch">
+          查询
+        </el-button>
+      </div> -->
+    </div>
+
+    <div class="history-list" v-loading="loading">
+      <el-empty v-if="!loading && !displayRecords.length" description="暂无历史消息" />
+      <div
+        v-for="item in displayRecords"
+        :key="getItemKey(item)"
+        role="button"
+        tabindex="0"
+        class="history-item"
+       
+      
+      >
+        <div class="history-item-inner">
+          <div class="avatar-col">
+            <div class="user-avatar" :style="getAvatarStyle(getSenderName(item))">
+              {{getMsgAvatarLabel(item)}}
+            </div>
+          </div>
+          <div class="content-col">
+            <div class="history-item-top">
+              <span class="sender">{{ getSenderName(item) }}</span>
+              <span class="time">{{ formatTime(item.createTime || item.sendTime || item.time) }}</span>
+            </div>
+            <div class="content" v-if="isTextMessage(item)">{{ getContent(item) || '[空消息]' }}</div>
+            <div class="content media-content image-content" v-else-if="isImageMessage(item)" @click.stop>
+              <el-image
+                v-if="getMediaUrl(item)"
+                :src="getMediaUrl(item)"
+                :preview-src-list="[getMediaUrl(item)]"
+                fit="cover"
+                class="message-image-preview"
+                preview-teleported
+              />
+              <span v-else class="media-empty">图片加载失败</span>
+            </div>
+            <div class="content media-content audio-content" v-else-if="isAudioMessage(item)">
+              <audio
+                v-if="getMediaUrl(item)"
+                :src="getMediaUrl(item)"
+                controls
+                preload="metadata"
+                class="audio-message"
+                @click.stop
+              ></audio>
+              <span v-else class="media-empty">语音加载失败</span>
+            </div>
+            <div class="content media-content video-content" v-else-if="isVideoMessage(item)">
+              <video
+                v-if="getMediaUrl(item)"
+                :src="getMediaUrl(item)"
+                controls
+                preload="metadata"
+                class="video-message"
+                @click.stop
+              ></video>
+              <span v-else class="media-empty">视频加载失败</span>
+            </div>
+            <div class="content" v-else>{{ getContent(item) || '[空消息]' }}</div>
+            <div class="meta">
+              <span class="tag tag-type">{{ getMessageTypeLabel(item.messageType) }}</span>
+              <span class="tag tag-source">{{ getSourceLabel(item) }}</span>
+              <span
+                class="locate-hint"
+                role="button"
+                tabindex="0"
+                @click.stop="handleLocate(item)"
+                @keydown.enter.space.prevent.stop="handleLocate(item)"
+              >
+                定位到聊天位置
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
+import { Close, Refresh, Search } from '@element-plus/icons-vue';
+import { getDictListData, searchHistory, getAccountProfilesByIds } from '@/api/box/imService';
+import { formatDateTime } from '@/utils/formatTime.js';
+
+
+const props = defineProps({
+  visible: {
+    type: Boolean,
+    default: false,
+  },
+  activeSession: {
+    type: Object,
+    default: null,
+  },
+});
+
+const emit = defineEmits(['close', 'locate']);
+
+const loading = ref(false);
+const records = ref([]);
+const messageTypeOptions = ref([]);
+const senderNameMap = ref({});
+const senderNameLoadingIds = new Set();
+const now = new Date();
+
+const createDayTimeRange = (date = new Date()) => {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0).getTime();
+  const end = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999).getTime();
+  return [start, end];
+};
+
+const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+const filters = reactive({
+  content: '',
+  messageType: '',
+  timeRange: createDayTimeRange(todayDate),
+});
+const datePickerVisible = ref(false);
+const datePickerYear = ref(now.getFullYear());
+const datePickerMonth = ref(now.getMonth() + 1);
+const selectedStartDate = ref(new Date(todayDate));
+const selectedEndDate = ref(new Date(todayDate));
+const pendingStartDate = ref(new Date(todayDate));
+const pendingEndDate = ref(new Date(todayDate));
+const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日'];
+const monthOptions = Array.from({ length: 12 }, (_, index) => index + 1);
+const yearOptions = Array.from({ length: 12 }, (_, index) => now.getFullYear() - 11 + index);
+// 获取用户信息 (兼容原有逻辑)
+const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+const currentUserId = ref(userInfo.accountId || '114');
+const sessionId = computed(() => String(props.activeSession?.id || '').trim());
+const sessionLabel = computed(() => {
+  if (!props.activeSession) return '请先选择会话';
+  return props.activeSession.remark || props.activeSession.user1Id || `会话 ${sessionId.value}`;
+});
+const sourceFilterLabel = computed(() => `当前会话 / ${sessionLabel.value}`);
+const isSelf = (msg) => String(msg.sendId) === String(currentUserId.value);
+const normalizeList = (res) => {
+  const data = res?.data;
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.records)) return data.records;
+  if (Array.isArray(data?.list)) return data.list;
+  if (Array.isArray(data?.rows)) return data.rows;
+  return [];
+};
+
+const normalizeDictOptions = (res) => normalizeList(res)
+  .map((item) => ({
+    label: String(item.dictLabel || item.label || item.name || item.text || item.dictValue || item.value || '').trim(),
+    value: String(item.dictValue || item.value || item.code || item.id || '').trim(),
+  }))
+  .filter((item) => item.value);
+
+const getTimeValue = (item) => {
+  const raw = item?.createTime || item?.sendTime || item?.time || item?.updatedAt;
+  const value = Number(raw);
+  if (Number.isFinite(value) && value > 0) return value;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const displayRecords = computed(() => {
+  const range = Array.isArray(filters.timeRange) ? filters.timeRange.map(Number) : null;
+  return records.value
+    .filter((item) => {
+      if (!range || range.length !== 2) return true;
+      const time = getTimeValue(item);
+      return time >= range[0] && time <= range[1];
+    })
+    .slice()
+    .sort((a, b) => getTimeValue(b) - getTimeValue(a));
+});
+
+const formatDateLabel = (date) => {
+  if (!date) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
+const selectedDateLabel = computed(() => {
+  if (!selectedStartDate.value || !selectedEndDate.value) return '日期';
+  const startLabel = formatDateLabel(selectedStartDate.value);
+  const endLabel = formatDateLabel(selectedEndDate.value);
+  return startLabel === endLabel ? startLabel : `${startLabel} 至 ${endLabel}`;
+});
+
+const pendingRangeLabel = computed(() => {
+  if (!pendingStartDate.value) return '请选择开始日期';
+  if (!pendingEndDate.value) return `开始：${formatDateLabel(pendingStartDate.value)}，请选择结束日期`;
+  return `${formatDateLabel(pendingStartDate.value)} 至 ${formatDateLabel(pendingEndDate.value)}`;
+});
+
+const calendarDays = computed(() => {
+  const year = datePickerYear.value;
+  const monthIndex = datePickerMonth.value - 1;
+  const firstDate = new Date(year, monthIndex, 1);
+  const startOffset = (firstDate.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const previousMonthDays = new Date(year, monthIndex, 0).getDate();
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+  return Array.from({ length: totalCells }, (_, index) => {
+    const dayNumber = index - startOffset + 1;
+    let date;
+    let inMonth = true;
+    if (dayNumber <= 0) {
+      date = new Date(year, monthIndex - 1, previousMonthDays + dayNumber);
+      inMonth = false;
+    } else if (dayNumber > daysInMonth) {
+      date = new Date(year, monthIndex + 1, dayNumber - daysInMonth);
+      inMonth = false;
+    } else {
+      date = new Date(year, monthIndex, dayNumber);
+    }
+
+    return {
+      key: `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`,
+      label: date.getDate(),
+      date,
+      inMonth,
+      isFuture: getDateOnlyTime(date) > todayTime,
+    };
+  });
+});
+
+const isSameDate = (left, right) =>
+  !!left && !!right &&
+  left.getFullYear() === right.getFullYear() &&
+  left.getMonth() === right.getMonth() &&
+  left.getDate() === right.getDate();
+
+const getDateOnlyTime = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+const todayTime = getDateOnlyTime(todayDate);
+
+const isFutureMonth = (month) =>
+  datePickerYear.value === now.getFullYear() && Number(month) > now.getMonth() + 1;
+
+const isSelectedCalendarDay = (day) =>
+  isSameDate(day.date, pendingStartDate.value) || isSameDate(day.date, pendingEndDate.value);
+
+const isRangeStartDay = (day) => isSameDate(day.date, pendingStartDate.value);
+const isRangeEndDay = (day) => isSameDate(day.date, pendingEndDate.value);
+
+const isCalendarDayInRange = (day) => {
+  if (!pendingStartDate.value || !pendingEndDate.value) return false;
+  const time = getDateOnlyTime(day.date);
+  return time > getDateOnlyTime(pendingStartDate.value) && time < getDateOnlyTime(pendingEndDate.value);
+};
+
+const syncPickerDate = (date) => {
+  if (!date) return;
+  datePickerYear.value = date.getFullYear();
+  datePickerMonth.value = date.getMonth() + 1;
+  pendingStartDate.value = selectedStartDate.value
+    ? new Date(selectedStartDate.value.getFullYear(), selectedStartDate.value.getMonth(), selectedStartDate.value.getDate())
+    : new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  pendingEndDate.value = selectedEndDate.value
+    ? new Date(selectedEndDate.value.getFullYear(), selectedEndDate.value.getMonth(), selectedEndDate.value.getDate())
+    : null;
+};
+
+const toggleDatePicker = () => {
+  if (!datePickerVisible.value) {
+    syncPickerDate(selectedStartDate.value || new Date());
+  }
+  datePickerVisible.value = !datePickerVisible.value;
+};
+
+const selectCalendarDay = (day) => {
+  if (day.isFuture) return;
+  const selected = new Date(day.date.getFullYear(), day.date.getMonth(), day.date.getDate());
+  if (!pendingStartDate.value || (pendingStartDate.value && pendingEndDate.value)) {
+    pendingStartDate.value = selected;
+    pendingEndDate.value = null;
+  } else if (getDateOnlyTime(selected) < getDateOnlyTime(pendingStartDate.value)) {
+    pendingEndDate.value = pendingStartDate.value;
+    pendingStartDate.value = selected;
+  } else {
+    pendingEndDate.value = selected;
+  }
+  datePickerYear.value = day.date.getFullYear();
+  datePickerMonth.value = day.date.getMonth() + 1;
+};
+
+const cancelDatePicker = () => {
+  datePickerVisible.value = false;
+};
+
+const confirmDatePicker = () => {
+  if (!pendingStartDate.value) return;
+  const startDate = pendingStartDate.value;
+  const endDate = pendingEndDate.value || pendingStartDate.value;
+  const start = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate(), 0, 0, 0, 0).getTime();
+  const end = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 23, 59, 59, 999).getTime();
+  selectedStartDate.value = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  selectedEndDate.value = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  filters.timeRange = [start, end];
+  datePickerVisible.value = false;
+  handleSearch();
+};
+
+const getContent = (item) =>
+  String(item?.content || item?.message || item?.text || item?.translatedContent || '').trim();
+
+const getMessageType = (item) => String(item?.messageType ?? '').trim();
+
+const getMediaUrl = (item) =>
+  String(
+    item?.content ||
+    item?.fileUrl ||
+    item?.url ||
+    item?.mediaUrl ||
+    item?.resourceUrl ||
+    item?.attachmentUrl ||
+    ''
+  ).trim();
+
+const isTextMessage = (item) => {
+  const type = getMessageType(item);
+  return type === '0' || !type;
+};
+
+const isImageMessage = (item) => getMessageType(item) === '1';
+const isAudioMessage = (item) => getMessageType(item) === '2';
+const isVideoMessage = (item) => getMessageType(item) === '4';
+
+const getSenderName = (item) => {
+  const sendId = String(item?.sendId || '');
+  if (!sendId) return '未知发送人';
+  if (props.activeSession && String(props.activeSession.user1Id) === sendId) {
+    return String(props.activeSession.remark || props.activeSession.user1Id).trim();
+  }
+  if (senderNameMap.value[sendId]) {
+    return senderNameMap.value[sendId];
+  }
+  void fetchSenderName(sendId);
+  return String(item?.senderName || item?.sendName || item?.userName || sendId || '未知发送人').trim();
+};
+ 
+ const getMsgAvatarLabel = (msg) => {
+  if (isSelf(msg)) return 'ME';
+  const sendId = String(msg.sendId || '');
+  const profileName = senderNameMap.value[sendId];
+  if (profileName) {
+    return profileName.length <= 2
+      ? profileName
+      : profileName.substring(0, 1).toUpperCase();
+  }
+  const recvId = getSessionRecvId(msg);
+  if (recvId && String(recvId) === sendId) {
+  }
+  return 'U';
+}; 
+const getSessionRecvId = (msg) => {
+  const session = props.activeSession;
+  if (!session) return msg?.recvId ?? '';
+  return session.recvId ?? session.user1Id ?? msg?.recvId ?? '';
+};
+const getSourceLabel = (item) =>
+  String(item?.sessionName || item?.sourceName || item?.sessionId || sessionLabel.value || '').trim();
+
+const getMessageTypeLabel = (value) => {
+  const matched = messageTypeOptions.value.find((item) => String(item.value) === String(value));
+  return matched?.label || `类型 ${value ?? ''}`;
+};
+
+const getItemKey = (item) =>
+  String(item?.id || item?.messageId || item?.contextId || `${item?.sessionId || sessionId.value}:${getTimeValue(item)}:${getContent(item)}`);
+
+const formatTime = (value) => {
+  const time = getTimeValue({ createTime: value });
+  if (!time) return '--';
+  const date = new Date(time);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+// 异步拉取单个发送人名字
+const fetchSenderName = async (sendId) => {
+  if (!sendId) return;
+  if (senderNameMap.value[sendId] || senderNameLoadingIds.has(sendId)) return;
+  senderNameLoadingIds.add(sendId);
+  try {
+    const res = await getAccountProfilesByIds([sendId]);
+    const profiles = Array.isArray(res?.data) ? res.data : (res?.data?.records || []);
+    if (profiles.length > 0) {
+      const p = profiles[0];
+      const name = p.name || p.nickname || p.accountName || p.userName || '';
+      if (name) {
+        senderNameMap.value = {
+          ...senderNameMap.value,
+          [sendId]: name,
+        };
+      }
+    }
+  } catch (error) {
+    console.error('[HistoryDrawer] fetch sender name failed for id:', sendId, error);
+  } finally {
+    senderNameLoadingIds.delete(sendId);
+  }
+};
+
+// 批量解析列表中所有未缓存的发送人名字
+const resolveSenderNames = async (list) => {
+  if (!Array.isArray(list) || !list.length) return;
+  const idsToFetch = [
+    ...new Set(
+      list
+        .map((m) => String(m.sendId || ''))
+        .filter((id) => {
+          if (!id) return false;
+          if (props.activeSession && String(props.activeSession.user1Id) === id) return false;
+          return !senderNameMap.value[id] && !senderNameLoadingIds.has(id);
+        })
+    )
+  ];
+  if (!idsToFetch.length) return;
+  idsToFetch.forEach((id) => senderNameLoadingIds.add(id));
+  try {
+    const res = await getAccountProfilesByIds(idsToFetch);
+    const profiles = Array.isArray(res?.data) ? res.data : (res?.data?.records || []);
+    const nextMap = { ...senderNameMap.value };
+    profiles.forEach((p) => {
+      const id = String(p.accountId ?? p.id ?? '');
+      const name = p.name || p.nickname || p.accountName || p.userName || '';
+      if (id && name) nextMap[id] = name;
+    });
+    senderNameMap.value = nextMap;
+  } catch (error) {
+    console.error('[HistoryDrawer] resolveSenderNames failed:', error);
+  } finally {
+    idsToFetch.forEach((id) => senderNameLoadingIds.delete(id));
+  }
+};
+// 加载消息类型字典
+const loadMessageTypes = async () => {
+  try {
+    const res = await getDictListData('box_im_message_type');
+    messageTypeOptions.value = normalizeDictOptions(res);
+    if (!filters.messageType && messageTypeOptions.value.length) {
+      filters.messageType = messageTypeOptions.value[0].value;
+    }
+  } catch (error) {
+    console.error('[HistoryDrawer] load message type failed:', error);
+  }
+};
+
+const handleSegmentChange = (val) => {
+  filters.messageType = val;
+  handleSearch();
+};
+
+const handleSearch = async () => {
+  if (!sessionId.value) {
+    ElMessage.warning('请先选择会话');
+    return;
+  }
+  if (!filters.messageType) {
+    ElMessage.warning('请选择消息类型');
+    return;
+  }
+
+  const [startTimestamp, endTimestamp] = Array.isArray(filters.timeRange) && filters.timeRange.length === 2
+    ? filters.timeRange
+    : createDayTimeRange(todayDate);
+  filters.timeRange = [startTimestamp, endTimestamp];
+  const startTime = formatDateTime(startTimestamp);
+  const endTime = formatDateTime(endTimestamp);
+
+  loading.value = true;
+  try {
+    const res = await searchHistory({
+      sessionId:  Number(sessionId.value),
+      content: String(filters.content || '').trim(),
+      messageType: Number(filters.messageType),
+      startTime,
+      endTime,
+    });
+    const list = normalizeList(res);
+    records.value = list;
+    void resolveSenderNames(list);
+  } catch (error) {
+    console.error('[HistoryDrawer] search history failed:', error);
+    records.value = [];
+  } finally {
+    loading.value = false;
+  }
+};
+//定位消息
+const handleLocate = (item) => {
+  emit('locate', item);
+};
+
+watch(
+  () => props.visible,
+  async (visible) => {
+    if (!visible) return;
+    await loadMessageTypes();
+    await handleSearch();
+  }
+);
+
+watch(sessionId, () => {
+  records.value = [];
+});
+
+watch(datePickerYear, () => {
+  if (isFutureMonth(datePickerMonth.value)) {
+    datePickerMonth.value = now.getMonth() + 1;
+  }
+});
+
+onMounted(async () => {
+  await loadMessageTypes();
+  await handleSearch();
+});
+
+const avatarGradients = [
+  'linear-gradient(135deg, #6366f1 0%, #818cf8 100%)',
+  'linear-gradient(135deg, #3b82f6 0%, #60a5fa 100%)',
+  'linear-gradient(135deg, #409eff 0%, #409eff 100%)',
+  'linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%)',
+  'linear-gradient(135deg, #67c23a 0%, #67c23a 100%)',
+  'linear-gradient(135deg, #909399 0%, #909399 100%)',
+  'linear-gradient(135deg, #8b5cf6 0%, #a78bfa 100%)',
+  'linear-gradient(135deg, #f43f5e 0%, #fb7185 100%)'
+];
+
+const getNameHash = (name) => {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return Math.abs(hash);
+};
+
+const createExtraGradient = (index) => {
+  const hue = (index * 47) % 360;
+  const hueEnd = (hue + 24) % 360;
+  return `linear-gradient(135deg, hsl(${hue}, 72%, 52%) 0%, hsl(${hueEnd}, 78%, 66%) 100%)`;
+};
+
+const avatarGradientMap = computed(() => {
+  const map = {};
+  const usedIndexes = new Set();
+  const names = [
+    ...new Set(
+      displayRecords.value
+        .map((item) => String(getSenderName(item) || '').trim())
+        .filter((name) => name && name !== '未知发送人')
+    )
+  ];
+
+  names.forEach((name, orderIndex) => {
+    const paletteSize = Math.max(avatarGradients.length, names.length);
+    const startIndex = getNameHash(name) % paletteSize;
+    let index = startIndex;
+    while (usedIndexes.has(index)) {
+      index = (index + 1) % paletteSize;
+    }
+    usedIndexes.add(index);
+    map[name] = index < avatarGradients.length ? avatarGradients[index] : createExtraGradient(orderIndex);
+  });
+   console.log('背景色', map);
+   
+  return map;
+});
+
+// 纯视觉辅助：根据发送人名称生成精美的渐变头像背景
+const getAvatarStyle = (name) => {
+  if (!name || name === '未知发送人') {
+    return {
+      background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 100%)',
+      color: '#64748b'
+    };
+  }
+  const normalizedName = String(name).trim();
+  return {
+    background: avatarGradientMap.value[normalizedName] || avatarGradients[getNameHash(normalizedName) % avatarGradients.length],
+    color: '#ffffff',
+    textShadow: '0 1px 1px rgba(0, 0, 0, 0.1)'
+  };
+};
+</script>
+
+<style scoped>
+/* 核心设计系统变量 */
+.history-drawer {
+  --primary-color: #409eff;
+  --primary-hover: #409eff;
+  --primary-light: rgba(99, 102, 241, 0.08);
+  --bg-drawer: #f8fafc;
+  --bg-card: #ffffff;
+  --border-color: #e2e8f0;
+  --text-main: #1e293b;
+  --text-muted: #64748b;
+  --text-light: #94a3b8;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+  --shadow-hover: 0 12px 20px -8px rgba(99, 102, 241, 0.15), 0 4px 12px -2px rgba(99, 102, 241, 0.1);
+  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-drawer);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* 抽屉头部美化 */
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 24px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+  z-index: 10;
+}
+
+.header-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+  text-align: left;
+}
+
+.drawer-subtitle {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: #f1f5f9;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitle-icon {
+  font-size: 8px;
+  color: var(--primary-color);
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0% { opacity: 0.4; }
+  50% { opacity: 1; }
+  100% { opacity: 0.4; }
+}
+
+.close-btn {
+  font-size: 18px;
+  color: var(--text-muted);
+  transition: var(--transition);
+}
+
+.close-btn:hover {
+  background-color: #f1f5f9 !important;
+  color: var(--text-main) !important;
+  transform: rotate(90deg);
+}
+
+/* 过滤栏卡片化美化 */
+.drawer-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 18px 10px 16px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+  z-index: 5;
+}
+
+.filter-row {
+  width: 100%;
+  padding: 0 10px;
+}
+
+/* 消息搜索输入框 */
+.search-input :deep(.el-input__wrapper) {
+  height: 38px;
+  padding: 0 12px;
+  background: #f8fafc;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px #dfe6ee inset;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.search-input :deep(.el-input__wrapper:hover) {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #b8c7d7 inset;
+}
+
+.search-input :deep(.el-input__wrapper.is-focus) {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #3b82f6 inset, 0 0 0 3px rgba(59, 130, 246, 0.12) !important;
+}
+
+.search-input :deep(.el-input__inner) {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.search-input :deep(.el-input__inner::placeholder) {
+  color: #9aa7b6;
+}
+
+.search-input :deep(.el-input__icon) {
+  color: #8fa0b2;
+  font-size: 15px;
+}
+
+/* 消息类型分段选择器美化 */
+.tabs-row {
+  margin: 8px 0;
+  padding: 0 4px;
+}
+
+.message-type-segmented {
+  display: flex;
+  width: 100%;
+  border-bottom: 2px solid var(--border-color);
+  background-color: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+.segment-item {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-muted);
+  padding: 10px 0;
+  cursor: pointer;
+  position: relative;
+  transition: all 0.25s ease;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+}
+
+.segment-item:hover:not(.is-active) {
+  color: var(--primary-color);
+  background-color: transparent;
+}
+
+.segment-item:active:not(.is-active) {
+  opacity: 0.8;
+}
+
+.segment-item.is-active {
+  color: var(--primary-color);
+  font-weight: 600;
+  border-bottom: 2px solid var(--primary-color);
+}
+
+/* 只读的筛选会话框 */
+.source-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #f8fafc;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+}
+
+.source-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  background: #e2e8f0;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.source-input :deep(.el-input__wrapper) {
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0;
+}
+
+.source-input :deep(.el-input__inner) {
+  font-size: 12px;
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+/* 时间选择与按钮组合行 */
+.time-action-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.date-shortcut-row {
+  margin-top: 10px;
+  position: relative;
+  z-index: 20;
+}
+
+.date-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.date-shortcut-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px 0 12px;
+  border: 1px solid #dfe6ee;
+  border-radius: 5px;
+  background: #f8fafc;
+  color: #1f2937;
+  font-size: 13px;
+  line-height: 30px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.date-shortcut-btn:hover {
+  background: #ffffff;
+  border-color: #b8c7d7;
+}
+
+.date-shortcut-btn:focus-visible {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+.date-shortcut-arrow {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid #6b7280;
+}
+
+.send-date-panel {
+  position: absolute;
+  top: 38px;
+  left: -7px;
+  z-index: 60;
+  width: 280px;
+  min-height: 360px;
+  padding: 27px 23px 28px;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 1px solid #d8d8d8;
+  border-radius: 6px;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.16);
+  color: #1f2329;
+}
+
+.send-date-arrow {
+  position: absolute;
+  top: -9px;
+  left: 18px;
+  width: 16px;
+  height: 16px;
+  background: #ffffff;
+  border-left: 1px solid #d8d8d8;
+  border-top: 1px solid #d8d8d8;
+  transform: rotate(45deg);
+}
+
+.send-date-title {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: #1f2329;
+}
+
+.send-date-range-status {
+  min-height: 16px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #8a8f98;
+}
+
+.send-date-controls {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+
+.send-date-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.send-date-select :deep(.el-select__wrapper) {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border-radius: 6px;
+  background: #fbfcfd;
+  box-shadow: 0 0 0 1px #dfe5ec inset;
+  color: #1f2329;
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.send-date-select :deep(.el-select__wrapper:hover) {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #b9c6d3 inset;
+}
+
+.send-date-select :deep(.el-select__wrapper.is-focused) {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #00c783 inset, 0 0 0 2px rgba(0, 199, 131, 0.12);
+}
+
+.send-date-select :deep(.el-select__selected-item) {
+  color: #1f2329;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.send-date-select :deep(.el-select__caret) {
+  color: #ffffff;
+}
+
+.send-date-select :deep(.el-select__suffix) {
+  width: 20px;
+  height: 20px;
+  margin-right: -3px;
+  border-radius: 3px;
+  background: #00c783;
+  justify-content: center;
+}
+
+:global(.history-date-select-popper) {
+  border: 1px solid #dfe6ee !important;
+  border-radius: 7px !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14) !important;
+}
+
+:global(.history-date-select-popper .el-select-dropdown__wrap) {
+  max-height: 224px;
+}
+
+:global(.history-date-select-popper .el-select-dropdown__list) {
+  padding: 5px;
+}
+
+:global(.history-date-select-popper .el-select-dropdown__item) {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  color: #1f2937;
+  font-size: 13px;
+  line-height: 28px;
+}
+
+:global(.history-date-select-popper .el-select-dropdown__item.hover),
+:global(.history-date-select-popper .el-select-dropdown__item:hover) {
+  background: #f1f7ff;
+  color: #1677ff;
+}
+
+:global(.history-date-select-popper .el-select-dropdown__item.selected) {
+  background: #1677ff;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+:global(.history-date-select-popper .el-select-dropdown__item.is-disabled) {
+  background: transparent;
+  color: #c1c7cf;
+}
+
+.send-date-weekdays,
+.send-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  column-gap: 0;
+}
+
+.send-date-weekdays {
+  margin-bottom: 8px;
+}
+
+.send-date-weekdays span {
+  height: 18px;
+  text-align: center;
+  color: #8a8f98;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.send-date-day {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #1f2329;
+  font-size: 14px;
+  line-height: 32px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.send-date-day:hover {
+  background: #f1f5f9;
+}
+
+.send-date-day.is-muted {
+  color: #9aa0a6;
+}
+
+.send-date-day.is-disabled,
+.send-date-day:disabled {
+  color: #c1c7cf;
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.send-date-day.is-disabled:hover,
+.send-date-day:disabled:hover {
+  background: transparent;
+}
+
+.send-date-day.is-in-range {
+  border-radius: 0;
+  background: rgba(0, 199, 131, 0.12);
+  color: #00a66d;
+}
+
+.send-date-day.is-selected {
+  background: #00c783;
+  color: #ffffff;
+}
+
+.send-date-day.is-range-start {
+  border-radius: 50% 0 0 50%;
+}
+
+.send-date-day.is-range-end {
+  border-radius: 0 50% 50% 0;
+}
+
+.send-date-day.is-range-start.is-range-end,
+.send-date-day.is-selected:not(.is-range-start):not(.is-range-end) {
+  border-radius: 50%;
+}
+
+.send-date-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.send-date-cancel,
+.send-date-confirm {
+  min-width: 52px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.send-date-cancel {
+  background: #f4f4f5;
+  color: #1f2329;
+}
+
+.send-date-confirm {
+  background: #00c783;
+  color: #ffffff;
+}
+
+.time-picker {
+  flex: 1;
+}
+
+.time-picker :deep(.el-input__wrapper) {
+  background-color: #f8fafc;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--border-color) inset;
+  transition: var(--transition);
+  padding: 4px 12px;
+}
+
+.time-picker :deep(.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px var(--text-light) inset;
+}
+
+.time-picker :deep(.el-input__wrapper.is-focus) {
+  background-color: var(--bg-card);
+  box-shadow: 0 0 0 1px var(--primary-color) inset, 0 0 0 3px rgba(99, 102, 241, 0.15) !important;
+}
+
+.time-picker :deep(.el-range-input) {
+  font-size: 12px;
+  color: var(--text-main);
+}
+
+.time-picker :deep(.el-range-separator) {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.query-btn {
+  margin-left: auto;
+  border-radius: var(--radius-md);
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  box-shadow: 0 2px 4px rgba(99, 102, 241, 0.2);
+  transition: var(--transition);
+}
+
+.query-btn:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 8px rgba(99, 102, 241, 0.35);
+}
+
+.query-btn:active {
+  transform: translateY(0);
+}
+
+/* 历史列表容器 */
+.history-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+/* 历史列表滚动条美化 */
+.history-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.history-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.history-list::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+  transition: var(--transition);
+}
+
+.history-list:hover::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+
+.history-list::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* 历史列表单项卡片化重构 */
+.history-item {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 12px;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: var(--transition);
+  outline: none;
+}
+
+.history-item-inner {
+  display: flex;
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.avatar-col {
+  flex-shrink: 0;
+}
+
+.user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
+  user-select: none;
+}
+
+.content-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.history-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sender {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  font-size: 11px;
+  color: var(--text-light);
+  white-space: nowrap;
+}
+
+.content {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #334155;
+  word-break: break-all;
+  margin: 0 0 10px 0;
+}
+
+.media-content {
+  display: flex;
+  max-width: 100%;
+  word-break: normal;
+}
+
+.image-content {
+  align-items: flex-start;
+}
+
+.message-image-preview {
+  width: 160px;
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f3f5f7;
+  cursor: zoom-in;
+  display: block;
+}
+
+.message-image-preview :deep(img) {
+  max-height: 180px;
+  object-fit: cover;
+}
+
+.audio-content {
+  align-items: center;
+}
+
+.audio-message {
+  width: 240px;
+  max-width: 100%;
+  height: 32px;
+}
+
+.video-content {
+  align-items: flex-start;
+}
+
+.video-message {
+  width: 260px;
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: 6px;
+  background: #0f172a;
+  display: block;
+}
+
+.media-empty {
+  color: var(--text-light);
+  font-size: 12px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 胶囊微型标签 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 12px;
+  letter-spacing: 0.02em;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-type {
+  background-color: var(--primary-light);
+  color: var(--primary-color);
+}
+
+.tag-source {
+  background-color: rgba(100, 116, 139, 0.06);
+  color: var(--text-muted);
+}
+
+.locate-hint {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: rgba(59, 130, 246, 0.1);
+  color: #1677ff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  opacity: 0;
+  transform: translateY(2px);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.locate-hint:hover {
+  background: rgba(59, 130, 246, 0.16);
+  color: #0b63d1;
+}
+
+.locate-hint:focus-visible {
+  outline: none;
+  opacity: 1;
+  transform: translateY(0);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24);
+}
+
+/* 历史单项悬浮与点击效果 */
+.history-item:hover {
+  border-color: #c7d2fe;
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-hover);
+}
+
+.history-item:hover .locate-hint,
+.history-item:focus-visible .locate-hint {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.history-item:active {
+  transform: translateY(-1px) scale(0.985);
+  box-shadow: var(--shadow-md);
+}
+
+.history-item:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-color);
+}
+</style>

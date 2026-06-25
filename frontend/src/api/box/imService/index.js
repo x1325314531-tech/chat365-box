@@ -24,6 +24,22 @@ export function getMessageList(query) {
   })
 }
 
+export function searchHistory(data) {
+  return request({
+    url: '/app/im/chat/searchHistory',
+    method: 'post',
+    data
+  })
+}
+
+export function getDictListData(dictType) {
+  return request({
+    url: '/app/dict/listData',
+    method: 'get',
+    params: { dictType }
+  })
+}
+
 export function readSession(sessionId) {
   return request({
     url: `/app/im/chat/read/${sessionId}`,
