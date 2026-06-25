@@ -135,6 +135,13 @@
    * @param {string|(() => string)} [config.onAiPolishSendLabel] AI 润色项按钮文案（默认「发送」）
    * @param {string} [config.retryBtnClass]
    * @param {string} [config.retryBtnSvg]
+   * @param {(panelEl:HTMLElement, composerEl:HTMLElement|null) => boolean} [config.placePanelNearComposer]
+   *   平台自定义「预览/润色浮层」定位（可选，不传则始终走默认逻辑，不影响其他平台）。
+   *   - panelEl：普通预览或 AI 润色面板根节点
+   *   - composerEl：当前输入框元素（由平台 getComposerElement 提供）
+   *   - 返回 true：表示本函数已设置 panelEl 的 position/left/width/bottom，跳过默认定位
+   *   - 返回 false：未处理或当前场景不适用，继续用默认「贴在主输入框上方」算法
+   *   示例：Telegram 附件弹窗发图时，caption 不在主输入框，需按弹窗内输入区单独定位（见 Telegram_2_MsgSendTranslate.placeAttachmentModalTranslatePanel）
    */
   window.createChat365TranslateSendUi = function createChat365TranslateSendUi(config) {
     const { platform, idPrefix, themeColor } = resolvePlatformUiSkin(config || {});
@@ -207,6 +214,9 @@
     };
     const retryBtnClass = config?.retryBtnClass || '__chat365_translate_retry_btn__';
     const retryBtnSvg = config?.retryBtnSvg || DEFAULT_RETRY_SVG;
+    /** 各平台可选的浮层定位钩子；未传时为 null，仅影响本 createChat365TranslateSendUi 实例 */
+    const placePanelNearComposerOverride =
+      typeof config?.placePanelNearComposer === 'function' ? config.placePanelNearComposer : null;
 
     const normalTranslatePanelId = `__chat365_${idPrefix}_normal_translate__`;
     const aiPolishTranslatePanelId = `__chat365_${idPrefix}_ai_polish_translate__`;
@@ -290,8 +300,11 @@
       typeSelectorRoot.style.zIndex = typeSelectorZIndex ?? '2147483200';
     };
 
+    /** 将预览/润色面板贴在输入框附近；有平台钩子且返回 true 时不再执行下方默认定位 */
     const placePanelNearComposer = (panelEl, composerEl) => {
       if (!panelEl || !composerEl) return;
+      if (placePanelNearComposerOverride?.(panelEl, composerEl)) return;
+      // 默认：按主输入框 getBoundingClientRect，fixed 定位于输入框正上方
       const rect = composerEl.getBoundingClientRect();
       const width = Math.max(280, Math.min(rect.width - 39, window.innerWidth));
       const fyRight =
