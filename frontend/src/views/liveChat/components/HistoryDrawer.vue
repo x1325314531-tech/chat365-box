@@ -270,6 +270,7 @@ const fileContextMenu = reactive({
   item: null,
 });
 let historyAudioPlayer = null;
+let historySearchSeq = 0;
 const now = new Date();
 // 时间范围
 const createDayTimeRange = (date = new Date()) => {
@@ -806,24 +807,30 @@ const handleSearch = async () => {
   filters.timeRange = [startTimestamp, endTimestamp];
   const startTime = formatDateTime(startTimestamp);
   const endTime = formatDateTime(endTimestamp);
+  const requestSeq = ++historySearchSeq;
+  const requestSessionId = sessionId.value;
 
   loading.value = true;
   try {
     const res = await searchHistory({
-      sessionId:  Number(sessionId.value),
+      sessionId:  Number(requestSessionId),
       content: String(filters.content || '').trim(),
       messageType: Number(filters.messageType),
       startTime,
       endTime,
     });
+    if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
     const list = normalizeList(res);
     records.value = list;
     void resolveSenderNames(list);
   } catch (error) {
+    if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
     console.error('[HistoryDrawer] search history failed:', error);
     records.value = [];
   } finally {
-    loading.value = false;
+    if (requestSeq === historySearchSeq && requestSessionId === sessionId.value) {
+      loading.value = false;
+    }
   }
 };
 //定位消息
@@ -841,8 +848,17 @@ watch(
   }
 );
   // 监听sessionId
-watch(sessionId, () => {
+watch(sessionId, async (nextSessionId, prevSessionId) => {
+  historySearchSeq += 1;
   records.value = [];
+  senderNameMap.value = {};
+  closeFileContextMenu();
+  stopAudioMessage();
+  if (!nextSessionId || nextSessionId === prevSessionId || !props.visible) return;
+  if (!messageTypeOptions.value.length) {
+    await loadMessageTypes();
+  }
+  await handleSearch();
 });
   // 监听datePickerYear
 watch(datePickerYear, () => {
