@@ -133,7 +133,7 @@
       >
         <div class="history-item-inner">
           <div class="avatar-col">
-            <div class="user-avatar" :style="getAvatarStyle(getSenderName(item))">
+            <div class="user-avatar" :style="getAvatarStyle(item)">
               {{getMsgAvatarLabel(item)}}  
             </div>
           </div>
@@ -253,7 +253,7 @@ const props = defineProps({
     default: null,
   },
 });
-
+ 
 const emit = defineEmits(['close', 'locate']);
 
 const loading = ref(false);
@@ -271,7 +271,7 @@ const fileContextMenu = reactive({
 });
 let historyAudioPlayer = null;
 const now = new Date();
-
+// 时间范围
 const createDayTimeRange = (date = new Date()) => {
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0).getTime();
   const end = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999).getTime();
@@ -312,14 +312,14 @@ const normalizeList = (res) => {
   if (Array.isArray(data?.rows)) return data.rows;
   return [];
 };
-
+ // 字典数据格式化
 const normalizeDictOptions = (res) => normalizeList(res)
   .map((item) => ({
     label: String(item.dictLabel || item.label || item.name || item.text || item.dictValue || item.value || '').trim(),
     value: String(item.dictValue || item.value || item.code || item.id || '').trim(),
   }))
   .filter((item) => item.value);
-
+ // 时间格式化
 const getTimeValue = (item) => {
   const raw = item?.createTime || item?.sendTime || item?.time || item?.updatedAt;
   const value = Number(raw);
@@ -327,7 +327,7 @@ const getTimeValue = (item) => {
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? parsed : 0;
 };
-
+ //   消息列表
 const displayRecords = computed(() => {
   const range = Array.isArray(filters.timeRange) ? filters.timeRange.map(Number) : null;
   return records.value
@@ -339,13 +339,13 @@ const displayRecords = computed(() => {
     .slice()
     .sort((a, b) => getTimeValue(b) - getTimeValue(a));
 });
-
+// 格式化日期标签
 const formatDateLabel = (date) => {
   if (!date) return '';
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
-
+ // 已选择日期标签
 const selectedDateLabel = computed(() => {
   if (!selectedStartDate.value || !selectedEndDate.value) return '日期';
   const startLabel = formatDateLabel(selectedStartDate.value);
@@ -353,12 +353,13 @@ const selectedDateLabel = computed(() => {
   return startLabel === endLabel ? startLabel : `${startLabel} 至 ${endLabel}`;
 });
 
+ // 待处理日期范围标签
 const pendingRangeLabel = computed(() => {
   if (!pendingStartDate.value) return '请选择开始日期';
   if (!pendingEndDate.value) return `开始：${formatDateLabel(pendingStartDate.value)}，请选择结束日期`;
   return `${formatDateLabel(pendingStartDate.value)} 至 ${formatDateLabel(pendingEndDate.value)}`;
 });
-
+// 日历天数
 const calendarDays = computed(() => {
   const year = datePickerYear.value;
   const monthIndex = datePickerMonth.value - 1;
@@ -391,31 +392,38 @@ const calendarDays = computed(() => {
     };
   });
 });
-
+  // 
 const isSameDate = (left, right) =>
   !!left && !!right &&
   left.getFullYear() === right.getFullYear() &&
   left.getMonth() === right.getMonth() &&
   left.getDate() === right.getDate();
-
+// 格式化日期
 const getDateOnlyTime = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 const todayTime = getDateOnlyTime(todayDate);
 
+// 判断是否是未来的月份
 const isFutureMonth = (month) =>
   datePickerYear.value === now.getFullYear() && Number(month) > now.getMonth() + 1;
 
+// 判断是否是选中的日期
 const isSelectedCalendarDay = (day) =>
   isSameDate(day.date, pendingStartDate.value) || isSameDate(day.date, pendingEndDate.value);
 
+// 判断是否是范围开始日期
 const isRangeStartDay = (day) => isSameDate(day.date, pendingStartDate.value);
+
+// 判断是否是范围结束日期
 const isRangeEndDay = (day) => isSameDate(day.date, pendingEndDate.value);
 
+// 判断是否是范围内的日期
 const isCalendarDayInRange = (day) => {
   if (!pendingStartDate.value || !pendingEndDate.value) return false;
   const time = getDateOnlyTime(day.date);
   return time > getDateOnlyTime(pendingStartDate.value) && time < getDateOnlyTime(pendingEndDate.value);
 };
 
+// 同步日期
 const syncPickerDate = (date) => {
   if (!date) return;
   datePickerYear.value = date.getFullYear();
@@ -428,6 +436,7 @@ const syncPickerDate = (date) => {
     : null;
 };
 
+// 切换日期选择器
 const toggleDatePicker = () => {
   if (!datePickerVisible.value) {
     syncPickerDate(selectedStartDate.value || new Date());
@@ -435,6 +444,7 @@ const toggleDatePicker = () => {
   datePickerVisible.value = !datePickerVisible.value;
 };
 
+// 选择日历日期
 const selectCalendarDay = (day) => {
   if (day.isFuture) return;
   const selected = new Date(day.date.getFullYear(), day.date.getMonth(), day.date.getDate());
@@ -451,10 +461,12 @@ const selectCalendarDay = (day) => {
   datePickerMonth.value = day.date.getMonth() + 1;
 };
 
+// 取消日期选择器
 const cancelDatePicker = () => {
   datePickerVisible.value = false;
 };
 
+// 确认日期选择器
 const confirmDatePicker = () => {
   if (!pendingStartDate.value) return;
   const startDate = pendingStartDate.value;
@@ -468,11 +480,14 @@ const confirmDatePicker = () => {
   handleSearch();
 };
 
+// 获取消息内容
 const getContent = (item) =>
   String(item?.content || item?.message || item?.text || item?.translatedContent || '').trim();
 
+// 获取消息类型
 const getMessageType = (item) => String(item?.messageType ?? '').trim();
 
+// 获取媒体URL
 const getMediaUrl = (item) =>
   String(
     item?.content ||
@@ -484,23 +499,34 @@ const getMediaUrl = (item) =>
     ''
   ).trim();
 
+// 判断是否是文本消息
 const isTextMessage = (item) => {
   const type = getMessageType(item);
   return type === '0' || !type;
 };
 
+// 判断是否是撤回消息
 const isRevokedMessage = (item) => Number(item?.messageStatus) === 2;
 
+// 判断是否是图片消息
 const isImageMessage = (item) => getMessageType(item) === '1';
+
+// 判断是否是音频消息
 const isAudioMessage = (item) => getMessageType(item) === '2';
+
+// 判断是否是视频消息
 const isVideoMessage = (item) => getMessageType(item) === '4';
+
+// 判断是否是文件消息
 const isFileMessage = (item) => getMessageType(item) === '6';
 
+// 获取文件名
 const getFileName = (item) => {
   const raw = getMediaUrl(item) || getContent(item);
   return getFileNameByUrl(raw);
 };
 
+// 获取文件图标
 const getFileIcon = (item) => {
   const raw = getMediaUrl(item) || getContent(item);
   return getFileSvgDataUrl(raw, {
@@ -509,11 +535,13 @@ const getFileIcon = (item) => {
   });
 };
 
+// 关闭文件右键菜单
 const closeFileContextMenu = () => {
   fileContextMenu.visible = false;
   fileContextMenu.item = null;
 };
 
+// 打开文件右键菜单
 const openFileContextMenu = (event, item) => {
   fileContextMenu.visible = true;
   fileContextMenu.x = event.clientX;
@@ -521,6 +549,7 @@ const openFileContextMenu = (event, item) => {
   fileContextMenu.item = item;
 };
 
+// 下载文件
 const downloadFile = (item) => {
   const url = getMediaUrl(item);
   if (!url) return;
@@ -534,6 +563,7 @@ const downloadFile = (item) => {
   document.body.removeChild(link);
 };
 
+// 下载上下文文件
 const downloadContextFile = () => {
   if (fileContextMenu.item) {
     downloadFile(fileContextMenu.item);
@@ -541,6 +571,7 @@ const downloadContextFile = () => {
   closeFileContextMenu();
 };
 
+// 格式化音频时长
 const formatAudioDuration = (value) => {
   if (value === null || value === undefined || value === '') return '';
   if (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value.trim())) return value.trim();
@@ -555,6 +586,7 @@ const formatAudioDuration = (value) => {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 };
 
+// 获取原始音频时长
 const getRawAudioDuration = (item) =>
   item?.duration ??
   item?.audioDuration ??
@@ -565,12 +597,14 @@ const getRawAudioDuration = (item) =>
   item?.audioSeconds ??
   '';
 
+// 获取音频时长文本
 const getAudioDurationText = (item) => {
   const rawText = formatAudioDuration(getRawAudioDuration(item));
   if (rawText) return rawText;
   return audioDurationMap.value[getItemKey(item)] || '--:--';
 };
 
+// 设置音频时长
 const setAudioDuration = (item, duration) => {
   const text = formatAudioDuration(duration);
   if (!text) return;
@@ -582,10 +616,12 @@ const setAudioDuration = (item, duration) => {
   };
 };
 
+// 处理音频元数据加载
 const handleAudioMetadataLoaded = (item, event) => {
   setAudioDuration(item, event?.target?.duration);
 };
 
+// 停止音频播放
 const stopAudioMessage = () => {
   if (historyAudioPlayer) {
     historyAudioPlayer.pause();
@@ -596,8 +632,10 @@ const stopAudioMessage = () => {
   playingAudioKey.value = '';
 };
 
+// 判断音频是否正在播放
 const isAudioPlaying = (item) => playingAudioKey.value === getItemKey(item);
 
+// 切换音频播放
 const toggleAudioMessage = async (item) => {
   const url = getMediaUrl(item);
   if (!url) return;
@@ -606,7 +644,7 @@ const toggleAudioMessage = async (item) => {
     stopAudioMessage();
     return;
   }
-
+  // 停止其他音频
   stopAudioMessage();
   const audio = new Audio(url);
   historyAudioPlayer = audio;
@@ -624,6 +662,7 @@ const toggleAudioMessage = async (item) => {
   }
 };
 
+// 获取发送人名称
 const getSenderName = (item) => {
   const sendId = String(item?.sendId || '');
   if (!sendId) return '未知发送人';
@@ -636,7 +675,7 @@ const getSenderName = (item) => {
   void fetchSenderName(sendId);
   return String(item?.senderName || item?.sendName || item?.userName || sendId || '未知发送人').trim();
 };
- 
+  // 获取消息头像标签
  const getMsgAvatarLabel = (msg) => {
   if (isSelf(msg)) return 'ME';
   const sendId = String(msg.sendId || '');
@@ -651,22 +690,24 @@ const getSenderName = (item) => {
   }
   return 'U';
 }; 
+// 获取会话接收ID
 const getSessionRecvId = (msg) => {
   const session = props.activeSession;
   if (!session) return msg?.recvId ?? '';
   return session.recvId ?? session.user1Id ?? msg?.recvId ?? '';
 };
+  // 获取来源标签
 const getSourceLabel = (item) =>
   String(item?.sessionName || item?.sourceName || item?.sessionId || sessionLabel.value || '').trim();
-
+  // 获取消息类型标签
 const getMessageTypeLabel = (value) => {
   const matched = messageTypeOptions.value.find((item) => String(item.value) === String(value));
   return matched?.label || `类型 ${value ?? ''}`;
 };
-
+  // 获取消息key
 const getItemKey = (item) =>
   String(item?.id || item?.messageId || item?.contextId || `${item?.sessionId || sessionId.value}:${getTimeValue(item)}:${getContent(item)}`);
-
+  // 格式化时间
 const formatTime = (value) => {
   const time = getTimeValue({ createTime: value });
   if (!time) return '--';
@@ -743,12 +784,12 @@ const loadMessageTypes = async () => {
     console.error('[HistoryDrawer] load message type failed:', error);
   }
 };
-
+  // 处理时间段改变
 const handleSegmentChange = (val) => {
   filters.messageType = val;
   handleSearch();
 };
-
+  // 处理搜索
 const handleSearch = async () => {
   if (!sessionId.value) {
     ElMessage.warning('请先选择会话');
@@ -790,6 +831,7 @@ const handleLocate = (item) => {
   emit('locate', item);
 };
 
+  // 监听visible
 watch(
   () => props.visible,
   async (visible) => {
@@ -798,95 +840,80 @@ watch(
     await handleSearch();
   }
 );
-
+  // 监听sessionId
 watch(sessionId, () => {
   records.value = [];
 });
-
+  // 监听datePickerYear
 watch(datePickerYear, () => {
   if (isFutureMonth(datePickerMonth.value)) {
     datePickerMonth.value = now.getMonth() + 1;
   }
 });
-
+  // 挂载
+  // 挂载
 onMounted(async () => {
   window.addEventListener('click', closeFileContextMenu);
   await loadMessageTypes();
   await handleSearch();
 });
-
+  // 卸载
 onUnmounted(() => {
   window.removeEventListener('click', closeFileContextMenu);
   closeFileContextMenu();
   stopAudioMessage();
 });
 
+// 随机颜色
 const avatarGradients = [
-  'linear-gradient(135deg, #6366f1 0%, #818cf8 100%)',
-  'linear-gradient(135deg, #3b82f6 0%, #60a5fa 100%)',
   'linear-gradient(135deg, #409eff 0%, #409eff 100%)',
-  'linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%)',
   'linear-gradient(135deg, #67c23a 0%, #67c23a 100%)',
   'linear-gradient(135deg, #909399 0%, #909399 100%)',
-  'linear-gradient(135deg, #8b5cf6 0%, #a78bfa 100%)',
-  'linear-gradient(135deg, #f43f5e 0%, #fb7185 100%)'
 ];
-
-const getNameHash = (name) => {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return Math.abs(hash);
+  // 归一化ID
+const normalizeId = (value) => String(value ?? '').trim();
+  // 分割ID
+const splitIds = (value) =>
+  normalizeId(value)
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  // 获取当前账号ID
+const getCurrentAccountIds = () => [
+  normalizeId(currentUserId.value),
+  normalizeId(userInfo.accountId),
+  normalizeId(userInfo.id),
+].filter(Boolean);
+  // 获取其他账号ID
+const getOtherAccountIds = (msg) => {
+  const session = props.activeSession || {};
+  const currentIds = new Set(getCurrentAccountIds());
+  return [
+    ...splitIds(session.multipartServiceId),
+  ].filter((id) => id && !currentIds.has(id));
 };
-
-const createExtraGradient = (index) => {
-  const hue = (index * 47) % 360;
-  const hueEnd = (hue + 24) % 360;
-  return `linear-gradient(135deg, hsl(${hue}, 72%, 52%) 0%, hsl(${hueEnd}, 78%, 66%) 100%)`;
+  // 获取插件ID
+const getPluginIds = (msg) => {
+  const session = props.activeSession || {};
+  return [
+    normalizeId(sessionLabel.value),
+  ].filter(Boolean);
 };
-
-const avatarGradientMap = computed(() => {
-  const map = {};
-  const usedIndexes = new Set();
-  const names = [
-    ...new Set(
-      displayRecords.value
-        .map((item) => String(getSenderName(item) || '').trim())
-        .filter((name) => name && name !== '未知发送人')
-    )
-  ];
-
-  names.forEach((name, orderIndex) => {
-    const paletteSize = Math.max(avatarGradients.length, names.length);
-    const startIndex = getNameHash(name) % paletteSize;
-    let index = startIndex;
-    while (usedIndexes.has(index)) {
-      index = (index + 1) % paletteSize;
-    }
-    usedIndexes.add(index);
-    map[name] = index < avatarGradients.length ? avatarGradients[index] : createExtraGradient(orderIndex);
-  });
-   console.log('背景色', map);
-   
-  return map;
+    // 获取头像渐变
+const getAvatarGradient = (msg) => {
+  const sendId = normalizeId(msg?.sendId);
+  if (!sendId) return avatarGradients[2];
+  if (getCurrentAccountIds().includes(sendId)) return avatarGradients[0];
+  if (getOtherAccountIds(msg).includes(sendId)) return avatarGradients[1];
+  if (getPluginIds(msg).includes(sendId)) return avatarGradients[2];
+  return avatarGradients[2];
+};
+  // 获取头像样式
+const getAvatarStyle = (msg) => ({
+  background: getAvatarGradient(msg),
+  color: '#ffffff',
+  textShadow: '0 1px 1px rgba(0, 0, 0, 0.1)',
 });
-
-// 纯视觉辅助：根据发送人名称生成精美的渐变头像背景
-const getAvatarStyle = (name) => {
-  if (!name || name === '未知发送人') {
-    return {
-      background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 100%)',
-      color: '#64748b'
-    };
-  }
-  const normalizedName = String(name).trim();
-  return {
-    background: avatarGradientMap.value[normalizedName] || avatarGradients[getNameHash(normalizedName) % avatarGradients.length],
-    color: '#ffffff',
-    textShadow: '0 1px 1px rgba(0, 0, 0, 0.1)'
-  };
-};
 </script>
 
 <style scoped>
