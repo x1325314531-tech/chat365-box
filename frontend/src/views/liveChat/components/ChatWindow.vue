@@ -617,9 +617,11 @@ onBeforeUnmount(() => {
 /* 主聊天区 */
 .im-main {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: #f5f7fa;
+  overflow: hidden;
 }
 
 .im-main .chat-header {
@@ -776,6 +778,7 @@ onBeforeUnmount(() => {
 /* 消息容器 */
 .im-main .message-container {
   flex: 1;
+  min-width: 0;
   padding: 20px;
   overflow-y: auto;
 }
@@ -830,6 +833,8 @@ onBeforeUnmount(() => {
 
 .im-main .message-container .message-wrapper {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 20px;
 }
 
@@ -894,14 +899,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   max-width: 70%;
+  min-width: 0;
 }
 .msg-account-name { 
   font-size: 12px;
   color: #c0c4cc;
 }
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble {
+  max-width: 100%;
   padding: 10px 14px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
+  box-sizing: border-box;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content {
