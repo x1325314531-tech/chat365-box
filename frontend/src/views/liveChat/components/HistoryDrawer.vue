@@ -155,12 +155,27 @@
               <span v-else class="media-empty">图片加载失败</span>
             </div>
             <div class="content media-content audio-content" v-else-if="isAudioMessage(item)">
+              <button
+                v-if="getMediaUrl(item)"
+                type="button"
+                class="audio-bubble"
+                :class="{ 'is-playing': isAudioPlaying(item) }"
+                @click.stop="toggleAudioMessage(item)"
+              >
+                <span class="wechat-voice-icon" aria-hidden="true">
+                  <i></i>
+                  <i></i>
+                  <i></i>
+                </span>
+                 <span v-if="getMediaUrl(item)" class="audio-duration-text">{{ getAudioDurationText(item) }}</span>
+              </button>
+              
               <audio
                 v-if="getMediaUrl(item)"
                 :src="getMediaUrl(item)"
-                controls
                 preload="metadata"
-                class="audio-message"
+                class="audio-duration-probe"
+                @loadedmetadata="handleAudioMetadataLoaded(item, $event)"
                 @click.stop
               ></audio>
               <span v-else class="media-empty">语音加载失败</span>
@@ -198,7 +213,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Close, Refresh, Search } from '@element-plus/icons-vue';
 import { getDictListData, searchHistory, getAccountProfilesByIds } from '@/api/box/imService';
@@ -223,6 +238,9 @@ const records = ref([]);
 const messageTypeOptions = ref([]);
 const senderNameMap = ref({});
 const senderNameLoadingIds = new Set();
+const playingAudioKey = ref('');
+const audioDurationMap = ref({});
+let historyAudioPlayer = null;
 const now = new Date();
 
 const createDayTimeRange = (date = new Date()) => {
@@ -446,6 +464,90 @@ const isImageMessage = (item) => getMessageType(item) === '1';
 const isAudioMessage = (item) => getMessageType(item) === '2';
 const isVideoMessage = (item) => getMessageType(item) === '4';
 
+const formatAudioDuration = (value) => {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value.trim())) return value.trim();
+  const numberValue = Number(value);
+  if (!Number.isFinite(numberValue) || numberValue <= 0) return '';
+  const totalSeconds = Math.max(1, Math.round(numberValue > 1000 ? numberValue / 1000 : numberValue));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes == 0) {
+    return `${seconds}"`
+  }
+  console.log(minutes, seconds, 'minutes, seconds')
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+};
+
+const getRawAudioDuration = (item) =>
+  item?.duration ??
+  item?.audioDuration ??
+  item?.voiceDuration ??
+  item?.mediaDuration ??
+  item?.fileDuration ??
+  item?.seconds ??
+  item?.audioSeconds ??
+  '';
+
+const getAudioDurationText = (item) => {
+  const rawText = formatAudioDuration(getRawAudioDuration(item));
+  if (rawText) return rawText;
+  return audioDurationMap.value[getItemKey(item)] || '--:--';
+};
+
+const setAudioDuration = (item, duration) => {
+  const text = formatAudioDuration(duration);
+  if (!text) return;
+  const key = getItemKey(item);
+  if (audioDurationMap.value[key] === text) return;
+  audioDurationMap.value = {
+    ...audioDurationMap.value,
+    [key]: text,
+  };
+};
+
+const handleAudioMetadataLoaded = (item, event) => {
+  setAudioDuration(item, event?.target?.duration);
+};
+
+const stopAudioMessage = () => {
+  if (historyAudioPlayer) {
+    historyAudioPlayer.pause();
+    historyAudioPlayer.removeAttribute('src');
+    historyAudioPlayer.load();
+    historyAudioPlayer = null;
+  }
+  playingAudioKey.value = '';
+};
+
+const isAudioPlaying = (item) => playingAudioKey.value === getItemKey(item);
+
+const toggleAudioMessage = async (item) => {
+  const url = getMediaUrl(item);
+  if (!url) return;
+  const key = getItemKey(item);
+  if (playingAudioKey.value === key && historyAudioPlayer) {
+    stopAudioMessage();
+    return;
+  }
+
+  stopAudioMessage();
+  const audio = new Audio(url);
+  historyAudioPlayer = audio;
+  playingAudioKey.value = key;
+
+  audio.addEventListener('loadedmetadata', () => setAudioDuration(item, audio.duration), { once: true });
+  audio.addEventListener('ended', stopAudioMessage, { once: true });
+  audio.addEventListener('error', stopAudioMessage, { once: true });
+
+  try {
+    await audio.play();
+  } catch (error) {
+    console.error('[HistoryDrawer] play audio failed:', error);
+    stopAudioMessage();
+  }
+};
+
 const getSenderName = (item) => {
   const sendId = String(item?.sendId || '');
   if (!sendId) return '未知发送人';
@@ -634,6 +736,10 @@ watch(datePickerYear, () => {
 onMounted(async () => {
   await loadMessageTypes();
   await handleSearch();
+});
+
+onUnmounted(() => {
+  stopAudioMessage();
 });
 
 const avatarGradients = [
@@ -1415,12 +1521,139 @@ const getAvatarStyle = (name) => {
 
 .audio-content {
   align-items: center;
+  gap: 7px;
 }
 
-.audio-message {
-  width: 240px;
-  max-width: 100%;
-  height: 32px;
+.audio-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  position: relative;
+  width: 96px;
+  min-width: 72px;
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 4px;
+  /* background: #95ec69; */
+  background: #409eff;
+  color: #1f1f1f;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 0.15s ease;
+}
+
+.audio-bubble::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  right: -5px;
+  width: 10px;
+  height: 10px;
+  background: #95ec69;
+  transform: rotate(45deg);
+  border-radius: 1px;
+  display: none;
+}
+
+.audio-bubble:hover {
+  background: #89df5c;
+}
+
+.audio-bubble:hover::after {
+  background: #89df5c;
+}
+
+.audio-bubble.is-playing,
+.audio-bubble.is-playing::after {
+  background: #89df5c;
+}
+
+.wechat-voice-icon {
+  position: relative;
+  display: block;
+  width: 22px;
+  height: 22px;
+  transform: rotate(360deg);
+}
+
+.wechat-voice-icon::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  width: 5px;
+  height: 6px;
+  background: #1f1f1f;
+  border-radius: 1px 0 0 1px;
+}
+
+.wechat-voice-icon i {
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  display: block;
+  border: 2px solid #1f1f1f;
+  border-left: 0;
+  border-top-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 0 999px 999px 0;
+  transform: translateY(-50%);
+}
+
+.wechat-voice-icon i:nth-child(1) {
+  width: 7px;
+  height: 8px;
+  left: 6px;
+}
+
+.wechat-voice-icon i:nth-child(2) {
+  width: 12px;
+  height: 14px;
+  left: 6px;
+}
+
+.wechat-voice-icon i:nth-child(3) {
+  width: 17px;
+  height: 20px;
+  left: 6px;
+}
+
+.audio-bubble.is-playing .wechat-voice-icon i {
+  animation: wechat-voice-blink 1.05s steps(1, end) infinite;
+}
+
+.audio-bubble.is-playing .wechat-voice-icon i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.audio-bubble.is-playing .wechat-voice-icon i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.audio-duration-text {
+  flex: 0 0 auto;
+  color: #333;
+  font-size: 12px;
+  line-height: 38px;
+  white-space: nowrap;
+  margin-left: 12px;
+}
+
+.audio-duration-probe {
+  display: none;
+}
+
+@keyframes wechat-voice-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  33% {
+    opacity: 0.25;
+  }
+  66% {
+    opacity: 0.65;
+  }
 }
 
 .video-content {

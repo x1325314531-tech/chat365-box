@@ -129,7 +129,7 @@
             <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle(msg)">{{ getMsgAvatarLabel(msg) }}</div>
             <div class="msg-content-box">
               <div class="msg-account-name" v-if="msg.messageStatus == 1 && isMultipartServiceMessage(msg)"> {{ isSelf(msg) ? '':getMsgAvatarTitle(msg) }}</div>
-              <div class="msg-bubble">
+              <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
                 <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                   <template v-if="msg.translatedContent">
                     <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
@@ -179,7 +179,26 @@
                 </div>
 
                 <div v-else-if="msg.messageType == '2'" class="audio-content">
-                  <audio :src="msg.content" controls style="height: 30px; max-width: 200px;"/>
+                  <button
+                    type="button"
+                    class="wechat-audio-bubble"
+                    :class="{ 'is-playing': isChatAudioPlaying(msg) }"
+                    @click.stop="toggleChatAudioMessage(msg)"
+                  >
+                    <span class="wechat-voice-icon" aria-hidden="true">
+                      <i></i>
+                      <i></i>
+                      <i></i>
+                    </span>
+                    <span class="audio-duration-text">{{ getChatAudioDurationText(msg) }}</span>
+                  </button>
+                  <audio
+                    :src="msg.content"
+                    preload="metadata"
+                    class="audio-duration-probe"
+                    @loadedmetadata="handleChatAudioMetadataLoaded(msg, $event)"
+                    @click.stop
+                  ></audio>
                 </div>
 
                 <div v-else-if="msg.messageType == '4'" class="video-content">
@@ -448,10 +467,13 @@ const emojiPickerVisible = ref(false);
 const isRecordingVoice = ref(false);
 const uploadingVoice = ref(false);
 const recordingSeconds = ref(0);
+const playingAudioKey = ref('');
+const audioDurationMap = ref({});
 const voiceChunks = [];
 let voiceRecorder = null;
 let voiceStream = null;
 let recordingTimer = null;
+let chatAudioPlayer = null;
 const emojiIndex = new EmojiIndex(data);
 
 const recordingDurationText = computed(() => {
@@ -459,6 +481,92 @@ const recordingDurationText = computed(() => {
   const seconds = recordingSeconds.value % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 });
+
+const getChatAudioKey = (msg) =>
+  String(msg?.id || msg?.messageId || msg?.contextId || msg?.tempId || `${msg?.createTime || ''}:${msg?.content || ''}`);
+
+const formatAudioDuration = (value) => {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value.trim())) return value.trim();
+  const numberValue = Number(value);
+  if (!Number.isFinite(numberValue) || numberValue <= 0) return '';
+  const totalSeconds = Math.max(1, Math.round(numberValue > 1000 ? numberValue / 1000 : numberValue));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes == 0) {
+    return `${seconds}"`
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+};
+
+const getRawAudioDuration = (msg) =>
+  msg?.duration ??
+  msg?.audioDuration ??
+  msg?.voiceDuration ??
+  msg?.mediaDuration ??
+  msg?.fileDuration ??
+  msg?.seconds ??
+  msg?.audioSeconds ??
+  '';
+
+const getChatAudioDurationText = (msg) => {
+  const rawText = formatAudioDuration(getRawAudioDuration(msg));
+  if (rawText) return rawText;
+  return audioDurationMap.value[getChatAudioKey(msg)] || '--:--';
+};
+
+const setChatAudioDuration = (msg, duration) => {
+  const text = formatAudioDuration(duration);
+  if (!text) return;
+  const key = getChatAudioKey(msg);
+  if (audioDurationMap.value[key] === text) return;
+  audioDurationMap.value = {
+    ...audioDurationMap.value,
+    [key]: text,
+  };
+};
+
+const handleChatAudioMetadataLoaded = (msg, event) => {
+  setChatAudioDuration(msg, event?.target?.duration);
+};
+
+const stopChatAudioMessage = () => {
+  if (chatAudioPlayer) {
+    chatAudioPlayer.pause();
+    chatAudioPlayer.removeAttribute('src');
+    chatAudioPlayer.load();
+    chatAudioPlayer = null;
+  }
+  playingAudioKey.value = '';
+};
+
+const isChatAudioPlaying = (msg) => playingAudioKey.value === getChatAudioKey(msg);
+
+const toggleChatAudioMessage = async (msg) => {
+  const url = String(msg?.content || '').trim();
+  if (!url) return;
+  const key = getChatAudioKey(msg);
+  if (playingAudioKey.value === key && chatAudioPlayer) {
+    stopChatAudioMessage();
+    return;
+  }
+
+  stopChatAudioMessage();
+  const audio = new Audio(url);
+  chatAudioPlayer = audio;
+  playingAudioKey.value = key;
+
+  audio.addEventListener('loadedmetadata', () => setChatAudioDuration(msg, audio.duration), { once: true });
+  audio.addEventListener('ended', stopChatAudioMessage, { once: true });
+  audio.addEventListener('error', stopChatAudioMessage, { once: true });
+
+  try {
+    await audio.play();
+  } catch (error) {
+    console.error('[ChatWindow] play audio failed:', error);
+    stopChatAudioMessage();
+  }
+};
 
 const stopVoiceStream = () => {
   if (recordingTimer) {
@@ -609,6 +717,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopChatAudioMessage();
   stopVoiceRecording();
 });
 </script>
@@ -912,6 +1021,49 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble.wechat-audio-bubble-wrapper {
+  position: relative;
+  width: 104px;
+  height: 38px;
+  min-width: 72px;
+  padding: 0;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble.wechat-audio-bubble-wrapper::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  width: 10px;
+  height: 10px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble.wechat-audio-bubble-wrapper {
+  /* background: #95ec69; */
+  background: #409eff;
+  color: #1f1f1f;
+  border-radius: 4px;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble.wechat-audio-bubble-wrapper::after {
+  right: -5px;
+  background: #409eff;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-content-box .msg-bubble.wechat-audio-bubble-wrapper {
+  background: #ffffff;
+  color: #1f1f1f;
+  border-radius: 4px;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-content-box .msg-bubble.wechat-audio-bubble-wrapper::after {
+  left: -5px;
+  background: #ffffff;
+}
+
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .text-content {
   font-size: 14px;
   line-height: 1.6;
@@ -1069,9 +1221,136 @@ onBeforeUnmount(() => {
   border-radius: 4px;
 }
 
-.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .audio-content audio {
-  height: 32px;
-  width: 220px;
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .audio-content {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-audio-bubble {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .wechat-audio-bubble {
+  justify-content: flex-end;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-content-box .msg-bubble .wechat-audio-bubble {
+  justify-content: flex-start;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon {
+  position: relative;
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .wechat-voice-icon {
+  transform: rotate(180deg);
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-content-box .msg-bubble .wechat-voice-icon {
+  transform: none;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  width: 5px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 1px 0 0 1px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i {
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  display: block;
+  border: 2px solid currentColor;
+  border-left: 0;
+  border-top-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 0 999px 999px 0;
+  transform: translateY(-50%);
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(1) {
+  width: 7px;
+  height: 8px;
+  left: 6px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(2) {
+  width: 12px;
+  height: 14px;
+  left: 6px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(3) {
+  width: 17px;
+  height: 20px;
+  left: 6px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-audio-bubble.is-playing .wechat-voice-icon i {
+  animation: wechat-voice-blink 1.05s steps(1, end) infinite;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-audio-bubble.is-playing .wechat-voice-icon i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-audio-bubble.is-playing .wechat-voice-icon i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .audio-duration-text {
+  position: absolute;
+  top: 50%;
+  color: #333333;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .audio-duration-text {
+  right: 35%;
+  margin-right: 8px;
+}
+
+.im-main .message-container .message-wrapper.is-other .msg-content-box .msg-bubble .audio-duration-text {
+  left: 35%;
+  margin-left: 8px;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .audio-duration-probe {
+  display: none;
+}
+
+@keyframes wechat-voice-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  33% {
+    opacity: 0.25;
+  }
+  66% {
+    opacity: 0.65;
+  }
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-meta {
