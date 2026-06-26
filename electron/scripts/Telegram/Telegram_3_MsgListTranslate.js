@@ -51,6 +51,7 @@
   let translateConfigNewCache = null;
   let translateConfigNewCacheSessionKey = '';
   let currentTargetLang = 'zh';
+  let lastToLang = '';
   let translateEpoch = 0;
 
   const getSessionKey = () => String(ctx.buildTelegramTranslateSessionKey?.() || '').trim();
@@ -79,6 +80,13 @@
   const isReceiveAutoTranslateEnabled = (cfg) => {
     const raw = cfg?.receiveSettings?.rec_auto_translate;
     return raw === true || String(raw).toLowerCase() === 'true';
+  };
+
+  const hydrateTargetLangFromConfig = async () => {
+    const cfg = await fetchTranslateConfigNew({ force: true });
+    const toLang = String(cfg?.receiveSettings?.rec_LanguageTarget || 'zh').trim() || 'zh';
+    currentTargetLang = toLang;
+    return toLang;
   };
 
   const getConversationMessageItems = () => ctx.getTelegramConversationMessageItems?.() || [];
@@ -375,17 +383,6 @@
     return flexBreak;
   };
 
-  const shouldMountTextTranslationOutsideBubble = (item) => {
-    if (isDocumentMessageItem(item)) return true;
-    const messageContent = getMessageContentEl(item);
-    if (!messageContent) return false;
-    return (
-      messageContent.classList.contains('media') ||
-      messageContent.classList.contains('document') ||
-      !!messageContent.querySelector('.File, .media-inner, .Album')
-    );
-  };
-
   const resolveTextTranslationBoxWidth = (messageContent) => {
     if (!messageContent) return 0;
     const contentInner = messageContent.querySelector('.content-inner');
@@ -587,54 +584,29 @@
 
   const appendTextTranslationHost = (item, node) => {
     resetTextTranslationNodeLayout(node);
-    const messageContent = getMessageContentEl(item);
-    if (!messageContent || !item.contains(messageContent)) {
-      item?.appendChild(node);
-      return;
-    }
-
-    if (shouldMountTextTranslationOutsideBubble(item)) {
-      mountTextTranslationOutsideBubble(item, node);
-      return;
-    }
-
-    const textEl = ctx.getMsgItemTextEl?.(item);
-    if (textEl && item.contains(textEl)) {
-      insertNodeAfter(textEl, node);
-      return;
-    }
-
     if (mountTextTranslationOutsideBubble(item, node)) return;
-    messageContent.appendChild(node);
+
+    const messageContent = getMessageContentEl(item);
+    if (messageContent && item.contains(messageContent)) {
+      insertNodeAfter(messageContent, node);
+      return;
+    }
+    item?.appendChild(node);
   };
 
   const repositionTextTranslationBlock = (item) => {
     const block = item?.querySelector?.(`[${TRANS_BLOCK_ATTR}="1"]`);
     if (!block) return;
 
-    const messageContent = getMessageContentEl(item);
+    const mountCtx = getTranslationMountContext(item);
+    const messageContent = mountCtx?.messageContent;
     if (!messageContent || !item.contains(messageContent)) return;
 
-    if (shouldMountTextTranslationOutsideBubble(item)) {
-      const mountCtx = getTranslationMountContext(item);
-      if (!isTextTranslationCorrectlyMounted(item, block)) {
-        mountTextTranslationOutsideBubble(item, block);
-      } else {
-        applyTranslationNodeLayout(block, item, messageContent, mountCtx);
-      }
-      return;
-    }
-
-    const textEl = ctx.getMsgItemTextEl?.(item);
-    if (textEl && block.previousElementSibling !== textEl) {
-      resetTextTranslationNodeLayout(block);
-      insertNodeAfter(textEl, block);
-      return;
-    }
-
-    if (block.parentElement !== messageContent.parentElement || messageContent.nextSibling !== block) {
+    if (!isTextTranslationCorrectlyMounted(item, block)) {
       mountTextTranslationOutsideBubble(item, block);
+      return;
     }
+    applyTranslationNodeLayout(block, item, messageContent, mountCtx);
   };
 
   const insertTranslationBlock = (item, text, messageKey) => {
@@ -841,6 +813,9 @@
       result.style.display = 'none';
       try {
         const src = String(imageEl.currentSrc || imageEl.src || '');
+        if (!isTrustedTelegramImageSrc(src)) {
+          throw new Error('unsupported image source');
+        }
         let dataUrl = src.startsWith('data:image/') ? src : '';
         if (!dataUrl && src) {
           const res = await fetch(src, { credentials: 'include' });
@@ -974,6 +949,18 @@
     });
   };
 
+  const isTrustedTelegramImageSrc = (src) => {
+    const u = String(src || '').trim();
+    if (!u) return false;
+    if (u.startsWith('data:image/') || u.startsWith('blob:')) return true;
+    try {
+      const host = new URL(u, window.location.origin).hostname;
+      return host === 'web.telegram.org' || host.endsWith('.telegram.org') || host.endsWith('.telesco.pe');
+    } catch (_) {
+      return false;
+    }
+  };
+
   const clearRenderedTranslations = () => {
     document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"], [${MEDIA_WRAP_ATTR}]`).forEach((n) => n.remove());
     document.querySelectorAll(`[${TRANS_FLEX_BREAK_ATTR}="1"]`).forEach((n) => n.remove());
@@ -1016,16 +1003,31 @@
       if (el.classList?.contains(RETRY_BTN_CLASS)) return true;
       return false;
     };
+    const isMessageListMutationTarget = (node) => {
+      if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+      const el = /** @type {Element} */ (node);
+      if (el.matches?.('.Message.message-list-item[data-message-id]')) return true;
+      if (el.matches?.('.MessageList, .Transition.MessageList, .messages-container')) return true;
+      return !!el.querySelector?.('.Message.message-list-item[data-message-id]');
+    };
+    const isRelevantDomMutation = (node) => {
+      if (shouldIgnoreMutationTarget(node)) return false;
+      return isMessageListMutationTarget(node);
+    };
     renderTranslationUiForMessages();
     applyBottomMargin();
     const observer = new MutationObserver((mutations) => {
       let shouldRun = false;
       for (const mutation of mutations) {
         const nodes = [...(mutation.addedNodes || []), ...(mutation.removedNodes || [])];
-        if (nodes.some((n) => shouldIgnoreMutationTarget(n))) continue;
-        if (mutation.target && shouldIgnoreMutationTarget(mutation.target)) continue;
-        shouldRun = true;
-        break;
+        if (nodes.some((n) => isRelevantDomMutation(n))) {
+          shouldRun = true;
+          break;
+        }
+        if (mutation.target && isRelevantDomMutation(mutation.target)) {
+          shouldRun = true;
+          break;
+        }
       }
       if (shouldRun) {
         applyBottomMargin();
@@ -1053,16 +1055,36 @@
       .slice(-count);
   };
 
+  const restartMessageTranslationUi = () => {
+    clearRenderedTranslations();
+    ctx.ensureMessageListBottomMargin?.();
+    renderTranslationUiForMessages();
+  };
+
+  const onTranslateConfigNewUpdated = async () => {
+    const toLang = await hydrateTargetLangFromConfig().catch(() => currentTargetLang);
+    if (toLang === lastToLang) return;
+    lastToLang = toLang;
+    clearRenderedTranslations();
+    renderTranslationUiForMessages();
+  };
+
   ctx.setupMessageTranslationUi = setupMessageTranslationUi;
   ctx.clearTelegramRenderedTranslations = clearRenderedTranslations;
+  ctx.restartMessageTranslationUi = restartMessageTranslationUi;
+
+  void hydrateTargetLangFromConfig()
+    .then((toLang) => {
+      lastToLang = toLang;
+    })
+    .catch(() => {});
 
   try {
     ctx.ipc.on('translate-config-updated', (_e, payload) => {
       if (String(payload?.platform || '').trim().toLowerCase() !== ctx.getPlatform()) return;
       if (payload?.type !== 'translateConfigNew') return;
       translateConfigNewCache = null;
-      clearRenderedTranslations();
-      renderTranslationUiForMessages();
+      onTranslateConfigNewUpdated().catch(() => {});
     });
   } catch (_) {}
 })();

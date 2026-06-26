@@ -36,6 +36,7 @@
     if (!hrefChanged && !chatChanged) return;
     const previousHref = lastHref;
     lastHref = href;
+    if (hrefChanged) ctx.invalidateTelegramUserIdCache?.();
     if (chatChanged) emitConversationChange(source);
     try {
       window.dispatchEvent(
@@ -86,7 +87,8 @@
     const next = String(ctx.getContent_ChatId_CurrentChat?.() || '');
     if (next !== lastChatId) emitRouteChange('poll');
   };
-  window.setInterval(pollChatId, 800);
+  const pollTimer = window.setInterval(pollChatId, 2500);
+  window.addEventListener('pagehide', () => window.clearInterval(pollTimer), { once: true });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => ctx.emitTelegramUrlToShell?.(), { once: true });

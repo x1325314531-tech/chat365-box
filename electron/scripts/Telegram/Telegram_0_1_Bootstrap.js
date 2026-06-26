@@ -22,6 +22,36 @@
     return !!rect && rect.width > 0 && rect.height > 0;
   };
 
+  const TG_MODAL_ROOT_SELECTOR = '.modal-dialog, .Modal, [role="dialog"]';
+
+  /** 发送按钮图标在 telegram-tt 中为 iconName="new-send"，比 CSS Modules 哈希类名稳定。 */
+  const findButtonWithNewSendIcon = (root) => {
+    if (!root?.querySelector) return null;
+    const icon = root.querySelector('button .icon-new-send, button .icon.icon-new-send');
+    const btn = icon?.closest?.('button');
+    return btn && isVisible(btn) ? btn : null;
+  };
+
+  const getAttachmentModalCaptionHost = () => {
+    const captionHost = document.getElementById('caption-input-text');
+    return captionHost && isVisible(captionHost) ? captionHost : null;
+  };
+
+  const getAttachmentModalComposerRow = (captionHost = getAttachmentModalCaptionHost()) => {
+    if (!captionHost) return null;
+    return captionHost.parentElement && isVisible(captionHost.parentElement) ? captionHost.parentElement : null;
+  };
+
+  /** 附件弹窗「翻译中...」遮罩宿主：优先用 dropzone 父容器（更宽、更稳） */
+  const getAttachmentModalLoadingOverlayHost = (captionHost = getAttachmentModalCaptionHost()) => {
+    if (!captionHost) return null;
+    const dropzone = captionHost.closest('[data-dropzone="true"]');
+    if (dropzone && isVisible(dropzone)) return dropzone;
+    const modalContent = captionHost.closest('.modal-content');
+    if (modalContent && isVisible(modalContent)) return modalContent;
+    return getAttachmentModalComposerRow(captionHost) || captionHost;
+  };
+
   const getElement_ChatInputWrap = () =>
     document.querySelector('div.Composer.shown.mounted') ||
     document.querySelector('div.Composer.shown') ||
@@ -36,48 +66,61 @@
   const getElement_ChatSendBtn = () => {
     const composer = getElement_ChatInputWrap();
     if (!composer) return null;
-    return composer.querySelector('button[title="Send Message"]');
+    const byIcon = findButtonWithNewSendIcon(composer);
+    if (byIcon) return byIcon;
+    const byTitle = composer.querySelector('button[title="Send Message"]');
+    return byTitle && isVisible(byTitle) ? byTitle : null;
   };
 
   const getElement_AttachmentModalCaptionInput = () => {
     const el = document.querySelector('#editable-message-text-modal');
-    return el && isVisible(el) && el.closest('.modal-dialog') ? el : null;
+    if (!el || !isVisible(el)) return null;
+    const captionHost = document.getElementById('caption-input-text');
+    const inDialog = el.closest(TG_MODAL_ROOT_SELECTOR);
+    if (inDialog || (captionHost && isVisible(captionHost))) return el;
+    return null;
   };
 
   /** 上传图片/文件对话框 caption 外围（挂「翻译中...」遮罩） */
   const getElement_AttachmentModalCaptionWrap = () => {
-    const captionHost = document.getElementById('caption-input-text');
-    const wrap = captionHost?.parentElement;
-    return wrap && isVisible(captionHost) ? wrap : null;
+    const captionHost = getAttachmentModalCaptionHost();
+    if (!captionHost) return null;
+    return getAttachmentModalComposerRow(captionHost) || captionHost;
   };
 
   const getElement_AttachmentModalSendBtn = () => {
-    const captionHost = document.getElementById('caption-input-text');
-    if (!captionHost || !isVisible(captionHost)) return null;
-    const sendFromCaptionSibling = captionHost.nextElementSibling?.querySelector?.('button');
-    if (sendFromCaptionSibling) return sendFromCaptionSibling;
-    const sendFromRowSibling = captionHost.parentElement?.nextElementSibling?.querySelector?.('button');
-    if (sendFromRowSibling) return sendFromRowSibling;
-    return (
-      captionHost.closest('.modal-dialog, .Modal')?.querySelector?.('.be8QYT1E button') ||
-      captionHost.closest('.Bj4EcnMO')?.querySelector?.('.be8QYT1E button') ||
-      null
-    );
+    const captionHost = getAttachmentModalCaptionHost();
+    if (!captionHost) return null;
+
+    // #caption-input-text 与发送按钮为同级：… <div id="caption-input-text"> … <div> <button><i class="icon-new-send">
+    const sendFromNextSibling = findButtonWithNewSendIcon(captionHost.nextElementSibling);
+    if (sendFromNextSibling) return sendFromNextSibling;
+
+    const sendFromComposerRow = findButtonWithNewSendIcon(getAttachmentModalComposerRow(captionHost));
+    if (sendFromComposerRow) return sendFromComposerRow;
+
+    const modalRoot = captionHost.closest(TG_MODAL_ROOT_SELECTOR);
+    return findButtonWithNewSendIcon(modalRoot);
   };
 
-  const isAttachmentModalOpen = () => !!getElement_AttachmentModalCaptionInput();
+  const isAttachmentModalOpen = () => {
+    if (getElement_AttachmentModalCaptionInput()) return true;
+    const captionHost = document.getElementById('caption-input-text');
+    return !!(captionHost && isVisible(captionHost));
+  };
 
   const getTelegramActiveComposerElement = () => {
+    const modalInput = getElement_AttachmentModalCaptionInput();
+    if (modalInput) return modalInput;
     const active = document.activeElement;
     if (active?.id === 'editable-message-text-modal') return active;
     if (active?.id === 'editable-message-text' && isVisible(active)) return active;
-    return getElement_AttachmentModalCaptionInput() || getElement_ChatInput();
+    return getElement_ChatInput();
   };
 
   const getTelegramComposeInputWrap = () => {
     if (isAttachmentModalOpen()) {
-      const caption = document.getElementById('caption-input-text');
-      return caption?.closest?.('.Bj4EcnMO') || getElement_AttachmentModalCaptionWrap() || getElement_ChatInputWrap();
+      return getAttachmentModalLoadingOverlayHost() || getElement_ChatInputWrap();
     }
     return getElement_ChatInputWrap();
   };
@@ -85,6 +128,11 @@
   const getThreadComposer = () => getElement_ChatInputWrap();
 
   const getTelegramComposerText = () => {
+    if (isAttachmentModalOpen()) {
+      const modalInput =
+        getElement_AttachmentModalCaptionInput() || document.querySelector('#editable-message-text-modal');
+      if (modalInput) return normalizeText(modalInput.innerText || modalInput.textContent || '');
+    }
     const input = getTelegramActiveComposerElement();
     if (!input) return '';
     return normalizeText(input.innerText || input.textContent || '');
@@ -116,7 +164,7 @@
 
   const replaceTelegramComposerText = (composerEl, text) =>
     new Promise((resolve) => {
-      const input = composerEl || getElement_ChatInput();
+      const input = composerEl || getTelegramActiveComposerElement();
       if (!input) {
         resolve(false);
         return;
@@ -140,9 +188,11 @@
           }
           if (!document.execCommand('insertText', false, nextText)) {
             input.appendChild(document.createTextNode(nextText));
-            input.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' }));
           }
-          focusChatInputCaretEnd();
+          input.dispatchEvent(
+            new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' }),
+          );
+          focusChatInputCaretEnd(input);
           resolve(true);
         } catch (_) {
           resolve(false);
@@ -285,6 +335,9 @@
     return cachedUserId;
   };
   const getContent_UserIdCached = () => getContent_UserId();
+  const invalidateTelegramUserIdCache = () => {
+    cachedUserId = '';
+  };
 
   const collectPersonaKeysForConversation = (convId, uid) => {
     const id = String(convId || '').trim();
@@ -471,6 +524,7 @@
 
   ctx.getContent_UserId = getContent_UserId;
   ctx.getContent_UserIdCached = getContent_UserIdCached;
+  ctx.invalidateTelegramUserIdCache = invalidateTelegramUserIdCache;
   ctx.getContent_ChatId_CurrentChat = getContent_ChatId_CurrentChat;
   ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
   ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
@@ -495,6 +549,7 @@
   ctx.getTelegramConversationMessageItems = getTelegramConversationMessageItems;
   ctx.isMsgItemOutgoing = isMsgItemOutgoing;
   ctx.isMsgItemVoice = isMsgItemVoice;
+  ctx.getMsgItemTextEl = getMsgItemTextEl;
   ctx.getMsgItemText = getMsgItemText;
   ctx.getMsgItemImageEl = getMsgItemImageEl;
   ctx.ensureMessageListBottomMargin = ensureMessageListBottomMargin;

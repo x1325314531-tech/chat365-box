@@ -52,8 +52,7 @@
       } catch (_) {}
     });
     ctx.ipc.on('telegram-auto-handle', () => {
-      ctx.clearTelegramRenderedTranslations?.();
-      ctx.setupMessageTranslationUi?.();
+      ctx.restartMessageTranslationUi?.();
     });
     ctx.ipc.on('telegram-location-monitor', async () => {
       try {

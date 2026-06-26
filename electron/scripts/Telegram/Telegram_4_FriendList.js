@@ -172,7 +172,10 @@
       schedule();
     };
     bindObserver();
-    ctx.addEventListenerOnRouteChange?.(schedule);
+    ctx.addEventListenerOnRouteChange?.(() => {
+      remoteLoadedOnce = false;
+      schedule();
+    });
     ctx.addEventListenerOnConversationChange?.(() => {
       schedule();
       window.setTimeout(() => syncCurrentHeaderFromSidebar(), 300);

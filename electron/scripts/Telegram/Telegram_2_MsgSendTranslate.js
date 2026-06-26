@@ -35,7 +35,24 @@
   let pendingNativeSendText = '';
   let isProcessingSend = false;
   let sendTranslateBlockUntil = 0;
+  const NATIVE_SEND_EVENT_FLAG = '__chat365_tg_native_send__';
   const NATIVE_SEND_BYPASS_MS = 700;
+  let pendingComposerTranslation = null;
+  let pendingAttachmentSendScroll = false;
+  const clearPendingComposerTranslation = () => {
+    pendingComposerTranslation = null;
+  };
+
+  const readComposerTextForSend = () => normalizeSendText(ctx.getTelegramComposerText?.());
+
+  const TELEGRAM_NORMAL_PREVIEW_PANEL_ID = '__chat365_telegram_normal_translate__';
+  const getTelegramNormalPreviewPanel = () => document.getElementById(TELEGRAM_NORMAL_PREVIEW_PANEL_ID);
+  const isTelegramNormalPreviewPanelVisible = () => {
+    const node = getTelegramNormalPreviewPanel();
+    return !!(node && node.style.display !== 'none');
+  };
+  let syncTelegramNormalPreviewFromDom = () => {};
+  let isTelegramNormalPreviewVisible = () => isTelegramNormalPreviewPanelVisible();
 
   const overlay =
     typeof ctx.createTelegramSendTranslateLoadingOverlay === 'function'
@@ -54,16 +71,27 @@
 
   const isSendButtonTarget = (target) => {
     if (!target) return false;
-    const modalSend = ctx.getElement_AttachmentModalSendBtn?.();
-    if (modalSend && (target === modalSend || modalSend.contains(target))) return true;
-    if (target.closest?.('.be8QYT1E button, .icon-new-send')) {
-      const captionHost = document.getElementById('caption-input-text');
-      if (captionHost && ctx.isAttachmentModalOpen?.()) return true;
+    if (ctx.isAttachmentModalOpen?.()) {
+      const modalSend = ctx.getElement_AttachmentModalSendBtn?.();
+      if (modalSend && (target === modalSend || modalSend.contains(target))) return true;
+      const inModal = target.closest?.('.modal-dialog, .Modal, [role="dialog"]');
+      const sendBtn = target.closest?.('button');
+      if (inModal && sendBtn?.querySelector?.('.icon-new-send')) return true;
     }
+    if (target.closest?.('div.Composer button .icon-new-send')) return true;
     return !!target.closest?.('button[title="Send Message"]');
   };
 
   const shouldInterceptSendForTranslate = () => !!normalizeSendText(ctx.getTelegramComposerText?.());
+
+  const isAttachmentModalFileOnlySend = () =>
+    !!ctx.isAttachmentModalOpen?.() && !normalizeSendText(ctx.getTelegramComposerText?.());
+
+  const shouldPassthroughNativeSendWithScroll = (text = '') => {
+    const normalized = normalizeSendText(text);
+    if (isAttachmentModalFileOnlySend()) return true;
+    return !!normalized && !!ctx.shouldSkipTranslateContent?.(normalized);
+  };
 
   const blockNativeSendPointer = (event) => {
     event.stopPropagation();
@@ -141,6 +169,7 @@
   const switchFyTypeForDoSomething = (value) => {
     currentFyType = normalizeFyType(value);
     translateConfigNewCache = null;
+    clearPendingComposerTranslation();
     persistFyTypeToConfigNew(currentFyType).catch(() => {});
   };
 
@@ -238,6 +267,16 @@
     }
   };
 
+  const rememberPendingComposerTranslation = (source, translated) => {
+    const src = normalizeSendText(source);
+    const tr = normalizeSendText(translated);
+    if (!src || !tr || src === tr) {
+      pendingComposerTranslation = null;
+      return;
+    }
+    pendingComposerTranslation = { source: src, translated: tr };
+  };
+
   const sendTranslatedText = async (
     text,
     { closeNormal = false, closeAiPolish = false, sourceText = '', polishIndex, receiveCacheOriginal, skipReceiveCache = false } = {},
@@ -258,14 +297,22 @@
       notify('译文写入失败', 'is-warning');
       return true;
     }
+    rememberPendingComposerTranslation(receiveCacheOriginalText, translated);
     ctx.focusChatInputCaretEnd?.(composer);
     await new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     });
-    await new Promise((resolve) => window.setTimeout(resolve, ctx.isAttachmentModalOpen?.() ? 180 : 100));
-    if (closeNormal) translateUi.resetNormalTranslate();
-    if (closeAiPolish) translateUi.hideAiPolishTranslateDialog();
-    await triggerNativeSend(translated);
+    await new Promise((resolve) => window.setTimeout(resolve, ctx.isAttachmentModalOpen?.() ? 260 : 100));
+    if (closeNormal) {
+      translateUi.resetNormalTranslate();
+      clearPendingComposerTranslation();
+    }
+    if (closeAiPolish) {
+      translateUi.hideAiPolishTranslateDialog();
+      clearPendingComposerTranslation();
+    }
+    const actualInComposer = readComposerTextForSend();
+    await triggerNativeSend(actualInComposer || translated);
     if (!skipReceiveCache) {
       void saveSentMessageToReceiveCache(translated, receiveCacheOriginalText);
     }
@@ -303,13 +350,26 @@
   };
 
   const trySendIfPreviewReady = async (sourceText) => {
+    syncTelegramNormalPreviewFromDom();
     const raw = normalizeSendText(sourceText);
     const state = translateUi.getNormalTranslateState();
     const previewText = normalizeSendText(state.normalTranslateCurrentText || state.normalTranslateTranslation);
     const previewSource = normalizeSendText(state.normalTranslateSource);
-    if (!previewText) return false;
-    if (raw === previewText) return sendTranslatedText(previewText, { closeNormal: true, sourceText: previewSource });
-    if (previewSource && previewSource === raw) return sendTranslatedText(previewText, { closeNormal: true, sourceText: previewSource });
+    const pending = pendingComposerTranslation;
+    const confirmSend = (text, original) =>
+      sendTranslatedText(text, { closeNormal: true, sourceText: original });
+
+    if (previewText) {
+      if (raw === previewText) return confirmSend(previewText, previewSource);
+      if (previewSource && raw === previewSource) return confirmSend(previewText, previewSource);
+      if (isTelegramNormalPreviewVisible() && previewSource) {
+        return confirmSend(previewText, previewSource);
+      }
+    }
+    if (pending?.translated) {
+      if (raw === pending.translated) return confirmSend(pending.translated, pending.source);
+      if (raw === pending.source) return confirmSend(pending.translated, pending.source);
+    }
     return false;
   };
 
@@ -331,6 +391,22 @@
     return false;
   };
 
+  const tryConfirmTranslationBeforeRetranslate = async (sourceText) => {
+    const mode = getCurrentFyType();
+    if (mode === FT.AI_POLISH) return trySendIfAiPolishReady(sourceText);
+    if ([FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW].includes(mode)) {
+      return trySendIfPreviewReady(sourceText);
+    }
+    return false;
+  };
+
+  const shouldHandleSendKeydown = (target) => {
+    if (isComposerTarget(target)) return true;
+    if (isTelegramNormalPreviewVisible()) return true;
+    if (translateUi.hasActiveAiPolishTranslateDialog?.()) return true;
+    return false;
+  };
+
   const sendNormalPreviewSelectedText = async () => {
     const sourceText = normalizeSendText(ctx.getTelegramComposerText?.());
     if (!sourceText) return;
@@ -346,6 +422,7 @@
     getCurrentFyType,
     setFyType,
     switchFyTypeForDoSomething,
+    onFyTypeChanged: clearPendingComposerTranslation,
     getThreadComposer: ctx.getThreadComposer,
     getComposerElement: ctx.getTelegramComposerElement,
     focusComposerCaretEnd: ctx.focusChatInputCaretEnd,
@@ -367,6 +444,24 @@
       });
     },
   });
+
+  isTelegramNormalPreviewVisible = () => {
+    if (!isTelegramNormalPreviewPanelVisible()) return false;
+    const state = translateUi.getNormalTranslateState?.() || {};
+    return !!normalizeSendText(state.normalTranslateSource);
+  };
+
+  syncTelegramNormalPreviewFromDom = () => {
+    if (!isTelegramNormalPreviewVisible()) return;
+    const textEl = getTelegramNormalPreviewPanel()?.querySelector('[data-preview-text]');
+    if (!textEl) return;
+    const next = normalizeSendText(textEl.innerText || textEl.textContent || '');
+    if (!next) return;
+    const state = translateUi.getNormalTranslateState();
+    const source = normalizeSendText(state.normalTranslateSource);
+    if (!source) return;
+    translateUi.setNormalTranslateState(source, state.normalTranslateTranslation, next);
+  };
 
   const normalTranslate = (content) =>
     ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
@@ -401,62 +496,84 @@
     sendTranslateBlockUntil = Date.now() + NATIVE_SEND_BYPASS_MS;
   };
 
-  const isSendInteractionBlocked = () =>
-    isProcessingSend ||
-    translateUi.isAiPolishSending?.() === true ||
-    Date.now() < sendTranslateBlockUntil;
+  const isSendInteractionBlocked = () => {
+    if (allowNativeSendOnce) return false;
+    return (
+      isProcessingSend ||
+      translateUi.isAiPolishSending?.() === true ||
+      Date.now() < sendTranslateBlockUntil
+    );
+  };
 
   const tryConsumeNativeSendBypass = () => {
     if (!allowNativeSendOnce) return false;
     const expected = pendingNativeSendText;
-    allowNativeSendOnce = false;
-    if (!expected) {
+    const current = readComposerTextForSend();
+    if (!expected || current === expected) {
+      allowNativeSendOnce = false;
       pendingNativeSendText = '';
+      scheduleScrollAfterMessageSend();
       return true;
     }
-    const current = normalizeSendText(ctx.getTelegramComposerText?.());
-    if (current === expected) {
-      pendingNativeSendText = '';
-      return true;
-    }
-    clearNativeSendBypass();
     return false;
   };
 
   const mustBlockNativeSendPointerForTranslate = () => {
+    if (allowNativeSendOnce) return false;
     if (!shouldInterceptSendForTranslate()) return false;
-    if (allowNativeSendOnce && pendingNativeSendText) {
-      const current = normalizeSendText(ctx.getTelegramComposerText?.());
-      if (current === pendingNativeSendText) return false;
-    }
+    if (shouldPassthroughNativeSendWithScroll(ctx.getTelegramComposerText?.())) return false;
     return true;
   };
 
   const dispatchComposerEnter = (input) => {
     if (!input) return;
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        code: 'Enter',
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    const event = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+    });
+    event[NATIVE_SEND_EVENT_FLAG] = true;
+    input.dispatchEvent(event);
+  };
+
+  const clickAttachmentModalSendBtn = (btn) => {
+    if (!btn) return false;
+    try {
+      btn.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 0 }),
+      );
+      btn.dispatchEvent(
+        new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, button: 0 }),
+      );
+      btn.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, view: window, button: 0 }),
+      );
+      return true;
+    } catch (_) {
+      try {
+        btn.click();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  };
+
+  const scheduleScrollAfterMessageSend = () => {
+    [ 500, 1000].forEach((ms) => ctx.scheduleScrollTelegramConversationToBottom?.(ms));
   };
 
   const triggerNativeSend = async (expectedText = '') => {
     overlay.hideImmediate?.();
-    const expected = normalizeSendText(expectedText || ctx.getTelegramComposerText?.());
-    armNativeSendBypass(expected);
     const attempt = () => {
+      const expected = normalizeSendText(expectedText || readComposerTextForSend());
+      armNativeSendBypass(expected);
       if (ctx.isAttachmentModalOpen?.()) {
         const btn = ctx.getElement_AttachmentModalSendBtn?.();
-        if (btn) {
-          btn.click();
-          return true;
-        }
+        if (clickAttachmentModalSendBtn(btn)) return true;
         dispatchComposerEnter(ctx.getElement_AttachmentModalCaptionInput?.());
         return true;
       }
@@ -470,9 +587,12 @@
     };
 
     attempt();
-    await new Promise((resolve) => window.setTimeout(resolve, 240));
+    if (ctx.isAttachmentModalOpen?.()) pendingAttachmentSendScroll = true;
+    scheduleScrollAfterMessageSend();
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
     if (ctx.isAttachmentModalOpen?.()) {
       attempt();
+      scheduleScrollAfterMessageSend();
     }
     window.setTimeout(clearNativeSendBypass, NATIVE_SEND_BYPASS_MS);
   };
@@ -490,6 +610,9 @@
     isProcessingSend = true;
     try {
       const mode = getCurrentFyType();
+      if ([FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(mode)) {
+        if (await tryConfirmTranslationBeforeRetranslate(sourceText)) return;
+      }
       if (mode === FT.NONE || mode === FT.NONE_CHECK_CN) {
         const cfg = await fetchTranslateConfigNew();
         if (mode === FT.NONE_CHECK_CN && cfg?.sendSettings?.send_blockChinese && containsChineseText(sourceText)) {
@@ -503,11 +626,11 @@
         if (!res?.success || !translated) { notify(res?.msg || '翻译失败', 'is-danger'); return; }
         await sendTranslatedText(translated, { sourceText });
       } else if (mode === FT.NORMAL_PREVIEW) {
-        if (await trySendIfPreviewReady(sourceText)) return;
         const res = await normalTranslate(sourceText);
         const translated = normalizeSendText(res?.data?.translatedContent);
         if (!res?.success || !translated) { notify(res?.msg || '翻译失败', 'is-danger'); return; }
         translateUi.setNormalTranslateState(sourceText, translated, translated);
+        rememberPendingComposerTranslation(sourceText, translated);
         translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.());
         focusActiveComposer();
       } else if (mode === FT.AI_DIRECT) {
@@ -516,15 +639,14 @@
         if (!res?.success || !translated) { notify(res?.msg || 'AI 翻译失败', 'is-danger'); return; }
         await sendTranslatedText(translated, { sourceText });
       } else if (mode === FT.AI_PREVIEW) {
-        if (await trySendIfPreviewReady(sourceText)) return;
         const res = await aiTranslateSimple(sourceText);
         const translated = normalizeSendText(extractAiText(res));
         if (!res?.success || !translated) { notify(res?.msg || 'AI 翻译失败', 'is-danger'); return; }
         translateUi.setNormalTranslateState(sourceText, translated, translated);
+        rememberPendingComposerTranslation(sourceText, translated);
         translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.());
         focusActiveComposer();
       } else if (mode === FT.AI_POLISH) {
-        if (await trySendIfAiPolishReady(sourceText)) return;
         const res = await aiTranslatePolishAndSuggest(sourceText);
         const suggestions = Array.isArray(res?.data?.suggestions) ? res.data.suggestions : [];
         const candidateList = [...suggestions, extractAiText(res)].filter((t) => normalizeSendText(t));
@@ -544,15 +666,26 @@
   };
 
   document.addEventListener('keydown', (event) => {
-    if (!isComposerTarget(event.target)) return;
+    if (event[NATIVE_SEND_EVENT_FLAG]) return;
+    if (!shouldHandleSendKeydown(event.target)) return;
+    if (event.target?.closest?.('[data-preview-text]')?.isContentEditable) return;
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    if (allowNativeSendOnce) {
+      if (tryConsumeNativeSendBypass()) return;
+      return;
+    }
     if (tryConsumeNativeSendBypass()) return;
+    const text = normalizeSendText(ctx.getTelegramComposerText?.());
+    if (shouldPassthroughNativeSendWithScroll(text)) {
+      scheduleScrollAfterMessageSend();
+      if (isAttachmentModalFileOnlySend()) pendingAttachmentSendScroll = true;
+      return;
+    }
     if (isSendInteractionBlocked()) {
       event.preventDefault();
       event.stopPropagation();
       return;
     }
-    const text = normalizeSendText(ctx.getTelegramComposerText?.());
     if (!text) return;
     event.preventDefault();
     event.stopPropagation();
@@ -564,13 +697,22 @@
 
   document.addEventListener('click', (event) => {
     if (!isSendButtonTarget(event.target)) return;
+    if (allowNativeSendOnce) {
+      if (tryConsumeNativeSendBypass()) return;
+      return;
+    }
     if (tryConsumeNativeSendBypass()) return;
+    const text = normalizeSendText(ctx.getTelegramComposerText?.());
+    if (shouldPassthroughNativeSendWithScroll(text)) {
+      pendingAttachmentSendScroll = !!ctx.isAttachmentModalOpen?.();
+      scheduleScrollAfterMessageSend();
+      return;
+    }
     if (isSendInteractionBlocked()) {
       event.preventDefault();
       event.stopPropagation();
       return;
     }
-    const text = normalizeSendText(ctx.getTelegramComposerText?.());
     if (!text) return;
     event.preventDefault();
     event.stopPropagation();
@@ -579,6 +721,8 @@
 
   document.addEventListener('input', (event) => {
     if (!isComposerTarget(event.target)) return;
+    if (isTelegramNormalPreviewVisible()) return;
+    if (translateUi.hasActiveAiPolishTranslateDialog?.()) return;
     const state = translateUi.getNormalTranslateState();
     const source = normalizeSendText(state.normalTranslateSource);
     const previewText = normalizeSendText(state.normalTranslateCurrentText || state.normalTranslateTranslation);
@@ -595,6 +739,7 @@
 
   ctx.addEventListenerOnRouteChange?.(() => {
     translateUi.hideNormalAndAiPolishTranslate();
+    clearPendingComposerTranslation();
     overlay.hideImmediate?.();
     translateUi.positionTypeSelector();
     ctx.applyDefaultFyTypeFromPlatform?.().catch(() => {});
@@ -605,9 +750,16 @@
   const onAttachmentModalVisibilityChange = () => {
     const open = !!ctx.isAttachmentModalOpen?.();
     if (open === attachmentModalWasOpen) return;
+    const wasOpen = attachmentModalWasOpen;
     attachmentModalWasOpen = open;
     if (!open) {
       translateUi.hideNormalAndAiPolishTranslate();
+      clearPendingComposerTranslation();
+      if (wasOpen && pendingAttachmentSendScroll) {
+        pendingAttachmentSendScroll = false;
+        scheduleScrollAfterMessageSend();
+        window.setTimeout(() => scheduleScrollAfterMessageSend(), 450);
+      }
       return;
     }
     window.requestAnimationFrame(() => {

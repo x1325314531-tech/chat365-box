@@ -25,7 +25,9 @@
     const show = () => {
       const host = getElement_ChatInputWrap();
       if (!host) return;
-      const isModalOverlay = !!host.querySelector?.('#caption-input-text');
+      const captionHost = host.querySelector?.('#caption-input-text');
+      const isModalOverlay = !!captionHost;
+      const composerRow = isModalOverlay ? captionHost.parentElement : null;
       try {
         if (getComputedStyle(host).position === 'static') {
           host.style.position = 'relative';
@@ -47,12 +49,21 @@
       }
 
       const borderRadius = isModalOverlay ? '30px' : '12px';
+      let overlayTop = '0';
+      let overlayHeight = '100%';
+      if (isModalOverlay && composerRow && host.contains(composerRow)) {
+        const hostRect = host.getBoundingClientRect();
+        const rowRect = composerRow.getBoundingClientRect();
+        overlayTop = `${Math.max(0, Math.round(rowRect.top - hostRect.top))}px`;
+        overlayHeight = `${Math.max(Math.round(rowRect.height), 48)}px`;
+      }
+
       floatDiv.style.cssText = `
         position: absolute;
-        top: 0;
+        top: ${overlayTop};
         left: 0;
         width: 100%;
-        height: 100%;
+        height: ${overlayHeight};
         border-radius: ${borderRadius};
         background: rgba(242, 243, 245, 0.95);
         z-index: 999;

@@ -953,15 +953,12 @@
     if (sessionOnly) {
       const globalMedia = getGlobalVoiceMedia();
       if (messageId && globalMedia?.src?.startsWith('blob:')) {
-        const sessionUrls = getProgressiveUrlsForSession();
-        if (sessionUrls.length) {
-          noteSessionProgressiveUrl(globalMedia.src);
-          const blob = window.SCRM_BLOB_MAP?.get(globalMedia.src);
-          const ok = await acceptBlob(blob);
-          if (ok) {
-            rememberAudioEntry(messageId, ok, { blobUrl: globalMedia.src, source: 'global-audio-blob' });
-            return ok;
-          }
+        noteSessionProgressiveUrl(globalMedia.src);
+        const blob = window.SCRM_BLOB_MAP?.get(globalMedia.src);
+        const ok = await acceptBlob(blob);
+        if (ok) {
+          rememberAudioEntry(messageId, ok, { blobUrl: globalMedia.src, source: 'global-audio-blob' });
+          return ok;
         }
       }
 
