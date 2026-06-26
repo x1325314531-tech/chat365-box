@@ -306,9 +306,14 @@
               @select="sendEmojiSticker"
             />
             <template #reference>
-              <el-icon title="表情包" :size="20" class="tool-icon">
-                <ChatDotRound />
-              </el-icon>
+              <button type="button" title="表情包" class="tool-icon emoji-tool">
+                <svg class="emoji-svg-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+                  <circle cx="9" cy="10" r="1.15" fill="currentColor" />
+                  <circle cx="15" cy="10" r="1.15" fill="currentColor" />
+                  <path d="M8.2 14.1c.9 1.45 2.15 2.15 3.8 2.15s2.9-.7 3.8-2.15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </button>
             </template>
           </el-popover>
           <el-icon
@@ -425,7 +430,7 @@
 <script setup>
 import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera, ChatDotRound } from '@element-plus/icons-vue';
+import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera } from '@element-plus/icons-vue';
 import { Picker, EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
 import 'emoji-mart-vue-fast/css/emoji-mart.css';
@@ -1451,6 +1456,23 @@ onBeforeUnmount(() => {
 }
 
 .im-main .chat-footer .footer-tools i:hover {
+  color: #409eff;
+  transform: scale(1.1);
+}
+
+.im-main .chat-footer .footer-tools .emoji-tool {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.im-main .chat-footer .footer-tools .emoji-svg-icon {
+  width: 20px;
+  height: 20px;
+  transition: color 0.2s, transform 0.2s;
+}
+
+.im-main .chat-footer .footer-tools .emoji-tool:hover .emoji-svg-icon {
   color: #409eff;
   transform: scale(1.1);
 }

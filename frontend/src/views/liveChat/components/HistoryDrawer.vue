@@ -134,15 +134,15 @@
         <div class="history-item-inner">
           <div class="avatar-col">
             <div class="user-avatar" :style="getAvatarStyle(getSenderName(item))">
-              {{getMsgAvatarLabel(item)}}
+              {{getMsgAvatarLabel(item)}}  
             </div>
           </div>
           <div class="content-col">
             <div class="history-item-top">
-              <span class="sender">{{ getSenderName(item) }}</span>
+              <span class="sender">{{ getSenderName(item) }} <span class="is-revoke-text" v-if="isRevokedMessage(item)">已撤回</span> </span>
               <span class="time">{{ formatTime(item.createTime || item.sendTime || item.time) }}</span>
             </div>
-            <div class="content" v-if="isTextMessage(item)">{{ getContent(item) || '[空消息]' }}</div>
+            <div class="content" :class="{ 'is-revoked': isRevokedMessage(item) }" v-if="isTextMessage(item)">{{ getContent(item) || '[空消息]' }}</div>
             <div class="content media-content image-content" v-else-if="isImageMessage(item)" @click.stop>
               <el-image
                 v-if="getMediaUrl(item)"
@@ -191,7 +191,19 @@
               ></video>
               <span v-else class="media-empty">视频加载失败</span>
             </div>
-            <div class="content" v-else>{{ getContent(item) || '[空消息]' }}</div>
+            <div class="content media-content file-content" v-else-if="isFileMessage(item)" @click.stop>
+              <div
+                v-if="getMediaUrl(item)"
+                class="file-card"
+                :title="getFileName(item)"
+                @contextmenu.prevent.stop="openFileContextMenu($event, item)"
+              >
+                <img class="file-svg-icon" :src="getFileIcon(item)" alt="" />
+                <span class="file-name">{{ getFileName(item) }}</span>
+            </div>
+              <span v-else class="media-empty">文件加载失败</span>
+            </div>
+            <div class="content" :class="{ 'is-revoked': isRevokedMessage(item) }" v-else>{{ getContent(item) || '[空消息]' }}</div>
             <div class="meta">
               <span class="tag tag-type">{{ getMessageTypeLabel(item.messageType) }}</span>
               <span class="tag tag-source">{{ getSourceLabel(item) }}</span>
@@ -209,6 +221,16 @@
         </div>
       </div>
     </div>
+    <div
+      v-if="fileContextMenu.visible"
+      class="file-context-menu"
+      :style="{ left: `${fileContextMenu.x}px`, top: `${fileContextMenu.y}px` }"
+      @click.stop
+    >
+      <button type="button" class="file-context-menu-item" @click="downloadContextFile">
+        下载
+      </button>
+    </div>
   </div>
 </template>
 
@@ -218,6 +240,7 @@ import { ElMessage } from 'element-plus';
 import { Close, Refresh, Search } from '@element-plus/icons-vue';
 import { getDictListData, searchHistory, getAccountProfilesByIds } from '@/api/box/imService';
 import { formatDateTime } from '@/utils/formatTime.js';
+import { getFileExt, getFileNameByUrl, getFileSvgDataUrl, getFileTypeByUrl } from '../utils/fileSvg.js';
 
 
 const props = defineProps({
@@ -240,6 +263,12 @@ const senderNameMap = ref({});
 const senderNameLoadingIds = new Set();
 const playingAudioKey = ref('');
 const audioDurationMap = ref({});
+const fileContextMenu = reactive({
+  visible: false,
+  x: 0,
+  y: 0,
+  item: null,
+});
 let historyAudioPlayer = null;
 const now = new Date();
 
@@ -460,9 +489,57 @@ const isTextMessage = (item) => {
   return type === '0' || !type;
 };
 
+const isRevokedMessage = (item) => Number(item?.messageStatus) === 2;
+
 const isImageMessage = (item) => getMessageType(item) === '1';
 const isAudioMessage = (item) => getMessageType(item) === '2';
 const isVideoMessage = (item) => getMessageType(item) === '4';
+const isFileMessage = (item) => getMessageType(item) === '6';
+
+const getFileName = (item) => {
+  const raw = getMediaUrl(item) || getContent(item);
+  return getFileNameByUrl(raw);
+};
+
+const getFileIcon = (item) => {
+  const raw = getMediaUrl(item) || getContent(item);
+  return getFileSvgDataUrl(raw, {
+    ext: getFileExt(raw),
+    type: getFileTypeByUrl(raw),
+  });
+};
+
+const closeFileContextMenu = () => {
+  fileContextMenu.visible = false;
+  fileContextMenu.item = null;
+};
+
+const openFileContextMenu = (event, item) => {
+  fileContextMenu.visible = true;
+  fileContextMenu.x = event.clientX;
+  fileContextMenu.y = event.clientY;
+  fileContextMenu.item = item;
+};
+
+const downloadFile = (item) => {
+  const url = getMediaUrl(item);
+  if (!url) return;
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = getFileName(item);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+const downloadContextFile = () => {
+  if (fileContextMenu.item) {
+    downloadFile(fileContextMenu.item);
+  }
+  closeFileContextMenu();
+};
 
 const formatAudioDuration = (value) => {
   if (value === null || value === undefined || value === '') return '';
@@ -475,7 +552,6 @@ const formatAudioDuration = (value) => {
   if (minutes == 0) {
     return `${seconds}"`
   }
-  console.log(minutes, seconds, 'minutes, seconds')
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 };
 
@@ -734,11 +810,14 @@ watch(datePickerYear, () => {
 });
 
 onMounted(async () => {
+  window.addEventListener('click', closeFileContextMenu);
   await loadMessageTypes();
   await handleSearch();
 });
 
 onUnmounted(() => {
+  window.removeEventListener('click', closeFileContextMenu);
+  closeFileContextMenu();
   stopAudioMessage();
 });
 
@@ -915,8 +994,7 @@ const getAvatarStyle = (name) => {
 }
 
 .filter-row {
-  width: 100%;
-  padding: 0 10px;
+  position: relative;
 }
 
 /* 消息搜索输入框 */
@@ -955,8 +1033,8 @@ const getAvatarStyle = (name) => {
 
 /* 消息类型分段选择器美化 */
 .tabs-row {
-  margin: 8px 0;
-  padding: 0 4px;
+  margin: 8px 0 0;
+  padding: 0 10px;
 }
 
 .message-type-segmented {
@@ -1478,7 +1556,11 @@ const getAvatarStyle = (name) => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
+.is-revoke-text{
+  color: #999;
+  font-size: 12px;
+  font-size: 500;
+}
 .time {
   font-size: 11px;
   color: var(--text-light);
@@ -1491,6 +1573,13 @@ const getAvatarStyle = (name) => {
   color: #334155;
   word-break: break-all;
   margin: 0 0 10px 0;
+}
+
+.content.is-revoked {
+  color: #8a95a6;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  opacity: 0.86;
 }
 
 .media-content {
@@ -1550,23 +1639,23 @@ const getAvatarStyle = (name) => {
   right: -5px;
   width: 10px;
   height: 10px;
-  background: #95ec69;
+  background: #409eff;
   transform: rotate(45deg);
   border-radius: 1px;
   display: none;
 }
 
 .audio-bubble:hover {
-  background: #89df5c;
+  background: #409eff;
 }
 
 .audio-bubble:hover::after {
-  background: #89df5c;
+  background: #409eff;
 }
 
 .audio-bubble.is-playing,
 .audio-bubble.is-playing::after {
-  background: #89df5c;
+  background: #409eff;
 }
 
 .wechat-voice-icon {
@@ -1667,6 +1756,76 @@ const getAvatarStyle = (name) => {
   border-radius: 6px;
   background: #0f172a;
   display: block;
+}
+
+.file-content {
+  align-items: center;
+}
+
+.file-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: #ffffff;
+  color: #1f2937;
+  text-decoration: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.file-card:hover {
+  transform: translateY(-1px);
+}
+
+.file-svg-icon {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 40px;
+  display: block;
+  object-fit: contain;
+}
+
+.file-name {
+  min-width: 0;
+  color: #1f2937;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-context-menu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 88px;
+  padding: 5px;
+  border: 1px solid #e5eaf2;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+}
+
+.file-context-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #1f2937;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-context-menu-item:hover {
+  background: #f1f7ff;
+  color: #1677ff;
 }
 
 .media-empty {
