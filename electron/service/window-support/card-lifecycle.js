@@ -60,6 +60,16 @@ function isBrokenPageUrl(url) {
   return !u || u.startsWith('chrome-error://') || u === 'about:blank';
 }
 
+// 一键启动时跳过当前展示/选中的会话，避免 destroy + setVisible(false) 打断正在加载的会话
+function shouldSkipInitForActiveDisplay(app, cardId, cardInfo) {
+  if (String(cardInfo?.active_status) === 'true') return true;
+  const view = app.viewsMap.get(cardId);
+  if (view?.webContents && !view.webContents.isDestroyed()) {
+    if (app.__chat365_activeViewId === view.webContents.id) return true;
+  }
+  return false;
+}
+
 // 判断 URL 是否为可用的 http/https 正常页面地址 新增by 20260610
 function isNavigableHttpUrl(url) {
   const u = String(url || '').trim();
@@ -487,6 +497,10 @@ async function initCard(args, { app, createWebView, destroyView, loadConfig, Log
     return { status: false, message: '找不到该会话信息' };
   }
 
+  if (shouldSkipInitForActiveDisplay(app, cardId, cardInfo)) {
+    return { status: true, message: '当前展示会话跳过一键启动' };
+  }
+
   const currentView = app.viewsMap.get(cardId);
   if (currentView && !currentView.webContents.isDestroyed()) {
     if (!isBrokenPageUrl(currentView.webContents.getURL())) {
@@ -497,6 +511,10 @@ async function initCard(args, { app, createWebView, destroyView, loadConfig, Log
 
   const view = createWebView(cardId, platform, cardInfo.platform_url);
   app.viewsMap.set(cardId, view);
+  // 一键启动仅后台预热：不展示、不触发 loading 波浪挂载 contentView
+  if (typeof view.setVisible === 'function') {
+    view.setVisible(false);
+  }
   const id = view.webContents.id;
   await app.sdb.update('cards', { window_id: id }, { card_id: cardId, platform });
   await loadConfig(cardId);

@@ -8,7 +8,7 @@ const fs = require('fs');
 const { getWindowService } = require('../lib/runtime');
 const ReferenceDataCtrController = require('./referenceDataCtr');
 const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
-const { readFrontendSelectionFromDom } = require('../service/window-support/frontend-selection');
+const { readFrontendSelectionFromDom, setFrontendSelectionByDom } = require('../service/window-support/frontend-selection');
 const {
   loadingWave_onSessionViewDisplayAllowedChanged,
 } = require('../service/window-support/ui-overlay-loading-wave');
@@ -312,6 +312,25 @@ class WindowController extends Controller {
         } catch (error) {
             Log.error('读取前端选中位置失败:', error);
             return { status: false, message: error?.message || '读取失败', data: { platform: '', cardId: '' } };
+        }
+    }
+
+    async setFrontendSelection(args, event) {
+        try {
+            const { platform, cardId } = args || {};
+            const result = await setFrontendSelectionByDom({ platform, cardId });
+            return {
+                status: !!result.ok,
+                message: result.message || '',
+                data: { platform: result.platform, cardId: result.cardId },
+            };
+        } catch (error) {
+            Log.error('设置前端选中位置失败:', error);
+            return {
+                status: false,
+                message: error?.message || '设置失败',
+                data: { platform: '', cardId: '' },
+            };
         }
     }
 

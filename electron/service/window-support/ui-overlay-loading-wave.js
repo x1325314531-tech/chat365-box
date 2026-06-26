@@ -47,10 +47,16 @@ function clearHideTimer(cardId) {
 function isSessionViewVisible(sessionView) {
   if (!sessionView || sessionView.webContents.isDestroyed()) return false;
   try {
-    return typeof sessionView.getVisible !== 'function' || sessionView.getVisible();
+    return typeof sessionView.getVisible === 'function' && sessionView.getVisible() === true;
   } catch (_) {
     return false;
   }
+}
+
+function isSessionViewAttachedToContentView(mainWin, sessionView) {
+  if (!mainWin?.contentView || !sessionView) return false;
+  const children = mainWin.contentView.children;
+  return Array.isArray(children) && children.includes(sessionView);
 }
 
 function syncGlobalWaveBounds(sessionView) {
@@ -108,7 +114,12 @@ function loadingWave_ensureLoadingWaveOnTop(mainWin, sessionView) {
     return;
   }
   try {
-    if (sessionView && !sessionView.webContents.isDestroyed()) {
+    // 仅调整已挂到主窗口的会话 View 层级；一键启动等后台预热不得 addChildView
+    if (
+      sessionView
+      && !sessionView.webContents.isDestroyed()
+      && isSessionViewAttachedToContentView(mainWin, sessionView)
+    ) {
       mainWin.contentView.removeChildView(sessionView);
       mainWin.contentView.addChildView(sessionView);
     }

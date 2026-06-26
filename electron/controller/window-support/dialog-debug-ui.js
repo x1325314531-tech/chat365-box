@@ -42,6 +42,13 @@ function resolveViewStatusTag(view) {
   return '隐藏';
 }
 
+function isViewInMainWindowContentView(view) {
+  const mainWin = resolveMainWindow();
+  if (!mainWin?.contentView || !view || view.webContents?.isDestroyed()) return false;
+  const children = mainWin.contentView.children;
+  return Array.isArray(children) && children.includes(view);
+}
+
 /** 从全局 app.viewsMap 汇总调试窗执行目标，显示名：[可见/隐藏/未开]平台名+会话名称 */
 async function collectViewsMapTargetOptions(preferredCardId = '') {
   const preferred = String(preferredCardId || '').trim();
@@ -68,10 +75,12 @@ async function collectViewsMapTargetOptions(preferredCardId = '') {
     const cardName = String(card?.card_name || '').trim() || String(cardId);
     const statusTag = resolveViewStatusTag(view);
     const webContentsId = view?.webContents && !view.webContents.isDestroyed() ? view.webContents.id : null;
+    const mainWindowTag = isViewInMainWindowContentView(view) ? '(已入MainWindow)' : '(未入MainWindow)';
     options.push({
       cardId: String(cardId),
-      label: `[${statusTag}]${platform}+${cardName}`,
+      label: `[${statusTag}]${platform}${mainWindowTag}+${cardName}`,
       statusTag,
+      inMainWindow: mainWindowTag === '(已入MainWindow)',
       isActiveView: webContentsId != null && activeViewId === webContentsId,
     });
   }
@@ -92,6 +101,58 @@ async function collectViewsMapTargetOptions(preferredCardId = '') {
     ...o,
     selected: index === selectedIndex,
   }));
+}
+
+/** 汇总 viewsMap：platform、cardName、cardId、是否可见 */
+async function collectViewsMapList() {
+  const cardById = new Map();
+  try {
+    const rows = await app.sdb.select('cards', {});
+    for (const row of rows || []) {
+      if (row?.card_id) cardById.set(String(row.card_id), row);
+    }
+  } catch (_) {}
+
+  const items = [];
+  for (const [cardId, view] of app.viewsMap || []) {
+    const card = cardById.get(String(cardId));
+    const platform = String(card?.platform || view?.__chat365_platform || '').trim() || '未知平台';
+    const cardName = String(card?.card_name || '').trim() || String(cardId);
+    items.push({
+      platform,
+      cardName,
+      cardId: String(cardId),
+      visible: resolveViewStatusTag(view),
+    });
+  }
+
+  items.sort((a, b) => {
+    const p = String(a.platform).localeCompare(String(b.platform), 'zh-CN');
+    if (p !== 0) return p;
+    return String(a.cardName).localeCompare(String(b.cardName), 'zh-CN');
+  });
+
+  return {
+    status: true,
+    message: 'ok',
+    data: {
+      count: items.length,
+      activeViewId: app.__chat365_activeViewId ?? null,
+      items,
+    },
+  };
+}
+
+async function runListViewsMap(dialogWin) {
+  const result = await collectViewsMapList();
+  const text = formatResultPayload(result.data);
+  await writeDialogResult(
+    dialogWin,
+    text,
+    `viewsMap · ${result.data?.count ?? 0} 项`,
+    true,
+    null,
+  );
 }
 
 function buildTargetSelectHtml(targetOptions = []) {
@@ -356,6 +417,27 @@ function buildDialogDebugHtml(options = {}) {
       padding-top: 8px;
       flex-wrap: wrap;
     }
+    .snippet-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 10px;
+      flex-wrap: wrap;
+      border-top: 1px dashed var(--line);
+      margin-top: 10px;
+    }
+    .snippet-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+    .btn-snippet {
+      height: 30px;
+      padding: 0 12px;
+      font-size: 11px;
+    }
     .btn {
       height: 34px;
       padding: 0 16px;
@@ -420,11 +502,11 @@ function buildDialogDebugHtml(options = {}) {
     </header>
 
     <nav class="menubar">
-      <label for="targetSelect">执行目标</label>
+      <label for="targetSelect">appMap会话</label>
       <select id="targetSelect">
         ${targetSelectHtml}
       </select>
-      <button type="button" class="btn-refresh" id="btnRefreshTargets" title="刷新 app.viewsMap 列表">刷新appMap</button>
+      <button type="button" class="btn-refresh" id="btnRefreshTargets" title="刷新 app.viewsMap 列表">刷新</button>
       <button type="button" class="btn-refresh" id="btnGetSession" title="获取选中会话详情">获取会话</button>
       <button type="button" class="btn-refresh" id="btnHideSession" title="隐藏选中会话">隐藏会话</button>
       <button type="button" class="btn-refresh" id="btnShowSession" title="显示选中会话">显示会话</button>
@@ -454,9 +536,18 @@ function buildDialogDebugHtml(options = {}) {
           </div>
         </section>
       </div>
+
+      <div class="snippet-bar">
+        <span class="snippet-label">快捷代码</span>
+        <button type="button" class="btn btn-snippet" id="btnSnippetSwitchSession" title="填入切换平台/会话脚本">切换会话</button>
+        <button type="button" class="btn btn-snippet" id="btnSnippetGetFrontendSelection" title="填入获取前端选中位置脚本">获取前端位置</button>
+        <button type="button" class="btn btn-snippet" id="btnListViewsMap" title="在结果框输出 viewsMap：platform、cardName、cardId、是否可见">查看viewsMap</button>
+        <button type="button" class="btn btn-snippet" id="btnListMainWindowViews" title="在结果框输出挂到 mainWin.contentView 的子 View 常用属性">主窗口View</button>
+      </div>
+
     </main>
 
-    <footer class="status-bar" style="display: none;">
+    <footer class="status-bar">
       <span class="status" id="statusText">就绪</span>
     </footer>
   </div>
@@ -479,6 +570,7 @@ function buildDialogDebugHtml(options = {}) {
     const setStatus = (action, type) => {
       statusText.textContent = formatStatusLine(action);
       statusText.className = 'status' + (type ? ' ' + type : '');
+      statusText.title = String(action || '').trim();
     };
 
     window.__setDebugStatus = (action, type) => setStatus(action, type || '');
@@ -504,6 +596,60 @@ function buildDialogDebugHtml(options = {}) {
       jsCodeEditor.value = '';
       jsCodeEditor.focus();
       setStatus('清空代码');
+    });
+    const SNIPPET_HINTS = {
+      btnSnippetSwitchSession: '【切换会话】提示：需要cardId；【切换会话】提示：直接执行',
+      btnSnippetGetFrontendSelection: '【获取前端位置】读取主窗口选中 platform/cardId；填入脚本后执行',
+      btnListViewsMap: '【查看viewsMap】，提示：【查看viewsMap】viewsMap 里所有会话（含未挂到主窗口、仅后台预热的）',
+      btnListMainWindowViews: '【主窗口View】 提示： 【主窗口View】只列已 addChildView 到主窗口的 View；MainWindow是当前界面。',
+    };
+    const showSnippetHint = (key) => {
+      const text = SNIPPET_HINTS[key] || '';
+      if (!text) return;
+      setStatus(text);
+    };
+    document.getElementById('btnSnippetSwitchSession').addEventListener('click', () => {
+      showSnippetHint('btnSnippetSwitchSession');
+      const cardId = 'Sot4LjRYuWu13ztNHkt2_';//document.getElementById('targetSelect')?.value || 
+      jsCodeEditor.value = [
+        '(async () => {',
+        '  const res = await window.electronAPI?.ipcRenderer?.invoke(',
+        "    'controller.window.setFrontendSelection',",
+        '    {',
+        "      platform: 'whatsApp',",
+        '      cardId: ' + JSON.stringify(cardId) + ',',
+        '    }',
+        '  );',
+        '  //【输出】返回结果',
+        '  return {',
+        '    ok: res,',
+        '  };',
+        '})()',
+      ].join('\\n');
+      jsCodeEditor.focus();
+    });
+    document.getElementById('btnSnippetGetFrontendSelection').addEventListener('click', () => {
+      showSnippetHint('btnSnippetGetFrontendSelection');
+      jsCodeEditor.value = [
+        '(async () => {',
+        '  const frontendSelectionRes = await window.electronAPI?.getFrontendSelection?.();',
+        "  const frontendSelection = frontendSelectionRes?.data || { platform: '', cardId: '' };",
+        "  console.log('打印frontendSelection', frontendSelection);",
+        '  //【输出】返回结果',
+        '  return {',
+        '    ok: frontendSelectionRes,',
+        '  };',
+        '})()',
+      ].join('\\n');
+      jsCodeEditor.focus();
+    });
+    document.getElementById('btnListViewsMap').addEventListener('click', () => {
+      showSnippetHint('btnListViewsMap');
+      go('list-views-map');
+    });
+    document.getElementById('btnListMainWindowViews').addEventListener('click', () => {
+      showSnippetHint('btnListMainWindowViews');
+      go('list-main-window-views');
     });
     document.getElementById('btnClearResult').addEventListener('click', () => {
       resultEditor.value = '';
@@ -539,8 +685,10 @@ function buildDialogDebugHtml(options = {}) {
     window.__setDebugResult = (text, meta, ok, statusAction) => {
       resultEditor.value = text || '';
       resultMeta.textContent = meta || '';
-      const action = statusAction || (ok ? '操作成功' : '操作失败');
-      setStatus(action, ok ? 'ok' : 'err');
+      if (statusAction != null) {
+        const action = statusAction || (ok ? '操作成功' : '操作失败');
+        setStatus(action, ok ? 'ok' : 'err');
+      }
       setRunning(false);
     };
     window.__setDebugRunning = (statusAction) => {
@@ -587,7 +735,9 @@ async function writeDialogStatus(dialogWin, action, type = '') {
 async function writeDialogResult(dialogWin, text, meta, ok, statusAction) {
   const payload = JSON.stringify(text ?? '');
   const metaStr = JSON.stringify(meta ?? '');
-  const statusLit = JSON.stringify(String(statusAction || meta || (ok ? '操作成功' : '操作失败')));
+  const statusLit = statusAction == null
+    ? 'null'
+    : JSON.stringify(String(statusAction || meta || (ok ? '操作成功' : '操作失败')));
   await dialogWin.webContents.executeJavaScript(
     `window.__setDebugResult(${payload}, ${metaStr}, ${ok ? 'true' : 'false'}, ${statusLit})`,
     true,
@@ -677,6 +827,98 @@ function collectChildViewSnapshot(view, index) {
   }
 
   return info;
+}
+
+/** mainWin.contentView 已挂载的子 View 常用属性 */
+async function collectMainWindowAttachedViews() {
+  const mainWin = resolveMainWindow();
+  if (!mainWin || mainWin.isDestroyed()) {
+    return { status: false, message: '主窗口不存在或已销毁', data: null };
+  }
+
+  const contentView = mainWin.contentView;
+  if (!contentView) {
+    return { status: false, message: 'mainWin.contentView 不存在', data: null };
+  }
+
+  const cardById = new Map();
+  try {
+    const rows = await app.sdb.select('cards', {});
+    for (const row of rows || []) {
+      if (row?.card_id) cardById.set(String(row.card_id), row);
+    }
+  } catch (_) {}
+
+  const children = Array.isArray(contentView.children) ? contentView.children : [];
+  const activeViewId = app.__chat365_activeViewId ?? null;
+  const items = children.map((view, idx) => {
+    const mappedCardId = resolveCardIdByView(view);
+    const cardId = String(mappedCardId || view?.__chat365_cardId || '').trim();
+    const card = cardId ? cardById.get(cardId) : null;
+    const wc = view?.webContents;
+    const destroyed = !wc || wc.isDestroyed();
+    const webContentsId = destroyed ? null : wc.id;
+
+    let viewRole = 'other';
+    if (view?.__chat365_isGlobalLoadingWave) viewRole = 'loadingWave';
+    else if (cardId) viewRole = 'session';
+
+    const item = {
+      index: idx + 1,
+      viewRole,
+      type: view?.constructor?.name || 'View',
+      cardId,
+      platform: String(card?.platform || view?.__chat365_platform || '').trim(),
+      cardName: String(card?.card_name || '').trim(),
+      platformUrl: String(view?.__chat365_platform_url || card?.platform_url || '').trim(),
+      visible: resolveViewStatusTag(view),
+      bounds: safeRead(() => (typeof view?.getBounds === 'function' ? view.getBounds() : null)),
+      webContentsId,
+      isActiveView: webContentsId != null && activeViewId === webContentsId,
+      inViewsMap: !!mappedCardId,
+      url: destroyed ? '' : safeRead(() => wc.getURL?.() || '', ''),
+      title: destroyed ? '' : safeRead(() => wc.getTitle?.() || '', ''),
+      destroyed,
+    };
+
+    if (view?.__chat365_isGlobalLoadingWave) {
+      try {
+        const { loadingWave_getOwnerCardId } = require('../../service/window-support/ui-overlay-loading-wave');
+        const ownerCardId = loadingWave_getOwnerCardId();
+        if (ownerCardId) item.overlayForCardId = ownerCardId;
+      } catch (_) {}
+    }
+
+    return item;
+  });
+
+  return {
+    status: true,
+    message: 'ok',
+    data: {
+      count: items.length,
+      activeViewId,
+      allowSessionViewDisplay: app.allowSessionViewDisplay !== false,
+      contentViewBounds: safeRead(() => (typeof contentView.getBounds === 'function' ? contentView.getBounds() : null)),
+      items,
+    },
+  };
+}
+
+async function runListMainWindowViews(dialogWin) {
+  const result = await collectMainWindowAttachedViews();
+  if (!result.status) {
+    await writeDialogResult(dialogWin, result.message || '读取失败', '主窗口 View', false, null);
+    return;
+  }
+  const text = formatResultPayload(result.data);
+  await writeDialogResult(
+    dialogWin,
+    text,
+    `contentView 子 View · ${result.data?.count ?? 0} 项`,
+    true,
+    null,
+  );
 }
 
 async function collectContentViewInfo() {
@@ -1170,6 +1412,24 @@ async function handleDebugAction(action, dialogWin, { Log }) {
     } catch (error) {
       Log.error('[showDialogDebug] inspect-content-view error:', error);
       await writeDialogResult(dialogWin, error.message || String(error), '查看 contentView', false);
+    }
+    return;
+  }
+  if (action === 'list-views-map') {
+    try {
+      await runListViewsMap(dialogWin);
+    } catch (error) {
+      Log.error('[showDialogDebug] list-views-map error:', error);
+      await writeDialogResult(dialogWin, error.message || String(error), '查看 viewsMap', false);
+    }
+    return;
+  }
+  if (action === 'list-main-window-views') {
+    try {
+      await runListMainWindowViews(dialogWin);
+    } catch (error) {
+      Log.error('[showDialogDebug] list-main-window-views error:', error);
+      await writeDialogResult(dialogWin, error.message || String(error), '查看主窗口 View', false);
     }
     return;
   }
