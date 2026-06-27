@@ -392,9 +392,10 @@ const handleOpenSettings = (data) => {
 const handleSettingsConfirm = async (payload) => {
   showSettings.value = false;
   if (asideCardRef.value) {
-    await asideCardRef.value.getAllSessions();
     if (payload && payload.isNew && payload.cardId) {
-      asideCardRef.value.selectAndRefreshCard(payload.cardId);
+      await asideCardRef.value.selectAndRefreshCard(payload.cardId);
+    } else {
+      await asideCardRef.value.getAllSessions();
     }
   }
 };

@@ -152,6 +152,8 @@ const selectedCardIndex = ref(null);
 let selectRequestSeq = 0; // 会话切换请求序号：识别过期返回，避免旧请求覆盖新状态
 let latestSelectedCardId = null; // 最近点击的目标 card_id：用于过期请求纠偏
 let correctingSelection = false; // 纠偏锁：防止并发触发多次补偿 selectSession
+const suppressNoSelectionHide = ref(false); // 新建会话选中等流程中，避免 watch 误 hideWindow
+let hideWhenNoSelectionTimer = null;
 // 定义通信频道，即路由
 const ipcApiRoute = {
   getSessions: 'controller.window.getSessions',
@@ -532,6 +534,10 @@ onUnmounted(() => {
     clearInterval(geoFreshTimerId)
     geoFreshTimerId = null
   }
+  if (hideWhenNoSelectionTimer != null) {
+    clearTimeout(hideWhenNoSelectionTimer)
+    hideWhenNoSelectionTimer = null
+  }
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
@@ -543,12 +549,27 @@ onUnmounted(() => {
 watch(conversations, () => {
   // 只有当有数据时才进行判断，避免在加载过程中误隐藏
   if (conversations.length === 0) return;
-  
+  if (suppressNoSelectionHide.value) return;
+
   const selectedCard = conversations.find(card => card.active_status === 'true');
   if (!selectedCard) {
-    // 如果没有选中的卡片，执行隐藏窗体的逻辑
-    console.log('没有选中卡片，设置窗体全部隐藏');
-    ipc.invoke(ipcApiRoute.hideWindow);
+    // 列表刷新后可能紧接着 selectCard，延迟 hide 避免新建会话时「闪藏再显示」
+    if (hideWhenNoSelectionTimer) clearTimeout(hideWhenNoSelectionTimer);
+    hideWhenNoSelectionTimer = setTimeout(() => {
+      hideWhenNoSelectionTimer = null;
+      if (suppressNoSelectionHide.value) return;
+      const stillNone = conversations.length > 0 && !conversations.some((card) => card.active_status === 'true');
+      if (stillNone) {
+        console.log('没有选中卡片，设置窗体全部隐藏');
+        ipc.invoke(ipcApiRoute.hideWindow);
+      }
+    }, 120);
+    return;
+  }
+
+  if (hideWhenNoSelectionTimer) {
+    clearTimeout(hideWhenNoSelectionTimer);
+    hideWhenNoSelectionTimer = null;
   }
 }, { deep: true });
 
@@ -567,7 +588,8 @@ function setCardPageLoading(card, isLoading) {
 }
 
 // 获取所有会话数据 (本地库同步)
-async function getAllSessions() {
+async function getAllSessions(options = {}) {
+  const { skipSetActiveStatus = false } = options;
   const isInitial = !sessionsInitialLoaded.value;
   if (isInitial) sessionsListLoading.value = true;
   try {
@@ -609,7 +631,9 @@ async function getAllSessions() {
       });
      
       conversations.splice(0, conversations.length, ...sortSessionList(sessionList));
-      setActiveStatus();
+      if (!skipSetActiveStatus) {
+        setActiveStatus();
+      }
     }
   } catch (error) {
     console.error('获取所有会话出错:', error);
@@ -834,11 +858,16 @@ function selectCard(index, card) {
 }
 
 const selectAndRefreshCard = async (cardId) => {
-  const index = conversations.findIndex(c => c.card_id === cardId || c.cardId === cardId);
-  if (index !== -1) {
+  suppressNoSelectionHide.value = true;
+  try {
+    await getAllSessions({ skipSetActiveStatus: true });
+    const index = conversations.findIndex(c => c.card_id === cardId || c.cardId === cardId);
+    if (index === -1) return;
     const card = conversations[index];
+    // 新建会话：selectSession 已 createWebView + loadConfig，无需 refresh（refresh 会 destroy 导致闪藏）
     await selectCard(index, card);
-    handleRefresh(card);
+  } finally {
+    suppressNoSelectionHide.value = false;
   }
 };
 
