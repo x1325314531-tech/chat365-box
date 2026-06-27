@@ -926,25 +926,38 @@ function handleClose(card) {
       }
     }
 
-    ipc.invoke(ipcApiRoute.deleteSession, { platform: props.title, cardId: card.cardId, accountId: accountId }).then((res) => {
-      if (res.status) {
+    ipc.invoke(ipcApiRoute.deleteSession, { platform: props.title, cardId: card.cardId, accountId: accountId }).then(async (res) => {
+      if (!res?.status) {
         card.loading = false;
-      }
-      
-      // 再次确认 sessionId 是否已获取
-      if (!card.sessionId) {
-        console.error('❌ [AsideCard] 同步后 sessionId 仍为空，无法调用后端删除接口');
-        Notification.message({ message: '无法获取后端会话ID，请稍后重试', type: 'error' });
+        Notification.message({ message: res?.message || '删除会话失败', type: 'error' });
         return;
       }
 
-      del(`/app/session/${card.sessionId}`).then(res=> { 
-        if(res.code==200) { 
-             Notification.message({ message: t('aside.deleteSuccess'), type: 'success' });
-              setActiveStatus(); 
-              getAllSessions()
+      const finishLocalRefresh = async () => {
+        Notification.message({ message: t('aside.deleteSuccess'), type: 'success' });
+        // 本地库已删除，先刷新列表再恢复选中态；勿在此处 setActiveStatus，否则会选中仍留在内存中的已删会话
+        await getAllSessions();
+      };
+
+      if (!card.sessionId) {
+        console.warn('⚠️ [AsideCard] sessionId 为空，跳过后端删除，仅刷新本地列表');
+        await finishLocalRefresh();
+        card.loading = false;
+        return;
+      }
+
+      try {
+        const delRes = await del(`/app/session/${card.sessionId}`);
+        if (delRes.code === 200) {
+          await finishLocalRefresh();
+        } else {
+          Notification.message({ message: delRes?.msg || '后端删除会话失败', type: 'error' });
         }
-      })
+      } catch (error) {
+        Notification.message({ message: error?.message || '后端删除会话失败', type: 'error' });
+      } finally {
+        card.loading = false;
+      }
     });
   });
 }
