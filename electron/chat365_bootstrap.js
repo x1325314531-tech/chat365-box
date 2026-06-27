@@ -45,6 +45,11 @@ class Chat365App {
     // 启用 WebGPU 支持和忽略 GPU 黑名单
     app.commandLine.appendSwitch('enable-unsafe-webgpu');
     app.commandLine.appendSwitch('ignore-gpu-blocklist');
+    /**  
+    这句话可用，是全局默认 UA，避免未设置时出现 Chat365/Electron（含 Worker 上下文）=>userAgentFallback 一直在给主窗口用；
+    目前改成：全局默认 UA（Worker 进程启动参数）；各会话 applyUserAgent 会按 cardId 再覆盖
+    app.userAgentFallback = 'Mozilla/5.0 (Windows NT 99.9; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+    **/
   }
 
   /**

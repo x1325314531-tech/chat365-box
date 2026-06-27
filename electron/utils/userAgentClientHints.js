@@ -1,0 +1,376 @@
+'use strict';
+
+/**
+ * userAgentClientHints.js — UA 字符串与 Client Hints 逻辑层（主进程，纯 Node）
+ *
+ * 【设计目的】
+ * 1. 隐藏 Electron/Chat365 身份，使 UA 与内嵌 Chromium、Client Hints 尽量一致，降低指纹检测风险。
+ * 2. 集中处理 UA 相关「数据」：版本读取、Windows NT 推断、DB/缺省解析、注入脚本生成。
+ * 3. 与 userAgentWorkerPreload.js 分工：本文件不负责 session.setUserAgent / Worker 注册，只产出 UA 与脚本内容。
+ *
+ * 【UA 来源规则】（resolveSessionUserAgent）
+ * - fingerprint_switch === 'true' 且 DB 有 user_agent → 使用数据库原文（不规范化）
+ * - 否则 → buildDefaultDesktopUserAgent + normalizeUserAgentForChromium（缺省路径）
+ *
+ * 【调用方】view-manager.loadConfig、userAgentWorkerPreload 等。
+ */
+
+const os = require('os');
+/** 默认语言 preset，改这一处即可 */
+const DEFAULT_LOCALE = 'zh-CN';//'zh-CN'、'en-US'
+/** Electron 内嵌 Chromium 版本（与 userAgentData 原生值一致） */
+function getEmbeddedChromeVersion() {
+  const full = String(process.versions?.chrome || '').trim();
+  const major = full.split('.')[0] || '130';
+  return { major, full: full || `${major}.0.0.0` };
+}
+
+/** 会话配置 os 字段 → UA 里的 Windows NT 版本 */
+const WINDOWS_NT_BY_OS_HINT = {
+  Windows: '10.0',
+  'Windows 10': '10.0',
+  'Windows 11': '10.0',
+  'Windows 8.1': '6.3',
+  'Windows 7': '6.1',
+  macOS: null,
+  Mac: null,
+  Linux: null,
+};
+
+/**
+ * 从本机 Windows 版本推断 UA 应使用的 Windows NT 令牌。
+ * Win10/Win11 在 Chrome UA 中均为 NT 10.0（Win11 不会写 NT 11.0）。
+ */
+function detectHostWindowsNtVersion() {
+  if (process.platform !== 'win32') {
+    return '10.0';
+  }
+  const release = String(os.release() || '').trim();
+  const [majorStr, minorStr] = release.split('.');
+  const major = parseInt(majorStr, 10);
+  const minor = parseInt(minorStr, 10);
+  if (major === 10 || (major === 6 && minor === 3) || (major === 6 && minor === 1)) {
+    if (major === 6 && minor === 3) return '6.3';
+    if (major === 6 && minor === 1) return '6.1';
+    return '10.0';
+  }
+  return '10.0';
+}
+
+/** 解析 UA 中已有的 Windows NT 版本；无效值（如 11.x）返回 null */
+function parseWindowsNtFromUa(userAgent) {
+  const match = String(userAgent || '').match(/Windows NT ([\d.]+)/i);
+  if (!match) return null;
+  const nt = match[1];
+  const major = parseFloat(nt);
+  if (!Number.isFinite(major)) return null;
+  if (major >= 11) return null;
+  if (major === 10) return '10.0';
+  if (major === 6.3 || nt.startsWith('6.3')) return '6.3';
+  if (major === 6.1 || nt.startsWith('6.1')) return '6.1';
+  return null;
+}
+
+/**
+ * 决定 UA 应使用的 Windows NT 版本：优先 UA 内合法值 → 会话 os 配置 → 本机检测。
+ * @param {string} [osHint] card_config.os，如 'Windows' / 'Windows 11'
+ */
+function resolveWindowsNtVersion(userAgent, osHint) {
+  const fromUa = parseWindowsNtFromUa(userAgent);
+  if (fromUa) return fromUa;
+
+  const hint = String(osHint || '').trim();
+  if (hint && WINDOWS_NT_BY_OS_HINT[hint]) {
+    return WINDOWS_NT_BY_OS_HINT[hint];
+  }
+
+  return detectHostWindowsNtVersion();
+}
+
+/** 将 UA 中的 Windows NT 片段替换为规范版本 */
+function applyWindowsNtToUa(userAgent, ntVersion) {
+  const ua = String(userAgent || '');
+  const token = `Windows NT ${ntVersion}`;
+  if (/Windows NT [\d.]+/i.test(ua)) {
+    return ua.replace(/Windows NT [\d.]+/i, token);
+  }
+  if (/Windows/i.test(ua)) {
+    return ua.replace(/Windows[^;)]+/i, `${token}; Win64; x64`);
+  }
+  return ua;
+}
+
+/**
+ * 将 UA 中的 Chrome 版本、Windows NT 规范化为与真实 Chromium / 目标 OS 一致。
+ * @param {string} userAgent
+ * @param {{ osHint?: string }} [options]
+ */
+function normalizeUserAgentForChromium(userAgent, options = {}) {
+  let ua = String(userAgent || '').trim();
+  if (!ua) return ua;
+
+  const { full } = getEmbeddedChromeVersion();
+  ua = ua.replace(/Chrome\/[\d.]+/i, `Chrome/${full}`);
+
+  const ntVersion = resolveWindowsNtVersion(ua, options.osHint);
+  ua = applyWindowsNtToUa(ua, ntVersion);
+
+  return ua;
+}
+
+/** 无 DB 配置 UA 时，按本机/会话 os 生成默认桌面 Chrome UA */
+function buildDefaultDesktopUserAgent(osHint) {
+  const { full } = getEmbeddedChromeVersion();
+  const nt = resolveWindowsNtVersion('', osHint);
+  return `Mozilla/5.0 (Windows NT ${nt}; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${full} Safari/537.36`;
+}
+
+
+
+/**
+ * 语言 preset：navigator.languages + Accept-Language
+ * 键名即 preset，如 'zh-CN' / 'en-US'
+ */
+const LOCALE_PRESETS = {
+  'zh-CN': {
+    acceptLanguages: 'zh-CN,zh,en-US,en',
+    languages: ['zh-CN', 'zh-Hans-CN'],
+  },
+  'en-US': {
+    acceptLanguages: 'en-US,en',
+    languages: ['en-US', 'en'],
+  },
+  'en-GB': {
+    acceptLanguages: 'en-GB,en',
+    languages: ['en-GB', 'en'],
+  },
+  ja: {
+    acceptLanguages: 'ja,en-US,en',
+    languages: ['ja', 'en-US', 'en'],
+  },
+};
+
+/** preset 键名 → locale 对象 */
+function toLocalePreset(key) {
+  const presetKey = String(key || '').trim();
+  if (presetKey && LOCALE_PRESETS[presetKey]) {
+    return { ...LOCALE_PRESETS[presetKey], preset: presetKey };
+  }
+  return { ...LOCALE_PRESETS[DEFAULT_LOCALE], preset: DEFAULT_LOCALE };
+}
+
+/**
+ * 解析语言：preset 字符串 / { preset } / { languages } / { dbConfig } / 缺省
+ */
+function resolveSessionLocale(input = {}) {
+  if (typeof input === 'string' && input) {
+    return toLocalePreset(input);
+  }
+
+  const opts = input || {};
+  if (opts.preset || opts.locale) {
+    return toLocalePreset(opts.preset || opts.locale);
+  }
+
+  if (Array.isArray(opts.languages) && opts.languages.length) {
+    const languages = opts.languages.map((s) => String(s).trim()).filter(Boolean);
+    return {
+      acceptLanguages: String(opts.acceptLanguages || languages.join(',')),
+      languages,
+      preset: null,
+    };
+  }
+
+  if (opts.dbConfig) {
+    return resolveLocaleFromDbConfig(opts.dbConfig);
+  }
+
+  return toLocalePreset(DEFAULT_LOCALE);
+}
+
+/** 从 card_config.language 读 preset；否则 JSON/逗号列表；再否则 DEFAULT_LOCALE */
+function resolveLocaleFromDbConfig(dbConfig) {
+  const raw = dbConfig?.language;
+  const mode = String(raw ?? '').trim();
+
+  if (mode && LOCALE_PRESETS[mode]) {
+    return toLocalePreset(mode);
+  }
+
+  if (mode && mode !== '自定义') {
+    let list = [];
+    try {
+      const parsed = JSON.parse(mode);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch (_) {
+      if (mode.includes(',')) list = mode.split(',');
+    }
+    if (list.length) {
+      const languages = list.map((s) => String(s).trim()).filter(Boolean);
+      return {
+        acceptLanguages: languages.join(','),
+        languages,
+        preset: null,
+      };
+    }
+  }
+
+  return toLocalePreset(DEFAULT_LOCALE);
+}
+
+/** 指纹开关是否开启（card_config.fingerprint_switch === 'true'） */
+function isFingerprintSwitchEnabled(dbConfig) {
+  return String(dbConfig?.fingerprint_switch ?? '').toLowerCase() === 'true';
+}
+
+/** 从 card_config 读取 user_agent 原文；空字符串视为未配置，返回 null */
+function readDbUserAgent(dbConfig) {
+  const ua = String(dbConfig?.user_agent ?? '').trim();
+  return ua || null;
+}
+
+/**
+ * 解析会话 UA：指纹开关开启且 DB 有 user_agent 时用原文；否则生成缺省 UA（规范化）。
+ * @param {object} dbConfig card_config 表一行
+ * @returns {{ ua: string, source: 'db' | 'default' }}
+ */
+function resolveSessionUserAgent(dbConfig) {
+  const raw = readDbUserAgent(dbConfig);
+  if (raw && isFingerprintSwitchEnabled(dbConfig)) {
+    return { ua: raw, source: 'db' };
+  }
+  const osHint = String(dbConfig?.os ?? '').trim();
+  const ua = normalizeUserAgentForChromium(buildDefaultDesktopUserAgent(osHint), { osHint });
+  return { ua, source: 'default' };
+}
+
+/**
+ * 拼接主线程注入脚本：UA + 语言 + 可选附加脚本（如指纹）。
+ * @param {string} userAgent 已解析的最终 UA
+ * @param {string|string[]} [extraScripts] 附加脚本
+ * @param {object|string} [locale] resolveSessionLocale 参数或 preset 键名
+ */
+function buildSessionPageScript(userAgent, extraScripts = [], locale) {
+  const localeOpts = typeof locale === 'string' ? { preset: locale } : locale;
+  const uaScript = generateUserAgentSpoofScript(userAgent, localeOpts);
+  return [uaScript, ...(Array.isArray(extraScripts) ? extraScripts : [extraScripts])]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** 从 UA 字符串解析 Chrome 主版本，供 userAgentData 对齐 */
+function parseChromeMajorVersion(userAgent) {
+  const match = String(userAgent || '').match(/Chrome\/(\d+)/);
+  return match ? match[1] : getEmbeddedChromeVersion().major;
+}
+
+/** 从 UA 推断 userAgentData.platform */
+function parseUaDataPlatform(userAgent) {
+  const ua = String(userAgent || '');
+  if (/Mac OS X|Macintosh/i.test(ua)) return 'macOS';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return 'Windows';
+}
+
+/** 从 UA 推断 platformVersion（Client Hints） */
+function parsePlatformVersion(userAgent) {
+  const nt = resolveWindowsNtVersion(userAgent);
+  if (nt === '10.0') return '10.0.0';
+  if (nt === '6.3') return '8.1.0';
+  if (nt === '6.1') return '7.0.0';
+  return '10.0.0';
+}
+
+/** 生成注入脚本：同步 userAgent / userAgentData / language / languages（主线程 + Worker 共用） */
+function generateUserAgentSpoofScript(userAgent, localeInput) {
+  const ua = String(userAgent || '').trim();
+  if (!ua) return '';
+
+  const locale = resolveSessionLocale(
+    typeof localeInput === 'string' ? { preset: localeInput } : localeInput || {}
+  );
+  const chromeVersion = parseChromeMajorVersion(ua);
+  const platform = parseUaDataPlatform(ua);
+  const platformVersion = parsePlatformVersion(ua);
+  const uaFullVersion = getEmbeddedChromeVersion().full;
+  const navLanguage = locale.languages[0] || 'en-US';
+  const navLanguages = locale.languages.length ? locale.languages : ['en-US', 'en'];
+
+  return `(function(){
+  try {
+    const ua = ${JSON.stringify(ua)};
+    const chromeVersion = ${JSON.stringify(chromeVersion)};
+    const platform = ${JSON.stringify(platform)};
+    const platformVersion = ${JSON.stringify(platformVersion)};
+    const uaFullVersion = ${JSON.stringify(uaFullVersion)};
+    const navLanguage = ${JSON.stringify(navLanguage)};
+    const navLanguages = ${JSON.stringify(navLanguages)};
+    const define = (obj, prop, descriptor) => {
+      try {
+        const existing = Object.getOwnPropertyDescriptor(obj, prop);
+        if (existing && !existing.configurable) return;
+        Object.defineProperty(obj, prop, descriptor);
+      } catch (_) {}
+    };
+    define(navigator, 'userAgent', { get: () => ua, configurable: true });
+    define(navigator, 'appVersion', {
+      get: () => ua.replace(/^Mozilla\\//, ''),
+      configurable: true,
+    });
+    define(navigator, 'language', { get: () => navLanguage, configurable: true });
+    define(navigator, 'languages', {
+      get: () => Object.freeze(navLanguages.slice()),
+      configurable: true,
+    });
+    const brands = [
+      { brand: 'Chromium', version: chromeVersion },
+      { brand: 'Google Chrome', version: chromeVersion },
+      { brand: 'Not-A.Brand', version: '99' },
+    ];
+    const fullVersionList = brands.map((item) => ({
+      brand: item.brand,
+      version: uaFullVersion,
+    }));
+    const userAgentData = {
+      brands,
+      mobile: false,
+      platform,
+      getHighEntropyValues: async (hints) => {
+        const values = { brands, mobile: false, platform };
+        if (!Array.isArray(hints)) return values;
+        if (hints.includes('platformVersion')) values.platformVersion = platformVersion;
+        if (hints.includes('architecture')) values.architecture = 'x86';
+        if (hints.includes('bitness')) values.bitness = '64';
+        if (hints.includes('model')) values.model = '';
+        if (hints.includes('uaFullVersion')) values.uaFullVersion = uaFullVersion;
+        if (hints.includes('fullVersionList')) values.fullVersionList = fullVersionList;
+        return values;
+      },
+      toJSON: () => ({ brands, mobile: false, platform }),
+    };
+    define(navigator, 'userAgentData', { get: () => userAgentData, configurable: true });
+  } catch (_) {}
+})();`;
+}
+
+module.exports = {
+  getEmbeddedChromeVersion,
+  detectHostWindowsNtVersion,
+  resolveWindowsNtVersion,
+  normalizeUserAgentForChromium,
+  buildDefaultDesktopUserAgent,
+  LOCALE_PRESETS,
+  DEFAULT_LOCALE,
+  toLocalePreset,
+  resolveSessionLocale,
+  resolveLocaleFromDbConfig,
+  isFingerprintSwitchEnabled,
+  readDbUserAgent,
+  resolveSessionUserAgent,
+  buildSessionPageScript,
+  parseChromeMajorVersion,
+  parseUaDataPlatform,
+  parsePlatformVersion,
+  generateUserAgentSpoofScript,
+};

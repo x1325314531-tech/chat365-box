@@ -20,6 +20,11 @@ const {
   gost_stopGostProxyChain, // 结束该 webContents 上的 gost 子进程并清空 ctx
   gost_toElectronProxyRulesFromUrl, // 本地代理 URL -> Electron session.setProxy 的 proxyRules
 } = require('../../utils/TwoLevelProxyChain');
+const {
+  applySessionUserAgent,
+  buildSessionPageScript,
+  bindSessionPageScripts,
+} = require('../../utils/userAgentWorkerPreload');
 
 function resizeView(mainWin, view, layout = {}) {
   if (!(mainWin && view)) {
@@ -57,8 +62,6 @@ async function applyProxySettings(webContents, config, Log) {
     if (webContents._twoLevelProxyCtx) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
-    webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36');
-    webContents.session.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', 'zh-CN');
     await webContents.session.setProxy({ proxyRules: '', mode: 'system' }, () => {
       Log.info('代理设置已删除');
     });
@@ -451,9 +454,26 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     bluetoothCustom: dbConfig.bluetooth_custom || null
   };
 
-  if (config.userAgent) {
-    view.webContents.setUserAgent(config.userAgent);
-    Log.info('User-Agent 已设置:', config.userAgent);
+  const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
+    view.webContents,
+    dbConfig,
+    cardId
+  );
+  Log.info(
+    uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
+    cardId,
+    resolvedUserAgent,
+    `[语言] ${locale.preset || locale.acceptLanguages}`
+  );
+
+  const pageScript = buildSessionPageScript(
+    resolvedUserAgent,
+    config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
+    locale
+  );
+  bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
+  if (config.fingerprintSwitch) {
+    Log.info('会话指纹保护已启用');
   }
 
   if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
@@ -474,28 +494,6 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     } catch (_) {}
     await setCookies(view.webContents, config.cookie, platformUrl, Log);
     Log.info('Cookies 已设置');
-  }
-
-  if (config.fingerprintSwitch) {
-    const injectionScript = FingerprintProfile.generateInjectionScript(config);
-    if (injectionScript) {
-      view.webContents.removeAllListeners('did-start-navigation');
-      view.webContents.removeAllListeners('dom-ready');
-      view.webContents.on('did-start-navigation', () => {
-        view.webContents.executeJavaScript(injectionScript)
-          .then(() => Log.info('会话指纹脚本已注入 (did-start-navigation)'))
-          .catch((err) => Log.error('指纹脚本注入失败:', err));
-      });
-      view.webContents.on('dom-ready', () => {
-        view.webContents.executeJavaScript(injectionScript)
-          .then(() => Log.info('会话指纹脚本已确认 (dom-ready)'))
-          .catch((err) => Log.error('指纹脚本确认失败:', err));
-      });
-      if (!view.webContents.isLoading()) {
-        view.webContents.executeJavaScript(injectionScript).catch(() => {});
-      }
-    }
-    Log.info('会话指纹保护已启用');
   }
 
   if (config.portScanProtection) {
@@ -563,17 +561,18 @@ async function openFingerprintDetectWindow(args, { app, Log }) {
     }
   });
 
-  if (config.userAgent) {
-    detectWin.webContents.setUserAgent(config.userAgent);
-  }
+  const { ua: resolvedUserAgent, locale } = applySessionUserAgent(detectWin.webContents, dbConfig, cardId);
 
   if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
     await applyProxySettings(detectWin.webContents, config, Log);
   }
 
-  if (injectionScript) {
+  const pageScript = buildSessionPageScript(resolvedUserAgent, injectionScript, locale);
+  if (pageScript) {
     detectWin.webContents.on('dom-ready', () => {
-      detectWin.webContents.executeJavaScript(injectionScript);
+      detectWin.webContents.executeJavaScript(pageScript).catch((err) => {
+        Log.error('指纹检测窗口脚本注入失败:', err);
+      });
     });
   }
 
