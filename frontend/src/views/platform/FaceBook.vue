@@ -439,11 +439,24 @@ const getPersonaGuideNonReplyTip = (data) => {
   return PERSONA_GUIDE_NON_REPLY_TIPS[reason] || '';
 };
 
+const clearPersonaGuideTipTitle = (conversationId = '') => {
+  const normalizedConversationId = String(conversationId || '').trim();
+  if (!normalizedConversationId || !guideTipTitleByConversation.value[normalizedConversationId]) return;
+  const next = { ...guideTipTitleByConversation.value };
+  delete next[normalizedConversationId];
+  guideTipTitleByConversation.value = next;
+};
+
 const showPersonaGuideNonReplyTip = (data, conversationId = '', key = '') => {
+  const reason = String(data?.nonReplyReason || '').trim();
+  if (!reason) {
+    clearPersonaGuideTipTitle(conversationId);
+    return false;
+  }
+
   const tip = getPersonaGuideNonReplyTip(data);
   if (!tip) return false;
 
-  const reason = String(data?.nonReplyReason || '').trim();
   const normalizedConversationId = String(conversationId || '').trim();
   const dedupeKey = [reason, key].filter(Boolean).join(':') || reason || tip;
   const now = Date.now();
