@@ -7,6 +7,7 @@ const { logger: Log } = require('ee-core/log');
 const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
+const { bindSessionContextMenu } = require('./session-context-menu');
 const {
   loadingWave_bindSessionLoadingWaveListeners,
   loadingWave_onActiveSessionChanged,
@@ -293,6 +294,9 @@ function createWebView(cardId, platform, platformUrl) {
   view.__chat365_platform = safePlatform;
   view.__chat365_platform_url = safePlatformUrl;
   bindSessionNetworkErrorPage(view, safeCardId);
+  if (safePlatform && safePlatform.toLowerCase() == 'browser') {
+    bindSessionContextMenu(view);
+  }
   loadingWave_bindSessionLoadingWaveListeners(view, safeCardId, { resolveMainWindow });
   return view;
 }
