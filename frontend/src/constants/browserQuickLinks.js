@@ -10,22 +10,16 @@ export const BROWSER_QUICK_LINK_GROUPS = [
   },
   {
     title: '综合资讯 & 新闻媒体',
-    links: [
-      { name: 'BBC', name_cn: '英国广播', host: 'bbc.com', url: 'https://www.bbc.com', desc: '英国广播公司，全球权威综合新闻资讯' },
+    links: [ 
       { name: 'Reuters', name_cn: '路透社', host: 'reuters.com', url: 'https://www.reuters.com', desc: '国际顶尖通讯社，侧重财经、国际时事' },
-      { name: 'CNN', name_cn: '美国有线', host: 'cnn.com', url: 'https://www.cnn.com', desc: '美国主流新闻网，突发新闻、国际热点为主' },
-      { name: 'The Guardian', name_cn: '卫报', host: 'theguardian.com', url: 'https://www.theguardian.com', desc: '英国知名报纸网站，观点类资讯丰富' },
-      { name: 'New York Times', name_cn: '纽约时报', host: 'nytimes.com', url: 'https://www.nytimes.com', desc: '美国权威日报，深度报道、国际政治与文化资讯' },
+      { name: 'CNN', name_cn: '美国有线', host: 'cnn.com', url: 'https://www.cnn.com', desc: '美国主流新闻网，突发新闻、国际热点为主' }, 
       { name: 'Bloomberg', name_cn: '彭博', host: 'bloomberg.com', url: 'https://www.bloomberg.com', desc: '全球顶尖财经与商业资讯平台，市场数据实时更新' },
     ],
   },
   {
     title: '社交 & 社区平台',
-    links: [
-      { name: 'Facebook', name_cn: '脸书', host: 'facebook.com', url: 'https://www.facebook.com', desc: '全球最大综合社交平台' },
+    links: [ 
       { name: 'Twitter/X', name_cn: '推特', host: 'x.com', url: 'https://x.com', desc: '短内容社交、热点话题、名人动态聚集地' },
-      { name: 'Instagram', name_cn: '照片墙', host: 'instagram.com', url: 'https://www.instagram.com', desc: '图片 / 短视频社交，时尚、生活、博主为主' },
-      { name: 'Zalo', name_cn: 'Zalo', host: 'zalo.me', url: 'https://chat.zalo.me', desc: '越南主流即时通讯与社交应用，东南亚用户广泛使用' },
       { name: 'Reddit', name_cn: '红迪', host: 'reddit.com', url: 'https://www.reddit.com', desc: '全球大型论坛社区，分各类兴趣板块' },
       { name: 'LinkedIn', name_cn: '领英', host: 'linkedin.com', url: 'https://www.linkedin.com', desc: '职场社交、求职、商务人脉平台' },
     ],
