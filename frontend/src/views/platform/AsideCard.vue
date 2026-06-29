@@ -154,6 +154,11 @@ let latestSelectedCardId = null; // 最近点击的目标 card_id：用于过期
 let correctingSelection = false; // 纠偏锁：防止并发触发多次补偿 selectSession
 const suppressNoSelectionHide = ref(false); // 新建会话选中等流程中，避免 watch 误 hideWindow
 let hideWhenNoSelectionTimer = null;
+/** 侧栏会话卡片转圈（与顶部波浪线无关） */
+const CARD_PAGE_LOADING_MAX_MS = 3999;//一旦开始转圈，最多显示 5 秒。到了还没结束（加载很慢、网络慢），会强制关掉转圈
+const CARD_PAGE_LOADING_COOLDOWN_MS = 5000;//— 转圈结束后多久不能再因 IPC 转
+const cardPageLoadingMaxTimers = new Map();
+const cardPageLoadingCooldownUntil = new Map();
 // 定义通信频道，即路由
 const ipcApiRoute = {
   getSessions: 'controller.window.getSessions',
@@ -346,7 +351,6 @@ function getCardDragStyle(index) {
 }
 
 function onAvatarPointerDown(e, index, card) {
-  if (card.loading) return;
   e.preventDefault();
   const cardEl = e.currentTarget.closest('.conversation-card, .horizontal-card');
   avatarDrag.value = createAvatarDragState({
@@ -403,7 +407,7 @@ function onAvatarPointerUp(e, index, card) {
     suppressCardClickOnce = true;
     return;
   }
-  if (!moved && !card.loading) {
+  if (!moved) {
     selectCard(index, card);
   }
 }
@@ -413,7 +417,7 @@ function onCardClick(index, card) {
     suppressCardClickOnce = false;
     return;
   }
-  if (!card.loading) selectCard(index, card);
+  selectCard(index, card);
 }
 
 
@@ -502,7 +506,12 @@ onMounted(async () => {
     const cardId = String(payload?.cardId || '');
     if (!cardId) return;
     const card = conversations.find((c) => String(c.card_id || c.cardId) === cardId);
-    if (card) setCardPageLoading(card, !!payload?.isLoading);
+    if (!card) return;
+    if (payload?.isLoading) {
+      setCardPageLoading(card, true, { source: 'ipc' });
+    } else {
+      setCardPageLoading(card, false);
+    }
   };
   ipc.on('chat365-session-loading', handleSessionPageLoading);
 
@@ -538,6 +547,9 @@ onUnmounted(() => {
     clearTimeout(hideWhenNoSelectionTimer)
     hideWhenNoSelectionTimer = null
   }
+  cardPageLoadingMaxTimers.forEach((timer) => clearTimeout(timer));
+  cardPageLoadingMaxTimers.clear();
+  cardPageLoadingCooldownUntil.clear();
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
@@ -582,9 +594,60 @@ watch([importPanel, userPortraitPanel], ([newImport, newUserPortrait]) => {
     setActiveStatus();
   }
 });
-function setCardPageLoading(card, isLoading) {
-  if (!card || isPlacedTop.value) return;
-  card.loading = isLoading;
+function resolveCardKey(card) {
+  return String(card?.card_id || card?.cardId || '').trim();
+}
+
+function clearCardPageLoadingMaxTimer(cardKey) {
+  if (!cardKey) return;
+  const timer = cardPageLoadingMaxTimers.get(cardKey);
+  if (timer) {
+    clearTimeout(timer);
+    cardPageLoadingMaxTimers.delete(cardKey);
+  }
+}
+
+function finishCardPageLoading(card, cardKey) {
+  clearCardPageLoadingMaxTimer(cardKey);
+  card.loading = false;
+  cardPageLoadingCooldownUntil.set(cardKey, Date.now() + CARD_PAGE_LOADING_COOLDOWN_MS);
+}
+
+/**
+ * 侧栏/顶部会话卡片转圈（最多 5 秒）；不影响主进程顶部波浪线。
+ * @param {{ source?: 'user' | 'ipc' }} options user=点击/刷新等主动操作；ipc=网页加载事件（带冷却防抖）
+ */
+function setCardPageLoading(card, isLoading, options = {}) {
+  if (!card) return;
+  const cardKey = resolveCardKey(card);
+  if (!cardKey) return;
+  const { source = 'user' } = options;
+
+  if (!isLoading) {
+    finishCardPageLoading(card, cardKey);
+    return;
+  }
+
+  // 已在转圈：不重复触发，避免同一会话频繁闪动
+  if (card.loading) return;
+
+  if (source === 'ipc') {
+    const cooldownUntil = cardPageLoadingCooldownUntil.get(cardKey) || 0;
+    if (Date.now() < cooldownUntil) return;
+  }
+
+  card.loading = true;
+  clearCardPageLoadingMaxTimer(cardKey);
+  cardPageLoadingMaxTimers.set(cardKey, setTimeout(() => {
+    cardPageLoadingMaxTimers.delete(cardKey);
+    if (card.loading) finishCardPageLoading(card, cardKey);
+  }, CARD_PAGE_LOADING_MAX_MS));
+}
+
+function clearOtherCardsPageLoading(activeCard) {
+  conversations.forEach((c) => {
+    if (c !== activeCard && c.loading) setCardPageLoading(c, false);
+  });
 }
 
 // 获取所有会话数据 (本地库同步)
@@ -698,7 +761,7 @@ function setActiveStatus() {
   emits('active-card-change', activeCard || null, ACTIVE_CARD_CHANGE_PHASE.SYNC);
   
   if (activeCard) {
-    setCardPageLoading(activeCard, true);
+    setCardPageLoading(activeCard, true, { source: 'user' });
     ipc.invoke(ipcApiRoute.selectSession, {cardId:activeCard.card_id, platform:props.title, accountId: accountId}).then(res => {
       if (!res?.status && res?.message) {
         Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
@@ -745,26 +808,21 @@ const openAll = async () => {
 
   // 定义每个会话初始化的操作
   const initSessionForCard = async (card) => {
-    // 设置 card 状态为加载中
-    card.loading = true;
+    setCardPageLoading(card, true, { source: 'user' });
    console.log('wwww', card);
    
     try {
-      // 调用 initSession 初始化会话
       const res = await ipc.invoke(ipcApiRoute.initSession, { platform: props.title, cardId: card.card_id, accountId: accountId });
 
-      // 根据返回结果更新 card 状态
       if (res.status) {
         console.log(`会话 ${card.card_id} 初始化成功:`, res.message);
       } else {
         console.warn(`会话 ${card.card_id} 初始化失败:`, res.message);
       }
     } catch (error) {
-      // 处理调用失败的情况
       console.error(`会话 ${card.card_id} 初始化过程中出错:`, error.message);
     } finally {
-      // 无论成功还是失败，都将 card 状态设置为非加载中
-      card.loading = false;
+      setCardPageLoading(card, false);
     }
   };
 
@@ -801,10 +859,8 @@ function selectCard(index, card) {
       resolve();
       return;
     }
-    // 设置当前卡片的加载状态（顶部横排模式不用 loading，避免选中态切换时 opacity 闪烁）
-    if (!isPlacedTop.value) {
-      card.loading = true;
-    }
+    clearOtherCardsPageLoading(card);
+    setCardPageLoading(card, true, { source: 'user' });
 
     // 清除所有卡片的选中状态
     conversations.forEach((c) => (c.active_status = 'false'));
@@ -821,9 +877,7 @@ function selectCard(index, card) {
     // 通过 IPC 调用 selectSession 接口以更新选中的会话状态
     ipc.invoke(ipcApiRoute.selectSession, { cardId: card.card_id, platform: props.title, accountId: accountId })
         .then((res) => {
-          if (!isPlacedTop.value) {
-            card.loading = false;
-          }
+          setCardPageLoading(card, false);
           if (!res?.status && res?.message) {
             Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
           }
@@ -848,9 +902,7 @@ function selectCard(index, card) {
         })
         .catch((error) => {
           console.error('选择卡片时出错:', error);
-          if (!isPlacedTop.value) {
-            card.loading = false;
-          }
+          setCardPageLoading(card, false);
           Notification.message({ message: error?.message || '切换会话失败，请检查网络或代理后重试', ...sessionNetworkNotifOpts });
           resolve();
         });
@@ -910,7 +962,7 @@ function userPortrait(card) {
 }
 // 处理刷新按钮点击
 async function handleRefresh(card) {
-  card.loading = true;
+  setCardPageLoading(card, true, { source: 'user' });
   const args = { cardId: card.card_id || card.cardId, platform: props.title, accountId: accountId };
   ipc
     .invoke(ipcApiRoute.refreshSession, args)
@@ -927,7 +979,7 @@ async function handleRefresh(card) {
       Notification.message({ message: error?.message || '刷新会话失败，请检查网络或代理后重试', ...sessionNetworkNotifOpts });
     })
     .finally(() => {
-      card.loading = false;
+      setCardPageLoading(card, false);
     });
 }
 // 处理打开/关闭侧边栏
@@ -943,7 +995,7 @@ function handleClose(card) {
     title: t('aside.deleteSession'),
     type: 'warning'
   }).then(async () => {
-    card.loading = true;
+    setCardPageLoading(card, true, { source: 'user' });
     
     // 如果 sessionId 为空，尝试紧急同步一次
     if (!card.sessionId) {
@@ -957,7 +1009,7 @@ function handleClose(card) {
 
     ipc.invoke(ipcApiRoute.deleteSession, { platform: props.title, cardId: card.cardId, accountId: accountId }).then(async (res) => {
       if (!res?.status) {
-        card.loading = false;
+        setCardPageLoading(card, false);
         Notification.message({ message: res?.message || '删除会话失败', type: 'error' });
         return;
       }
@@ -971,7 +1023,7 @@ function handleClose(card) {
       if (!card.sessionId) {
         console.warn('⚠️ [AsideCard] sessionId 为空，跳过后端删除，仅刷新本地列表');
         await finishLocalRefresh();
-        card.loading = false;
+        setCardPageLoading(card, false);
         return;
       }
 
@@ -985,7 +1037,7 @@ function handleClose(card) {
       } catch (error) {
         Notification.message({ message: error?.message || '后端删除会话失败', type: 'error' });
       } finally {
-        card.loading = false;
+        setCardPageLoading(card, false);
       }
     });
   });
@@ -1087,7 +1139,6 @@ const onTestTwoClick = async () => {
           :data-chat365-card-selected="card.active_status === 'true' ? 'true' : 'false'"
           :class="{
             'selected-card': card.active_status === 'true',
-            'loading-card': card.loading,
             'is-shrunk': openSidebar,
             'drag-over': dragOverIndex === index && dragFromIndex !== null && dragFromIndex !== index,
             'is-dragging': dragFromIndex === index,
@@ -1096,6 +1147,7 @@ const onTestTwoClick = async () => {
           :style="getCardDragStyle(index)"
           class="conversation-card"
           v-loading="card.loading ?? false"
+          element-loading-custom-class="session-card-loading-mask"
           @click="onCardClick(index, card)"
           @contextmenu="onCardContextMenu($event, card)"
       >
@@ -1224,12 +1276,13 @@ const onTestTwoClick = async () => {
         :data-chat365-card-selected="card.active_status === 'true' ? 'true' : 'false'"
         :class="{
           'selected-card': card.active_status === 'true',
-          'loading-card': card.loading,
           'drag-over': dragOverIndex === index && dragFromIndex !== null && dragFromIndex !== index,
           'is-dragging': dragFromIndex === index,
           'is-displaced': avatarDrag.moved && dragFromIndex !== null && dragFromIndex !== index && getCardDragStyle(index),
         }"
         :style="getCardDragStyle(index)"
+        v-loading="card.loading ?? false"
+        element-loading-custom-class="session-card-loading-mask"
         @click="onCardClick(index, card)"
         @contextmenu="onCardContextMenu($event, card)"
       >
@@ -1458,10 +1511,10 @@ const onTestTwoClick = async () => {
   align-items: center;
   padding: 12px 6px;
 }
-.loading-card {
-  opacity: 0.6;
+
+/* 卡片转圈遮罩不挡点击；顶部波浪线由主进程独立控制 */
+:deep(.session-card-loading-mask) {
   pointer-events: none;
-  cursor: not-allowed;
 }
 
 /* 卡片内部结构 */
@@ -1776,7 +1829,7 @@ const onTestTwoClick = async () => {
   height: 100%;
   min-width: 0;
   scrollbar-width: thin;
-  scrollbar-color: #f6f6f8 rgba(255, 255, 255, 0.1);
+  scrollbar-color: #eaeaeb rgba(255, 255, 255, 0.1);
 }
 .conversation-list-horizontal::-webkit-scrollbar {
   height: 3px;
