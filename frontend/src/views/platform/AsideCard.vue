@@ -155,7 +155,7 @@ let correctingSelection = false; // 纠偏锁：防止并发触发多次补偿 s
 const suppressNoSelectionHide = ref(false); // 新建会话选中等流程中，避免 watch 误 hideWindow
 let hideWhenNoSelectionTimer = null;
 /** 侧栏会话卡片转圈（与顶部波浪线无关） */
-const CARD_PAGE_LOADING_MAX_MS = 3999;//一旦开始转圈，最多显示 5 秒。到了还没结束（加载很慢、网络慢），会强制关掉转圈
+const CARD_PAGE_LOADING_MAX_MS = 3000;//一旦开始转圈，最多显示 3 秒。到了还没结束（加载很慢、网络慢），会强制关掉转圈
 const CARD_PAGE_LOADING_COOLDOWN_MS = 5000;//— 转圈结束后多久不能再因 IPC 转
 const cardPageLoadingMaxTimers = new Map();
 const cardPageLoadingCooldownUntil = new Map();
@@ -1829,7 +1829,7 @@ const onTestTwoClick = async () => {
   height: 100%;
   min-width: 0;
   scrollbar-width: thin;
-  scrollbar-color: #eaeaeb rgba(255, 255, 255, 0.1);
+  scrollbar-color: #dbdbdb rgba(219, 219, 219, 0.1);
 }
 .conversation-list-horizontal::-webkit-scrollbar {
   height: 3px;
