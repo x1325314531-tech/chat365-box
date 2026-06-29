@@ -1,14 +1,24 @@
 'use strict';
 
 const { loadingWave_hideGlobalOverlay } = require('./ui-overlay-loading-wave');
+const {
+  shouldSkipHideForUserIntent,
+  restoreUserSessionIntentView,
+} = require('./user-session-intent');
 
-async function hideAllWindow({ app }) {
+async function hideAllWindow({ app }, args = {}) {
+  if (shouldSkipHideForUserIntent(app, args)) {
+    restoreUserSessionIntentView(app);
+    return { status: true, message: '已跳过隐藏（用户会话意图保护）', skipped: true };
+  }
+
   app.viewsMap.forEach((view) => {
     if (view && !view.webContents.isDestroyed()) {
       view.setVisible(false);
     }
   });
   loadingWave_hideGlobalOverlay();
+  return { status: true, message: '隐藏所有窗口成功' };
 }
 
 async function logOut(args, { app, session, resolveMainWindow, destroyView, Log }) {

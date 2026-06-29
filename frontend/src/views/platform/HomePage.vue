@@ -252,7 +252,7 @@ const handleClearCache = async () => {
 
 const handleLogout = async () => {
   // 1. 隐藏所有活跃视图，防止遮挡弹窗
-  await ipc.invoke('controller.window.hideWindow', {});
+  await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
   
   // 2. 获取正在运行的会话数量
   runningSessionsCount.value = await ipc.invoke('controller.window.getRunningSessionsCount', {});
@@ -359,7 +359,7 @@ const router = useRouter()
 const handleQuickAccess = async (item) => {
   if (item.id === 'translate' || item.id === 'aiReply' || item.id === 'aiTranslate') {
     // 跳转到设置页面前，隐藏所有活跃视图，防止遮挡
-    await ipc.invoke('controller.window.hideWindow', {});
+    await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
     
     const menuMap = {
       'translate': 'translate',

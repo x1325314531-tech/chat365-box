@@ -148,14 +148,14 @@ const geoCacheKey = `session-geo-cache-${props.title}-${accountId || 'unknown'}`
 // 存储会话列表和当前选中的卡片索引
 const conversations = reactive([]);
 const selectedCardIndex = ref(null);
-//以下三者配合，保证“最后一次点击优先（last click wins）”，避免会话切换出现错乱或回跳。
-let selectRequestSeq = 0; // 会话切换请求序号：识别过期返回，避免旧请求覆盖新状态
-let latestSelectedCardId = null; // 最近点击的目标 card_id：用于过期请求纠偏
+// 以下配合保证「最后一次点击优先（last click wins）」
+let selectRequestSeq = 0; // 识别过期 selectSession 返回，避免旧请求覆盖新状态
+let latestSelectedCardId = null; // 与主进程 __chat365_userSessionIntent 同步的用户意图
 let correctingSelection = false; // 纠偏锁：防止并发触发多次补偿 selectSession
-const suppressNoSelectionHide = ref(false); // 新建会话选中等流程中，避免 watch 误 hideWindow
 let hideWhenNoSelectionTimer = null;
+let restorePinnedTimer = null;
 /** 侧栏会话卡片转圈（与顶部波浪线无关） */
-const CARD_PAGE_LOADING_MAX_MS = 3000;//一旦开始转圈，最多显示 3 秒。到了还没结束（加载很慢、网络慢），会强制关掉转圈
+const CARD_PAGE_LOADING_MAX_MS = 3678;//一旦开始转圈，最多显示 3 秒。到了还没结束（加载很慢、网络慢），会强制关掉转圈
 const CARD_PAGE_LOADING_COOLDOWN_MS = 5000;//— 转圈结束后多久不能再因 IPC 转
 const cardPageLoadingMaxTimers = new Map();
 const cardPageLoadingCooldownUntil = new Map();
@@ -171,6 +171,8 @@ const ipcApiRoute = {
   getConfigInfo: 'controller.window.getConfigInfo',
   executeJavaScript: 'controller.window.executeJavaScript',
   hideWindow: 'controller.window.hideWindow',
+  setUserSessionIntent: 'controller.window.setUserSessionIntent',
+  clearUserSessionIntent: 'controller.window.clearUserSessionIntent',
   showContextMenu: 'controller.window.showContextMenu',
   changeSidebarWidth: 'controller.window.changeSidebarWidth',
   changeSidebarLayout: 'controller.window.changeSidebarLayout',
@@ -547,6 +549,10 @@ onUnmounted(() => {
     clearTimeout(hideWhenNoSelectionTimer)
     hideWhenNoSelectionTimer = null
   }
+  if (restorePinnedTimer != null) {
+    clearTimeout(restorePinnedTimer)
+    restorePinnedTimer = null
+  }
   cardPageLoadingMaxTimers.forEach((timer) => clearTimeout(timer));
   cardPageLoadingMaxTimers.clear();
   cardPageLoadingCooldownUntil.clear();
@@ -557,43 +563,88 @@ onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('contextmenu', onDocumentClick)
 });
-// 监听 conversations 数组的变化
+// 监听 conversations：无选中时优先按用户意图恢复；无意图才 hide（主进程 intent 为最终兜底）
 watch(conversations, () => {
-  // 只有当有数据时才进行判断，避免在加载过程中误隐藏
   if (conversations.length === 0) return;
-  if (suppressNoSelectionHide.value) return;
 
-  const selectedCard = conversations.find(card => card.active_status === 'true');
-  if (!selectedCard) {
-    // 列表刷新后可能紧接着 selectCard，延迟 hide 避免新建会话时「闪藏再显示」
-    if (hideWhenNoSelectionTimer) clearTimeout(hideWhenNoSelectionTimer);
-    hideWhenNoSelectionTimer = setTimeout(() => {
+  const selectedCard = conversations.find((card) => card.active_status === 'true');
+  if (selectedCard) {
+    if (hideWhenNoSelectionTimer) {
+      clearTimeout(hideWhenNoSelectionTimer);
       hideWhenNoSelectionTimer = null;
-      if (suppressNoSelectionHide.value) return;
-      const stillNone = conversations.length > 0 && !conversations.some((card) => card.active_status === 'true');
-      if (stillNone) {
-        console.log('没有选中卡片，设置窗体全部隐藏');
-        ipc.invoke(ipcApiRoute.hideWindow);
-      }
-    }, 120);
+    }
     return;
   }
 
-  if (hideWhenNoSelectionTimer) {
-    clearTimeout(hideWhenNoSelectionTimer);
-    hideWhenNoSelectionTimer = null;
+  const pinnedId = latestSelectedCardId;
+  if (pinnedId) {
+    if (hideWhenNoSelectionTimer) {
+      clearTimeout(hideWhenNoSelectionTimer);
+      hideWhenNoSelectionTimer = null;
+    }
+    const pinnedCard = conversations.find((card) => String(card.card_id || card.cardId) === String(pinnedId));
+    if (pinnedCard) {
+      scheduleRestorePinnedSelection(pinnedId);
+    }
+    return;
   }
+
+  if (hideWhenNoSelectionTimer) clearTimeout(hideWhenNoSelectionTimer);
+  hideWhenNoSelectionTimer = setTimeout(() => {
+    hideWhenNoSelectionTimer = null;
+    if (conversations.length === 0) return;
+    if (conversations.some((card) => card.active_status === 'true')) return;
+    if (latestSelectedCardId) return;
+    console.log('没有选中卡片，设置窗体全部隐藏');
+    requestHideWindow();
+  }, 120);
 }, { deep: true });
 
 // 监听内部面板状态变化，管理窗口显示/隐藏
 watch([importPanel, userPortraitPanel], ([newImport, newUserPortrait]) => {
   if (newImport || newUserPortrait) {
-    ipc.invoke(ipcApiRoute.hideWindow);
+    requestHideWindow({ ignoreUserIntent: true });
   } else {
     // 关闭面板时，恢复当前选中会话的显示
     setActiveStatus();
   }
 });
+
+function requestHideWindow(options = {}) {
+  return ipc.invoke(ipcApiRoute.hideWindow, options);
+}
+
+function syncUserSessionIntent(card) {
+  const cardId = card?.card_id || card?.cardId;
+  if (!cardId) return;
+  latestSelectedCardId = cardId;
+  ipc.invoke(ipcApiRoute.setUserSessionIntent, {
+    platform: props.title,
+    cardId,
+  }).catch(() => {});
+}
+
+function restorePinnedSelection(pinnedId) {
+  if (!pinnedId) return;
+  conversations.forEach((c) => {
+    c.active_status = String(c.card_id || c.cardId) === String(pinnedId) ? 'true' : 'false';
+  });
+  ipc.invoke(ipcApiRoute.selectSession, {
+    cardId: pinnedId,
+    platform: props.title,
+    accountId,
+  });
+}
+
+function scheduleRestorePinnedSelection(pinnedId) {
+  if (!pinnedId) return;
+  if (restorePinnedTimer) clearTimeout(restorePinnedTimer);
+  restorePinnedTimer = setTimeout(() => {
+    restorePinnedTimer = null;
+    if (conversations.some((c) => c.active_status === 'true')) return;
+    restorePinnedSelection(pinnedId);
+  }, 80);
+}
 function resolveCardKey(card) {
   return String(card?.card_id || card?.cardId || '').trim();
 }
@@ -650,6 +701,24 @@ function clearOtherCardsPageLoading(activeCard) {
   });
 }
 
+/** 列表刷新时以用户意图纠正 active_status，避免 DB 短暂滞后 */
+function applyUserIntentToSessionList(sessionList) {
+  const pendingId = latestSelectedCardId;
+  if (!pendingId) return sessionList;
+  const hasPinned = sessionList.some((item) => String(item.card_id || item.cardId) === String(pendingId));
+  if (!hasPinned) return sessionList;
+  return sessionList.map((item) => {
+    const card_id = item.card_id || item.cardId;
+    const isActive = String(card_id) === String(pendingId);
+    return {
+      ...item,
+      cardId: card_id,
+      card_id,
+      active_status: isActive ? 'true' : 'false',
+    };
+  });
+}
+
 // 获取所有会话数据 (本地库同步)
 async function getAllSessions(options = {}) {
   const { skipSetActiveStatus = false } = options;
@@ -693,8 +762,9 @@ async function getAllSessions(options = {}) {
         };
       });
      
-      conversations.splice(0, conversations.length, ...sortSessionList(sessionList));
-      if (!skipSetActiveStatus) {
+      const mergedList = applyUserIntentToSessionList(sortSessionList(sessionList));
+      conversations.splice(0, conversations.length, ...mergedList);
+      if (!skipSetActiveStatus && !latestSelectedCardId) {
         setActiveStatus();
       }
     }
@@ -836,10 +906,9 @@ const openAll = async () => {
 // 选择卡片
 function selectCard(index, card) {
   card.show_badge = 'false';
-  latestSelectedCardId = card.card_id;
+  syncUserSessionIntent(card);
   const requestId = ++selectRequestSeq;
   return new Promise((resolve) => {
-    // 已选中时再次点击：校验 Electron 是否展示本会话，错乱则隐藏其他并显示当前卡
     if (card.active_status === 'true') {
       emits('active-card-change', card, ACTIVE_CARD_CHANGE_PHASE.RESELECT);
       ipc.invoke(ipcApiRoute.selectSession, {
@@ -862,11 +931,10 @@ function selectCard(index, card) {
     clearOtherCardsPageLoading(card);
     setCardPageLoading(card, true, { source: 'user' });
 
-    // 清除所有卡片的选中状态
-    conversations.forEach((c) => (c.active_status = 'false'));
-
-    // 设置当前卡片为选中状态
-    card.active_status = 'true';
+    const targetId = String(card.card_id || card.cardId);
+    conversations.forEach((c) => {
+      c.active_status = String(c.card_id || c.cardId) === targetId ? 'true' : 'false';
+    });
 
     // 更新选中的卡片索引
     selectedCardIndex.value = index;
@@ -874,7 +942,6 @@ function selectCard(index, card) {
     // 点击即通知父组件（不必等 selectSession 完成），便于 FaceBook 等立刻关抽屉、清状态
     emits('active-card-change', card, ACTIVE_CARD_CHANGE_PHASE.IMMEDIATE);
 
-    // 通过 IPC 调用 selectSession 接口以更新选中的会话状态
     ipc.invoke(ipcApiRoute.selectSession, { cardId: card.card_id, platform: props.title, accountId: accountId })
         .then((res) => {
           setCardPageLoading(card, false);
@@ -883,7 +950,6 @@ function selectCard(index, card) {
           }
           const isStale = requestId !== selectRequestSeq || latestSelectedCardId !== card.card_id;
           if (isStale) {
-            // 旧请求晚返回时，强制再切一次最新目标，避免旧会话反盖新会话
             if (!correctingSelection && latestSelectedCardId) {
               correctingSelection = true;
               ipc.invoke(ipcApiRoute.selectSession, {
@@ -910,23 +976,17 @@ function selectCard(index, card) {
 }
 
 const selectAndRefreshCard = async (cardId) => {
-  suppressNoSelectionHide.value = true;
-  try {
-    await getAllSessions({ skipSetActiveStatus: true });
-    const index = conversations.findIndex(c => c.card_id === cardId || c.cardId === cardId);
-    if (index === -1) return;
-    const card = conversations[index];
-    // 新建会话：selectSession 已 createWebView + loadConfig，无需 refresh（refresh 会 destroy 导致闪藏）
-    await selectCard(index, card);
-  } finally {
-    suppressNoSelectionHide.value = false;
-  }
+  syncUserSessionIntent({ card_id: cardId });
+  await getAllSessions({ skipSetActiveStatus: true });
+  const index = conversations.findIndex(c => c.card_id === cardId || c.cardId === cardId);
+  if (index === -1) return;
+  await selectCard(index, conversations[index]);
 };
 
 defineExpose({
   getAllSessions,
   setActiveStatus,
-  hideWindow: () => ipc.invoke(ipcApiRoute.hideWindow),
+  hideWindow: (options = {}) => requestHideWindow({ ignoreUserIntent: true, ...options }),
   selectAndRefreshCard
 });
 // 处理设置按钮点击
@@ -1012,6 +1072,10 @@ function handleClose(card) {
         setCardPageLoading(card, false);
         Notification.message({ message: res?.message || '删除会话失败', type: 'error' });
         return;
+      }
+
+      if (String(latestSelectedCardId) === String(card.cardId || card.card_id)) {
+        latestSelectedCardId = null;
       }
 
       const finishLocalRefresh = async () => {

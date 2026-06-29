@@ -8,6 +8,7 @@ const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
 const { bindSessionContextMenu } = require('./session-context-menu');
+const { isIntentCardId } = require('./user-session-intent');
 const {
   loadingWave_bindSessionLoadingWaveListeners,
   loadingWave_onActiveSessionChanged,
@@ -179,16 +180,22 @@ function isCardViewDisplayed(app, cardId) {
   return isViewVisible(app.viewsMap.get(cardId));
 }
 
+function hideOtherSessionViews(app, keepCardId) {
+  app.viewsMap.forEach((view, id) => {
+    if (!view || view.webContents.isDestroyed()) return;
+    if (String(id) === String(keepCardId)) return;
+    if (isIntentCardId(app, id)) return;
+    view.setVisible(false);
+  });
+}
+
 // 按 cardId 对齐会话显示：隐藏其他；目标未显示则展示并挂载，已显示则只更新布局
 function syncSessionViewDisplay(app, cardId) {
   const targetView = app.viewsMap.get(cardId);
   if (!targetView || targetView.webContents.isDestroyed()) return false;
 
   const targetDisplayed = isCardViewDisplayed(app, cardId);
-  app.viewsMap.forEach((view, id) => {
-    if (!view || view.webContents.isDestroyed() || id === cardId) return;
-    view.setVisible(false);
-  });
+  hideOtherSessionViews(app, cardId);
   addListener(targetView, app, cardId);
   return targetDisplayed;
 }
@@ -223,11 +230,7 @@ function addListener(view, app, cardId) {
 
   app.__chat365_activeViewId = view.webContents.id;
 
-  app.viewsMap.forEach((item) => {
-    if (item && item !== view && !item.webContents.isDestroyed()) {
-      item.setVisible(false);
-    }
-  });
+  hideOtherSessionViews(app, resolvedCardId);
 
   doResize();
   mainWin.contentView.addChildView(view);

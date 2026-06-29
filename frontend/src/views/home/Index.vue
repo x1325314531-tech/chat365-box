@@ -112,6 +112,7 @@ const route = useRoute();
 // 定义通信频道，即路由
 const ipcApiRoute = {
   hideWindow: 'controller.window.hideWindow',
+  clearUserSessionIntent: 'controller.window.clearUserSessionIntent',
   logout: 'controller.window.logout',
   changeSidebarWidth: 'controller.window.changeSidebarWidth',
   changeSidebarLayout: 'controller.window.changeSidebarLayout',
@@ -191,9 +192,10 @@ watch(() => route.path, () => {
   const isPlatformPage = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tikTok', 'messenger', 'instagram', 'browser','line','zalo'].includes(activeMenu.value);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
+    ipc.invoke('controller.window.clearUserSessionIntent', { reason: 'leave-platform-page' });
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: false });
     console.log('检测到进入非平台页面，自动隐藏 Web 视图');
-    ipc.invoke(ipcApiRoute.hideWindow, {});
+    ipc.invoke(ipcApiRoute.hideWindow, { ignoreUserIntent: true });
   } else {
     // 2026041315: 回到平台页面后恢复会话视图可展示状态。
     ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: true });
@@ -330,10 +332,13 @@ function onDbgTap() {
 // 处理菜单点击
 function handleMenuSelect(id) {
   if (activeMenu.value === id) return;
+  if (id === 'home' || id === 'liveChat') {
+    ipc.invoke(ipcApiRoute.clearUserSessionIntent, { reason: `menu:${id}` });
+  }
   const isPlatformTarget = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tiktok','messenger', 'browser'].includes(id);
   // 2026041315: 菜单切换前先同步目标页面的显示许可，减少“点击过快”时的显示竞态。
   ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: isPlatformTarget });
-  ipc.invoke(ipcApiRoute.hideWindow, { platform: id });
+  ipc.invoke(ipcApiRoute.hideWindow, { platform: id, ignoreUserIntent: true });
   ipc.invoke(ipcApiRoute.changeSidebarWidth, { isShrunk: false });
   const item = menuItems.value.find(item => item.id === id);
   if (item) {
@@ -351,7 +356,7 @@ async function handleLogout() {
   sessionCounts.value = {};
   
   // 1. 隐藏所有活跃视图，防止遮挡弹窗
-  await ipc.invoke(ipcApiRoute.hideWindow, {});
+  await ipc.invoke(ipcApiRoute.hideWindow, { ignoreUserIntent: true });
   
   // 2. 获取正在运行的会话数量
   runningSessionsCount.value = await ipc.invoke('controller.window.getRunningSessionsCount', {});

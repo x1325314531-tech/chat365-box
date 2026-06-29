@@ -10,6 +10,11 @@ const ReferenceDataCtrController = require('./referenceDataCtr');
 const { showCustomDialog: runCustomDialog, showDialogTip: runDialogTip } = require('./window-support/custom-dialog-ui');
 const { readFrontendSelectionFromDom, setFrontendSelectionByDom } = require('../service/window-support/frontend-selection');
 const {
+    setUserSessionIntent,
+    clearUserSessionIntent,
+    getUserSessionIntent,
+} = require('../service/window-support/user-session-intent');
+const {
   loadingWave_onSessionViewDisplayAllowedChanged,
 } = require('../service/window-support/ui-overlay-loading-wave');
 class WindowController extends Controller {
@@ -282,11 +287,24 @@ class WindowController extends Controller {
     }
     async hideWindow(args, event) {
         try {
-            await getWindowService().hideAllWindow();
-            return {status:true,message:'隐藏所有窗口成功'}
+            return await getWindowService().hideAllWindow(args);
         } catch (error) {
             return {status:false,message:'隐藏所有窗口发生错误'}
         }
+    }
+
+    async setUserSessionIntent(args, event) {
+        const intent = setUserSessionIntent(app, args);
+        return { status: !!intent, data: intent };
+    }
+
+    async clearUserSessionIntent(args, event) {
+        clearUserSessionIntent(app, args?.reason || '');
+        return { status: true };
+    }
+
+    async getUserSessionIntent(args, event) {
+        return { status: true, data: getUserSessionIntent(app) };
     }
 
     async setSessionViewDisplayAllowed(args, event) {
@@ -296,6 +314,7 @@ class WindowController extends Controller {
         app.allowSessionViewDisplay = allowed;
         loadingWave_onSessionViewDisplayAllowedChanged(allowed);
         if (!allowed) {
+            clearUserSessionIntent(app, 'setSessionViewDisplayAllowed(false)');
             app.viewsMap.forEach((view) => {
                 if (view && !view.webContents.isDestroyed()) {
                     view.setVisible(false);

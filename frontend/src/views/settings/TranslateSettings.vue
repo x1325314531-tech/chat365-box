@@ -83,7 +83,7 @@ if (activeMenu.value === 'translate') {
 
 onMounted(async () => {
   // 确保进入设置页面时，隐藏所有可能遮挡的活跃视图
-  await ipc.invoke('controller.window.hideWindow', {});
+  await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
 })
 </script>
 

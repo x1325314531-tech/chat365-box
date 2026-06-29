@@ -249,8 +249,8 @@ class WindowService extends Service {
         return fetchIPInfo({ axios, Log });
     }
 
-    async hideAllWindow() {
-        return hideRuntimeWindows({ app });
+    async hideAllWindow(args = {}) {
+        return hideRuntimeWindows({ app }, args);
     }
     async logOut(args, event) {
         return performLogout(args, {

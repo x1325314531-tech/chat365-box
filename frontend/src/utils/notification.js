@@ -80,7 +80,7 @@ const Notification = {
 
     // 确认对话框
     confirm({ message = '确定要执行此操作吗？', title = '提示', type = 'warning' }) {
-        ipc.invoke('controller.window.hideWindow');
+        ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
         return ElMessageBox.confirm(
             message,
             title,
@@ -104,7 +104,7 @@ const Notification = {
         closeOnPressEscape = true,
         showClose = true,
     }) {
-        ipc.invoke('controller.window.hideWindow');
+        ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
         return ElMessageBox.alert(
             message,
             title,
@@ -122,7 +122,7 @@ const Notification = {
 
     // 提示框
     prompt({ message = '请输入内容', title = '输入', type = 'info' }) {
-        ipc.invoke('controller.window.hideWindow');
+        ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
         return ElMessageBox.prompt(
             message,
             title,

@@ -2,6 +2,11 @@
 const ChromeExtensionService = require('../system/chrome-extension');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
 const { syncSessionViewDisplay } = require('./view-manager');
+const {
+  setUserSessionIntent,
+  clearUserSessionIntentIfMatch,
+  isIntentCardId: isUserIntentCard,
+} = require('./user-session-intent');
 const { loadingWave_setSessionLoadingWave } = require('./ui-overlay-loading-wave');
 const { resolveMainWindow } = require('../../lib/main-window');
 
@@ -62,12 +67,19 @@ function isBrokenPageUrl(url) {
 
 // 一键启动时跳过当前展示/选中的会话，避免 destroy + setVisible(false) 打断正在加载的会话
 function shouldSkipInitForActiveDisplay(app, cardId, cardInfo) {
+  if (isUserIntentCard(app, cardId)) return true;
   if (String(cardInfo?.active_status) === 'true') return true;
   const view = app.viewsMap.get(cardId);
   if (view?.webContents && !view.webContents.isDestroyed()) {
     if (app.__chat365_activeViewId === view.webContents.id) return true;
   }
   return false;
+}
+
+function hideViewUnlessUserIntent(app, view, cardId) {
+  if (!view || view.webContents.isDestroyed()) return;
+  if (isUserIntentCard(app, cardId)) return;
+  view.setVisible(false);
 }
 
 // 判断 URL 是否为可用的 http/https 正常页面地址 新增by 20260610
@@ -356,10 +368,8 @@ async function refreshCard(args, helpers) {
     }
     if (latest && latest.active_status === 'true') {
       syncSessionViewDisplay(app, cardId);
-    } else {
-      if (view && !view.webContents.isDestroyed()) {
-        view.setVisible(false);
-      }
+    } else if (!isUserIntentCard(app, cardId)) {
+      hideViewUnlessUserIntent(app, view, cardId);
       if (Log) {
         Log.info('刷新完成但会话已非当前选中，不抢占前台', cardId);
       }
@@ -386,6 +396,7 @@ async function deleteCard(args, { app, destroyView, Log }) {
     await app.sdb.delete('card_config', { card_id: cardId });
     await app.sdb.delete('number_record', { card_id: cardId, platform });
     if (count > 0) {
+      clearUserSessionIntentIfMatch(app, cardId, 'deleteCard');
       destroyView(cardId);
       return { status: true, message: '删除会话成功' };
     }
@@ -409,6 +420,7 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
     return { status: false, message: '没有找到该会话信息' };
   }
   const platformKey = cardInfo.platform;
+  setUserSessionIntent(app, { platform: platformKey, cardId });
 
   // 20260420【解决会话新旧交叉叠加】selectOne 会 await，若期间用户已切到别的卡片，token 已变；必须在此之后立刻判断，否则下面会 hide 全部视图，把新会话也藏起来，表现为仍像「上一个会话」或空白。
   if (isStaleSessionToken(app, currentToken)) {
@@ -453,13 +465,13 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
       const id = view.webContents.id;
       await app.sdb.update('cards', { active_status: 'false' }, { platform: platformKey });
       await app.sdb.update('cards', { window_id: id, active_status: 'true' }, { card_id: cardId, platform: platformKey });
-      if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
-        view.setVisible(false);
+      if (isStaleSessionToken(app, currentToken)) {
+        hideViewUnlessUserIntent(app, view, cardId);
         return staleResult(app, Log, '忽略过期切换请求（新建视图 DB 后）', currentToken);
       }
       await loadConfig(cardId);
-      if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
-        view.setVisible(false);
+      if (isStaleSessionToken(app, currentToken)) {
+        hideViewUnlessUserIntent(app, view, cardId);
         return staleResult(app, Log, '忽略过期切换请求（loadConfig 后）', currentToken);
       }
       // 尽早展示会话区域，避免 loadURL 完成前长时间空白；顶部波浪条由 loadingWave 监听 did-start-loading 驱动
@@ -474,8 +486,8 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
         }
         return { status: false, message: loadResult.message };
       }
-      if (isStaleSessionToken(app, currentToken)) {  // 20260420【解决会话新旧交叉叠加】每个关键 await 后的过期判断
-        view.setVisible(false);
+      if (isStaleSessionToken(app, currentToken)) {
+        hideViewUnlessUserIntent(app, view, cardId);
         return staleResult(app, Log, '忽略过期切换请求（loadURL 后）', currentToken);
       }
       // 2026041315: 二次校验显示许可（加载完成后再判断一次），彻底拦截竞态导致的遮挡问题。
