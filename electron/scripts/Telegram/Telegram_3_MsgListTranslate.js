@@ -29,21 +29,19 @@
   const VOICE_RESULT_CLASS = '__chat365_tg_voice_result__';
   const MEDIA_OUT_CLASS = '--out';
   const MEDIA_IN_CLASS = '--in';
-  const IMAGE_TRANSLATE_MAX_WIDTH = 300;
   const STYLE_ID = '__chat365_telegram_msg_style__';
   const TRANS_RESULT_BG_INCOMING = 'rgba(255,255,255)';
   const TRANS_RESULT_BG_OUTGOING = 'rgba(255,255,255)';
   const TRANS_RESULT_COLOR_INCOMING = 'rgb(79, 174, 78)';
   const TRANS_RESULT_COLOR_OUTGOING = 'rgb(79, 174, 78)';
-  const TRANS_RESULT_SHARED = `
-    box-sizing:border-box;
-    padding:8px 11px;
-    border-radius:12px;
+  const TRANS_RESULT_TEXT = `
     font-size:13px;
     line-height:1.45;
     white-space:pre-wrap;
     word-break:break-word;
   `;
+  const TRANS_DIVIDER = '1px dashed rgba(0,0,0,.35)';
+  const TRANS_DIVIDER_OUT = 'rgba(0,0,0,.26)';
 
   const translationResultCache = new Map();
   const completedKeys = new Set();
@@ -133,136 +131,56 @@
       (document.head || document.documentElement).appendChild(style);
     }
     style.textContent = `
-      .${TRANS_CLASS}{
+      .message-content > .${TRANS_CLASS}{
         display:block;
         clear:both;
         width:100%;
         max-width:100%;
         box-sizing:border-box;
-        margin-top:8px;
-        ${TRANS_RESULT_SHARED}
-        color:${TRANS_RESULT_COLOR_INCOMING};
-        background:${TRANS_RESULT_BG_INCOMING};
-      }
-      .Message.own .${TRANS_CLASS}{
-        color:${TRANS_RESULT_COLOR_OUTGOING};
-        background:${TRANS_RESULT_BG_OUTGOING};
-      }
-      .message-content.document .${TRANS_CLASS},
-      .message-content.file .${TRANS_CLASS}{
-        display:block!important;
-        width:100%!important;
-        max-width:100%!important;
-        flex:0 0 100%!important;
-        clear:both;
-      }
-      .message-content-wrapper>.${TRANS_CLASS}{
-        flex-basis:auto;
-        flex-shrink:0;
-        box-sizing:border-box;
-        min-width:0;
-        width:fit-content;
-        max-width:100%;
-      }
-      .${TRANS_ROW_CLASS}{
-        flex:0 0 100%;
-        width:100%;
-        max-width:100%;
-        flex-shrink:0;
-        min-width:0;
         margin:8px 0 0;
-        padding:0;
-        border:0;
-        display:flex;
-        flex-direction:column;
-        box-sizing:border-box;
+        padding-top:10px;
+        border-top:${TRANS_DIVIDER};
+        border-radius:0;
+        background:transparent!important;
+        flex:0 0 100%;
+        align-self:stretch;
+        ${TRANS_RESULT_TEXT}
+        color:${TRANS_RESULT_COLOR_INCOMING};
+        text-align:left;
       }
-      .Message.own .${TRANS_ROW_CLASS}{
-        align-items:flex-end;
+      .Message.own .message-content > .${TRANS_CLASS}{
+        color:${TRANS_RESULT_COLOR_OUTGOING};
+        border-top-color:${TRANS_DIVIDER_OUT};
+        text-align:right;
       }
-      .Message:not(.own) .${TRANS_ROW_CLASS}{
-        align-items:flex-start;
-      }
-      .message-content-wrapper>.${TRANS_FLEX_BREAK_CLASS}{
-        flex:0 0 100% !important;
-        flex-basis:100% !important;
-        width:100% !important;
-        height:0 !important;
-        margin:0 !important;
-        padding:0 !important;
-        border:0 !important;
-        overflow:hidden !important;
-        flex-shrink:0 !important;
-      }
-      .message-content-wrapper[${WRAPPER_DOC_GROUP_ATTR}="1"]{
-        flex-wrap:wrap !important;
-      }
-      .message-content-wrapper>.${TRANS_DOC_GROUP_CLASS}{
-        flex:0 0 auto !important;
-        width:fit-content;
-        max-width:100%;
-        display:block !important;
-        clear:both !important;
-        float:none !important;
-        box-sizing:border-box !important;
-      }
-      .Message.own .message-content-wrapper>.${TRANS_DOC_GROUP_CLASS}{
-        margin-left:auto !important;
-        margin-right:0 !important;
-      }
-      .Message:not(.own) .message-content-wrapper>.${TRANS_DOC_GROUP_CLASS}{
-        margin-left:0 !important;
-        margin-right:auto !important;
-      }
-      .${TRANS_ROW_CLASS} .${TRANS_CLASS}{
-        margin-top:0;
-        width:fit-content;
-        max-width:100%;
-      }
-      .${IMG_WRAP_CLASS}{
+      .message-content-wrapper > .${IMG_WRAP_CLASS},
+      .message-content-wrapper > .${VOICE_WRAP_CLASS}{
         display:flex;
         flex-direction:column;
         align-items:stretch;
         gap:6px;
-        margin-top:8px;
+        margin:6px 0 0;
         padding:0;
         border:0;
+        border-radius:0;
         clear:both;
         box-sizing:border-box;
         pointer-events:auto;
-        flex-shrink:0;
-        min-width:0;
-      }
-      .${VOICE_WRAP_CLASS}{
-        display:flex;
-        flex-direction:column;
-        align-items:flex-start;
-        gap:6px;
-        margin-top:8px;
-        padding:0;
-        border:0;
-        clear:both;
-        box-sizing:border-box;
-        pointer-events:auto;
-        flex-shrink:0;
-        min-width:0;
         width:fit-content;
         max-width:100%;
+        min-width:0;
+        flex:0 0 auto;
       }
-      .${IMG_WRAP_CLASS}.${MEDIA_OUT_CLASS},.${VOICE_WRAP_CLASS}.${MEDIA_OUT_CLASS}{
+      .message-content-wrapper > .${IMG_WRAP_CLASS}.${MEDIA_OUT_CLASS},
+      .message-content-wrapper > .${VOICE_WRAP_CLASS}.${MEDIA_OUT_CLASS}{
         margin-left:auto;
         margin-right:0;
-        align-self:flex-end;
-      }
-      .${IMG_WRAP_CLASS}.${MEDIA_IN_CLASS},.${VOICE_WRAP_CLASS}.${MEDIA_IN_CLASS}{
-        margin-right:auto;
-        margin-left:0;
-        align-self:flex-start;
-      }
-      .${VOICE_WRAP_CLASS}.${MEDIA_OUT_CLASS}{
         align-items:flex-end;
       }
-      .${VOICE_WRAP_CLASS}.${MEDIA_IN_CLASS}{
+      .message-content-wrapper > .${IMG_WRAP_CLASS}.${MEDIA_IN_CLASS},
+      .message-content-wrapper > .${VOICE_WRAP_CLASS}.${MEDIA_IN_CLASS}{
+        margin-right:auto;
+        margin-left:0;
         align-items:flex-start;
       }
       .${IMG_ROW_CLASS}{
@@ -272,11 +190,11 @@
       }
       .${VOICE_ROW_CLASS}{
         display:flex;
-        width:auto;
+        width:100%;
         justify-content:flex-start;
       }
-      .${IMG_WRAP_CLASS}.${MEDIA_OUT_CLASS} .${IMG_ROW_CLASS},
-      .${VOICE_WRAP_CLASS}.${MEDIA_OUT_CLASS} .${VOICE_ROW_CLASS}{
+      .message-content-wrapper > .${IMG_WRAP_CLASS}.${MEDIA_OUT_CLASS} .${IMG_ROW_CLASS},
+      .message-content-wrapper > .${VOICE_WRAP_CLASS}.${MEDIA_OUT_CLASS} .${VOICE_ROW_CLASS}{
         justify-content:flex-end;
       }
       .${IMG_BTN_CLASS},.${VOICE_BTN_CLASS}{
@@ -297,40 +215,74 @@
         width:100%;
         min-width:0;
         flex:0 0 auto;
-        ${TRANS_RESULT_SHARED}
+        margin:0;
+        padding:0;
+        border:0;
+        border-radius:0;
+        background:transparent!important;
+        ${TRANS_RESULT_TEXT}
         color:${TRANS_RESULT_COLOR_INCOMING};
-        background:${TRANS_RESULT_BG_INCOMING};
+        text-align:left;
+      }
+      .message-content-wrapper > .${IMG_WRAP_CLASS} .${IMG_RESULT_CLASS},
+      .message-content-wrapper > .${VOICE_WRAP_CLASS} .${VOICE_RESULT_CLASS}{
+        padding:8px 11px;
+        border:1px solid rgba(0,0,0,.08);
+        border-radius:12px;
+        background:${TRANS_RESULT_BG_INCOMING}!important;
+      }
+      .message-content-wrapper > .${IMG_WRAP_CLASS}.${MEDIA_OUT_CLASS} .${IMG_RESULT_CLASS},
+      .message-content-wrapper > .${VOICE_WRAP_CLASS}.${MEDIA_OUT_CLASS} .${VOICE_RESULT_CLASS}{
+        background:${TRANS_RESULT_BG_OUTGOING}!important;
+        border-color:rgba(0,0,0,.06);
+        color:${TRANS_RESULT_COLOR_OUTGOING};
+        text-align:right;
       }
       .${VOICE_RESULT_CLASS}{
         display:block;
         box-sizing:border-box;
-        width:fit-content;
+        width:100%;
         max-width:100%;
         min-width:0;
         flex:0 0 auto;
-        ${TRANS_RESULT_SHARED}
+        margin:0;
+        padding:0;
+        border:0;
+        border-radius:0;
+        background:transparent!important;
+        ${TRANS_RESULT_TEXT}
         color:${TRANS_RESULT_COLOR_INCOMING};
-        background:${TRANS_RESULT_BG_INCOMING};
+        text-align:left;
       }
-      .Message.own .${IMG_RESULT_CLASS},.Message.own .${VOICE_RESULT_CLASS}{
-        color:${TRANS_RESULT_COLOR_OUTGOING};
-        background:${TRANS_RESULT_BG_OUTGOING};
+      .message-content > .${TRANS_CLASS}.${RETRY_CLASS}{
+        pointer-events:auto;
+        background:transparent!important;
+        padding:8px 11px 6px;
+        display:flex;
+        width:100%;
+        clear:both;
+        border-radius:0;
       }
-      .${TRANS_CLASS}.${RETRY_CLASS}{pointer-events:auto;background:transparent!important;padding:0;margin-top:8px;display:flex;width:auto;clear:both}
       .${RETRY_BTN_CLASS}{border:0;cursor:pointer;border-radius:999px;padding:6px 14px;font-size:12px;font-weight:600;color:#fff;background:#3390ec;white-space:nowrap}
     `;
   };
 
   const removeTranslationBlock = (item) => {
-    item?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => {
+    item?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"], [${MEDIA_WRAP_ATTR}]`).forEach((node) => {
       const shell = getTranslationRowShell(node);
       (shell || node).remove();
     });
-    item?.querySelectorAll?.(`[${TRANS_ROW_ATTR}="1"]`).forEach((shell) => {
-      if (!shell.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) shell.remove();
-    });
-    item?.querySelectorAll?.(`[${TRANS_FLEX_BREAK_ATTR}="1"]`).forEach((node) => node.remove());
+    item?.querySelectorAll?.(`[${TRANS_ROW_ATTR}="1"], [${TRANS_FLEX_BREAK_ATTR}="1"]`).forEach((node) => node.remove());
+    clearDocumentGroupWrapperLayout(item?.querySelector('.message-content-wrapper'));
   };
+
+  const getMessageContentEl = (messageItem) =>
+    messageItem?.querySelector('.message-content-wrapper > .message-content') ||
+    messageItem?.querySelector('.message-content') ||
+    null;
+
+  const getMessageContentWrapper = (messageItem) =>
+    messageItem?.querySelector('.message-content-wrapper') || getMessageContentEl(messageItem)?.parentElement || null;
 
   const insertNodeAfter = (node, newNode) => {
     if (!node?.parentElement || !newNode) return false;
@@ -339,76 +291,10 @@
     return true;
   };
 
-  const getMessageContentEl = (messageItem) =>
-    messageItem?.querySelector('.message-content-wrapper > .message-content') ||
-    messageItem?.querySelector('.message-content') ||
-    null;
-
-  const isDocumentMessageItem = (item) =>
-    !!item?.querySelector?.('.message-content.document, .message-content.file');
-
-  const isDocumentGroupMessageItem = (item) =>
-    item?.classList?.contains('is-in-document-group') ||
-    item?.classList?.contains('last-in-document-group');
-
-  const needsDocumentGroupFlexBreak = (item) =>
-    isDocumentMessageItem(item) && isDocumentGroupMessageItem(item);
-
-  const getTranslationMountContext = (item) => {
-    const messageContent = getMessageContentEl(item);
-    const contentWrapper = item?.querySelector('.message-content-wrapper') || messageContent?.parentElement;
-    if (!messageContent || !contentWrapper) return null;
-    return {
-      messageContent,
-      contentWrapper,
-      useFlexBreak: needsDocumentGroupFlexBreak(item),
-    };
-  };
-
-  const isTranslationFlexBreak = (el) => el?.getAttribute?.(TRANS_FLEX_BREAK_ATTR) === '1';
-
-  const getTranslationFlexBreak = (item) =>
-    item?.querySelector?.(`.message-content-wrapper > [${TRANS_FLEX_BREAK_ATTR}="1"]`) || null;
-
-  const ensureTranslationFlexBreak = (item, messageContent) => {
-    let flexBreak = getTranslationFlexBreak(item);
-    if (!flexBreak) {
-      flexBreak = document.createElement('div');
-      flexBreak.className = TRANS_FLEX_BREAK_CLASS;
-      flexBreak.setAttribute(TRANS_FLEX_BREAK_ATTR, '1');
-    }
-    if (messageContent.nextSibling !== flexBreak) {
-      insertNodeAfter(messageContent, flexBreak);
-    }
-    return flexBreak;
-  };
-
-  const resolveTextTranslationBoxWidth = (messageContent) => {
-    if (!messageContent) return 0;
-    const contentInner = messageContent.querySelector('.content-inner');
-    const fileEl = messageContent.querySelector('.File');
-    const measured = Math.round(
-      contentInner?.getBoundingClientRect?.().width ||
-        fileEl?.getBoundingClientRect?.().width ||
-        messageContent.getBoundingClientRect?.().width ||
-        0,
-    );
-    if (measured > 0) return measured;
-    const styleWidth = Number.parseFloat(messageContent?.style?.width || '');
-    if (Number.isFinite(styleWidth) && styleWidth > 0) return Math.round(styleWidth);
-    return 0;
-  };
-
   const getTranslationRowShell = (block) => {
     const parent = block?.parentElement;
     if (parent?.getAttribute?.(TRANS_ROW_ATTR) === '1') return parent;
     return null;
-  };
-
-  const ensureDocumentGroupWrapperLayout = (contentWrapper) => {
-    if (!contentWrapper) return;
-    contentWrapper.setAttribute(WRAPPER_DOC_GROUP_ATTR, '1');
-    contentWrapper.style.flexWrap = 'wrap';
   };
 
   const clearDocumentGroupWrapperLayout = (contentWrapper) => {
@@ -425,149 +311,12 @@
     return node;
   };
 
-  const applyTranslationContentWidth = (node, messageContent) => {
-    const bubbleWidth = resolveTextTranslationBoxWidth(messageContent);
-    node.style.width = 'fit-content';
-    node.style.minWidth = '0';
-    node.style.maxWidth = bubbleWidth > 0 ? `${bubbleWidth}px` : '100%';
-  };
-
-  const applyDocumentGroupTranslationLayout = (node, item, messageContent) => {
-    const outgoing = getMessageDirection(item) === 'outgoing';
-    node.classList.add(TRANS_DOC_GROUP_CLASS);
-    node.style.display = 'block';
-    node.style.boxSizing = 'border-box';
-    node.style.clear = 'both';
-    node.style.float = 'none';
-    node.style.flex = '0 0 auto';
-    node.style.flexBasis = 'auto';
-    node.style.flexShrink = '0';
-    node.style.alignSelf = outgoing ? 'flex-end' : 'flex-start';
-    node.style.marginTop = '8px';
-    node.style.marginLeft = outgoing ? 'auto' : '0';
-    node.style.marginRight = outgoing ? '0' : 'auto';
-    applyTranslationContentWidth(node, messageContent);
-  };
-
   const clearDocumentGroupTranslationLayout = (node) => {
-    node.classList.remove(TRANS_DOC_GROUP_CLASS);
-    node.style.clear = '';
-    node.style.float = '';
-    node.style.flex = '';
-    node.style.flexBasis = '';
-    node.style.flexShrink = '';
-    node.style.marginTop = '';
-  };
-
-  const buildTranslationRowShell = () => {
-    const shell = document.createElement('div');
-    shell.className = TRANS_ROW_CLASS;
-    shell.setAttribute(TRANS_ROW_ATTR, '1');
-    return shell;
-  };
-
-  const applyTranslationNodeLayout = (node, item, messageContent = getMessageContentEl(item), mountCtx = null) => {
-    if (mountCtx?.useFlexBreak) {
-      applyDocumentGroupTranslationLayout(node, item, messageContent);
-      return;
-    }
-    clearDocumentGroupTranslationLayout(node);
-    node.style.display = 'block';
-    node.style.boxSizing = 'border-box';
-    node.style.flex = '';
-    node.style.flexBasis = '';
-    node.style.flexShrink = '';
-    node.style.alignSelf = '';
-    node.style.marginLeft = '';
-    node.style.marginRight = '';
-    node.style.clear = '';
-    node.style.marginTop = '';
-    applyTranslationContentWidth(node, messageContent);
-  };
-
-  const isTextTranslationCorrectlyMounted = (item, block) => {
-    const mountCtx = getTranslationMountContext(item);
-    const messageContent = mountCtx?.messageContent;
-    if (!mountCtx || !messageContent || !block) return false;
-    if (messageContent.contains(block)) return false;
-
-    if (mountCtx.useFlexBreak) {
-      if (block.parentElement !== mountCtx.contentWrapper) return false;
-      const flexBreak = getTranslationFlexBreak(item);
-      if (!flexBreak) return false;
-      if (messageContent.nextSibling !== flexBreak) return false;
-      if (flexBreak.nextSibling !== block) return false;
-      return block.classList.contains(TRANS_DOC_GROUP_CLASS) && !getTranslationRowShell(block);
-    }
-
-    const shell = getTranslationRowShell(block);
-    if (!shell) return false;
-    if (shell.parentElement !== mountCtx.contentWrapper) return false;
-    return messageContent.nextSibling === shell;
-  };
-
-  const mountDocumentGroupTranslation = (item, node, mountCtx, messageContent, contentWrapper) => {
-    ensureDocumentGroupWrapperLayout(contentWrapper);
-    unwrapTranslationFromShell(node);
-    if (node.parentElement && node.parentElement !== contentWrapper) node.remove();
-
-    applyDocumentGroupTranslationLayout(node, item, messageContent);
-
-    const flexBreak = ensureTranslationFlexBreak(item, messageContent);
-    if (flexBreak.nextSibling !== node) {
-      insertNodeAfter(flexBreak, node);
-    }
-
-    contentWrapper.querySelectorAll(`[${TRANS_ROW_ATTR}="1"]`).forEach((orphanShell) => {
-      const child = orphanShell.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`);
-      if (child) {
-        orphanShell.removeChild(child);
-        orphanShell.remove();
-      } else {
-        orphanShell.remove();
-      }
-    });
-
-    return true;
-  };
-
-  const mountTextTranslationOutsideBubble = (item, node) => {
-    const mountCtx = getTranslationMountContext(item);
-    const messageContent = mountCtx?.messageContent;
-    const contentWrapper = mountCtx?.contentWrapper;
-    if (!messageContent || !contentWrapper || !mountCtx || !item.contains(messageContent)) return false;
-
-    if (mountCtx.useFlexBreak) {
-      return mountDocumentGroupTranslation(item, node, mountCtx, messageContent, contentWrapper);
-    }
-
-    clearDocumentGroupWrapperLayout(contentWrapper);
-    getTranslationFlexBreak(item)?.remove();
-    clearDocumentGroupTranslationLayout(node);
-
-    let shell = getTranslationRowShell(node);
-    if (!shell) {
-      if (node.parentElement) node.remove();
-      shell = buildTranslationRowShell();
-      shell.appendChild(node);
-    } else if (messageContent.contains(shell)) {
-      shell.remove();
-    } else if (!isTextTranslationCorrectlyMounted(item, node) && shell.parentElement) {
-      shell.remove();
-    }
-
-    if (shell.parentElement === item) shell.remove();
-
-    applyTranslationNodeLayout(node, item, messageContent, mountCtx);
-
-    if (shell.parentElement !== contentWrapper || messageContent.nextSibling !== shell) {
-      insertNodeAfter(messageContent, shell);
-    }
-
-    return true;
+    node?.classList?.remove(TRANS_DOC_GROUP_CLASS);
   };
 
   const resetTextTranslationNodeLayout = (node) => {
+    if (!node?.style) return;
     node.style.flex = '';
     node.style.flexBasis = '';
     node.style.flexShrink = '';
@@ -580,33 +329,105 @@
     node.style.clear = '';
     node.style.marginLeft = '';
     node.style.marginRight = '';
+    node.style.marginTop = '';
+  };
+
+  const isMediaTranslateWrapperCorrectlyMounted = (item, wrapper) => {
+    const messageContent = getMessageContentEl(item);
+    const contentWrapper = getMessageContentWrapper(item);
+    if (!messageContent || !contentWrapper || !wrapper) return false;
+    return wrapper.parentElement === contentWrapper && messageContent.nextSibling === wrapper;
+  };
+
+  /** 图片/语音翻译按钮挂在气泡外独立一行（避免与绝对定位的 MessageMeta 重叠）。 */
+  const mountMediaTranslateWrapperOutsideBubble = (messageItem, anchorEl, wrapper) => {
+    const messageContent = getMessageContentEl(messageItem);
+    const contentWrapper = getMessageContentWrapper(messageItem);
+    if (!contentWrapper || !wrapper) return false;
+
+    resetMediaTranslateWrapperLayout(wrapper);
+    unwrapTranslationFromShell(wrapper);
+    clearDocumentGroupTranslationLayout(wrapper);
+
+    if (wrapper.parentElement && wrapper.parentElement !== contentWrapper) {
+      wrapper.remove();
+    }
+
+    const measured = Math.round(
+      anchorEl?.getBoundingClientRect?.().width ||
+        messageContent?.getBoundingClientRect?.().width ||
+        0,
+    );
+    if (measured > 0) {
+      wrapper.style.maxWidth = `${measured}px`;
+    }
+
+    if (messageContent && contentWrapper.contains(messageContent)) {
+      if (wrapper.parentElement !== contentWrapper || messageContent.nextSibling !== wrapper) {
+        insertNodeAfter(messageContent, wrapper);
+      }
+      return true;
+    }
+
+    contentWrapper.appendChild(wrapper);
+    return true;
+  };
+
+  /** 文字译文挂在气泡内（.content-inner 之后）。 */
+  const mountNodeInsideMessageBubble = (item, node) => {
+    const messageContent = getMessageContentEl(item);
+    if (!messageContent || !item.contains(messageContent) || !node) return false;
+
+    unwrapTranslationFromShell(node);
+    clearDocumentGroupTranslationLayout(node);
+    resetTextTranslationNodeLayout(node);
+
+    const contentInner = messageContent.querySelector(':scope > .content-inner');
+    const tailAnchor =
+      messageContent.querySelector(':scope > .message-action-buttons-container') ||
+      messageContent.querySelector(':scope > .quick-reaction');
+
+    if (tailAnchor?.parentElement === messageContent) {
+      if (node.parentElement !== messageContent || node.nextSibling !== tailAnchor) {
+        messageContent.insertBefore(node, tailAnchor);
+      }
+      return true;
+    }
+
+    if (contentInner) {
+      if (node.parentElement !== messageContent || node.previousSibling !== contentInner) {
+        insertNodeAfter(contentInner, node);
+      }
+      return true;
+    }
+
+    if (node.parentElement !== messageContent || node !== messageContent.lastElementChild) {
+      messageContent.appendChild(node);
+    }
+    return true;
+  };
+
+  const isTranslationInsideMessageBubble = (item, node) => {
+    const messageContent = getMessageContentEl(item);
+    if (!messageContent || !node || !messageContent.contains(node)) return false;
+    if (node.parentElement !== messageContent) return false;
+    if (node.closest('.content-inner')) return false;
+    return true;
   };
 
   const appendTextTranslationHost = (item, node) => {
     resetTextTranslationNodeLayout(node);
-    if (mountTextTranslationOutsideBubble(item, node)) return;
-
-    const messageContent = getMessageContentEl(item);
-    if (messageContent && item.contains(messageContent)) {
-      insertNodeAfter(messageContent, node);
-      return;
+    if (!mountNodeInsideMessageBubble(item, node)) {
+      item?.appendChild(node);
     }
-    item?.appendChild(node);
   };
 
   const repositionTextTranslationBlock = (item) => {
     const block = item?.querySelector?.(`[${TRANS_BLOCK_ATTR}="1"]`);
     if (!block) return;
-
-    const mountCtx = getTranslationMountContext(item);
-    const messageContent = mountCtx?.messageContent;
-    if (!messageContent || !item.contains(messageContent)) return;
-
-    if (!isTextTranslationCorrectlyMounted(item, block)) {
-      mountTextTranslationOutsideBubble(item, block);
-      return;
+    if (!isTranslationInsideMessageBubble(item, block)) {
+      mountNodeInsideMessageBubble(item, block);
     }
-    applyTranslationNodeLayout(block, item, messageContent, mountCtx);
   };
 
   const insertTranslationBlock = (item, text, messageKey) => {
@@ -717,59 +538,31 @@
     return !hasStandalonePhotoMedia(item);
   };
 
-  const resolveMediaTranslateBoxWidth = (anchorEl, messageContent, maxWidth) => {
-    const measured = Math.round(
-      anchorEl?.getBoundingClientRect?.().width ||
-        messageContent?.getBoundingClientRect?.().width ||
-        Number(anchorEl?.getAttribute?.('width') || 0),
-    );
-    if (measured > 0) return Math.min(measured, maxWidth);
-    return maxWidth;
+  const resetMediaTranslateWrapperLayout = (wrapper) => {
+    if (!wrapper?.style) return;
+    wrapper.style.width = '';
+    wrapper.style.maxWidth = '';
+    wrapper.style.minWidth = '';
+    wrapper.style.flexShrink = '';
+    wrapper.style.flexBasis = '';
+    wrapper.style.boxSizing = '';
+    wrapper.style.alignSelf = '';
+    wrapper.style.marginLeft = '';
+    wrapper.style.marginRight = '';
+    wrapper.style.marginTop = '';
   };
 
-  const applyVoiceTranslationWrapperWidth = (wrapper, messageContent) => {
-    const bubbleWidth = resolveTextTranslationBoxWidth(messageContent);
-    wrapper.style.width = 'fit-content';
-    wrapper.style.maxWidth = bubbleWidth > 0 ? `${bubbleWidth}px` : '100%';
-    wrapper.style.minWidth = '0';
-    wrapper.style.flexShrink = '0';
-    wrapper.style.flexBasis = 'auto';
-    wrapper.style.boxSizing = 'border-box';
-  };
-
-  /** 挂在气泡（含时间）下方独立一行，避免与 MessageMeta 同行。 */
+  /** 图片/语音翻译控件挂在气泡下方独立一行。 */
   const mountMediaTranslateWrapper = (messageItem, anchorEl, wrapper, kind = 'image') => {
     if (!messageItem || !wrapper) return;
-    const messageContent = getMessageContentEl(messageItem);
-    const contentWrapper =
-      messageItem.querySelector('.message-content-wrapper') || messageContent?.parentElement || messageItem;
-    const isVoice = kind === 'voice';
-    if (isVoice) {
-      applyVoiceTranslationWrapperWidth(wrapper, messageContent);
-    } else {
-      const boxWidth = resolveMediaTranslateBoxWidth(anchorEl || messageContent, messageContent, IMAGE_TRANSLATE_MAX_WIDTH);
-      wrapper.style.width = `${boxWidth}px`;
-      wrapper.style.maxWidth = `${boxWidth}px`;
-      wrapper.style.minWidth = '0';
-      wrapper.style.flexShrink = '0';
-      wrapper.style.boxSizing = 'border-box';
-      wrapper.style.flexBasis = '100%';
+    if (!mountMediaTranslateWrapperOutsideBubble(messageItem, anchorEl, wrapper)) {
+      messageItem?.appendChild(wrapper);
     }
-
-    if (messageContent && contentWrapper && messageItem.contains(messageContent)) {
-      if (wrapper.parentElement !== contentWrapper || messageContent.nextSibling !== wrapper) {
-        insertNodeAfter(messageContent, wrapper);
-      }
-      return;
-    }
-    contentWrapper.appendChild(wrapper);
   };
 
   const repositionMediaTranslateWrapper = (messageItem, anchorEl, wrapper, kind) => {
     if (!messageItem || !wrapper) return;
-    const messageContent = getMessageContentEl(messageItem);
-    if (!messageContent) return;
-    if (messageContent.contains(wrapper) || messageContent.nextSibling !== wrapper) {
+    if (!isMediaTranslateWrapperCorrectlyMounted(messageItem, wrapper)) {
       mountMediaTranslateWrapper(messageItem, anchorEl, wrapper, kind);
     }
   };
@@ -962,8 +755,12 @@
   };
 
   const clearRenderedTranslations = () => {
-    document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"], [${MEDIA_WRAP_ATTR}]`).forEach((n) => n.remove());
-    document.querySelectorAll(`[${TRANS_FLEX_BREAK_ATTR}="1"]`).forEach((n) => n.remove());
+    document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"], [${MEDIA_WRAP_ATTR}]`).forEach((n) => {
+      const shell = getTranslationRowShell(n);
+      (shell || n).remove();
+    });
+    document.querySelectorAll(`[${TRANS_ROW_ATTR}="1"], [${TRANS_FLEX_BREAK_ATTR}="1"]`).forEach((n) => n.remove());
+    document.querySelectorAll(`[${WRAPPER_DOC_GROUP_ATTR}]`).forEach((w) => clearDocumentGroupWrapperLayout(w));
     completedKeys.clear();
     translationResultCache.clear();
     pendingKeys.clear();
