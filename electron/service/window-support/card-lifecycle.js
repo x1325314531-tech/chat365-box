@@ -177,6 +177,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
   const sessionHomeUrl = String(homeUrl || url || '');
   if (view && !view.webContents.isDestroyed()) {
     view.__chat365_platform_url = sessionHomeUrl;
+    view.webContents.__chat365HasStablePage = false;
   }
   try {
     await loadUrlAfterExtensionsReady(view, url);
@@ -230,6 +231,22 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
     currentUrl = await waitForStablePageUrl(view.webContents) || currentUrl;
   }
   if (isBrokenPageUrl(currentUrl)) {
+    if (hadUsablePageBefore && !view.webContents.isDestroyed() && view.webContents.canGoBack()) {
+      view.webContents.goBack();
+      const restoredUrl = await waitForStablePageUrl(view.webContents, 1500);
+      if (restoredUrl) {
+        if (Log) {
+          Log.info(`会话 loadURL 无效但已恢复上一页 cardId=${cardId} url=${restoredUrl}`);
+        }
+        return { ok: true, url: restoredUrl };
+      }
+    }
+    if (hadUsablePageBefore && isNavigableHttpUrl(view.webContents.getURL())) {
+      if (Log) {
+        Log.info(`会话 loadURL 无效但当前页仍可用，保留原页面 cardId=${cardId}`);
+      }
+      return { ok: true, url: view.webContents.getURL() };
+    }
     if (Log) {
       Log.error(`会话页面加载失败#2 cardId=${cardId} url=${url}: 落到无效地址 ${currentUrl}`);
     }

@@ -248,15 +248,33 @@ function isHttpUrl(url) {
   return /^https?:\/\//i.test(String(url || ''));
 }
 
+function isUsableSessionPageUrl(url) {
+  const u = String(url || '').trim();
+  if (!isHttpUrl(u)) return false;
+  if (u.startsWith('chrome-error://') || u === 'about:blank') return false;
+  return true;
+}
+
 function bindSessionNetworkErrorPage(view, cardId) {
   const wc = view.webContents;
   wc.__chat365LastGoodUrl = '';
   wc.on('did-navigate', (_event, url) => {
     if (isHttpUrl(url)) wc.__chat365LastGoodUrl = url;
   });
+  wc.on('did-finish-load', () => {
+    if (wc.isDestroyed()) return;
+    if (isUsableSessionPageUrl(wc.getURL())) {
+      wc.__chat365HasStablePage = true;
+    }
+  });
   wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
-    const failedUrl = String(validatedURL || '').startsWith('chrome-error://') ? '' : validatedURL;
+    const validated = String(validatedURL || '');
+    if (validated.startsWith('data:text/html')) return;
+    // 已在正常 http(s) 页面上（含加载到一半仍停留该 URL）：勿用错误页覆盖
+    const currentUrl = wc.getURL();
+    if (isUsableSessionPageUrl(currentUrl) || wc.__chat365HasStablePage) return;
+    const failedUrl = validated.startsWith('chrome-error://') ? '' : validatedURL;
     wc.loadURL(buildNetworkErrorPageDataUrl({
       retryUrl: failedUrl,
       backUrl: view.__chat365_platform_url || wc.__chat365LastGoodUrl,
