@@ -478,29 +478,30 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     timezoneCustom: dbConfig.timezone_custom || null,
     bluetoothCustom: dbConfig.bluetooth_custom || null
   };
+  if(false){ //修改ua，不显示electron和chat365信息==》导致文，被google登录识别到，提示不安全浏览器！！
+      //===>先禁用，后续再调试
+      const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
+        view.webContents,
+        dbConfig,
+        cardId
+      );
+      Log.info(
+        uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
+        cardId,
+        resolvedUserAgent,
+        `[语言] ${locale.preset || locale.acceptLanguages}`
+      );
 
-  const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
-    view.webContents,
-    dbConfig,
-    cardId
-  );
-  Log.info(
-    uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
-    cardId,
-    resolvedUserAgent,
-    `[语言] ${locale.preset || locale.acceptLanguages}`
-  );
-
-  const pageScript = buildSessionPageScript(
-    resolvedUserAgent,
-    config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
-    locale
-  );
-  bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
-  if (config.fingerprintSwitch) {
-    Log.info('会话指纹保护已启用');
+      const pageScript = buildSessionPageScript(
+        resolvedUserAgent,
+        config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
+        locale
+      );
+      bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
+      if (config.fingerprintSwitch) {
+        Log.info('会话指纹保护已启用');
+      }
   }
-
   if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
     await applyProxySettings(view.webContents, config, Log);
     Log.info('代理配置已应用:', { proxyType: config.proxyType, host: config.host, port: config.port, username: config.username });
