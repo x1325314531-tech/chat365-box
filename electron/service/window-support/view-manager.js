@@ -28,7 +28,6 @@ const {
   bindSessionPageScripts,
   mountMinimalSessionUserAgent,
 } = require('../../utils/userAgentWorkerPreload');
-
 function resizeView(mainWin, view, layout = {}) {
   if (!(mainWin && view)) {
     return;
@@ -411,12 +410,34 @@ async function setCookies(webContents, cookie, targetUrl, Log) {
 
   Log.info(`Cookies 设置完成: 成功 ${successCount}/${cookieItems.length}`);
 }
-
+/** Google 系域名：不修改 UA（OAuth 校验极严） */
+const GOOGLE_HOST_RE = /(^|\.)google\.[a-z.]{2,}$/i;
+function isGooglePlatformUrl(platformUrl) {
+  const raw = String(platformUrl || '').trim();
+  if (!raw) return false;
+  try {
+    const href = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    return GOOGLE_HOST_RE.test(new URL(href).hostname.toLowerCase());
+  } catch (_) {
+    return false;
+  }
+}
 async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
   const view = app.viewsMap.get(cardId);
   if (!view || !view.webContents) {
     Log.error('无效的 view 对象，无法加载配置');
     return;
+  }
+  // 平台链接：优先 view 挂载值，其次 cards 表
+  let platformUrl = String(view.__chat365_platform_url || '').trim();
+  if (!platformUrl) {
+    try {
+      const card = await app.sdb.selectOne('cards', { card_id: cardId });
+      platformUrl = String(card?.platform_url || '').trim();
+      if (platformUrl) {
+        view.__chat365_platform_url = platformUrl;
+      }
+    } catch (_) {}
   }
 
   const dbConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
@@ -479,33 +500,40 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     timezoneCustom: dbConfig.timezone_custom || null,
     bluetoothCustom: dbConfig.bluetooth_custom || null
   };
-  if(false){ //修改ua，不显示electron和chat365信息==》导致文，被google登录识别到，提示不安全浏览器！！
-      //===>先禁用，后续再调试
-      const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
-        view.webContents,
-        dbConfig,
-        cardId
-      );
-      Log.info(
-        uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
-        cardId,
-        resolvedUserAgent,
-        `[语言] ${locale.preset || locale.acceptLanguages}`
-      );
-
-      const pageScript = buildSessionPageScript(
-        resolvedUserAgent,
-        config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
-        locale
-      );
-      bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
-      if (config.fingerprintSwitch) {
-        Log.info('会话指纹保护已启用');
-      }
-  } else {//避免google登录，TIKTOK登录，WHASAPP异常
-    // 仅 HTTP 层 UA（真实 Chromium 版本），不注入 navigator 脚本，避免 Google/TikTok 报不安全浏览器
+  /*
+    1. 不显示设置ua，whatsapp会提醒【版本太低】
+    2. 设置ua（不管有没有含worker），google会提醒【浏览器不安全】
+    3. 设置高级ua(worker)，tiktok【登录有异常】，提示：webapp-desktop.ffd98fe6.js:1 Login: account-api error: [7] 访问太频繁。
+  */
+  if (isGooglePlatformUrl(platformUrl)) {// google 校验非常严格，会提醒浏览器不安全，因此不设置 UA
+    Log.info('[UA] Google 平台，跳过 UA 修改:', cardId, platformUrl);
+    return;
+  } else if (true) {// 常规修改 UA（不含 worker preload）
     const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig);
-    Log.info('[UA] 使用最小默认配置（真实 Chromium 版本）:', cardId, minimalUa);
+    Log.info('[UA] 最小配置（真实 Chromium）:', cardId, platformUrl, minimalUa);
+  } else {
+    const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
+      view.webContents,
+      dbConfig,
+      cardId
+    );
+    Log.info(
+      uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
+      cardId,
+      platformUrl,
+      resolvedUserAgent,
+      `[语言] ${locale.preset || locale.acceptLanguages}`
+    );
+
+    const pageScript = buildSessionPageScript(
+      resolvedUserAgent,
+      config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
+      locale
+    );
+    bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
+    if (config.fingerprintSwitch) {
+      Log.info('会话指纹保护已启用');
+    }
   }
   if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
     await applyProxySettings(view.webContents, config, Log);

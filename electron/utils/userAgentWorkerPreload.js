@@ -93,6 +93,7 @@ function mountSessionUserAgent(webContents, ua, cardId, locale) {
 /**
  * 最小 UA 挂载：仅 HTTP 层（session / webContents），不注入页面或 Worker 脚本。
  * Chrome 版本与内嵌 Chromium 一致，供 WhatsApp 等站点版本检测；避免完整伪装触发 Google/TikTok 拦截。
+ * 注入Worker 脚本，TK有问题！！！
  */
 function mountMinimalSessionUserAgent(webContents, dbConfig) {
   if (!webContents || webContents.isDestroyed()) {
