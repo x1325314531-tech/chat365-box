@@ -34,6 +34,7 @@
         platform="Instagram"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
+        :script-guide-visible="scriptGuideVisible"
         :session-chat-id="sessionChatIdFromUrl"
         :session-key="sessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
@@ -89,6 +90,22 @@
     </div>
 
     <div
+      v-if="scriptGuideVisible"
+      class="script-guide-drawer-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <ScriptGuide
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="sessionChatIdFromUrl"
+        :app-user-id="instagramUserIdFromWebview"
+        :guide-tip-title="guideTipTitleByConversation"
+        platform="Instagram"
+        @close="scriptGuideVisible = false"
+      />
+    </div>
+
+    <div
       v-if="isVisibleForTranslateSetting"
       class="drawer-right-translate-setting-container"
       :style="{ order: isMaximized ? 1 : 3 }"
@@ -116,7 +133,9 @@ import SessionSettings from '@/views/components/SessionSettings.vue';
 import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import UserPersonaMessenger from "@/views/drawerRight/UserPersona/UserPersonaMessenger.vue";
+import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
+import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 
 const { t } = useI18n();
@@ -129,6 +148,7 @@ const isPlacedTop = ref(false);
 const rightSidebarRef = ref(null);
 const isVisibleForTranslateSetting = ref(false);
 const personaDrawerVisible = ref(false);
+const scriptGuideVisible = ref(false);
 const currentCardId = ref('');
 const isMaximized = ref(false);
 const drawerTranslateSettingTarget = ref('send');
@@ -152,6 +172,23 @@ const onSidebarDebugUnlockClick = () => {
 
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
+const guideTipTitleByConversation = ref({});
+const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
+  platform: 'Instagram',
+  ctxName: '__chat365_instagram_ctx',
+  guideTipTitleByConversation,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentConversationId: () => sessionChatIdFromUrl.value,
+  getCurrentAppUserId: () => instagramUserIdFromWebview.value
+});
+
+const handleScriptGuideMainPush = (_event, payload) => {
+  if (String(payload?.platform || '').toLowerCase() !== 'instagram') return;
+  console.log(LOG_PREFIX, 'script-guide-main-push:', payload);
+  if (payload?.action === 'persona-auto-reply-unread') {
+    handlePersonaAutoReplyPush(payload);
+  }
+};
 
 const showSystemDialog = async (title, text) => {
   try {
@@ -594,6 +631,7 @@ const syncActiveChatId = async () => {
 
 const initInstagramSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
+  scriptGuideVisible.value = false;
   isVisibleForTranslateSetting.value = false;
   aiDrawerNavNonce.value += 1;
   drawerTranslateSettingTarget.value = 'send';
@@ -623,6 +661,7 @@ const handleOpenDrawer = async (id) => {
     if (nextVisible) {
       await syncActiveChatId();
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
     isVisibleForTranslateSetting.value = nextVisible;
   } else if (id === 'persona') {
@@ -631,8 +670,18 @@ const handleOpenDrawer = async (id) => {
       await syncActiveChatId();
       await syncThreadFromActiveWebviewForPersona();
       isVisibleForTranslateSetting.value = false;
+      scriptGuideVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
+  } else if (id === 'script-guide') {
+    const nextVisible = !scriptGuideVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      await syncThreadFromActiveWebviewForPersona();
+      personaDrawerVisible.value = false;
+      isVisibleForTranslateSetting.value = false;
+    }
+    scriptGuideVisible.value = nextVisible;
   }
 };
 
@@ -707,6 +756,7 @@ onMounted(() => {
 
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
 
     drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
@@ -724,10 +774,11 @@ onMounted(() => {
   });
 
   ipc.on('webview-url-changed', handleWebUrlChanged);
+  ipc.on('script-guide-main-push', handleScriptGuideMainPush);
 });
 
-watch([isVisibleForTranslateSetting, personaDrawerVisible], ([aiVis, personaVis]) => {
-  const isAnyDrawerOpen = aiVis || personaVis;
+watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], ([aiVis, personaVis, scriptVis]) => {
+  const isAnyDrawerOpen = aiVis || personaVis || scriptVis;
   const reservedWidth = isAnyDrawerOpen ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH : RIGHT_SIDEBAR_WIDTH;
   ipc
     .invoke('controller.window.setRightOverlayWidth', { width: reservedWidth })
@@ -742,6 +793,7 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
   ipc.removeListener('webview-url-changed', handleWebUrlChanged);
+  ipc.removeListener('script-guide-main-push', handleScriptGuideMainPush);
 });
 </script>
 
@@ -867,6 +919,7 @@ onBeforeUnmount(() => {
 }
 
 .persona-drawer-container,
+.script-guide-drawer-container,
 .drawer-right-translate-setting-container {
   width: 330px;
   height: 100%;

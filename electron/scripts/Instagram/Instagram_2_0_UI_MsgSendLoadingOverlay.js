@@ -78,7 +78,7 @@
       box-sizing: border-box;
     `;
 
-    const show = () => {
+    const show = (text) => {
       const mountRoot = getOverlayMountRoot();
       if (!mountRoot) return;
       try {
@@ -98,7 +98,7 @@
       // 每次显示都移动到最后，确保盖住 Instagram 后续重渲染出的表情和发送按钮。
       mountRoot.appendChild(floatDiv);
       floatDiv.style.cssText = OVERLAY_STYLE;
-      floatDiv.innerText = '翻译中...';
+      floatDiv.innerText = String(text || '翻译中...');
       floatDiv.style.display = 'flex';
     };
 
@@ -139,10 +139,10 @@
       }, hideDelayMs);
     };
 
-    const beginSession = () => {
+    const beginSession = (text) => {
       token++;
       clearTimers();
-      show();
+      show(text);
       const sessionToken = token;
       maxTimer = window.setTimeout(() => {
         maxTimer = null;
