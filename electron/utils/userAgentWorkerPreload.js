@@ -24,6 +24,8 @@ const {
   resolveSessionLocale,
   resolveLocaleFromDbConfig,
   buildSessionPageScript,
+  buildDefaultDesktopUserAgent,
+  normalizeUserAgentForChromium,
 } = require('./userAgentClientHints');
 
 /** Worker preload 脚本临时目录（按 cardId 分文件） */
@@ -89,6 +91,27 @@ function mountSessionUserAgent(webContents, ua, cardId, locale) {
 }
 
 /**
+ * 最小 UA 挂载：仅 HTTP 层（session / webContents），不注入页面或 Worker 脚本。
+ * Chrome 版本与内嵌 Chromium 一致，供 WhatsApp 等站点版本检测；避免完整伪装触发 Google/TikTok 拦截。
+ */
+function mountMinimalSessionUserAgent(webContents, dbConfig) {
+  if (!webContents || webContents.isDestroyed()) {
+    return '';
+  }
+  const osHint = String(dbConfig?.os ?? '').trim();
+  const ua = normalizeUserAgentForChromium(buildDefaultDesktopUserAgent(osHint), { osHint });
+  const locale = resolveLocaleFromDbConfig(dbConfig);
+
+  const ses = webContents.session;
+  if (ses) {
+    ses.setUserAgent(ua, locale.acceptLanguages);
+  }
+  webContents.setUserAgent(ua);
+  app.userAgentFallback = ua;
+  return ua;
+}
+
+/**
  * 统一应用会话 UA + 语言（HTTP Accept-Language + 页面/Worker navigator.language）。
  * @param {import('electron').WebContents} webContents
  * @param {object} dbConfig card_config 一行
@@ -133,6 +156,7 @@ function bindSessionPageScripts(view, pageScript, Log, label = '会话页面') {
 module.exports = {
   registerWorkerUserAgentPreload,
   mountSessionUserAgent,
+  mountMinimalSessionUserAgent,
   applySessionUserAgent,
   bindSessionPageScripts,
   buildSessionPageScript,

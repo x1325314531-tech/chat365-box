@@ -26,6 +26,7 @@ const {
   applySessionUserAgent,
   buildSessionPageScript,
   bindSessionPageScripts,
+  mountMinimalSessionUserAgent,
 } = require('../../utils/userAgentWorkerPreload');
 
 function resizeView(mainWin, view, layout = {}) {
@@ -501,6 +502,10 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
       if (config.fingerprintSwitch) {
         Log.info('会话指纹保护已启用');
       }
+  } else {//避免google登录，TIKTOK登录，WHASAPP异常
+    // 仅 HTTP 层 UA（真实 Chromium 版本），不注入 navigator 脚本，避免 Google/TikTok 报不安全浏览器
+    const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig);
+    Log.info('[UA] 使用最小默认配置（真实 Chromium 版本）:', cardId, minimalUa);
   }
   if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
     await applyProxySettings(view.webContents, config, Log);
