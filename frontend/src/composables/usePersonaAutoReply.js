@@ -1,0 +1,462 @@
+import { ipc } from '@/utils/ipcRenderer';
+import { post } from '@/utils/request';
+
+const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
+const PERSONA_GUIDE_NON_REPLY_TIPS = {
+  age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
+};
+
+Object.assign(PERSONA_GUIDE_NON_REPLY_TIPS, {
+  normal: '模型主动选择不回复',
+  probe: '探针防御不回复',
+  llm_error: '生成 LLM 重试后仍失败',
+  timeout: '图执行整体超时',
+  error: '其他系统异常',
+  no_pending: '无新增待回复消息——history 末尾全为 assistant，多由前端轮询/重发把 AI 自身回复回灌历史导致，不应再回复'
+});
+
+const normalizeText = (value) => String(value || '').trim();
+
+const delay = (ms = 0) => new Promise((resolve) => {
+  window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
+});
+
+const normalizeScriptGuidePhone = (value) => {
+  const text = normalizeText(value);
+  const digits = text.replace(/\D/g, '');
+  return text.startsWith('+') && digits ? `+${digits}` : digits;
+};
+
+const isValidScriptGuidePhone = (value) =>
+  /^\+[1-9]\d{6,14}$/.test(normalizeScriptGuidePhone(value));
+
+const getLocalAccountCacheId = () => {
+  try {
+    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+    return normalizeText(userInfo.accountId || userInfo.id || userInfo.userId) || 'default_account';
+  } catch (_) {
+    return 'default_account';
+  }
+};
+
+const parseScriptGuidePersonaConfig = (raw) => {
+  if (!raw) return null;
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (_) {
+    return null;
+  }
+};
+
+const formatPersonaHistory = (list) => {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((item) => ({
+      type: item?.type === 'assistant' ? 'assistant' : 'user',
+      content: normalizeText(item?.content)
+    }))
+    .filter((item) => item.content);
+};
+
+const extractPersonaGuideSuggestions = (data) => {
+  if (!data) return [];
+  if (typeof data === 'string') return data.trim() ? [data.trim()] : [];
+  if (Array.isArray(data)) {
+    return data
+      .map((item) => (typeof item === 'string' ? item : item?.content))
+      .map((text) => normalizeText(text))
+      .filter(Boolean);
+  }
+  if (Array.isArray(data.replies) && data.replies.length > 0) {
+    return data.replies
+      .slice()
+      .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
+      .map((item) => normalizeText(item?.content))
+      .filter(Boolean);
+  }
+  if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+    return data.suggestions
+      .map((item) => (typeof item === 'string' ? item : item?.content))
+      .map((text) => normalizeText(text))
+      .filter(Boolean);
+  }
+  const content = normalizeText(data.content);
+  return content ? [content] : [];
+};
+
+const extractPersonaGuideReplyQueue = (data) => {
+  if (!data || data.shouldReply === false) return [];
+  if (Array.isArray(data.replies) && data.replies.length > 0) {
+    return data.replies
+      .slice()
+      .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
+      .map((item) => {
+        const delayMs = Math.max(0, Number(item?.delayMs) || 0);
+        const typingMs = Math.max(0, Number(item?.typingMs) || 0);
+        return {
+          content: normalizeText(item?.content),
+          delayMs,
+          typingMs,
+          totalDuration: Math.max(0, Number(item?.totalDuration) || delayMs + typingMs)
+        };
+      })
+      .filter((item) => item.content);
+  }
+  return extractPersonaGuideSuggestions(data).map((content) => {
+    const delayMs = Math.max(0, Number(data?.delayMs) || 0);
+    const typingMs = Math.max(0, Number(data?.typingMs) || 0);
+    return {
+      content,
+      delayMs,
+      typingMs,
+      totalDuration: delayMs + typingMs
+    };
+  });
+};
+
+export const sendPersonaTextToPlatform = async ({
+  cardId,
+  text,
+  typingMs,
+  totalDuration,
+  ctxName,
+  fallbackSenders = []
+}) => {
+  const targetCardId = normalizeText(cardId);
+  const content = normalizeText(text);
+  const contextName = normalizeText(ctxName);
+  if (!targetCardId || !content || !contextName) {
+    return { status: false, message: 'empty cardId, content or ctxName' };
+  }
+
+  const code = `
+    (() => Promise.resolve().then(async () => {
+      const ctx = window[${JSON.stringify(contextName)}];
+      if (!ctx) return { ok: false, message: 'platform ctx missing' };
+      const fallbackNames = ${JSON.stringify(fallbackSenders)};
+      let send = typeof ctx.sendChat365PersonaText === 'function' ? ctx.sendChat365PersonaText : null;
+      let useGenericSignature = !!send;
+      if (!send) {
+        for (const name of fallbackNames) {
+          if (typeof ctx[name] === 'function') {
+            send = ctx[name];
+            break;
+          }
+        }
+      }
+      if (typeof send !== 'function') return { ok: false, message: 'persona sender missing' };
+      const typingMs = ${Math.max(0, Number(typingMs) || 0)};
+      const totalDuration = ${Math.max(0, Number(totalDuration) || 0)};
+      const ok = useGenericSignature
+        ? await send(${JSON.stringify(content)}, { typingMs, totalDuration })
+        : await send(${JSON.stringify(content)}, typingMs, totalDuration);
+      return { ok: !!ok };
+    }).catch((error) => ({
+      ok: false,
+      message: error?.message || String(error)
+    })))();
+  `;
+
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    chatId: targetCardId,
+    code
+  });
+  if (!result?.status || result?.data?.ok === false) {
+    console.warn('[personaAutoReply] send persona guide reply failed:', result);
+  }
+  return result;
+};
+
+export const usePersonaAutoReply = ({
+  platform,
+  ctxName,
+  guideTipTitleByConversation,
+  getCurrentCardId,
+  getCurrentConversationId,
+  getCurrentAppUserId,
+  sendTextToPlatform,
+  fallbackSenders = []
+}) => {
+  const platformName = normalizeText(platform);
+  const pendingPersonaAutoReplyChatIds = new Set();
+  const personaGuideNonReplyTipAt = new Map();
+
+  const buildScriptGuideCacheKey = (accountId, conversationId, userId = '') => {
+    const parts = [
+      SCRIPT_GUIDE_CACHE_PREFIX,
+      platformName || 'default_platform',
+      normalizeText(accountId) || getLocalAccountCacheId()
+    ];
+    const normalizedUserId = normalizeText(userId);
+    if (normalizedUserId) parts.push(normalizedUserId);
+    parts.push(normalizeText(conversationId) || 'default_session');
+    return parts.join(':');
+  };
+
+  const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
+    try {
+      const raw = localStorage.getItem(buildScriptGuideCacheKey(accountId, conversationId, userId));
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const readScriptGuidePersonaConfigFromDb = async (accountId, conversationId, userId = '') => {
+    const legacyCacheKey = buildScriptGuideCacheKey(userId || accountId, conversationId);
+    const cacheKeys = [
+      buildScriptGuideCacheKey(accountId, conversationId, userId),
+      legacyCacheKey
+    ].filter((key, index, list) => key && list.indexOf(key) === index);
+    try {
+      for (const cacheKey of cacheKeys) {
+        const row = await ipc.invoke('db-get', {
+          tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+          conditions: { config_key: cacheKey }
+        });
+        const cache = parseScriptGuidePersonaConfig(row?.config_json);
+        if (cache) {
+          return {
+            cache,
+            accountId: normalizeText(row?.user_id || userId || accountId),
+            cacheKey
+          };
+        }
+      }
+      return null;
+    } catch (error) {
+      console.warn('[personaAutoReply] read script guide cache from session.db failed:', error);
+      return null;
+    }
+  };
+
+  const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversationId) => {
+    const normalizedConversationId = normalizeText(conversationId);
+    if (!normalizedConversationId) return { cache: null, accountId: '', cacheKey: '' };
+
+    const currentAppUserId = normalizeText(getCurrentAppUserId?.());
+    const seen = new Set();
+    const accounts = accountCandidates
+      .concat([currentAppUserId, getLocalAccountCacheId()])
+      .map((item) => normalizeText(item))
+      .filter((item) => item && !seen.has(item) && seen.add(item));
+    const localAccountId = getLocalAccountCacheId();
+
+    for (const userId of accounts) {
+      const result = await readScriptGuidePersonaConfigFromDb(localAccountId, normalizedConversationId, userId);
+      if (result?.cache) return result;
+    }
+
+    for (const accountId of accounts) {
+      const result = await readScriptGuidePersonaConfigFromDb(accountId, normalizedConversationId);
+      if (result?.cache) return result;
+    }
+
+    try {
+      const rows = await ipc.invoke('db-get-all', {
+        tableName: SCRIPT_GUIDE_CONFIG_TABLE
+      });
+      const row = Array.isArray(rows)
+        ? rows
+          .filter((item) => (
+            normalizeText(item?.platform) === platformName
+            && normalizeText(item?.session_id) === normalizedConversationId
+            && parseScriptGuidePersonaConfig(item?.config_json)
+          ))
+          .sort((a, b) => Number(b?.updated_at || 0) - Number(a?.updated_at || 0))[0]
+        : null;
+      if (row) {
+        const cache = parseScriptGuidePersonaConfig(row.config_json);
+        return {
+          cache,
+          accountId: normalizeText(row.user_id || row.account_id),
+          cacheKey: normalizeText(row.config_key)
+        };
+      }
+    } catch (error) {
+      console.warn('[personaAutoReply] scan script guide cache from session.db failed:', error);
+    }
+
+    for (const userId of accounts) {
+      const cache = readScriptGuidePersonaConfig(localAccountId, normalizedConversationId, userId);
+      if (cache) {
+        return {
+          cache,
+          accountId: userId,
+          cacheKey: buildScriptGuideCacheKey(localAccountId, normalizedConversationId, userId)
+        };
+      }
+    }
+
+    for (const accountId of accounts) {
+      const cache = readScriptGuidePersonaConfig(accountId, normalizedConversationId);
+      if (cache) {
+        return {
+          cache,
+          accountId,
+          cacheKey: buildScriptGuideCacheKey(accountId, normalizedConversationId)
+        };
+      }
+    }
+
+    const keySuffix = `:${normalizedConversationId}`;
+    const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const cacheKey = normalizeText(localStorage.key(i));
+      if (!cacheKey.startsWith(keyPrefix) || !cacheKey.endsWith(keySuffix)) continue;
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        const cache = raw ? JSON.parse(raw) : null;
+        if (!cache) continue;
+        const accountId = cacheKey.slice(keyPrefix.length, -keySuffix.length);
+        return { cache, accountId, cacheKey };
+      } catch (_) {}
+    }
+
+    return { cache: null, accountId: accounts[0] || getLocalAccountCacheId(), cacheKey: '' };
+  };
+
+  const getPersonaGuideNonReplyTip = (data) => {
+    const reason = normalizeText(data?.nonReplyReason);
+    return PERSONA_GUIDE_NON_REPLY_TIPS[reason] || '';
+  };
+
+  const clearPersonaGuideTipTitle = (conversationId = '') => {
+    const normalizedConversationId = normalizeText(conversationId);
+    const tipRef = guideTipTitleByConversation;
+    if (!normalizedConversationId || !tipRef?.value?.[normalizedConversationId]) return;
+    const next = { ...tipRef.value };
+    delete next[normalizedConversationId];
+    tipRef.value = next;
+  };
+
+  const showPersonaGuideNonReplyTip = (data, conversationId = '', key = '') => {
+    const reason = normalizeText(data?.nonReplyReason);
+    if (!reason) {
+      clearPersonaGuideTipTitle(conversationId);
+      return false;
+    }
+
+    const tip = getPersonaGuideNonReplyTip(data);
+    if (!tip) return false;
+
+    const normalizedConversationId = normalizeText(conversationId);
+    const dedupeKey = [platformName, reason, key].filter(Boolean).join(':') || reason || tip;
+    const now = Date.now();
+    if (now - (personaGuideNonReplyTipAt.get(dedupeKey) || 0) < 10000) return true;
+
+    personaGuideNonReplyTipAt.set(dedupeKey, now);
+    if (personaGuideNonReplyTipAt.size > 20) {
+      for (const [itemKey, itemTime] of personaGuideNonReplyTipAt) {
+        if (now - itemTime > 60000) personaGuideNonReplyTipAt.delete(itemKey);
+      }
+    }
+    if (normalizedConversationId && guideTipTitleByConversation?.value) {
+      guideTipTitleByConversation.value = {
+        ...guideTipTitleByConversation.value,
+        [normalizedConversationId]: tip
+      };
+    }
+    return true;
+  };
+
+  const sendReply = async ({ cardId, text, typingMs, totalDuration }) => {
+    if (typeof sendTextToPlatform === 'function') {
+      return sendTextToPlatform({ cardId, text, typingMs, totalDuration });
+    }
+    return sendPersonaTextToPlatform({
+      cardId,
+      text,
+      typingMs,
+      totalDuration,
+      ctxName,
+      fallbackSenders
+    });
+  };
+
+  const handlePersonaAutoReplyPush = async (payload = {}) => {
+    const payloadPlatform = normalizeText(payload.platform);
+    if (payloadPlatform && payloadPlatform.toLowerCase() !== platformName.toLowerCase()) return;
+
+    const conversationId = normalizeText(
+      payload.conversationId || payload.chatId || getCurrentConversationId?.()
+    );
+    const cardId = normalizeText(payload.cardId || getCurrentCardId?.());
+    const payloadAccountId = normalizeText(payload.userId);
+    const currentAccountId = normalizeText(getCurrentAppUserId?.());
+    const localAccountId = getLocalAccountCacheId();
+    const { cache, accountId, cacheKey } = await resolveScriptGuidePersonaConfig(
+      [payloadAccountId, currentAccountId, localAccountId],
+      conversationId
+    );
+    const pendingKey = [
+      platformName,
+      cardId || 'no_card',
+      accountId || payloadAccountId || currentAccountId || localAccountId,
+      conversationId
+    ].join(':');
+    if (!conversationId || pendingPersonaAutoReplyChatIds.has(pendingKey)) return;
+
+    if (!cache || cache.autoReply !== true) {
+      console.log('[personaAutoReply] cache miss:', {
+        platform: platformName,
+        conversationId,
+        cardId,
+        payloadAccountId,
+        currentAccountId,
+        localAccountId
+      });
+      return;
+    }
+
+    const personaId = normalizeText(cache.selectedPersonaId);
+    const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
+    if (!personaId || !isValidScriptGuidePhone(whatsappNum)) return;
+
+    pendingPersonaAutoReplyChatIds.add(pendingKey);
+    try {
+      const params = {
+        appId: platformName,
+        appUserId: accountId || 'default_user',
+        appSessionId: conversationId,
+        whatsappNum,
+        personaId,
+        targetLanguage: normalizeText(cache.targetLanguage) || 'en',
+        history: formatPersonaHistory(payload.history)
+      };
+
+      console.log('[personaAutoReply] request:', { params, cacheKey, pendingKey });
+      const res = await post('/app/agentChat/personaGuide', params, { showError: false });
+      if (!res || res.code !== 200) return;
+      if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) return;
+      const replyQueue = extractPersonaGuideReplyQueue(res.data);
+      if (!replyQueue.length || !cardId) return;
+
+      for (const reply of replyQueue) {
+        await delay(reply.delayMs);
+        const latestConfig = await resolveScriptGuidePersonaConfig(
+          [payloadAccountId, currentAccountId, localAccountId],
+          conversationId
+        );
+        if (latestConfig?.cache?.autoReply !== true) return;
+        await sendReply({
+          cardId,
+          text: reply.content,
+          typingMs: reply.typingMs,
+          totalDuration: reply.totalDuration
+        });
+      }
+    } catch (error) {
+      console.error('[personaAutoReply] auto reply failed:', error);
+    } finally {
+      window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
+    }
+  };
+
+  return {
+    handlePersonaAutoReplyPush,
+    resolveScriptGuidePersonaConfig,
+    clearPersonaGuideTipTitle
+  };
+};

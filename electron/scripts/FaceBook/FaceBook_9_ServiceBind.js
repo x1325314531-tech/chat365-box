@@ -13,7 +13,7 @@
     const content = String(text || '').trim();
     if (!content) return false;
     if (typeof ctx.sendFacebookNativeComposerText === 'function') {
-      return ctx.sendFacebookNativeComposerText(content, typingMs);
+      return ctx.sendFacebookNativeComposerText(content, typingMs, totalDuration);
     }
     const initialSendBtn = ctx.getElement_ChatSendBtn?.();
     const composer = ctx.getFacebookComposerElement?.(initialSendBtn) || ctx.getElement_ChatInput?.();
@@ -44,6 +44,8 @@
   };
 
   ctx.sendFacebookPlainTextMessage = sendFacebookPlainTextMessage;
+  ctx.sendChat365PersonaText = async (text, options = {}) =>
+    sendFacebookPlainTextMessage(text, options?.typingMs, options?.totalDuration);
   ctx.applyFacebookDraftText = applyFacebookDraftText;
 
   let servicesStarted = false;

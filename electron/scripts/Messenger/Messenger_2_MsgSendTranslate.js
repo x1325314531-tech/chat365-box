@@ -131,11 +131,11 @@
     getElement_ChatInput()?.removeAttribute(MESSENGER_COMPOSER_SUPPRESS_ATTR);
   };
 
-  const beginSendTranslateLoadingSession = () => {
+  const beginSendTranslateLoadingSession = (text, { suppressText = true } = {}) => {
     sendTranslateBlockDepth++;
     sendTranslateBlockUntil = 0;
-    suppressComposerTextVisible();
-    sendTranslateLoadingOverlay.beginSession();
+    if (suppressText) suppressComposerTextVisible();
+    sendTranslateLoadingOverlay.beginSession(text);
   };
   const endSendTranslateLoadingSession = () => {
     sendTranslateBlockDepth = Math.max(0, sendTranslateBlockDepth - 1);
@@ -347,6 +347,103 @@
   };
 
   // 直发模式：写入译文成功后立即触发发送。
+  const splitTextForNativeTyping = (text) => {
+    try {
+      if (typeof Intl?.Segmenter === 'function') {
+        return Array.from(
+          new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(String(text || '')),
+          (item) => item.segment,
+        );
+      }
+    } catch (_) {}
+    return Array.from(String(text || ''));
+  };
+
+  const dispatchNativeComposerInput = (composer, text, inputType = 'insertText') => {
+    try {
+      composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: text, inputType }));
+    } catch (_) {}
+    try {
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType }));
+    } catch (_) {}
+  };
+
+  const insertNativeComposerText = (composer, text) => {
+    const chunk = String(text || '');
+    if (!chunk) return true;
+    try {
+      if (document.execCommand('insertText', false, chunk)) return true;
+    } catch (_) {}
+    try {
+      const sel = window.getSelection();
+      const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
+      if (range) {
+        range.deleteContents();
+        range.insertNode(document.createTextNode(chunk));
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        composer.appendChild(document.createTextNode(chunk));
+      }
+      dispatchNativeComposerInput(composer, chunk, 'insertText');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const clearNativeComposerText = async (composer) => {
+    if (!composer) return false;
+    try {
+      composer.focus();
+      const range = document.createRange();
+      range.selectNodeContents(composer);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      try {
+        document.execCommand('selectAll', false, null);
+      } catch (_) {}
+      try {
+        document.execCommand('delete', false, null);
+      } catch (_) {}
+      dispatchNativeComposerInput(composer, '', 'deleteContent');
+      await delay(30);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const typeMessengerComposerText = async (composer, text, { totalTypingMs = 0 } = {}) => {
+    const expected = normalizeComposerText(text);
+    if (!expected || !composer) return false;
+    const letters = splitTextForNativeTyping(expected);
+    const safeTotalTypingMs = Math.max(0, Number(totalTypingMs) || 0);
+    const perLetterDelayMs = letters.length > 1
+      ? Math.max(18, Math.min(180, Math.floor(safeTotalTypingMs / letters.length)))
+      : 0;
+
+    await clearNativeComposerText(composer);
+    composer.focus();
+    ctx.focusMessengerComposerCaretEnd?.(composer);
+
+    for (const letter of letters) {
+      if (!insertNativeComposerText(composer, letter)) return false;
+      ctx.focusMessengerComposerCaretEnd?.(composer);
+      if (perLetterDelayMs > 0) await delay(perLetterDelayMs);
+    }
+
+    await delay(80);
+    const current = normalizeComposerText(getMessengerComposerText(null));
+    if (current === expected || normalizeComposerTextLoose(current) === normalizeComposerTextLoose(expected)) return true;
+    await replaceMessengerComposerText(composer, expected);
+    await delay(80);
+    const fallbackCurrent = normalizeComposerText(getMessengerComposerText(null));
+    return fallbackCurrent === expected || normalizeComposerTextLoose(fallbackCurrent) === normalizeComposerTextLoose(expected);
+  };
+
   const sendTranslatedTextDirectly = async (
     sendBtnEl,
     composer,
@@ -569,6 +666,29 @@
   };
 
   /** 耗时日志中的正文摘要（与 WhatsApp 敏感拦截思路一致，便于排查）。 */
+  ctx.sendChat365PersonaText = async (text, options = {}) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const composer = getMessengerComposerElement?.() || getElement_ChatInput();
+    if (!composer) return false;
+    beginSendTranslateLoadingSession('AI 正在为您输入话术...', { suppressText: false });
+    try {
+      const typingDuration = Math.max(0, Number(options?.totalDuration || options?.typingMs) || 0);
+      const ready = await typeMessengerComposerText(composer, content, { totalTypingMs: typingDuration });
+      if (!ready) return false;
+      let sendBtn = null;
+      for (let i = 0; i < 16; i += 1) {
+        sendBtn = getElement_ChatSendBtn();
+        if (sendBtn) break;
+        await delay(80);
+      }
+      if (!sendBtn) return false;
+      return nativeComposerSend(sendBtn, content, { sourceText: content, skipReceiveCache: true });
+    } finally {
+      endSendTranslateLoadingSession();
+    }
+  };
+
   const truncateMessengerTimingContent = (text, maxLen = 160) => {
     const t = String(text || '').replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim();
     if (!t) return '（空）';

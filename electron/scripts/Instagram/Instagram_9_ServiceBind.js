@@ -5,6 +5,53 @@
   (window._state_instagram_ = window._state_instagram_ || {}).servicesBound = true;//序号1-9业务逻辑的固定代码
   const ipc = ctx.ipc;//序号1-9业务逻辑的固定代码
 
+  const setupScriptGuideAutoReply = () => {
+    if (ctx.scriptGuideAutoReply?.started) return;
+    let last = { conversationId: '', signature: '' };
+    const safeText = (value) => String(value == null ? '' : value).trim();
+    const getHistory = () => {
+      const list = ctx.getLatestConversationMessageTexts?.(10, {
+        filterPureEmoji: true,
+        filterPureNumber: false,
+      });
+      return Array.isArray(list) ? list.filter((item) => safeText(item?.content)) : [];
+    };
+    const tick = () => {
+      const conversationId = safeText(ctx.getContent_ChatId_CurrentChat?.());
+      if (!conversationId) {
+        last = { conversationId: '', signature: '' };
+        return;
+      }
+      const history = getHistory();
+      const signature = JSON.stringify(history);
+      if (last.conversationId !== conversationId) {
+        last = { conversationId, signature };
+        return;
+      }
+      if (!history.length || !signature || last.signature === signature) return;
+      last.signature = signature;
+      const latest = history[history.length - 1];
+      if (latest?.type !== 'user' || !safeText(latest?.content)) return;
+      ipc.send('script-guide-main-push', {
+        action: 'persona-auto-reply-unread',
+        source: 'current-chat-incoming',
+        platform: 'Instagram',
+        chatId: conversationId,
+        conversationId,
+        userId: safeText(ctx.getContent_UserId?.()),
+        friendId: safeText(ctx.getContent_FriendId_CurrentChat?.()),
+        friendName: safeText(ctx.getContent_FriendName_CurrentChat?.()),
+        history,
+      });
+    };
+    const timer = window.setInterval(tick, 1200);
+    ctx.scriptGuideAutoReply = {
+      started: true,
+      stop: () => window.clearInterval(timer)
+    };
+    tick();
+  };
+
   let servicesStarted = false;
   const startServices = () => {
     if (servicesStarted) return;
@@ -17,6 +64,7 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupInstagramFansSync?.();
+    setupScriptGuideAutoReply();
   }; 
 
   const startServicesWhenPageReady = () => {

@@ -1437,6 +1437,8 @@
       endSendTranslateLoadingSession();
     }
   };
+  ctx.sendChat365PersonaText = async (text, options = {}) =>
+    ctx.sendFacebookNativeComposerText(text, options?.typingMs, options?.totalDuration);
 
   ctx.showTypeSelector = showTypeSelector;
   ctx.applyDefaultFyTypeFromPlatform = applyDefaultFyTypeFromPlatform;

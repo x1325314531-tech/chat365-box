@@ -154,6 +154,7 @@ import drawerRightTranslateSetting from "@/views/drawerRight/drawerRightTranslat
 import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFaceBook.vue";
 import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
+import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
 import { post } from '@/utils/request';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
@@ -206,6 +207,15 @@ const PERSONA_GUIDE_NON_REPLY_TIPS = {
   age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
 };
 const guideTipTitleByConversation = ref({});
+const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
+  platform: 'FaceBook',
+  ctxName: '__chat365_fb_ctx',
+  guideTipTitleByConversation,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentConversationId: () => sessionChatIdFromUrl.value,
+  getCurrentAppUserId: () => messengerUserIdFromWebview.value,
+  fallbackSenders: ['sendFacebookPlainTextMessage', 'sendFacebookNativeComposerText']
+});
 const delay = (ms = 0) => new Promise((resolve) => {
   window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
 });
@@ -585,7 +595,7 @@ const handleScriptGuideMainPush = (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'facebook') return;
   console.log('[FaceBook.vue] script-guide-main-push:', payload);
   if (payload?.action === 'persona-auto-reply-unread') {
-    handleFacebookUnreadPersonaAutoReply(payload);
+    handlePersonaAutoReplyPush(payload);
   }
 };
 
