@@ -81,7 +81,7 @@
       .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(22,24,35,.35); color: #161823; text-align: left; margin-left: 8px; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; }
       .${RETRY_BTN_CLASS} { border: 0; cursor: pointer; border-radius: 999px; padding: 5px 9px; font-size: 12px; background: #161823; color: #fff; }
-      [${TRANS_TEXT_ATTR}]::after { content: attr(${TRANS_TEXT_ATTR}); display: block; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(22,24,35,.35); color: #161823; font-size: 12px; line-height: 1.42; word-break: break-word; opacity: .96; white-space: pre-wrap; }
+      [data-e2e="dm-new-message-text"][${TRANS_TEXT_ATTR}]::after { content: attr(${TRANS_TEXT_ATTR}); display: block; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(22,24,35,.35); color: #161823; font-size: 12px; line-height: 1.42; word-break: break-word; opacity: .96; white-space: pre-wrap; }
       [${TRANS_TEXT_ATTR}][${TRANS_DIR_ATTR}="outgoing"]::after { text-align: right; margin-right: 6px; }
       [${TRANS_TEXT_ATTR}][${TRANS_DIR_ATTR}="incoming"]::after { text-align: left; margin-left: 8px; }
       [${TRANS_RETRY_ATTR}="1"] { cursor: pointer; }
@@ -104,12 +104,23 @@
   };
 
   const resolveMessageTranslationHost = (messageItem) =>
-    messageItem?.querySelector?.('[data-e2e="dm-new-message-text"]')?.parentElement || messageItem;
+    messageItem?.querySelector?.('[data-e2e="dm-new-message-text"]') || messageItem;
+
+  const hasRenderedTranslation = (messageItem) =>
+    !!(
+      messageItem?.hasAttribute?.(TRANS_TEXT_ATTR) ||
+      messageItem?.querySelector?.(`[${TRANS_TEXT_ATTR}]`)
+    );
 
   const removeTranslationBlock = (messageItem) => {
     messageItem?.removeAttribute?.(TRANS_TEXT_ATTR);
     messageItem?.removeAttribute?.(TRANS_DIR_ATTR);
     messageItem?.removeAttribute?.(TRANS_RETRY_ATTR);
+    messageItem?.querySelectorAll?.(`[${TRANS_TEXT_ATTR}], [${TRANS_DIR_ATTR}], [${TRANS_RETRY_ATTR}]`).forEach((node) => {
+      node.removeAttribute(TRANS_TEXT_ATTR);
+      node.removeAttribute(TRANS_DIR_ATTR);
+      node.removeAttribute(TRANS_RETRY_ATTR);
+    });
     messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => {
       node.hidden = true;
       node.setAttribute('data-chat365-tiktok-msg-trans-hidden', '1');
@@ -118,18 +129,22 @@
 
   const insertTranslationBlock = (messageItem, host, realText, messageKey) => {
     const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
+    const target = host || resolveMessageTranslationHost(messageItem);
     messageItem.setAttribute(TRANS_KEY_ATTR, messageKey);
-    messageItem.setAttribute(TRANS_TEXT_ATTR, realText);
-    messageItem.setAttribute(TRANS_DIR_ATTR, direction);
-    messageItem.removeAttribute(TRANS_RETRY_ATTR);
+    target.setAttribute(TRANS_KEY_ATTR, messageKey);
+    target.setAttribute(TRANS_TEXT_ATTR, realText);
+    target.setAttribute(TRANS_DIR_ATTR, direction);
+    target.removeAttribute(TRANS_RETRY_ATTR);
   };
 
   const insertRetryBlock = (messageItem, host, messageKey, reasonText = '') => {
     const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
+    const target = host || resolveMessageTranslationHost(messageItem);
     messageItem.setAttribute(TRANS_KEY_ATTR, messageKey);
-    messageItem.setAttribute(TRANS_TEXT_ATTR, reasonText ? `${reasonText} / click to retry` : 'click to retry translate');
-    messageItem.setAttribute(TRANS_DIR_ATTR, direction);
-    messageItem.setAttribute(TRANS_RETRY_ATTR, '1');
+    target.setAttribute(TRANS_KEY_ATTR, messageKey);
+    target.setAttribute(TRANS_TEXT_ATTR, reasonText ? `${reasonText} / click to retry` : 'click to retry translate');
+    target.setAttribute(TRANS_DIR_ATTR, direction);
+    target.setAttribute(TRANS_RETRY_ATTR, '1');
     return;
     const wrapper = document.createElement('div');
     wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
@@ -162,7 +177,7 @@
   const renderMessageTranslationLine = async (messageItem, options = {}) => {
     if (!messageItem || !document.contains(messageItem)) return;
     if (options.force) removeTranslationBlock(messageItem);
-    else if (messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
+    else if (hasRenderedTranslation(messageItem)) return;
 
     const sourceText = getMsgItemText(messageItem);
     if (ctx.shouldSkipMessageText?.(sourceText)) return;
@@ -192,18 +207,18 @@
       if (myEpoch !== translateEpoch) return;
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) {
-        if (!document.contains(messageItem) || messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
+        if (!document.contains(messageItem) || hasRenderedTranslation(messageItem)) return;
         insertRetryBlock(messageItem, host, messageKey, res?.msg || '翻译失败');
         return;
       }
-      if (!document.contains(messageItem) || messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
+      if (!document.contains(messageItem) || hasRenderedTranslation(messageItem)) return;
       translationResultCache.set(messageKey, translated);
       completedTranslationKeys.add(messageKey);
       messageItem.setAttribute(TRANS_DONE_ATTR, '1');
       insertTranslationBlock(messageItem, host, translated, messageKey);
     } catch (err) {
       console.error('[TikTok_3_MsgListTranslate] message translation:', err);
-      if (!document.contains(messageItem) || messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
+      if (!document.contains(messageItem) || hasRenderedTranslation(messageItem)) return;
       insertRetryBlock(messageItem, host, messageKey, '翻译异常');
     } finally {
       translationPendingKeys.delete(messageKey);
@@ -218,7 +233,10 @@
   };
 
   const clearRenderedTranslations = () => {
-    document.querySelectorAll(`[${TRANS_TEXT_ATTR}]`).forEach((node) => removeTranslationBlock(node));
+    document.querySelectorAll(`[${TRANS_TEXT_ATTR}]`).forEach((node) => {
+      const messageItem = node.closest?.('[data-e2e="dm-new-chat-item"]') || node.closest?.('[data-index]') || node;
+      removeTranslationBlock(messageItem);
+    });
   };
 
   const onTranslateConfigNewUpdated = async () => {
