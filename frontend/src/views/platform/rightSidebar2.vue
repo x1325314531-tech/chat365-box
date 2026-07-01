@@ -49,7 +49,7 @@ const platformHintText = computed(() => {
   }
   return '';
 });
-const guidePlatform= ['facebook','Messenger','Instagram'];
+const guidePlatform= ['facebook', 'messenger','tiktok', 'instagram'];
 const isFacebook = computed(() => normalizedPlatform.value === 'facebook');
 const isX = computed(() => normalizedPlatform.value === 'x');
 const isTiktok = computed(() => normalizedPlatform.value === 'tiktok');
@@ -370,7 +370,7 @@ defineExpose({
       </div>
       <!-- 人设话术指引 -->
       <div
-      v-if="guidePlatform.includes(props.platform)"
+        v-if="guidePlatform.includes(normalizedPlatform)"
         class="menu-item script-guide-item"
         :class="{ active: props.scriptGuideVisible }"
         @click="handleScriptGuideClick"

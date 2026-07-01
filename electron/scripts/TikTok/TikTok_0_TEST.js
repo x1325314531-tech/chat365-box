@@ -1,7 +1,10 @@
- 
-const ipc = window.electronAPI?.ipcRenderer;
+(() => {
+  const ipc = window.__chat365_tiktok_ctx?.ipc || window.electronAPI?.ipcRenderer;
+  if (!ipc?.on) return;
+  if (window._state_tiktok_?.behaviorTestBound) return;
+  (window._state_tiktok_ = window._state_tiktok_ || {}).behaviorTestBound = true;
 
-ipc.on('tiktok-behavior-monitor', async () => {
+  ipc.on('tiktok-behavior-monitor', async () => {
     try {
       const href = window.location.href || '';
  
@@ -35,3 +38,4 @@ ipc.on('tiktok-behavior-monitor', async () => {
       await window._sys_show_dialog_confirm_('行为监听失败', error?.message || '未知错误');
     }
   });
+})();

@@ -38,6 +38,9 @@
   let isBlock = false;
   let _isConfirmingPreview = false;
   let translateUi;
+  let personaNativeSending = false;
+  let personaNativeSendSeq = 0;
+  let personaNativeBypassUntil = 0;
   let sendTranslateBlockDepth = 0;
   let sendTranslateBlockUntil = 0;
   /** 程序化原生发送前锁定的译文；与输入框不一致时绝不放行 */
@@ -50,17 +53,23 @@
     endSession: () => {},
     hideImmediate: () => {},
   };
-  const sendTranslateLoadingOverlay =
-    typeof ctx.createTkSendTranslateLoadingOverlay === 'function'
-      ? ctx.createTkSendTranslateLoadingOverlay({ getElement_ChatInputWrap: ctx.getElement_ChatInputWrap }) 
-      : SEND_TRANSLATE_LOADING_NOOP;
-  const beginSendTranslateLoadingSession = () => {
+  let sendTranslateLoadingOverlay = null;
+  const getSendTranslateLoadingOverlay = () => {
+    if (sendTranslateLoadingOverlay) return sendTranslateLoadingOverlay;
+    if (typeof ctx.createTkSendTranslateLoadingOverlay !== 'function') return SEND_TRANSLATE_LOADING_NOOP;
+    sendTranslateLoadingOverlay = ctx.createTkSendTranslateLoadingOverlay({
+      getElement_ChatInputWrap: ctx.getElement_ChatInputWrap,
+      getTikTokComposerElement: ctx.getTikTokComposerElement,
+    });
+    return sendTranslateLoadingOverlay || SEND_TRANSLATE_LOADING_NOOP;
+  };
+  const beginSendTranslateLoadingSession = (label) => {
     sendTranslateBlockDepth++;
     sendTranslateBlockUntil = 0;
-    sendTranslateLoadingOverlay.beginSession();
+    getSendTranslateLoadingOverlay().beginSession(label);
   };
   const endSendTranslateLoadingSession = () => {
-    sendTranslateLoadingOverlay.endSession();
+    getSendTranslateLoadingOverlay().endSession();
     sendTranslateBlockDepth = Math.max(0, sendTranslateBlockDepth - 1);
     if (sendTranslateBlockDepth === 0) {
       sendTranslateBlockUntil = Date.now() + SEND_TRANSLATE_BLOCK_TAIL_MS;
@@ -69,7 +78,7 @@
   const hideSendTranslateLoadingOverlayImmediate = () => {
     sendTranslateBlockDepth = 0;
     sendTranslateBlockUntil = 0;
-    sendTranslateLoadingOverlay.hideImmediate?.();
+    getSendTranslateLoadingOverlay().hideImmediate?.();
   };
   const shouldShowSendTranslateLoadingOnSend = () =>
     [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
@@ -82,6 +91,17 @@
     const right = normalizeComposerText(b);
     if (left === right) return true;
     return normalizeComposerTextLoose(left) === normalizeComposerTextLoose(right);
+  };
+
+  const isPersonaNativeBypassActive = () => personaNativeSending || Date.now() < personaNativeBypassUntil;
+  const extendPersonaNativeBypass = (ms = 1800) => {
+    personaNativeBypassUntil = Math.max(personaNativeBypassUntil, Date.now() + ms);
+  };
+  const clearPersonaNativeTranslateUi = () => {
+    translateUi?.hideAiPolishTranslateDialog?.();
+    translateUi?.resetNormalTranslate?.();
+    translateUi?.setAiPolishSending?.(false);
+    translateUi?.clearAiPolishSendWatchdog?.();
   };
 
   const isSendInteractionBlocked = () =>
@@ -119,6 +139,7 @@
   };
 
   const mustBlockNativeSendForTranslate = () => {
+    if (isPersonaNativeBypassActive()) return false;
     if (!isTranslateSendMode()) return false;
     if (allowNativeSendOnce && pendingNativeSendText) {
       const current = getComposerText();
@@ -129,6 +150,10 @@
   };
 
   const routeUserSendAction = () => {
+    if (isPersonaNativeBypassActive()) {
+      clearPersonaNativeTranslateUi();
+      return;
+    }
     const text = getComposerText();
     if (!text) return;
     if (shouldConfirmNormalPreviewSend(text)) {
@@ -215,6 +240,106 @@
       await delay(40);
     }
     return ctx.getElement_ChatSendBtn?.();
+  };
+
+  const splitTextForNativeTyping = (text) => {
+    try {
+      if (typeof Intl?.Segmenter === 'function') {
+        return Array.from(
+          new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(String(text || '')),
+          (item) => item.segment,
+        );
+      }
+    } catch (_) {}
+    return Array.from(String(text || ''));
+  };
+
+  const clearTikTokComposerTextForTyping = async (composer) => {
+    if (!composer) return false;
+    const currentText = getComposerText();
+    if (!currentText) return true;
+    if (typeof window.electronAPI?.simulateTyping === 'function') {
+      try {
+        composer.focus?.();
+        ctx.focusChatInputCaretEnd?.();
+        const result = await window.electronAPI.simulateTyping({ text: '', clearFirst: true });
+        await delay(120);
+        if (result?.success !== false && !getComposerText()) return true;
+      } catch (_) {}
+    }
+    try {
+      composer.focus?.();
+      ctx.focusChatInputCaretEnd?.();
+      document.execCommand('selectAll', false, null);
+      document.execCommand('delete', false, null);
+    } catch (_) {}
+    await delay(80);
+    if (!getComposerText()) return true;
+    if (typeof ctx.replaceTikTokComposerText === 'function') {
+      await ctx.replaceTikTokComposerText(composer, '');
+      await delay(80);
+      return !getComposerText();
+    }
+    return false;
+  };
+
+  const insertTikTokComposerText = async (composer, text) => {
+    const chunk = String(text || '');
+    if (!chunk) return true;
+    if (typeof window.electronAPI?.simulateTyping === 'function') {
+      try {
+        composer.focus?.();
+        ctx.focusChatInputCaretEnd?.();
+        const result = await window.electronAPI.simulateTyping({ text: chunk, clearFirst: false });
+        return result?.success !== false;
+      } catch (_) {
+        return false;
+      }
+    }
+    try {
+      composer.focus?.();
+      ctx.focusChatInputCaretEnd?.();
+      return document.execCommand('insertText', false, chunk);
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const typeTikTokComposerText = async (composer, text, { totalTypingMs = 0 } = {}) => {
+    const expected = normalizeComposerText(text);
+    if (!expected || !composer) return false;
+    const letters = splitTextForNativeTyping(expected);
+    const safeTotalTypingMs = Math.max(0, Number(totalTypingMs) || 0);
+    const perLetterDelayMs =
+      letters.length > 1 ? Math.max(18, Math.min(180, Math.floor(safeTotalTypingMs / letters.length))) : 0;
+
+    const cleared = await clearTikTokComposerTextForTyping(composer);
+    if (!cleared) return false;
+    try {
+      composer.focus?.();
+      ctx.focusChatInputCaretEnd?.();
+    } catch (_) {}
+
+    for (const letter of letters) {
+      if (!(await insertTikTokComposerText(composer, letter))) {
+        const ok = await ensureTranslatedTextReadyToSend(composer, expected, true);
+        if (!ok) return false;
+        break;
+      }
+      if (perLetterDelayMs > 0) await delay(perLetterDelayMs);
+    }
+
+    await delay(180);
+    const current = getComposerText();
+    if (composerTextEquals(current, expected)) {
+      const btn = await waitForSendButtonReady(2200);
+      return !!btn;
+    }
+    const fallbackOk = await ensureTranslatedTextReadyToSend(composer, expected, true);
+    await delay(80);
+    if (!fallbackOk || !composerTextEquals(getComposerText(), expected)) return false;
+    const btn = await waitForSendButtonReady(2200);
+    return !!btn;
   };
 
   const dispatchPointerClick = (el) => {
@@ -792,6 +917,10 @@
   };
 
   const processSend = async () => {
+    if (isPersonaNativeBypassActive()) {
+      clearPersonaNativeTranslateUi();
+      return;
+    }
     if (isProcessingSend) return;
     const sourceText = String(ctx.getTikTokComposerText?.() || '').trim();
     if (!sourceText) return;
@@ -865,6 +994,11 @@
     if (!isComposerTarget(event.target)) return;
     if (!isComposerSendEnterKey(event)) return;
     if (tryConsumeNativeSendBypass(event)) return;
+    if (isPersonaNativeBypassActive()) {
+      clearPersonaNativeTranslateUi();
+      blockNativeSendEvent(event);
+      return;
+    }
     if (translateUi.isAiPolishSending?.()) {
       blockNativeSendEvent(event);
       return;
@@ -885,6 +1019,11 @@
       event.target?.closest?.('[data-e2e="dm-new-send-btn"]');
     if (!sendBtn) return;
     if (tryConsumeNativeSendBypass(event)) return;
+    if (isPersonaNativeBypassActive()) {
+      clearPersonaNativeTranslateUi();
+      blockNativeSendEvent(event);
+      return;
+    }
     if (translateUi.isAiPolishSending?.()) {
       blockNativeSendEvent(event);
       return;
@@ -907,6 +1046,10 @@
     'input',
     (event) => {
       if (!isComposerTarget(event.target)) return;
+      if (isPersonaNativeBypassActive()) {
+        clearPersonaNativeTranslateUi();
+        return;
+      }
       const state = translateUi.getNormalTranslateState();
       const source = String(state.normalTranslateSource || '').trim();
       const now = String(ctx.getTikTokComposerText?.() || '').trim();
@@ -921,6 +1064,37 @@
   ctx.applyDefaultFyTypeFromPlatform = applyDefaultFyTypeFromPlatform;
   ctx.hideNormalAndAiPolishTranslate = () => translateUi.hideNormalAndAiPolishTranslate();
   ctx.resetNormalTranslate = () => translateUi.resetNormalTranslate();
+  ctx.sendTikTokNativeComposerText = async (text, typingMs = 80, totalDuration) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const composer = ctx.getTikTokComposerElement?.();
+    if (!composer) return false;
+    const sendSeq = ++personaNativeSendSeq;
+    personaNativeSending = true;
+    extendPersonaNativeBypass(6000);
+    clearPersonaNativeTranslateUi();
+    beginSendTranslateLoadingSession('AI 正在为您输入话术...');
+    try {
+      const waitTypingMs = Math.max(0, Number(totalDuration) || Number(typingMs) || 0);
+      const ready = await typeTikTokComposerText(composer, content, { totalTypingMs: waitTypingMs });
+      if (!ready) return false;
+      if (!composerTextEquals(getComposerText(), content)) return false;
+      const sent = await triggerNativeSendAfterWrite(content);
+      extendPersonaNativeBypass(2500);
+      clearPersonaNativeTranslateUi();
+      return sent;
+    } finally {
+      endSendTranslateLoadingSession();
+      extendPersonaNativeBypass(2500);
+      window.setTimeout(() => {
+        if (sendSeq !== personaNativeSendSeq) return;
+        personaNativeSending = false;
+        clearPersonaNativeTranslateUi();
+      }, 1200);
+    }
+  };
+  ctx.sendChat365PersonaText = async (text, options = {}) =>
+    ctx.sendTikTokNativeComposerText(text, options?.typingMs, options?.totalDuration);
 
   const { bindTranslateDialogsOnRouteChange } = translateUi;
   bindTranslateDialogsOnRouteChange?.();

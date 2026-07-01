@@ -16,6 +16,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.setupScriptGuideAutoReply?.();
   };
 
   const startWhenReady = () => {
@@ -41,7 +42,15 @@
     });
     ctx.ipc.on('tiktok-auto-handle', () => {
       ctx.setupMessageTranslationUi?.();
-      document.querySelectorAll('[data-chat365-tiktok-msg-trans-block="1"]').forEach((n) => n.remove());
+      document.querySelectorAll('[data-chat365-tiktok-msg-trans-block="1"]').forEach((n) => {
+        n.hidden = true;
+        n.setAttribute('data-chat365-tiktok-msg-trans-hidden', '1');
+      });
+      document.querySelectorAll('[data-chat365-tiktok-msg-trans-text]').forEach((n) => {
+        n.removeAttribute('data-chat365-tiktok-msg-trans-text');
+        n.removeAttribute('data-chat365-tiktok-msg-trans-dir');
+        n.removeAttribute('data-chat365-tiktok-msg-trans-retry');
+      });
     });
     ctx.ipc.on('tiktok-location-monitor', async () => {
       const content = [

@@ -11,6 +11,26 @@
   ctx.ipc = ipc;
   ctx.PLATFORM = 'tiktok';
   ctx.SHELL_PLATFORM = 'TikTok';
+  if (!window.__chat365_tiktok_safe_remove_child__) {
+    window.__chat365_tiktok_safe_remove_child__ = true;
+    const nativeRemoveChild = Node.prototype.removeChild;
+    Node.prototype.removeChild = function patchedRemoveChild(child) {
+      try {
+        return nativeRemoveChild.call(this, child);
+      } catch (error) {
+        const isNotChildError =
+          error?.name === 'NotFoundError' &&
+          /not a child of this node/i.test(String(error?.message || ''));
+        if (!isNotChildError) throw error;
+        if (child?.parentNode && child.parentNode !== this) {
+          try {
+            return nativeRemoveChild.call(child.parentNode, child);
+          } catch (_) {}
+        }
+        return child;
+      }
+    };
+  }
   ctx.getPlatform = () => String(ctx.PLATFORM).trim().toLowerCase();
   ctx.invokeWithPlatform = (channel, payload) => {
     const data = payload && typeof payload === 'object' && !Array.isArray(payload) ? { ...payload } : {};
@@ -54,13 +74,11 @@
   const getTikTokComposerText = () => normalizeText(getElement_ChatInput()?.innerText || getElement_ChatInput()?.textContent);
 
   const clearComposerDomChildren = (composerEl) => {
-    while (composerEl.firstChild) {
-      try {
-        composerEl.removeChild(composerEl.firstChild);
-      } catch (_) {
-        break;
-      }
-    }
+    try {
+      composerEl?.focus?.();
+      document.execCommand('selectAll', false, null);
+      document.execCommand('delete', false, null);
+    } catch (_) {}
   };
 
   /** Draft.js 输入框：优先 execCommand，同步 React 内部 state */
@@ -75,11 +93,16 @@
       if (nextText.length > 1200) {
         el.focus();
         clearComposerDomChildren(el);
-        if (nextText) el.appendChild(document.createTextNode(nextText));
+        const ok = document.execCommand('insertText', false, nextText);
+        if (ok) {
+          resolve(true);
+          return;
+        }
         try {
+          el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: nextText, inputType: 'insertText' }));
           el.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' }));
         } catch (_) {}
-        resolve(true);
+        resolve(false);
         return;
       }
       el.focus();
@@ -96,7 +119,6 @@
               document.execCommand('insertText', false, nextText);
             } catch (_) {
               clearComposerDomChildren(el);
-              if (nextText) el.appendChild(document.createTextNode(nextText));
               try {
                 el.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' }));
               } catch (_) {}
@@ -129,7 +151,6 @@
           const ok = document.execCommand('insertText', false, nextText);
           if (!ok) {
             clearComposerDomChildren(el);
-            el.appendChild(document.createTextNode(nextText));
             el.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextText, inputType: 'insertText' }));
           }
           resolve(true);

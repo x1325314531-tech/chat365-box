@@ -15,22 +15,22 @@ Object.assign(PERSONA_GUIDE_NON_REPLY_TIPS, {
   error: '其他系统异常',
   no_pending: '无新增待回复消息——history 末尾全为 assistant，多由前端轮询/重发把 AI 自身回复回灌历史导致，不应再回复'
 });
-
+ // 规划文本
 const normalizeText = (value) => String(value || '').trim();
-
+// 延迟
 const delay = (ms = 0) => new Promise((resolve) => {
   window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
 });
-
+// 归一化脚本引导电话
 const normalizeScriptGuidePhone = (value) => {
   const text = normalizeText(value);
   const digits = text.replace(/\D/g, '');
   return text.startsWith('+') && digits ? `+${digits}` : digits;
 };
-
+// 验证脚本引导电话
 const isValidScriptGuidePhone = (value) =>
   /^\+[1-9]\d{6,14}$/.test(normalizeScriptGuidePhone(value));
-
+ // 获取本地账号缓存ID
 const getLocalAccountCacheId = () => {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -39,7 +39,7 @@ const getLocalAccountCacheId = () => {
     return 'default_account';
   }
 };
-
+// 解析人设话术脚本引导配置
 const parseScriptGuidePersonaConfig = (raw) => {
   if (!raw) return null;
   try {
@@ -48,7 +48,7 @@ const parseScriptGuidePersonaConfig = (raw) => {
     return null;
   }
 };
-
+// 格式化persona历史
 const formatPersonaHistory = (list) => {
   if (!Array.isArray(list)) return [];
   return list
@@ -58,7 +58,7 @@ const formatPersonaHistory = (list) => {
     }))
     .filter((item) => item.content);
 };
-
+// 提取建议
 const extractPersonaGuideSuggestions = (data) => {
   if (!data) return [];
   if (typeof data === 'string') return data.trim() ? [data.trim()] : [];
@@ -84,7 +84,7 @@ const extractPersonaGuideSuggestions = (data) => {
   const content = normalizeText(data.content);
   return content ? [content] : [];
 };
-
+// 提取回复队列
 const extractPersonaGuideReplyQueue = (data) => {
   if (!data || data.shouldReply === false) return [];
   if (Array.isArray(data.replies) && data.replies.length > 0) {
@@ -115,6 +115,7 @@ const extractPersonaGuideReplyQueue = (data) => {
   });
 };
 
+// 发送人设话术文本到目标平台
 export const sendPersonaTextToPlatform = async ({
   cardId,
   text,
@@ -167,7 +168,7 @@ export const sendPersonaTextToPlatform = async ({
   }
   return result;
 };
-
+// 人设话术自动回复
 export const usePersonaAutoReply = ({
   platform,
   ctxName,

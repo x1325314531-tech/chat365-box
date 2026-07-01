@@ -11,6 +11,9 @@
   const TRANS_BLOCK_ATTR = 'data-chat365-tiktok-msg-trans-block';
   const TRANS_KEY_ATTR = 'data-chat365-tiktok-msg-trans-key';
   const TRANS_DONE_ATTR = 'data-chat365-tiktok-msg-trans-done';
+  const TRANS_TEXT_ATTR = 'data-chat365-tiktok-msg-trans-text';
+  const TRANS_DIR_ATTR = 'data-chat365-tiktok-msg-trans-dir';
+  const TRANS_RETRY_ATTR = 'data-chat365-tiktok-msg-trans-retry';
   const TRANS_CLASS = '__chat365_tiktok_msg_translate__';
   const TRANS_IN_CLASS = '__chat365_tiktok_msg_translate_in__';
   const TRANS_OUT_CLASS = '__chat365_tiktok_msg_translate_out__';
@@ -78,6 +81,10 @@
       .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(22,24,35,.35); color: #161823; text-align: left; margin-left: 8px; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; }
       .${RETRY_BTN_CLASS} { border: 0; cursor: pointer; border-radius: 999px; padding: 5px 9px; font-size: 12px; background: #161823; color: #fff; }
+      [${TRANS_TEXT_ATTR}]::after { content: attr(${TRANS_TEXT_ATTR}); display: block; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(22,24,35,.35); color: #161823; font-size: 12px; line-height: 1.42; word-break: break-word; opacity: .96; white-space: pre-wrap; }
+      [${TRANS_TEXT_ATTR}][${TRANS_DIR_ATTR}="outgoing"]::after { text-align: right; margin-right: 6px; }
+      [${TRANS_TEXT_ATTR}][${TRANS_DIR_ATTR}="incoming"]::after { text-align: left; margin-left: 8px; }
+      [${TRANS_RETRY_ATTR}="1"] { cursor: pointer; }
     `;
     (document.head || document.documentElement).appendChild(style);
   };
@@ -99,33 +106,31 @@
   const resolveMessageTranslationHost = (messageItem) =>
     messageItem?.querySelector?.('[data-e2e="dm-new-message-text"]')?.parentElement || messageItem;
 
-  const mountTranslationBlock = (messageItem, host, wrapper) => {
-    const textWrap = messageItem?.querySelector?.('[data-e2e="dm-new-message-text"]');
-    if (textWrap?.parentElement) {
-      textWrap.parentElement.appendChild(wrapper);
-      return;
-    }
-    host.appendChild(wrapper);
-  };
-
   const removeTranslationBlock = (messageItem) => {
-    messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    messageItem?.removeAttribute?.(TRANS_TEXT_ATTR);
+    messageItem?.removeAttribute?.(TRANS_DIR_ATTR);
+    messageItem?.removeAttribute?.(TRANS_RETRY_ATTR);
+    messageItem?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => {
+      node.hidden = true;
+      node.setAttribute('data-chat365-tiktok-msg-trans-hidden', '1');
+    });
   };
 
   const insertTranslationBlock = (messageItem, host, realText, messageKey) => {
     const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
-    const wrapper = document.createElement('div');
-    wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
-    wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
-    const line = document.createElement('div');
-    line.className = `${TRANS_CLASS} ${direction === 'outgoing' ? TRANS_OUT_CLASS : TRANS_IN_CLASS}`;
-    line.textContent = realText;
-    wrapper.appendChild(line);
-    mountTranslationBlock(messageItem, host, wrapper);
+    messageItem.setAttribute(TRANS_KEY_ATTR, messageKey);
+    messageItem.setAttribute(TRANS_TEXT_ATTR, realText);
+    messageItem.setAttribute(TRANS_DIR_ATTR, direction);
+    messageItem.removeAttribute(TRANS_RETRY_ATTR);
   };
 
   const insertRetryBlock = (messageItem, host, messageKey, reasonText = '') => {
     const direction = ctx.getMessageDirection?.(messageItem) === 'outgoing' ? 'outgoing' : 'incoming';
+    messageItem.setAttribute(TRANS_KEY_ATTR, messageKey);
+    messageItem.setAttribute(TRANS_TEXT_ATTR, reasonText ? `${reasonText} / click to retry` : 'click to retry translate');
+    messageItem.setAttribute(TRANS_DIR_ATTR, direction);
+    messageItem.setAttribute(TRANS_RETRY_ATTR, '1');
+    return;
     const wrapper = document.createElement('div');
     wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
     wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
@@ -144,9 +149,7 @@
       removeTranslationBlock(messageItem);
       await renderMessageTranslationLine(messageItem, { force: true }).catch(() => {});
     });
-    line.appendChild(btn);
-    wrapper.appendChild(line);
-    mountTranslationBlock(messageItem, host, wrapper);
+    // Deprecated DOM mounting path intentionally disabled for TikTok React DOM safety.
   };
 
   const invokeNormalTranslate = async (content) =>
@@ -159,7 +162,7 @@
   const renderMessageTranslationLine = async (messageItem, options = {}) => {
     if (!messageItem || !document.contains(messageItem)) return;
     if (options.force) removeTranslationBlock(messageItem);
-    else if (messageItem.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
+    else if (messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
 
     const sourceText = getMsgItemText(messageItem);
     if (ctx.shouldSkipMessageText?.(sourceText)) return;
@@ -189,18 +192,18 @@
       if (myEpoch !== translateEpoch) return;
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) {
-        if (!document.contains(messageItem) || messageItem.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
+        if (!document.contains(messageItem) || messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
         insertRetryBlock(messageItem, host, messageKey, res?.msg || '翻译失败');
         return;
       }
-      if (!document.contains(messageItem) || messageItem.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
+      if (!document.contains(messageItem) || messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
       translationResultCache.set(messageKey, translated);
       completedTranslationKeys.add(messageKey);
       messageItem.setAttribute(TRANS_DONE_ATTR, '1');
       insertTranslationBlock(messageItem, host, translated, messageKey);
     } catch (err) {
       console.error('[TikTok_3_MsgListTranslate] message translation:', err);
-      if (!document.contains(messageItem) || messageItem.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
+      if (!document.contains(messageItem) || messageItem.hasAttribute?.(TRANS_TEXT_ATTR)) return;
       insertRetryBlock(messageItem, host, messageKey, '翻译异常');
     } finally {
       translationPendingKeys.delete(messageKey);
@@ -215,7 +218,7 @@
   };
 
   const clearRenderedTranslations = () => {
-    document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    document.querySelectorAll(`[${TRANS_TEXT_ATTR}]`).forEach((node) => removeTranslationBlock(node));
   };
 
   const onTranslateConfigNewUpdated = async () => {
@@ -277,6 +280,21 @@
       });
     };
     bindObserver();
+
+    document.addEventListener(
+      'click',
+      (event) => {
+        const item = event.target?.closest?.(`[${TRANS_RETRY_ATTR}="1"]`);
+        if (!item) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const messageKey = item.getAttribute?.(TRANS_KEY_ATTR) || '';
+        if (messageKey && translationPendingKeys.has(messageKey)) return;
+        removeTranslationBlock(item);
+        renderMessageTranslationLine(item, { force: true }).catch(() => {});
+      },
+      true,
+    );
 
     ctx.addEventListenerOnRouteChange?.(scheduleRun);
   };

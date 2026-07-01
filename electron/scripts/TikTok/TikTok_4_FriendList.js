@@ -12,9 +12,31 @@
   const SYSTEM_NAME_ATTR = 'data-chat365-tiktok-system-name';
   const PERSONA_ITEM_ID_ATTR = 'chat_365_friend_item_id';
   const PERSONA_ITEM_NICK_ATTR = 'chat_365_friend_item_nickName';
+  const PERSONA_LABEL_ATTR = 'data-chat365-tiktok-persona-label';
+  const PERSONA_STYLE_ID = '__chat365_tiktok_persona_label_style__';
 
   const personaNickByKey = new Map();
   let lastShellChatId = '';
+
+  const ensurePersonaLabelStyle = () => {
+    if (document.getElementById(PERSONA_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = PERSONA_STYLE_ID;
+    style.textContent = `
+      [${PERSONA_LABEL_ATTR}] { color: transparent !important; position: relative !important; }
+      [${PERSONA_LABEL_ATTR}]::after {
+        content: attr(${PERSONA_LABEL_ATTR});
+        color: #161823;
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  };
 
   const getUidCached = () => String(ctx.getContent_UserIdCached?.() || ctx.getContent_UserId?.() || '').trim();
 
@@ -74,8 +96,8 @@
     if (!headerName.getAttribute(SYSTEM_NAME_ATTR)) {
       headerName.setAttribute(SYSTEM_NAME_ATTR, String(headerName.textContent || '').trim());
     }
-    if (String(headerName.textContent || '').trim() === label) return { synced: true };
-    headerName.textContent = label;
+    headerName.setAttribute(PERSONA_LABEL_ATTR, label);
+    headerName.setAttribute('title', label);
     return { synced: true };
   };
 
@@ -87,12 +109,8 @@
     const systemName = resolveSystemNameForNickEl(nickEl);
     const nextText = formatPersonaLabel(systemName, nickRemark);
     if (!nextText) return false;
-    if (String(nickEl.textContent || '').trim() === nextText) {
-      item.setAttribute(PERSONA_ITEM_ID_ATTR, convId);
-      item.setAttribute(PERSONA_ITEM_NICK_ATTR, String(nickRemark || '').trim());
-      return true;
-    }
-    nickEl.textContent = nextText;
+    nickEl.setAttribute(PERSONA_LABEL_ATTR, nextText);
+    nickEl.setAttribute('title', nextText);
     item.setAttribute(PERSONA_ITEM_ID_ATTR, convId);
     item.setAttribute(PERSONA_ITEM_NICK_ATTR, String(nickRemark || '').trim());
     const cur = String(ctx.getContent_ChatId_CurrentChat?.() || '').trim();
@@ -191,7 +209,7 @@
     const item = findListItemForPersonaRow(chatId);
     if (item) {
       const nickEl = ctx.getElement_nickname_ByFriendListItem?.(item);
-      const label = String(nickEl?.textContent || '').trim();
+      const label = String(nickEl?.getAttribute?.(PERSONA_LABEL_ATTR) || nickEl?.textContent || '').trim();
       if (label) return syncChatHeaderNickname(label).synced;
     }
     for (const key of collectKeysForConversation(chatId)) {
@@ -206,6 +224,7 @@
   const setupFriendListPersonaSync = () => {
     if (window._state_tiktok_?.friendListPersonaSync) return;
     (window._state_tiktok_ = window._state_tiktok_ || {}).friendListPersonaSync = true;
+    ensurePersonaLabelStyle();
 
     let timer = 0;
     let listObserver = null;

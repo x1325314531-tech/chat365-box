@@ -10,6 +10,8 @@
   const createTkSendTranslateLoadingOverlay = (deps) => {
     const getElement_ChatInputWrap =
       typeof deps?.getElement_ChatInputWrap === 'function' ? deps.getElement_ChatInputWrap : () => null;
+    const getTikTokComposerElement =
+      typeof deps?.getTikTokComposerElement === 'function' ? deps.getTikTokComposerElement : () => null;
     const timeoutMs = Number(deps?.timeoutMs) > 0 ? Number(deps.timeoutMs) : DEFAULT_TIMEOUT_MS;
     const hideDelayMs = Number(deps?.hideDelayMs) >= 0 ? Number(deps.hideDelayMs) : DEFAULT_HIDE_DELAY_MS;
 
@@ -22,14 +24,27 @@
       event.stopPropagation();
     };
 
-    const show = () => {
-      const host = getElement_ChatInputWrap();
-      if (!host) return;
-      try {
-        if (getComputedStyle(host).position === 'static') {
-          host.style.position = 'relative';
-        }
-      } catch (_) {}
+    const getSafeRect = () => {
+      const candidates = [
+        getElement_ChatInputWrap(),
+        getTikTokComposerElement()?.closest?.('[data-e2e="dm-new-chat-bottom"]'),
+        getTikTokComposerElement()?.closest?.('[role="textbox"]') || getTikTokComposerElement(),
+      ].filter(Boolean);
+      for (const target of candidates) {
+        const rect = target.getBoundingClientRect?.();
+        if (rect && rect.width > 0 && rect.height > 0) return rect;
+      }
+      const width = Math.min(Math.max(window.innerWidth - 96, 320), 1120);
+      return {
+        top: Math.max(0, window.innerHeight - 74),
+        left: Math.max(16, (window.innerWidth - width) / 2),
+        width,
+        height: 52,
+      };
+    };
+
+    const show = (label) => {
+      const rect = getSafeRect();
 
       let floatDiv = document.getElementById(TK_INPUT_FLOAT_COVER_ID);
       if (!floatDiv) {
@@ -40,20 +55,20 @@
         ['pointerdown', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown'].forEach(
           (type) => floatDiv.addEventListener(type, blockPointer, true),
         );
-        host.appendChild(floatDiv);
-      } else if (floatDiv.parentElement !== host) {
-        host.appendChild(floatDiv);
+        (document.body || document.documentElement).appendChild(floatDiv);
+      } else if (floatDiv.parentElement !== document.body) {
+        (document.body || document.documentElement).appendChild(floatDiv);
       }
 
       floatDiv.style.cssText = `
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
+        position: fixed;
+        top: ${Math.max(0, rect.top)}px;
+        left: ${Math.max(0, rect.left)}px;
+        width: ${Math.max(1, rect.width)}px;
+        height: ${Math.max(1, rect.height)}px;
         border-radius: 8px;
         background: rgba(242, 243, 245, 0.95);
-        z-index: 999;
+        z-index: 2147483647;
         pointer-events: auto;
         cursor: default;
         user-select: none;
@@ -66,7 +81,7 @@
         text-align: center;
         box-sizing: border-box;
       `;
-      floatDiv.innerText = '翻译中...';
+      floatDiv.textContent = String(label || '\u7ffb\u8bd1\u4e2d...');
       floatDiv.style.display = 'flex';
     };
 
@@ -106,10 +121,10 @@
       }, hideDelayMs);
     };
 
-    const beginSession = () => {
+    const beginSession = (label) => {
       token++;
       clearTimers();
-      show();
+      show(label);
       const sessionToken = token;
       maxTimer = window.setTimeout(() => {
         maxTimer = null;
