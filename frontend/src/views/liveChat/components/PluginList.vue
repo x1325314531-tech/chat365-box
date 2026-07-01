@@ -24,7 +24,7 @@
       </div>
     </div>
 
-    <div v-if="sortedPlugins.length > 0" class="conversation-list" ref="conversationListRef">
+    <div v-if="sortedPlugins.length > 0"  class="conversation-list" ref="conversationListRef">
       <div
         v-for="(item, index) in sortedPlugins"
         :key="item.id"

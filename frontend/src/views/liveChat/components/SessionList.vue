@@ -11,7 +11,7 @@
       </div>
     </div>
 
-    <div class="im-session-list">
+    <div class="im-session-list" v-loading="loading" element-loading-text="加载中...">
       <div
         v-for="item in filteredSessions"
         :key="item.id"
@@ -38,9 +38,9 @@
           <div class="info-bottom">
             <span class="last-msg">
               <template v-if="item.lastMessageType == 1">[图片]</template>
-              <template v-else-if="item.lastMessageType == 2">[文件]</template>
-              <template v-else-if="item.lastMessageType == 3">[语音]</template>
+              <template v-else-if="item.lastMessageType == 2">[语音]</template>
               <template v-else-if="item.lastMessageType == 4">[视频]</template>
+              <template v-else-if="item.lastMessageType == 6">[文件</template>
               <template v-else>{{ item.lastContent || '[新会话]' }}</template>
             </span>
             <div class="status-tag">
@@ -71,6 +71,10 @@ const props = defineProps({
   activeSession: {
     type: Object,
     default: null
+  },
+  loading: {
+    type: Boolean,
+    default: false
   }
 });
 
@@ -156,6 +160,7 @@ const formatSessionTime = (item) => {
 .im-session-list {
   flex: 1;
   overflow-y: auto;
+  position: relative;
 }
 
 .messages-empty { 

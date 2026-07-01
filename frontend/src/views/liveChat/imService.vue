@@ -15,6 +15,7 @@
           <SessionList 
             :sessions="sessions" 
             :activeSession="activeSession" 
+            :loading="loading"
             @select-session="handleSelectSession" 
             @edit-remark="handleEditRemark" 
           />
@@ -956,13 +957,18 @@ const enableUploadForNewSessions = async (pluginKey, sessionList = []) => {
 // 业务方法
 const loadSessions = async (params = {}) => {
   if (!getToken()) return; // 账号已退出，不发起请求
-  const res = await getLatestSessionList(params);
-  const nextSessions = res.data || [];
-  const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
-  await enableUploadForNewSessions(pluginKey, nextSessions);
-  sessions.value = nextSessions;
-  syncActivePluginUnreadCount();
-  return sessions.value;
+  loading.value = true;
+  try {
+    const res = await getLatestSessionList(params);
+    const nextSessions = res.data || [];
+    const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
+    await enableUploadForNewSessions(pluginKey, nextSessions);
+    sessions.value = nextSessions;
+    syncActivePluginUnreadCount();
+    return sessions.value;
+  } finally {
+    loading.value = false;
+  }
 };
 
 const loadPlugins = async () => {
