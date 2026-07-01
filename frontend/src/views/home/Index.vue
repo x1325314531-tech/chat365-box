@@ -105,6 +105,10 @@ import lineIcon from '@/assets/svgs/line.svg';
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
+import {
+  loadPlatformMenuSettings,
+  subscribePlatformMenuSettingsChange,
+} from '@/utils/platformMenuSettings';
 
 const router = useRouter();
 const route = useRoute();
@@ -122,30 +126,54 @@ const ipcApiRoute = {
 // 支持的平台列表
 const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser', 'TikTok', 'X'];
 
-// 菜单项配置；isBeta 为 true 时在图标旁显示BETA角标
-const menuItems = ref([
-  { id: 'home', name: 'Home', icon: homeIcon, path: '/home', unreadCount: 0 },
-  { id: 'liveChat', name: 'TalkNow', icon: talkNowIcon, path: '/home/livechat', unreadCount: 0  },
-  { id: 'whatsApp', name: 'WhatsApp', icon: whatsappIcon, path: '/home/whatsapp', unreadCount: 0 },
-  { id: 'telegram', name: 'Telegram', icon: telegramIcon, path: '/home/telegram', unreadCount: 0 },
-  { id: 'faceBook', name: 'Facebook', icon: facebookIcon, path: '/home/facebook', unreadCount: 0 },
-  { id: 'x', name: 'X', icon: xIcon, path: '/home/x', unreadCount: 0 },
-  { id: 'tikTok', name: 'TikTok', icon: tiktokIcon, path: '/home/tiktok', unreadCount: 0  },
-  { id: 'messenger', name: 'Messenger', icon: messengerIcon, path: '/home/messenger', unreadCount: 0 },
-  { id: 'instagram', name: 'Instagram', icon: instagram, path: '/home/instagram', unreadCount: 0},
-  { id: 'zalo', name: 'Zalo', icon: zaloIcon, path: '/home/zalo', unreadCount: 0 },
-  { id: 'line', name: 'Line', icon: lineIcon, path: '/home/line', unreadCount: 0, isBeta: false },
+const homeMenuItem = { id: 'home', name: 'Home', icon: homeIcon, path: '/home', unreadCount: 0 };
+const platformMenuMetaMap = {
+  liveChat: { icon: talkNowIcon, isPlatformTarget: false },
+  whatsApp: { icon: whatsappIcon, isPlatformTarget: true },
+  telegram: { icon: telegramIcon, isPlatformTarget: true },
+  faceBook: { icon: facebookIcon, isPlatformTarget: true },
+  x: { icon: xIcon, isPlatformTarget: true },
+  tikTok: { icon: tiktokIcon, isPlatformTarget: true },
+  messenger: { icon: messengerIcon, isPlatformTarget: true },
+  instagram: { icon: instagram, isPlatformTarget: true },
+  zalo: { icon: zaloIcon, isPlatformTarget: true },
+  line: { icon: lineIcon, isPlatformTarget: true, isBeta: false },
+  browser: { icon: browserIcon, isPlatformTarget: true, isBeta: false },
+};
+const platformRouteIds = Object.keys(platformMenuMetaMap).filter(id => platformMenuMetaMap[id].isPlatformTarget);
+const menuItems = ref([]);
 
-  { id: 'browser', name: 'Browser', icon: browserIcon, path: '/home/browser', unreadCount: 0 , isBeta:false},
-  
-]);
+function applyPlatformMenuSettings(settings = loadPlatformMenuSettings()) {
+  const unreadCountMap = new Map(menuItems.value.map(item => [item.id, item.unreadCount || 0]));
+  const nextMenuItems = [
+    { ...homeMenuItem, unreadCount: unreadCountMap.get('home') || 0 },
+  ];
+
+  settings
+    .filter(item => item.visible)
+    .forEach(item => {
+      const meta = platformMenuMetaMap[item.id];
+      if (!meta) return;
+      nextMenuItems.push({
+        ...item,
+        icon: meta.icon,
+        unreadCount: unreadCountMap.get(item.id) || 0,
+        isBeta: meta.isBeta,
+        isPlatformTarget: meta.isPlatformTarget,
+      });
+    });
+
+  menuItems.value = nextMenuItems;
+}
+
+applyPlatformMenuSettings();
 
 // 存储所有会话的未读数映射 { cardId: { platform, count } }
 const sessionCounts = ref({});
 const isPlacedTop = ref(true)
 const isLogout = ref(false)
 // 计算并更新各平台的总未读数
-const updatePlatformUnreadCounts = () => {
+function updatePlatformUnreadCounts() {
   // 先重置所有菜单项的未读数
   menuItems.value.forEach(item => {
     item.unreadCount = 0;
@@ -159,11 +187,12 @@ const updatePlatformUnreadCounts = () => {
       item.unreadCount += (info.count || 0);
     }
   });
-};
+}
 
 const activeMenu = ref('home');
 const logoutDialogVisible = ref(false);
 const runningSessionsCount = ref(0);
+let unsubscribePlatformMenuSettings = null;
 
 // 根据当前路由更新激活菜单
 const updateActiveMenu = () => {
@@ -189,7 +218,7 @@ watch(() => route.path, () => {
   updateActiveMenu();
   
   // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
-  const isPlatformPage = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tikTok', 'messenger', 'instagram', 'browser','line','zalo'].includes(activeMenu.value);
+  const isPlatformPage = platformRouteIds.includes(activeMenu.value);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.clearUserSessionIntent', { reason: 'leave-platform-page' });
@@ -203,6 +232,10 @@ watch(() => route.path, () => {
 });
 
 onMounted(async () => {
+  unsubscribePlatformMenuSettings = subscribePlatformMenuSettingsChange(settings => {
+    applyPlatformMenuSettings(settings);
+    updateActiveMenu();
+  });
   updateActiveMenu();
 
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -261,6 +294,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (_dbgT) clearTimeout(_dbgT);
+  if (unsubscribePlatformMenuSettings) unsubscribePlatformMenuSettings();
   ipc.removeAllListeners('notify-online');
   ipc.removeAllListeners('sidebar-state-change');
 });
@@ -335,12 +369,12 @@ function handleMenuSelect(id) {
   if (id === 'home' || id === 'liveChat') {
     ipc.invoke(ipcApiRoute.clearUserSessionIntent, { reason: `menu:${id}` });
   }
-  const isPlatformTarget = ['whatsApp', 'faceBook', 'x', 'zalo', 'telegramK', 'telegram', 'tiktok','messenger', 'browser'].includes(id);
+  const item = menuItems.value.find(menuItem => menuItem.id === id);
+  const isPlatformTarget = !!item?.isPlatformTarget;
   // 2026041315: 菜单切换前先同步目标页面的显示许可，减少“点击过快”时的显示竞态。
   ipc.invoke('controller.window.setSessionViewDisplayAllowed', { allowed: isPlatformTarget });
   ipc.invoke(ipcApiRoute.hideWindow, { platform: id, ignoreUserIntent: true });
   ipc.invoke(ipcApiRoute.changeSidebarWidth, { isShrunk: false });
-  const item = menuItems.value.find(item => item.id === id);
   if (item) {
     router.push(item.path);
   }

@@ -2,7 +2,7 @@
   <div class="translation-layout">
     <!-- 顶部的通用 Header (跨越右边两栏) -->
     <div class="translation-header-full">
-      <span>{{ $t('settings.translateConfig') }}</span>
+      <h2>{{ $t('settings.translateConfig') }}</h2>
       <p>{{ $t('settings.configDescription', { type: !props.conversationId ? $t('settings.global') : $t('settings.independent') }) }}</p>
     </div>
     
@@ -134,7 +134,7 @@ onMounted(async () => {
   align-items: baseline;
 }
 .translation-header-full h2 {
-  margin: 0 0 8px 0;
+  margin: 0;
   font-size: 20px;
   color: #333;
 }

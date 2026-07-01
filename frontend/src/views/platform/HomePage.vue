@@ -322,7 +322,7 @@ onUnmounted(() => {
 import translateIcon from '@/assets/home/translate.png'
 import aiReplyIcon from '@/assets/home/ai-reply.png'
 import materialIcon from '@/assets/home/material.png'
-import platformIcon from '@/assets/home/platform.png'
+import setIcon from '@/assets/svgs/set.svg'
 import wsGroupIcon from '@/assets/home/ws-group.png'
 import wsJoinIcon from '@/assets/home/ws-join.png'
 import wsLeaveIcon from '@/assets/home/ws-leave.png'
@@ -339,6 +339,7 @@ import  aiTranslateIcon from '@/assets/home/ai-translate.svg'
 // 快捷入口数据 (使用 i18n key 而非硬编码文案)
 const quickAccessList = ref([
   { id: 'translate', icon: translateIcon, titleKey: 'quickItems.translate', descKey: 'quickItems.translateDesc' },
+  { id: 'platform', icon: setIcon, titleKey: 'quickItems.platform', descKey: 'quickItems.platformDesc' },
   // { id: 'aiReply', icon: aiReplyIcon, titleKey: 'quickItems.aiReply', descKey: 'quickItems.aiReplyDesc' },
   //  { id: 'aiTranslate', icon: aiTranslateIcon, titleKey: 'quickItems.aiTranslation', descKey: 'quickItems.aiTranslationDesc' },
   //  { id: 'fans', icon: fansIcon, titleKey: 'quickItems.fans', descKey: 'quickItems.fansDesc' },
@@ -350,19 +351,19 @@ const quickAccessList = ref([
   // { icon: wsAiIcon, titleKey: 'quickItems.wsAi', descKey: 'quickItems.wsAiDesc' },
   // { icon: wsImportIcon, titleKey: 'quickItems.wsImport', descKey: 'quickItems.wsImportDesc' },
   // { id: 'fans', icon: fansIcon, titleKey: 'quickItems.fans', descKey: 'quickItems.fansDesc' },
-  // { id: 'platform', icon: platformIcon, titleKey: 'quickItems.platform', descKey: 'quickItems.platformDesc' },
   // { icon: wsContactIcon, titleKey: 'quickItems.wsContact', descKey: 'quickItems.wsContactDesc' }
 ])
 
 const router = useRouter()
 // 处理快捷入口点击
 const handleQuickAccess = async (item) => {
-  if (item.id === 'translate' || item.id === 'aiReply' || item.id === 'aiTranslate') {
+  if (item.id === 'translate' || item.id === 'platform' || item.id === 'aiReply' || item.id === 'aiTranslate') {
     // 跳转到设置页面前，隐藏所有活跃视图，防止遮挡
     await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
     
     const menuMap = {
       'translate': 'translate',
+      'platform': 'platform',
       'aiReply': 'aiReply',
       'aiTranslate': 'aiTranslation'
     };
