@@ -1,6 +1,10 @@
 export const PLATFORM_MENU_SETTINGS_STORAGE_KEY = 'chat365-platform-menu-settings';
 export const PLATFORM_MENU_SETTINGS_CHANGED_EVENT = 'chat365-platform-menu-settings-changed';
 
+function logPlatformMenuSettings(action, payload) {
+  console.log(`[platformMenuSettings] ${action}`, payload);
+}
+
 export const defaultPlatformMenuSettings = [
   { id: 'liveChat', name: 'TalkNow', path: '/home/livechat', visible: true },
   { id: 'whatsApp', name: 'WhatsApp', path: '/home/whatsapp', visible: true },
@@ -12,7 +16,7 @@ export const defaultPlatformMenuSettings = [
   { id: 'instagram', name: 'Instagram', path: '/home/instagram', visible: true },
   { id: 'zalo', name: 'Zalo', path: '/home/zalo', visible: true },
   { id: 'line', name: 'Line', path: '/home/line', visible: true },
-  { id: 'browser', name: 'Browser', path: '/home/browser', visible: true },
+  { id: 'browser', name: 'Browser', path: '/home/browser', visible: true},
 ];
 
 const defaultMenuMap = new Map(defaultPlatformMenuSettings.map(item => [item.id, item]));
@@ -50,18 +54,39 @@ export function loadPlatformMenuSettings() {
   try {
     const raw = localStorage.getItem(PLATFORM_MENU_SETTINGS_STORAGE_KEY);
     if (!raw) {
-      return sanitizePlatformMenuSettings(defaultPlatformMenuSettings);
+      const fallbackSettings = sanitizePlatformMenuSettings(defaultPlatformMenuSettings);
+      logPlatformMenuSettings('load:no-local-storage-use-default', {
+        storageKey: PLATFORM_MENU_SETTINGS_STORAGE_KEY,
+        settings: fallbackSettings,
+      });
+      return fallbackSettings;
     }
-    return sanitizePlatformMenuSettings(JSON.parse(raw));
+    const normalizedSettings = sanitizePlatformMenuSettings(JSON.parse(raw));
+    logPlatformMenuSettings('load:from-local-storage', {
+      storageKey: PLATFORM_MENU_SETTINGS_STORAGE_KEY,
+      raw,
+      settings: normalizedSettings,
+    });
+    return normalizedSettings;
   } catch (error) {
     console.warn('loadPlatformMenuSettings failed:', error);
-    return sanitizePlatformMenuSettings(defaultPlatformMenuSettings);
+    const fallbackSettings = sanitizePlatformMenuSettings(defaultPlatformMenuSettings);
+    logPlatformMenuSettings('load:error-use-default', {
+      storageKey: PLATFORM_MENU_SETTINGS_STORAGE_KEY,
+      error: error?.message || String(error),
+      settings: fallbackSettings,
+    });
+    return fallbackSettings;
   }
 }
 
 export function savePlatformMenuSettings(settings) {
   const normalizedSettings = sanitizePlatformMenuSettings(settings);
   localStorage.setItem(PLATFORM_MENU_SETTINGS_STORAGE_KEY, JSON.stringify(normalizedSettings));
+  logPlatformMenuSettings('save:to-local-storage', {
+    storageKey: PLATFORM_MENU_SETTINGS_STORAGE_KEY,
+    settings: normalizedSettings,
+  });
   window.dispatchEvent(new CustomEvent(PLATFORM_MENU_SETTINGS_CHANGED_EVENT, {
     detail: normalizedSettings,
   }));
