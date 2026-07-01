@@ -48,6 +48,7 @@
   let _isConfirmingPreview = false;
   let translateUi;
   let sendTranslateBlockDepth = 0;
+  let scriptGuideSending = false;
   let sendTranslateBlockUntil = 0;
   /** 程序化原生发送前锁定的译文；与输入框不一致时绝不放行 */
   let pendingNativeSendText = '';
@@ -247,6 +248,177 @@
       }
     }
     return composerTextEquals(getComposerText(), expected);
+  };
+
+  /** 人设话术：写入输入框后固定短暂等待再发送，不走翻译链路的长稳定检测。 */
+  const SCRIPT_GUIDE_AFTER_WRITE_SEND_MS = 500;
+  const SCRIPT_GUIDE_MIN_TYPING_MS = 2000;
+
+  const splitTextForNativeTyping = (text) => {
+    try {
+      if (typeof Intl?.Segmenter === 'function') {
+        return Array.from(
+          new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(String(text || '')),
+          (item) => item.segment,
+        );
+      }
+    } catch (_) {}
+    return Array.from(String(text || ''));
+  };
+
+  const dispatchZaloComposerInput = (composer, text, inputType = 'insertText') => {
+    try {
+      composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: text, inputType }));
+    } catch (_) {}
+    try {
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType }));
+    } catch (_) {}
+  };
+
+  const insertZaloComposerText = (composer, text) => {
+    const chunk = String(text || '');
+    if (!chunk) return true;
+    try {
+      if (document.execCommand('insertText', false, chunk)) return true;
+    } catch (_) {}
+    try {
+      const sel = window.getSelection();
+      const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
+      if (range) {
+        range.deleteContents();
+        range.insertNode(document.createTextNode(chunk));
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        composer.appendChild(document.createTextNode(chunk));
+      }
+      dispatchZaloComposerInput(composer, chunk, 'insertText');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const typeZaloComposerText = async (composer, text, { totalTypingMs = 0 } = {}) => {
+    const expected = normalizeComposerText(text);
+    if (!expected || !composer) return false;
+    const safeTotalTypingMs = Math.max(0, Number(totalTypingMs) || 0);
+    const letters = splitTextForNativeTyping(expected);
+    const perLetterDelayMs = letters.length > 1
+      ? Math.max(18, Math.min(180, Math.floor(safeTotalTypingMs / letters.length)))
+      : 0;
+    const startedAt = Date.now();
+
+    const cleared = await ctx.replaceZaloComposerText?.(composer, '');
+    if (!cleared) return false;
+    composer.focus?.();
+    ctx.focusChatInputCaretEnd?.();
+
+    for (const letter of letters) {
+      if (!insertZaloComposerText(composer, letter)) return false;
+      ctx.focusChatInputCaretEnd?.();
+      if (perLetterDelayMs > 0) await delay(perLetterDelayMs);
+    }
+
+    const elapsed = Date.now() - startedAt;
+    if (safeTotalTypingMs > elapsed) await delay(safeTotalTypingMs - elapsed);
+
+    await delay(80);
+    const current = normalizeComposerText(ctx.getZaloComposerText?.());
+    if (current === expected || normalizeComposerTextLoose(current) === normalizeComposerTextLoose(expected)) {
+      return true;
+    }
+    const fallbackOk = await ctx.replaceZaloComposerText?.(composer, expected);
+    if (!fallbackOk) return false;
+    await delay(80);
+    const fallbackCurrent = normalizeComposerText(ctx.getZaloComposerText?.());
+    return fallbackCurrent === expected
+      || normalizeComposerTextLoose(fallbackCurrent) === normalizeComposerTextLoose(expected);
+  };
+
+  const isScriptGuideComposerSent = (expectedText) => {
+    const expected = String(expectedText || '').trim();
+    const current = getComposerText();
+    if (!current) return true;
+    if (!expected) return false;
+    return !composerTextEquals(current, expected);
+  };
+
+  const dispatchZaloSendButtonClick = () => {
+    const btn = ctx.getElement_ChatSendBtn?.();
+    if (!btn) return false;
+    try {
+      const common = { bubbles: true, cancelable: true, composed: true, view: window };
+      btn.dispatchEvent(new PointerEvent('pointerdown', {
+        ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+      }));
+      btn.dispatchEvent(new MouseEvent('mousedown', { ...common, button: 0, buttons: 1 }));
+      btn.dispatchEvent(new PointerEvent('pointerup', {
+        ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+      }));
+      btn.dispatchEvent(new MouseEvent('mouseup', { ...common, button: 0, buttons: 0 }));
+      btn.dispatchEvent(new MouseEvent('click', { ...common, button: 0 }));
+      btn.click?.();
+      return true;
+    } catch (_) {
+      try {
+        btn.click?.();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  };
+
+  const triggerScriptGuideSendAfterWrite = async (expectedText) => {
+    const expected = String(expectedText || '').trim();
+    if (!expected) return false;
+    const trigger = window.Chat365ScriptGuideSendTrigger?.triggerAfterWrite;
+    if (typeof trigger !== 'function') return false;
+
+    scriptGuideSending = true;
+    try {
+      const triggerOk = !!(await trigger({
+        delay,
+        afterWriteSendMs: SCRIPT_GUIDE_AFTER_WRITE_SEND_MS,
+        settleAfterSendMs: 220,
+        maxAttempts: 4,
+        isTextReady: () => composerTextEquals(getComposerText(), expected),
+        verifySent: () => isScriptGuideComposerSent(expected),
+        armSendBypass: () => armNativeSendBypass(expected),
+        clearSendBypass: () => clearNativeSendBypass(),
+        onBeforeSend: () => {
+          ctx.scriptGuideLoadingOverlay?.hideImmediate?.();
+          try {
+            ctx.getZaloComposerElement?.()?.focus?.();
+            ctx.focusChatInputCaretEnd?.();
+          } catch (_) {}
+        },
+        sendByClick: () => dispatchZaloSendButtonClick(),
+        sendByEnter: () => {
+          const input = ctx.getZaloComposerElement?.();
+          try {
+            input?.focus?.();
+            ctx.focusChatInputCaretEnd?.();
+          } catch (_) {}
+          return !!(
+            ctx.sendZaloComposerByEnter?.()
+            || window.Chat365ScriptGuideSendTrigger?.dispatchNativeScriptGuideEnter?.(input)
+          );
+        },
+      }));
+
+      if (triggerOk || isScriptGuideComposerSent(expected)) return true;
+      if (!composerTextEquals(getComposerText(), expected)) return false;
+
+      await triggerNativeSendAfterWrite(expected);
+      await delay(250);
+      return isScriptGuideComposerSent(expected);
+    } finally {
+      scriptGuideSending = false;
+      clearNativeSendBypass();
+    }
   };
 
   const triggerNativeSendAfterWrite = async (expectedText) => {
@@ -903,6 +1075,7 @@
   };
 
   const onSendPointerDown = (event) => {
+    if (scriptGuideSending) return;
     const sendBtn = ctx.getElement_ChatSendBtn?.();
     if (!sendBtn) return;
     const isSendBtn = event.target === sendBtn || sendBtn.contains(event.target);
@@ -915,6 +1088,7 @@
     event.key === 'Enter' && !event.shiftKey && !event.isComposing;
 
   const onComposerKeyDown = (event) => {
+    if (scriptGuideSending) return;
     if (!isComposerTarget(event.target)) return;
     if (!isComposerSendEnterKey(event)) return;
     if (tryConsumeNativeSendBypass(event)) return;
@@ -934,6 +1108,7 @@
   };
 
   const onDocumentClick = (event) => {
+    if (scriptGuideSending) return;
     const sendBtn = ctx.getElement_ChatSendBtn?.();
     if (!sendBtn) return;
     const isSendBtn = event.target === sendBtn || sendBtn.contains(event.target);
@@ -1004,4 +1179,42 @@
       applyDefaultFyTypeFromPlatform().catch(() => {});
     });
   } catch (_) {}
+
+  ctx.prepareNativeZaloSend = (text) => armNativeSendBypass(String(text || '').trim());
+
+  /**
+   * 人设话术专用：FyType=0（不翻译、不校验中文），写入后直接原生发送。
+   */
+  ctx.sendScriptGuidePlainText = async (text, options = {}) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const immediate = options?.immediate === true;
+    const typingMs = Math.max(SCRIPT_GUIDE_MIN_TYPING_MS, Number(options?.typingMs) || 0);
+    const prevFyType = getCurrentFyType();
+    try {
+      setFyType(FT.NONE);
+      translateUi?.setDefaultFyTypeUi?.(FT.NONE);
+      const composer = ctx.getZaloComposerElement?.();
+      if (!composer) return false;
+      if (immediate) {
+        const ok = await ctx.replaceZaloComposerText?.(null, content);
+        if (!ok) return false;
+        return !!(await triggerScriptGuideSendAfterWrite(content));
+      }
+      window.Chat365ScriptGuideLoadingOverlay?.showScriptGuideLoadingPhase?.(ctx, 'typing');
+      const typed = await typeZaloComposerText(composer, content, { totalTypingMs: typingMs });
+      if (!typed) return false;
+      await ctx.replaceZaloComposerText?.(composer, content);
+      await waitComposerStateSettled();
+      if (!(await waitComposerTextStable(content, { timeoutMs: 1200 }))) return false;
+      return !!(await triggerScriptGuideSendAfterWrite(content));
+    } catch (error) {
+      console.error('[Zalo_2_MsgSendTranslate] sendScriptGuidePlainText failed:', error);
+      return false;
+    } finally {
+      ctx.scriptGuideLoadingOverlay?.hideImmediate?.();
+      setFyType(prevFyType);
+      translateUi?.setDefaultFyTypeUi?.(prevFyType);
+    }
+  };
 })();

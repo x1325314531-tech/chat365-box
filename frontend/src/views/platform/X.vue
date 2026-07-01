@@ -28,14 +28,18 @@
     </div>
 
     <div class="sidebar-div" :style="{ order: 2 }">
-      <rightSidebar2
+      <rightSidebar3
         class="sidebar-main"
         ref="rightSidebarRef"
         platform="x"
         :ai-visible="isVisibleForTranslateSetting"
         :persona-visible="personaDrawerVisible"
+        :script-guide-visible="scriptGuideVisible"
         :session-chat-id="xChatIdFromUrl"
         :session-key="xSessionKeyFromWebview"
+        :script-guide-app-user-id="xUserIdFromWebview"
+        :card-id="currentCardId"
+        :script-guide-pending-keys="pendingScriptGuideReplyKeys"
         @open-drawer="handleOpenDrawer"
         @open-messenger-inbox="handleOpenXMessages"
       />
@@ -76,6 +80,22 @@
     </div>
 
     <div
+      v-if="scriptGuideVisible"
+      class="script-guide-drawer-container"
+      :style="{ order: isMaximized ? 1 : 3 }"
+    >
+      <ScriptGuideCom
+        v-if="currentCardId"
+        :chat-id="currentCardId"
+        :conversation-id="currentConversationId"
+        :app-user-id="xUserIdFromWebview"
+        :guide-tip-title="guideTipTitleByConversation"
+        platform="X"
+        @close="scriptGuideVisible = false"
+      />
+    </div>
+
+    <div
       v-if="isVisibleForTranslateSetting"
       class="drawer-right-translate-setting-container"
       :style="{ order: isMaximized ? 1 : 3 }"
@@ -99,10 +119,13 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import AsideCard from '@/views/platform/AsideCard.vue';
 import SessionSettings from '@/views/components/SessionSettings.vue';
-import rightSidebar2 from '@/views/platform/rightSidebar2.vue';
+import rightSidebar3 from '@/views/platform/rightSidebar3.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import UserPersonaX from '@/views/drawerRight/UserPersona/UserPersonaX.vue';
+import ScriptGuideCom from '@/views/scriptGuide/index_com.vue';
 import { ipc } from '@/utils/ipcRenderer';
+import { post } from '@/utils/request';
+import { createScriptGuideMainPushHandler } from '@/utils/scriptGuideCom';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
   openUrlByJs as runOpenUrlByJs,
@@ -116,6 +139,7 @@ const isPlacedTop = ref(false);
 const rightSidebarRef = ref(null);
 const isVisibleForTranslateSetting = ref(false);
 const personaDrawerVisible = ref(false);
+const scriptGuideVisible = ref(false);
 const currentCardId = ref('');
 const currentConversationId = ref('');
 const isMaximized = ref(false);
@@ -123,6 +147,24 @@ const drawerTranslateSettingTarget = ref('send');
 const aiDrawerNavNonce = ref(0);
 const xChatIdFromUrl = ref('');
 const xSessionKeyFromWebview = ref('');
+const xUserIdFromWebview = ref('');
+const guideTipTitleByConversation = ref('');
+const pendingScriptGuideReplyKeys = new Set();
+
+const handleScriptGuideMainPush = createScriptGuideMainPushHandler({
+  ipc,
+  post,
+  platform: 'X',
+  pendingKeys: pendingScriptGuideReplyKeys,
+  getContext: () => ({
+    cardId: currentCardId.value,
+    conversationId: currentConversationId.value || xChatIdFromUrl.value,
+    appUserId: xUserIdFromWebview.value,
+  }),
+  onGuideTip: (tip, sessionId) => {
+    if (sessionId) guideTipTitleByConversation.value = tip;
+  },
+});
 
 const sidebarDebugVisible = ref(false);
 const sidebarDebugUnlockCount = ref(0);
@@ -170,6 +212,7 @@ const handleXUrlChanged = async (_event, payload) => {
   const cid = String(payload?.chatId || '').trim();
   xChatIdFromUrl.value = cid;
   xSessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
+  xUserIdFromWebview.value = String(payload?.userId ?? '').trim();
   currentConversationId.value = cid || '';
 };
 
@@ -402,12 +445,15 @@ const syncActiveChatId = async () => {
 
 const initXSessionUiForActiveCard = async (targetCard) => {
   personaDrawerVisible.value = false;
+  scriptGuideVisible.value = false;
   isVisibleForTranslateSetting.value = false;
   aiDrawerNavNonce.value += 1;
   drawerTranslateSettingTarget.value = 'send';
   currentConversationId.value = '';
   xChatIdFromUrl.value = '';
   xSessionKeyFromWebview.value = '';
+  xUserIdFromWebview.value = '';
+  guideTipTitleByConversation.value = '';
   const fromEmit = targetCard ? String(targetCard.card_id || targetCard.cardId || '').trim() : '';
   if (fromEmit) {
     currentCardId.value = fromEmit;
@@ -431,6 +477,7 @@ const handleOpenDrawer = async (id) => {
     if (nextVisible) {
       await syncActiveChatId();
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
     isVisibleForTranslateSetting.value = nextVisible;
   } else if (id === 'persona') {
@@ -439,8 +486,19 @@ const handleOpenDrawer = async (id) => {
       await syncActiveChatId();
       await syncXThreadFromActiveWebviewForPersona();
       isVisibleForTranslateSetting.value = false;
+      scriptGuideVisible.value = false;
     }
     personaDrawerVisible.value = nextVisible;
+  } else if (id === 'script-guide') {
+    const nextVisible = !scriptGuideVisible.value;
+    if (nextVisible) {
+      await syncActiveChatId();
+      await syncXThreadFromActiveWebviewForPersona();
+      isVisibleForTranslateSetting.value = false;
+      personaDrawerVisible.value = false;
+      guideTipTitleByConversation.value = '';
+    }
+    scriptGuideVisible.value = nextVisible;
   }
 };
 
@@ -498,6 +556,7 @@ onMounted(() => {
     currentConversationId.value = String(nextConversationId || '');
     if (data?.text || data?.originalText) {
       personaDrawerVisible.value = false;
+      scriptGuideVisible.value = false;
     }
     drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
     aiDrawerNavNonce.value += 1;
@@ -512,11 +571,12 @@ onMounted(() => {
     currentConversationId.value = String(nextConversationId || '');
   });
 
+  ipc.on('script-guide-main-push', handleScriptGuideMainPush);
   ipc.on('webview-url-changed', handleXUrlChanged);
 });
 
-watch([isVisibleForTranslateSetting, personaDrawerVisible], ([aiVis, personaVis]) => {
-  const isAnyDrawerOpen = aiVis || personaVis;
+watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], ([aiVis, personaVis, scriptVis]) => {
+  const isAnyDrawerOpen = aiVis || personaVis || scriptVis;
   const reservedWidth = isAnyDrawerOpen ? DRAWER_WIDTH + RIGHT_SIDEBAR_WIDTH : RIGHT_SIDEBAR_WIDTH;
   ipc
     .invoke('controller.window.setRightOverlayWidth', { width: reservedWidth })
@@ -530,6 +590,7 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
+  ipc.removeListener('script-guide-main-push', handleScriptGuideMainPush);
   ipc.removeListener('webview-url-changed', handleXUrlChanged);
 });
 </script>
@@ -656,6 +717,7 @@ onBeforeUnmount(() => {
 }
 
 .persona-drawer-container,
+.script-guide-drawer-container,
 .drawer-right-translate-setting-container {
   width: 330px;
   height: 100%;

@@ -442,6 +442,142 @@
     runProcessSend();
   };
 
+  ctx.prepareNativeXSend = () => {
+    allowNativeSendOnce = true;
+  };
+
+  const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, Math.max(0, Number(ms) || 0)));
+
+  /** 人设话术：写入输入框后固定短暂等待再发送，不走翻译链路。 */
+  const SCRIPT_GUIDE_AFTER_WRITE_SEND_MS = 500;
+  const SCRIPT_GUIDE_MIN_TYPING_MS = 2000;
+
+  const composerTextEquals = (actual, expected) =>
+    String(actual || '').trim() === String(expected || '').trim();
+
+  const splitTextForNativeTyping = (text) => {
+    try {
+      if (typeof Intl?.Segmenter === 'function') {
+        return Array.from(
+          new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(String(text || '')),
+          (item) => item.segment,
+        );
+      }
+    } catch (_) {}
+    return Array.from(String(text || ''));
+  };
+
+  const typeXComposerText = async (input, text, { totalTypingMs = 0 } = {}) => {
+    const expected = String(text || '').trim();
+    if (!expected || !input) return false;
+    const letters = splitTextForNativeTyping(expected);
+    const safeTotalTypingMs = Math.max(0, Number(totalTypingMs) || 0);
+    const perLetterDelayMs = letters.length > 1
+      ? Math.max(18, Math.min(180, Math.floor(safeTotalTypingMs / letters.length)))
+      : 0;
+    const startedAt = Date.now();
+
+    const cleared = await replaceComposerText('');
+    if (!cleared) return false;
+    input.focus?.();
+    ctx.focusChatInputCaretEnd?.();
+
+    let built = '';
+    for (const letter of letters) {
+      built += letter;
+      const ok = await replaceComposerText(built);
+      if (!ok) return false;
+      ctx.focusChatInputCaretEnd?.();
+      if (perLetterDelayMs > 0) await delay(perLetterDelayMs);
+    }
+
+    const elapsed = Date.now() - startedAt;
+    if (safeTotalTypingMs > elapsed) await delay(safeTotalTypingMs - elapsed);
+
+    await delay(80);
+    if (composerTextEquals(ctx.getXComposerText?.(), expected)) return true;
+    const fallbackOk = await replaceComposerText(expected);
+    if (!fallbackOk) return false;
+    await delay(80);
+    return composerTextEquals(ctx.getXComposerText?.(), expected);
+  };
+
+  const triggerScriptGuideSendAfterWrite = async (expectedText) => {
+    const expected = String(expectedText || '').trim();
+    if (!expected) return false;
+    const trigger = window.Chat365ScriptGuideSendTrigger?.triggerAfterWrite;
+    if (typeof trigger !== 'function') return false;
+
+    const isSent = () => {
+      const current = String(ctx.getXComposerText?.() || '').trim();
+      if (!current) return true;
+      return !composerTextEquals(current, expected);
+    };
+
+    return !!(await trigger({
+      delay,
+      afterWriteSendMs: SCRIPT_GUIDE_AFTER_WRITE_SEND_MS,
+      settleAfterSendMs: 220,
+      maxAttempts: 4,
+      isTextReady: () => composerTextEquals(ctx.getXComposerText?.(), expected),
+      verifySent: isSent,
+      armSendBypass: () => ctx.prepareNativeXSend?.(),
+      onBeforeSend: () => {
+        ctx.scriptGuideLoadingOverlay?.hideImmediate?.();
+        try {
+          ctx.getXComposerElement?.()?.focus?.();
+          ctx.focusChatInputCaretEnd?.();
+        } catch (_) {}
+      },
+      sendByClick: () => {
+        ctx.prepareNativeXSend?.();
+        const btn = ctx.getElement_ChatSendBtn?.();
+        if (!btn?.click) return false;
+        btn.click();
+        return true;
+      },
+      sendByEnter: () => {
+        ctx.prepareNativeXSend?.();
+        return !!window.Chat365ScriptGuideSendTrigger?.dispatchNativeScriptGuideEnter?.(
+          ctx.getXComposerElement?.(),
+        );
+      },
+    }));
+  };
+
+  /**
+   * 人设话术专用：FyType=0（不翻译、不校验中文），支持 immediate 直发与 typingMs 模拟打字。
+   */
+  ctx.sendScriptGuidePlainText = async (text, options = {}) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const immediate = options?.immediate === true;
+    const typingMs = Math.max(SCRIPT_GUIDE_MIN_TYPING_MS, Number(options?.typingMs) || 0);
+    const input = ctx.getXComposerElement?.();
+    if (!input) return false;
+    const prevFyType = getCurrentFyType();
+    try {
+      setFyType(FT.NONE);
+      translateUi?.setDefaultFyTypeUi?.(FT.NONE);
+      if (immediate) {
+        const ok = await replaceComposerText(content);
+        if (!ok) return false;
+        return !!(await triggerScriptGuideSendAfterWrite(content));
+      }
+      window.Chat365ScriptGuideLoadingOverlay?.showScriptGuideLoadingPhase?.(ctx, 'typing');
+      const typed = await typeXComposerText(input, content, { totalTypingMs: typingMs });
+      if (!typed) return false;
+      return !!(await triggerScriptGuideSendAfterWrite(content));
+    } catch (error) {
+      console.error('[X_2_MsgSendTranslate] sendScriptGuidePlainText failed:', error);
+      return false;
+    } finally {
+      ctx.scriptGuideLoadingOverlay?.hideImmediate?.();
+      setFyType(prevFyType);
+      translateUi?.setDefaultFyTypeUi?.(prevFyType);
+    }
+  };
+
   const onDocumentClick = (event) => {
     const btn = event.target?.closest?.('button[data-testid="dm-composer-send-button"], button[aria-label="Send"], button[aria-label="发送"]');
     if (!btn) return;

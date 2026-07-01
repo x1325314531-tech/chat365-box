@@ -117,6 +117,16 @@
     return m ? String(m[1] || '').trim() : '';
   };
 
+  let cachedUserId = '';
+  let cachedUserIdAt = 0;
+  const getContent_UserIdCached = () => {
+    const now = Date.now();
+    if (cachedUserId && now - cachedUserIdAt < 60000) return cachedUserId;
+    cachedUserId = String(getContent_UserId() || '').trim();
+    cachedUserIdAt = now;
+    return cachedUserId;
+  };
+
   const getConversationHeader = () => document.querySelector('[data-testid="dm-conversation-header"]');
   const getElement_CurrentChatHeaderName = () => {
     const header = getConversationHeader();
@@ -142,14 +152,31 @@
     null;
 
   const getElements_FriendListItem = () => {
+    const seen = new Set();
+    const items = [];
+    const push = (node) => {
+      if (!node || seen.has(node)) return;
+      seen.add(node);
+      items.push(node);
+    };
+    document.querySelectorAll('[data-testid^="dm-conversation-item-"]').forEach(push);
     const wrap = getElement_FriendListWrap();
-    if (!wrap) return [];
-    return Array.from(wrap.querySelectorAll('[data-testid^="dm-conversation-item-"]'));
+    if (wrap) {
+      wrap.querySelectorAll('[data-testid^="dm-conversation-item-"]').forEach(push);
+    }
+    return items;
   };
 
   const getContent_ChatId_ByFriendListItem = (item) => {
+    const fromCustom = String(item?.getAttribute?.('chat_365_friend_item_id') || '').trim();
+    if (fromCustom) return fromCustom;
     const a = item?.querySelector?.('a[href*="/i/chat/"], a[href*="/messages/"]');
-    return parseChatIdFromHref(a?.getAttribute('href') || '');
+    const fromHref = parseChatIdFromHref(a?.getAttribute('href') || '');
+    if (fromHref) return fromHref;
+    const testId = String(item?.getAttribute?.('data-testid') || '');
+    const matched = testId.match(/^dm-conversation-item-(.+)$/i);
+    if (matched?.[1]) return matched[1].replace(/:/g, '-');
+    return '';
   };
 
   const getContent_AllChatId = () => {
@@ -190,6 +217,7 @@
   ctx.isXComposerFocused = () => document.activeElement === getElement_ChatInput();
 
   ctx.getContent_UserId = getContent_UserId;
+  ctx.getContent_UserIdCached = getContent_UserIdCached;
   ctx.getContent_ChatId_CurrentChat = getContent_ChatId_CurrentChat;
   ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
   ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
