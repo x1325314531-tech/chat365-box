@@ -207,6 +207,27 @@ const PERSONA_GUIDE_NON_REPLY_TIPS = {
   age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
 };
 const guideTipTitleByConversation = ref({});
+const setFacebookScriptGuideContactLock = async (locked, cardId = currentCardId.value, lockKey = 'default') => {
+  const targetCardId = String(cardId || '').trim();
+  if (!targetCardId) return false;
+  const methodName = locked ? 'beginScriptGuideFriendListLock' : 'endScriptGuideFriendListLock';
+  const normalizedLockKey = String(lockKey || 'default');
+  const code = `
+    (() => {
+      const ctx = window.__chat365_fb_ctx;
+      if (!ctx || typeof ctx[${JSON.stringify(methodName)}] !== 'function') return { ok: false };
+      return { ok: !!ctx[${JSON.stringify(methodName)}](${JSON.stringify(normalizedLockKey)}) };
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    chatId: targetCardId,
+    code
+  }).catch((error) => {
+    console.warn(`${LOG_PREFIX} script guide contact lock failed:`, error);
+    return null;
+  });
+  return !!(result?.status && result?.data?.ok !== false);
+};
 const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   platform: 'FaceBook',
   ctxName: '__chat365_fb_ctx',
@@ -214,6 +235,8 @@ const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   getCurrentCardId: () => currentCardId.value,
   getCurrentConversationId: () => sessionChatIdFromUrl.value,
   getCurrentAppUserId: () => messengerUserIdFromWebview.value,
+  onAutoReplyStart: ({ cardId, pendingKey }) => setFacebookScriptGuideContactLock(true, cardId, pendingKey),
+  onAutoReplyEnd: ({ cardId, pendingKey }) => setFacebookScriptGuideContactLock(false, cardId, pendingKey),
   fallbackSenders: ['sendFacebookPlainTextMessage', 'sendFacebookNativeComposerText']
 });
 const delay = (ms = 0) => new Promise((resolve) => {

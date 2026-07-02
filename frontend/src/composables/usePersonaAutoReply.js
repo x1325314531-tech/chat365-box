@@ -177,6 +177,8 @@ export const usePersonaAutoReply = ({
   getCurrentConversationId,
   getCurrentAppUserId,
   sendTextToPlatform,
+  onAutoReplyStart,
+  onAutoReplyEnd,
   fallbackSenders = []
 }) => {
   const platformName = normalizeText(platform);
@@ -416,7 +418,15 @@ export const usePersonaAutoReply = ({
     if (!personaId || !isValidScriptGuidePhone(whatsappNum)) return;
 
     pendingPersonaAutoReplyChatIds.add(pendingKey);
+    let autoReplyLockActive = false;
     try {
+      if (typeof onAutoReplyStart === 'function') {
+        const lockResult = await onAutoReplyStart({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {
+          console.warn('[personaAutoReply] start hook failed:', error);
+          return false;
+        });
+        autoReplyLockActive = lockResult !== false;
+      }
       const params = {
         appId: platformName,
         appUserId: accountId || 'default_user',
@@ -451,6 +461,11 @@ export const usePersonaAutoReply = ({
     } catch (error) {
       console.error('[personaAutoReply] auto reply failed:', error);
     } finally {
+      if (autoReplyLockActive && typeof onAutoReplyEnd === 'function') {
+        await onAutoReplyEnd({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {
+          console.warn('[personaAutoReply] end hook failed:', error);
+        });
+      }
       window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
     }
   };
