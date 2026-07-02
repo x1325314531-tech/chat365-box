@@ -185,17 +185,17 @@
   });
 
   /** 调试：请求主进程按当前 URL 重新执行 execute-js-operation 注入链（与首次加载一致）。 */
-  ipc.on('facebook-debug-reinject-scripts', () => {
-    try {
-      // 一键清理统一状态与旧上下文，保证重新注入时各分片能重新执行绑定。
-      delete window._state_fb_;
-      delete window.__chat365_fb_ctx;
-      const url = window.location.href;
-      if (url && url !== 'about:blank') {
-        ipc.send('execute-js-operation', url);
-      }
-    } catch (_) {}
-  });
+  // ipc.on('facebook-debug-reinject-scripts', () => {
+  //   try {
+  //     // 一键清理统一状态与旧上下文，保证重新注入时各分片能重新执行绑定。
+  //     delete window._state_fb_;
+  //     delete window.__chat365_fb_ctx;
+  //     const url = window.location.href;
+  //     if (url && url !== 'about:blank') {
+  //       ipc.send('execute-js-operation', url);
+  //     }
+  //   } catch (_) {}
+  // });
 
   ipc.on('facebook-send-persona-guide-reply', async (_event, text) => {
     console.log('[FaceBook_9_ServiceBind] send persona guide reply:',_event, text);

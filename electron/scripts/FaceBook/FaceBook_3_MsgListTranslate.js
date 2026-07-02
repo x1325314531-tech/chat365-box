@@ -35,6 +35,7 @@
   const FB_MSG_TRANSLATION_INCOMING_CLASS = '__chat365_fb_msg_translation_incoming__';
   const FB_MSG_TRANSLATION_STYLE_ID = '__chat365_fb_msg_translation_style__';
   const FB_MSG_TRANSLATION_KEY_ATTR = 'data-chat365-message-key';
+  const FB_MSG_TRANSLATION_CACHE_MAX = 300;
   const completedTranslationKeys = new Set();
   const translationResultCache = new Map(); 
   const translationPendingKeys = new Set();
@@ -62,10 +63,29 @@
   const FB_IMAGE_TRANSLATE_RESULT_CLASS = '__chat365_fb_image_translate_result__';
 
   /** 当前可见消息气泡（实现见 FaceBook_1_Bootstrap `ctx.getFbMessengerConversationMessageItems`） */
+  const getConversationSearchRoot = () =>
+    typeof ctx.getFbMessengerConversationSearchRoot === 'function'
+      ? ctx.getFbMessengerConversationSearchRoot()
+      : null;
+
   const getConversationMessageItems = () =>
     typeof ctx.getFbMessengerConversationMessageItems === 'function'
       ? ctx.getFbMessengerConversationMessageItems()
       : [];
+
+  const rememberCompletedTranslation = (messageKey, translated) => {
+    if (!messageKey) return;
+    if (translationResultCache.has(messageKey)) translationResultCache.delete(messageKey);
+    translationResultCache.set(messageKey, translated);
+    completedTranslationKeys.delete(messageKey);
+    completedTranslationKeys.add(messageKey);
+    while (translationResultCache.size > FB_MSG_TRANSLATION_CACHE_MAX) {
+      const oldestKey = translationResultCache.keys().next().value;
+      if (oldestKey == null) break;
+      translationResultCache.delete(oldestKey);
+      completedTranslationKeys.delete(oldestKey);
+    }
+  };
 
   // 翻译缓存的 epoch：用于“切换目标语言时”避免旧请求把旧语言结果回填到新 UI 上。
   let translateEpoch = 0;
@@ -963,8 +983,7 @@
         return;
       }
       if (!document.contains(messageItem) || messageItem.querySelector(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return;
-      translationResultCache.set(messageKey, translated);
-      completedTranslationKeys.add(messageKey);
+      rememberCompletedTranslation(messageKey, translated);
       messageItem.setAttribute(FB_MSG_TRANSLATION_DONE_ATTR, '1');
       const hostAfter = resolveMessageTranslationHost(messageItem);
       if (!hostAfter) return;
@@ -984,8 +1003,54 @@
     
     ensureMessageTranslationStyle();
     const items = getConversationMessageItems();
-    console.log('url变化触发：33333333333333=>'+items.length);
+    // console.log('【列表消息变化】触发：33333333333333=>'+items.length);
     items.forEach((item) => renderMessageTranslationLine(item).catch(() => {}));
+  };
+
+  const getMutationElement = (node) => {
+    if (node instanceof Element) return node;
+    return node?.parentElement || null;
+  };
+
+  const isInjectedTranslationMutation = (element) => {
+    if (!element) return false;
+    if (element.closest?.(`.${FB_MSG_TRANSLATION_CLASS}`)) return true;
+    if (element.closest?.(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return true;
+    return false;
+  };
+
+  const isConversationNode = (element) => {
+    if (!element) return false;
+    if (element.matches?.('[role="main"][aria-hidden], [aria-roledescription], [role="article"]')) return true;
+    return !!element.querySelector?.('[role="main"][aria-hidden], [aria-roledescription], [role="article"]');
+  };
+
+  const isRelevantMessageMutation = (mutation) => {
+    const targetEl = getMutationElement(mutation?.target);
+    if (!targetEl || isInjectedTranslationMutation(targetEl)) return false;
+
+    const searchRoot = getConversationSearchRoot();
+    const inSearchRoot = !!searchRoot && (targetEl === searchRoot || searchRoot.contains(targetEl));
+
+    if (mutation.type === 'attributes' || mutation.type === 'characterData') {
+      if (!inSearchRoot) return false;
+      if (targetEl === searchRoot) return true;
+      if (targetEl.closest?.('[aria-roledescription], [role="article"]')) return true;
+      return false;
+    }
+
+    if (mutation.type === 'childList') {
+      if (inSearchRoot) return true;
+      const relatedNodes = [...(mutation.addedNodes || []), ...(mutation.removedNodes || [])];
+      return relatedNodes.some((node) => {
+        const el = getMutationElement(node);
+        if (!el || isInjectedTranslationMutation(el)) return false;
+        if (searchRoot && (el === searchRoot || searchRoot.contains(el))) return true;
+        return isConversationNode(el);
+      });
+    }
+
+    return false;
   };
 
   const setupMessageTranslationUi = () => {
@@ -999,12 +1064,12 @@
           cachedFriendDisplayName = String(getContent_FriendName_CurrentChat() || '').trim();
           // 重要：确保在 toLang ready 后再执行，避免首屏 key 用错语言。
           if (langHydratePromise) {
-            console.log('url变化触发：B');
+            console.log('【列表消息变化】触发：B');
             langHydratePromise
               .then(() => renderTranslationUiForMessages())
               .catch(() => renderTranslationUiForMessages());
           } else {
-            console.log('url变化触发：C');
+            console.log('【列表消息变化】触发：C');
             renderTranslationUiForMessages();
           }
 
@@ -1026,8 +1091,7 @@
           const observer = new MutationObserver((mutations) => { 
             let shouldRun = false;
             for (const mutation of mutations) {
-              const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
-              if (targetEl?.closest?.(`.${FB_MSG_TRANSLATION_CLASS}`)) continue;
+              if (!isRelevantMessageMutation(mutation)) continue;
               shouldRun = true;
               break;
             }

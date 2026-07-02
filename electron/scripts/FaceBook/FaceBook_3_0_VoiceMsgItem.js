@@ -7,6 +7,7 @@
   const ctx = window.__chat365_fb_ctx;
 
   const MAX_RECENT_BLOBS = 80;
+  const MAX_AUDIO_CACHE_ENTRIES = 48;
   const ACTIVE_MESSAGE_TTL = 20000;
   const AUDIO_URL_RE = /\.(m4a|mp3|mp4|aac|ogg|oga|opus|webm)(\?|#|$)|voice|audio|audioclip|attachment|cdn\/v\/|fbcdn\.net/i;
   const AUDIO_CONTENT_TYPE_RE = /^(audio|video)\//i;
@@ -140,6 +141,50 @@
   const rememberRecentBlob = (entry) => {
     state.recentBlobs.push(entry);
     while (state.recentBlobs.length > MAX_RECENT_BLOBS) state.recentBlobs.shift();
+  };
+
+  const removeRecentBlobEntry = (entry) => {
+    if (!entry || !state.recentBlobs.length) return;
+    state.recentBlobs = state.recentBlobs.filter((item) => item !== entry);
+  };
+
+  const removeEntryFromState = (entry) => {
+    if (!entry) return;
+    if (entry.messageId && state.audioByMessageId.get(entry.messageId) === entry) {
+      state.audioByMessageId.delete(entry.messageId);
+    }
+    if (entry.blobUrl && state.blobByUrl.get(entry.blobUrl) === entry) {
+      state.blobByUrl.delete(entry.blobUrl);
+    }
+    removeRecentBlobEntry(entry);
+    if (state.current?.messageId === entry.messageId) {
+      state.current = null;
+    }
+    entry.voiceTranslatePromise = null;
+    entry.voiceTranslateResult = null;
+    entry.voiceTranslateError = null;
+    entry.blob = null;
+    entry.meta = null;
+  };
+
+  const collectCachedEntries = () => {
+    const seen = new Set();
+    const items = [];
+    const push = (entry) => {
+      if (!entry || seen.has(entry)) return;
+      seen.add(entry);
+      items.push(entry);
+    };
+    state.audioByMessageId.forEach(push);
+    state.blobByUrl.forEach(push);
+    state.recentBlobs.forEach(push);
+    return items;
+  };
+
+  const pruneAudioCache = () => {
+    const retained = collectCachedEntries().sort((a, b) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
+    if (retained.length <= MAX_AUDIO_CACHE_ENTRIES) return;
+    retained.slice(MAX_AUDIO_CACHE_ENTRIES).forEach((entry) => removeEntryFromState(entry));
   };
 
   const blobToDataUrl = (blob) =>
@@ -348,6 +393,10 @@
         entry.voiceTranslateError = error;
         warn('语音翻译异常:', entry.messageId, error);
         return null;
+      })
+      .finally(() => {
+        entry.voiceTranslatePromise = null;
+        pruneAudioCache();
       });
 
     return entry.voiceTranslatePromise;
@@ -422,6 +471,7 @@
       };
 
       rememberRecentBlob(entry);
+      pruneAudioCache();
 
       if (entry.blobUrl) state.blobByUrl.set(entry.blobUrl, entry);
       if (messageId) {
@@ -711,6 +761,7 @@
     a.remove();
     setTimeout(() => original.revokeObjectURL.call(URL, url), 3000);
     log('已下载 PCM:', messageId, a.download, `耗时 ${pcm.totalMs}ms`);
+    pruneAudioCache();
     return pcm;
   };
 
