@@ -208,8 +208,12 @@
               <div class="msg-meta">
                 {{ formatMsgTime(msg.createTime) }}
                 <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || getMsgAvatarTitle(msg) || '对方') }} 已撤回)</span>
-                <span v-else class="msg-status" :class="msg.readList ? 'is-read' : 'is-unread'">
-                  {{ isSelf(msg) ? (msg.readList?'已读':'发送') : '已读' }} 
+                <span
+                  v-else-if="shouldShowMessageStatus(msg)"
+                  class="msg-status"
+                  :class="isMessageRead(msg) ? 'is-read' : 'is-unread'"
+                >
+                  {{ getMessageStatusText(msg) }}
                   <svg class="status-icon" viewBox="0 0 1024 1024" width="12" height="12">
                     <path d="M512 0C229.23 0 0 229.23 0 512s229.23 512 512 512 512-229.23 512-512S794.77 0 512 0z m0 960C264.95 960 64 759.05 64 512S264.95 64 512 64s448 200.95 448 448-200.95 448-448 448z" fill="currentColor"></path>
                     <path d="M725.33 346.67L448 624 298.67 474.67 253.33 520l194.67 194.67 322.67-322.67z" fill="currentColor"></path>
@@ -487,6 +491,50 @@ const recordingDurationText = computed(() => {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 });
 
+const normalizeReadList = (readList) => {
+  if (Array.isArray(readList)) {
+    return readList.map((item) => String(item).trim()).filter(Boolean);
+  }
+  if (typeof readList === 'string') {
+    return readList.split(',').map((item) => item.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+const hasPeerReadId = (readList) => {
+  const currentAccountId = String(userInfo.value?.accountId || '').trim();
+  return readList.some((id) => id && id !== currentAccountId);
+};
+
+const getLatestReadList = () => {
+  const list = Array.isArray(messages.value) ? messages.value : [];
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const readList = normalizeReadList(list[index]?.readList);
+    if (readList.length && hasPeerReadId(readList)) return readList;
+  }
+  return [];
+};
+
+const getMessageReadList = (msg) => {
+  const readList = normalizeReadList(msg?.readList);
+  if (readList.length) return readList;
+  if (msg?.readList === null) return getLatestReadList();
+  return [];
+};
+
+const isMessageRead = (msg) => {
+  const readList = getMessageReadList(msg);
+  if (!readList.length) return false;
+  return hasPeerReadId(readList);
+};
+
+const getMessageStatusText = (msg) => {
+  if (isSelf(msg) && isMessageRead(msg)) return '已读';
+  if (isSelf(msg)) return '发送';
+  return '';
+};
+
+const shouldShowMessageStatus = (msg) => Boolean(getMessageStatusText(msg));
 const getChatAudioKey = (msg) =>
   String(msg?.id || msg?.messageId || msg?.contextId || msg?.tempId || `${msg?.createTime || ''}:${msg?.content || ''}`);
 

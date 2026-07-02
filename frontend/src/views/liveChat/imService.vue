@@ -248,7 +248,6 @@ const waitCount = computed(() => {
  const getIpAddress=(item,key) => { 
   try {
     const pluginProfiles = JSON.parse(item.pluginProfiles)
-    console.log('ITEM Ip', pluginProfiles);
     return  pluginProfiles[key]  || ''
 
   } catch (e) {
@@ -451,6 +450,35 @@ const getSessionRecvId = (msg) => {
   return session.recvId ?? session.user1Id ?? msg?.recvId ?? '';
 };
 
+const normalizeReadList = (readList) => {
+  if (Array.isArray(readList)) {
+    return readList.map((item) => String(item).trim()).filter(Boolean);
+  }
+  if (typeof readList === 'string') {
+    return readList.split(',').map((item) => item.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+const markMessageRead = (msg) => {
+  if (!msg) return;
+  const recvId = String(msg.recvId || getSessionRecvId(msg) || '').trim();
+  if (!recvId) return;
+  if (!msg.recvId) msg.recvId = recvId;
+
+  const readList = normalizeReadList(msg.readList);
+    console.log('recvId',msg.recvId)
+
+    console.log('888',msg.readList)
+
+  if (!readList.includes(recvId)) {
+    readList.push(recvId);
+  }
+  console.log('ddd',readList);
+  
+  msg.readList = Array.isArray(msg.readList) ? readList : readList.join(',');
+};
+
 const needsSenderProfileLookup = (msg) => {
   if (!msg || isSelf(msg) || !activeSession.value || !msg.sendId) return false;
   const recvId = getSessionRecvId(msg);
@@ -471,7 +499,6 @@ const resolveSenderNames = async (list) => {
         .filter((id) => id && !senderNameMap.value[id])
     )
   ];
-  console.log('ids',ids);
   const multipartServiceId = activeSession.value.multipartServiceId;
   const serviceIdArr = multipartServiceId?.includes(',') ? multipartServiceId.split(',').filter(Boolean):[multipartServiceId].filter(Boolean);
   // 2. 过滤出存在于 serviceIdArr 中的元素
@@ -479,11 +506,8 @@ const resolveSenderNames = async (list) => {
   
   if (!matchedIds.length) return;
   try {
-    console.log('DDDD', activeSession.value );
-    
+  
     const res = await getAccountProfilesByIds(matchedIds);
-    console.log('res客户名称',res );
-    
     const profiles = Array.isArray(res.data) ? res.data : (res.data?.records || []);
     if (!profiles.length) return;
     const next = { ...senderNameMap.value };
@@ -1271,8 +1295,9 @@ const getInputtingContent = (msgData) => {
 
 const translateTypingContent = async (content, version) => {
   if (!translateSettingForm.translateToggle || !translateSettingForm.receiveTranslate) return '';
-  const fromLang = translateSettingForm.targetLanguage;
-  const targetLang = translateSettingForm.sourceLanguage;
+  const receiveSettings= translateConfigNew.value.receiveSettings
+  const fromLang = receiveSettings.rec_LanguageSource;
+  const targetLang = receiveSettings.rec_LanguageTarget;
   if (!fromLang || !targetLang || fromLang === targetLang || isTranslateSkippableText(content)) return '';
 
   try {
@@ -1294,11 +1319,8 @@ const data= {
       modelName: 'Gemini',
       history: []
     };
-   console.log('AI翻译参数', data);
-   
+  
     const res = await aiAgentChatTranslate(data);
-    console.log('AI翻译结果', res);
-   
     if (version !== typingTranslateVersion) return '';
     return extractTranslatedText(res);
   } catch (e) {
@@ -1346,7 +1368,6 @@ const decorateIncomingMessage = async (msg) => {
   if (!isTextMessage(msg)) return msg;
   const sourceLang = translateSettingForm.sourceLanguage;
   const targetLang = translateSettingForm.targetLanguage;
-   console.log('wwwww新的翻译配置', translateConfigNew.value);
    const receiveSettings = translateConfigNew.value.receiveSettings;
    const sendSettings = translateConfigNew.value.sendSettings;
 
@@ -1560,9 +1581,10 @@ const onWSMessage = async (msgData) => {
     case 'READ_CLEAR':
       // 客服已读
       if (activeSid && readId === activeSid) {
+
         messages.value.forEach(m => {
-          if (isSelf(m) && !m.readList) {
-            m.readList = true;
+          if (isSelf(m)) {
+            markMessageRead(m);
           }
         });
       }
@@ -1645,7 +1667,7 @@ const onWSMessage = async (msgData) => {
         // 先检查（await 前），再 await，再二次检查（防止并发竞态双 push）
         if (!hasRenderedMessage(realMsg, incomingSid)) {
           const displayMsg = await decorateIncomingMessage(realMsg);
-          displayMsg.readList = true;
+          markMessageRead(displayMsg);
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
           if (!hasRenderedMessage(realMsg, incomingSid)) {
             messages.value.push(displayMsg);
@@ -1678,8 +1700,6 @@ const initWebSocket = () => {
   
     const fullRes = JSON.parse(e.data);
     if (fullRes.messageType == '-1') return;
-    console.log('eeeeee',  e)
-    console.log('fullRes', fullRes)
     onWSMessage(fullRes.data || fullRes);
   };
   ws.value.onclose = () => {
@@ -1882,8 +1902,6 @@ const locateHistoryMessage = async (target) => {
   }
 
   const ok = await scrollToHistoryMessageElement(matched || target);
-  console.log('OKKK', ok);
-  
   if (!ok) {
     ElMessage.warning('未能定位到该历史消息，可能已不在当前会话记录中');
   }
