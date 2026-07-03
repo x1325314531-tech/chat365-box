@@ -414,5 +414,5 @@
     emit: (payload) => ctx.ipc.send('script-guide-main-push', payload),
   });
   ctx.setupScriptGuideAutoReply = () => ctx.scriptGuideAutoReply?.start?.();
-  ctx.stopScriptGuideAutoReply = () => ctx.scriptGuideAutoReply?.stop?.();
+  ctx.stopScriptGuideAutoReply = () => ctx.scriptGuideAutoReply?.stop?.(); 
 })();

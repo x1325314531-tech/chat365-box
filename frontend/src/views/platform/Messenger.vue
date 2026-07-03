@@ -173,13 +173,40 @@ const onSidebarDebugUnlockClick = () => {
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 const guideTipTitleByConversation = ref({});
+const setMessengerScriptGuideContactLock = async (locked, cardId = currentCardId.value, lockKey = 'default') => {
+  const targetCardId = String(cardId || '').trim();
+  if (!targetCardId) return false;
+  const methodName = locked ? 'beginScriptGuideFriendListLock' : 'endScriptGuideFriendListLock';
+  const normalizedLockKey = String(lockKey || 'default');
+  const code = `
+    (() => {
+      const ctx = window.__chat365_messenger_ctx;
+      if (!ctx || typeof ctx[${JSON.stringify(methodName)}] !== 'function') return { ok: false };
+      return { ok: !!ctx[${JSON.stringify(methodName)}](${JSON.stringify(normalizedLockKey)}) };
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    chatId: targetCardId,
+    code
+  }).catch((error) => {
+    console.warn(`${LOG_PREFIX} script guide contact lock failed:`, error);
+    return null;
+  });
+  const ok = !!(result?.status && result?.data?.ok !== false);
+  if (!ok) {
+    console.warn(`${LOG_PREFIX} script guide contact lock not applied:`, { locked, targetCardId, result });
+  }
+  return ok;
+};
 const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   platform: 'Messenger',
   ctxName: '__chat365_messenger_ctx',
   guideTipTitleByConversation,
   getCurrentCardId: () => currentCardId.value,
   getCurrentConversationId: () => sessionChatIdFromUrl.value,
-  getCurrentAppUserId: () => messengerUserIdFromWebview.value
+  getCurrentAppUserId: () => messengerUserIdFromWebview.value,
+  onAutoReplyStart: ({ cardId, pendingKey }) => setMessengerScriptGuideContactLock(true, cardId, pendingKey),
+  onAutoReplyEnd: ({ cardId, pendingKey }) => setMessengerScriptGuideContactLock(false, cardId, pendingKey)
 });
 
 const handleScriptGuideMainPush = (_event, payload) => {
