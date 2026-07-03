@@ -572,7 +572,7 @@ async function handleRowDestroy(row) {
 
 async function handleBatchDestroy() {
   try {
-    await ElMessageBox.confirm('确定一键休眠当前所有运行中的会话吗？', '提示', {
+    await ElMessageBox.confirm('确定一键休眠当前所有运行中的会话吗？休眠后，预计30-60秒可以释放内存。', '提示', {
       type: 'warning',
       confirmButtonText: '确定',
       cancelButtonText: '取消',
