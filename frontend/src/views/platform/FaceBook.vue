@@ -226,7 +226,11 @@ const setFacebookScriptGuideContactLock = async (locked, cardId = currentCardId.
     console.warn(`${LOG_PREFIX} script guide contact lock failed:`, error);
     return null;
   });
-  return !!(result?.status && result?.data?.ok !== false);
+  const ok = !!(result?.status && result?.data?.ok !== false);
+  if (!ok) {
+    console.warn(`${LOG_PREFIX} script guide contact lock not applied:`, { locked, targetCardId, result });
+  }
+  return ok;
 };
 const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   platform: 'FaceBook',
