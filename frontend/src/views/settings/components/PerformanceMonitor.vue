@@ -6,7 +6,19 @@
         <p class="performance-monitor-desc">监控本机 CPU 和内存负载</p>
       </div>
       <div class="performance-monitor-header-actions">
-        <span class="update-time-text">数据更新时间：{{ lastUpdatedLabel }}</span>
+        <el-select
+          v-model="selectedRefreshInterval"
+          size="small"
+          class="refresh-interval-select"
+          @change="handleRefreshIntervalChange"
+        >
+          <el-option
+            v-for="option in refreshIntervalOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
         <el-button size="small" plain :loading="loading" @click="handleManualRefresh">
           刷新数据
         </el-button>
@@ -225,6 +237,13 @@ function readStandaloneFlag() {
 const loading = ref(false);
 const isStandaloneMode = computed(() => readStandaloneFlag());
 const lastUpdatedAt = ref('');
+const refreshIntervalOptions = [
+  { label: '实时更新', value: 1000 },
+  { label: ' 3秒更新', value: 3000 },
+  { label: '10秒更新', value: 10000 },
+  { label: '30秒更新', value: 30000 },
+];
+const selectedRefreshInterval = ref(10000);
 const sortState = ref({
   prop: '',
   order: '',
@@ -414,6 +433,20 @@ function scrollToSessionTable() {
   });
 }
 
+function clearRefreshTimer() {
+  if (refreshTimer) {
+    window.clearInterval(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+function resetRefreshTimer() {
+  clearRefreshTimer();
+  refreshTimer = window.setInterval(() => {
+    loadSnapshot();
+  }, selectedRefreshInterval.value);
+}
+
 async function loadSnapshot(options = {}) {
   const { showSuccessTip = false, useButtonLoading = false } = options;
   if (!ipc) return;
@@ -453,6 +486,11 @@ async function loadSnapshot(options = {}) {
 
 async function handleManualRefresh() {
   await loadSnapshot({ showSuccessTip: true, useButtonLoading: true });
+}
+
+async function handleRefreshIntervalChange() {
+  resetRefreshTimer();
+  await loadSnapshot();
 }
 
 async function handleOpenStandaloneWindow() {
@@ -553,16 +591,11 @@ async function handleBatchDestroy() {
 
 onMounted(() => {
   loadSnapshot();
-  refreshTimer = window.setInterval(() => {
-    loadSnapshot();
-  }, 10000);
+  resetRefreshTimer();
 });
 
 onUnmounted(() => {
-  if (refreshTimer) {
-    window.clearInterval(refreshTimer);
-    refreshTimer = null;
-  }
+  clearRefreshTimer();
 });
 </script>
 
@@ -614,10 +647,8 @@ onUnmounted(() => {
   gap: 6px;
 }
 
-.update-time-text {
-  font-size: 13px;
-  color: #909399;
-  white-space: nowrap;
+.refresh-interval-select {
+  width: 100px;
 }
 
 .summary-grid {
