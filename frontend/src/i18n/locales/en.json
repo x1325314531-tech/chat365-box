@@ -55,6 +55,8 @@
     "wsContactDesc": "Batch import registered WS contacts",
     "fans": "Fan List",
     "fansDesc": "View and manage fan data",
+    "performance": "Performance Monitor",
+    "performanceDesc": "Monitor local CPU and memory load",
     "aiTranslationAndAiPolish":"AI translation and editing",
     "aiTranslationAndAiPolishTitle":"AI translation and editing",
     "aiPolishTitle":"AI editing",

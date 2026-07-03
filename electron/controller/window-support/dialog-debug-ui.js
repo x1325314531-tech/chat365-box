@@ -1,6 +1,7 @@
 'use strict';
 
 const { app } = require('electron');
+const os = require('os');
 const { logger: Log } = require('ee-core/log');
 const { getWindowService } = require('../../lib/runtime');
 const { resolveMainWindow } = require('../../lib/main-window');
@@ -543,7 +544,9 @@ function buildDialogDebugHtml(options = {}) {
         <button type="button" class="btn btn-snippet" id="btnSnippetGetFrontendSelection" title="填入获取前端选中位置脚本">获取前端位置</button>
         <button type="button" class="btn btn-snippet" id="btnListViewsMap" title="在结果框输出 viewsMap：platform、cardName、cardId、是否可见">查看viewsMap</button>
         <button type="button" class="btn btn-snippet" id="btnListMainWindowViews" title="在结果框输出挂到 mainWin.contentView 的子 View 常用属性">主窗口View</button>
-      </div>
+        <button type="button" class="btn btn-snippet" id="btnInspectCurrentPerformance" title="查看当前选中会话的性能快照与风险分析">此性能</button>
+        <button type="button" class="btn btn-snippet" id="btnInspectAllPerformance" title="查看所有会话的性能快照并分析最高风险项">所有性能</button>
+        </div>
 
     </main>
 
@@ -592,6 +595,8 @@ function buildDialogDebugHtml(options = {}) {
     document.getElementById('btnDestroySession').addEventListener('click', () => go('destroy-session'));
     document.getElementById('btnOpenDevTools').addEventListener('click', () => go('open-devtools'));
     document.getElementById('btnInspectContentView').addEventListener('click', () => go('inspect-content-view'));
+    document.getElementById('btnInspectCurrentPerformance').addEventListener('click', () => go('inspect-current-performance'));
+    document.getElementById('btnInspectAllPerformance').addEventListener('click', () => go('inspect-all-performance'));
     document.getElementById('btnClearCode').addEventListener('click', () => {
       jsCodeEditor.value = '';
       jsCodeEditor.focus();
@@ -602,6 +607,8 @@ function buildDialogDebugHtml(options = {}) {
       btnSnippetGetFrontendSelection: '【获取前端位置】读取主窗口选中 platform/cardId；填入脚本后执行',
       btnListViewsMap: '【查看viewsMap】，提示：【查看viewsMap】viewsMap 里所有会话（含未挂到主窗口、仅后台预热的）',
       btnListMainWindowViews: '【主窗口View】 提示： 【主窗口View】只列已 addChildView 到主窗口的 View；MainWindow是当前界面。',
+      btnInspectCurrentPerformance: '【此性能】输出当前选中会话的 CPU、内存、资源占用和风险分析',
+      btnInspectAllPerformance: '【所有性能】输出所有会话性能参数，并给出最高风险会话',
     };
     const showSnippetHint = (key) => {
       const text = SNIPPET_HINTS[key] || '';
@@ -1072,6 +1079,279 @@ async function collectSessionDetailInfo(cardId) {
   return info;
 }
 
+function roundMetric(value, digits = 1) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const base = Math.pow(10, digits);
+  return Math.round(n * base) / base;
+}
+
+function normalizeMetricMb(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n > 1024 * 1024 * 16) return roundMetric(n / 1024 / 1024, 1);
+  return roundMetric(n / 1024, 1);
+}
+
+function readCpuPercentFromMetric(metric) {
+  const candidates = [
+    metric?.cpu?.percentCPUUsage,
+    metric?.percentCPUUsage,
+    metric?.cpuPercent,
+  ];
+  for (const item of candidates) {
+    const n = Number(item);
+    if (Number.isFinite(n)) return roundMetric(n, 1);
+  }
+  return null;
+}
+
+function describeMemoryAbnormal(workingSetMb, privateBytesMb) {
+  const current = workingSetMb ?? null;
+  const exclusive = privateBytesMb ?? null;
+  if (current != null && current >= 1200) return '是，高风险';
+  if (current != null && current >= 700) return '是，较高';
+  if (exclusive != null && exclusive >= 600) return '是，较高';
+  if (current != null && current >= 400) return '有压力';
+  return '否';
+}
+
+function describeCpuAbnormal(cpuPercent, detail) {
+  if (cpuPercent == null) return '未知';
+  const waiting = !!(detail?.webView?.isLoading && detail?.webView?.isWaitingForResponse);
+  if (cpuPercent >= 80) return waiting ? '是，高风险，疑似加载卡顿' : '是，高风险';
+  if (cpuPercent >= 40) return waiting ? '是，较高，疑似加载卡顿' : '是，较高';
+  if (cpuPercent >= 20) return waiting ? '有压力，且在等待响应' : '有压力';
+  return waiting ? '否，但当前在等待响应' : '否';
+}
+
+function sumFiniteNumbers(values) {
+  return values.reduce((acc, item) => {
+    const n = Number(item);
+    return Number.isFinite(n) ? acc + n : acc;
+  }, 0);
+}
+
+function summarizeSessionPerformance(detail) {
+  const metric = detail?.webView?.appMetrics || null;
+  const memory = detail?.memory || null;
+  const resourceUsage = detail?.resourceUsage || null;
+  const workingSetMb = normalizeMetricMb(metric?.memory?.workingSetSize);
+  const peakWorkingSetMb = normalizeMetricMb(metric?.memory?.peakWorkingSetSize);
+  const privateBytesMb = normalizeMetricMb(metric?.memory?.privateBytes);
+  const sharedBytesMb = normalizeMetricMb(metric?.memory?.sharedBytes);
+  const memoryPrivateMb = normalizeMetricMb(memory?.private);
+  const memorySharedMb = normalizeMetricMb(memory?.shared);
+  const memoryResidentMb = normalizeMetricMb(memory?.residentSet);
+  const cpuPercent = readCpuPercentFromMetric(metric);
+
+  const riskReasons = [];
+  let riskScore = 0;
+  if (!detail?.webView?.exists) {
+    riskScore += 100;
+    riskReasons.push('会话未创建');
+  } else if (detail?.webView?.destroyed) {
+    riskScore += 100;
+    riskReasons.push('WebContents 已销毁');
+  }
+  if (cpuPercent != null) {
+    if (cpuPercent >= 80) {
+      riskScore += 90;
+      riskReasons.push(`CPU 偏高 ${cpuPercent}%`);
+    } else if (cpuPercent >= 40) {
+      riskScore += 55;
+      riskReasons.push(`CPU 较高 ${cpuPercent}%`);
+    } else if (cpuPercent >= 20) {
+      riskScore += 25;
+      riskReasons.push(`CPU 有压力 ${cpuPercent}%`);
+    }
+  }
+  const primaryMemoryMb = workingSetMb ?? memoryResidentMb ?? privateBytesMb ?? memoryPrivateMb;
+  if (primaryMemoryMb != null) {
+    if (primaryMemoryMb >= 1200) {
+      riskScore += 85;
+      riskReasons.push(`内存占用很高 ${primaryMemoryMb} MB`);
+    } else if (primaryMemoryMb >= 700) {
+      riskScore += 55;
+      riskReasons.push(`内存占用较高 ${primaryMemoryMb} MB`);
+    } else if (primaryMemoryMb >= 400) {
+      riskScore += 25;
+      riskReasons.push(`内存占用偏高 ${primaryMemoryMb} MB`);
+    }
+  }
+  if (detail?.webView?.visible === false && cpuPercent != null && cpuPercent >= 20) {
+    riskScore += 20;
+    riskReasons.push('后台会话仍有明显 CPU 占用');
+  }
+  if (detail?.webView?.isLoading && detail?.webView?.isWaitingForResponse) {
+    riskScore += 20;
+    riskReasons.push('正在等待网络响应');
+  }
+
+  let riskLevel = '正常';
+  let riskSummary = '当前未见明显卡顿风险';
+  if (riskScore >= 120) {
+    riskLevel = '高风险';
+    riskSummary = '疑似高负载或异常，容易卡顿';
+  } else if (riskScore >= 70) {
+    riskLevel = '中风险';
+    riskSummary = '负载偏高，建议重点关注';
+  } else if (riskScore >= 25) {
+    riskLevel = '关注';
+    riskSummary = '有一定压力，暂未达到高风险';
+  }
+
+  const blinkUsage = resourceUsage && typeof resourceUsage === 'object'
+    ? Object.keys(resourceUsage).reduce((acc, key) => {
+        const n = Number(resourceUsage[key]);
+        if (Number.isFinite(n)) acc[key] = n;
+        return acc;
+      }, {})
+    : null;
+
+  return {
+    cardId: detail?.cardId || '',
+    cardName: String(detail?.card?.card_name || '').trim() || String(detail?.cardId || ''),
+    platform: String(detail?.card?.platform || '').trim() || '未知平台',
+    pid: detail?.webView?.osProcessId ?? null,
+    webContentsId: detail?.webView?.webContentsId ?? null,
+    url: detail?.webView?.url || '',
+    title: detail?.webView?.title || '',
+    visible: detail?.webView?.visible ?? null,
+    isActiveView: !!detail?.webView?.isActiveView,
+    isLoading: detail?.webView?.isLoading ?? null,
+    isWaitingForResponse: detail?.webView?.isWaitingForResponse ?? null,
+    cpuPercent,
+    cpuNote: {
+      当前CPU: cpuPercent != null ? `${cpuPercent}%` : '-',
+      是否异常: describeCpuAbnormal(cpuPercent, detail),
+      是否疑似卡顿: riskScore >= 120 ? '是' : (riskScore >= 70 ? '有风险' : '否'),
+    },
+    memoryMb: {
+      workingSetMb,
+      peakWorkingSetMb,
+      privateBytesMb,
+      sharedBytesMb,
+      processPrivateMb: memoryPrivateMb,
+      processSharedMb: memorySharedMb,
+      residentSetMb: memoryResidentMb,
+    },
+    memoryNote: {
+      当前内存: workingSetMb != null ? `${workingSetMb} MB` : '-',
+      历史峰值: peakWorkingSetMb != null ? `${peakWorkingSetMb} MB` : '-',
+      独占内存: privateBytesMb != null ? `${privateBytesMb} MB` : '-',
+      是否异常: describeMemoryAbnormal(workingSetMb, privateBytesMb),
+    },
+    resourceUsage: blinkUsage,
+    risk: {
+      score: riskScore,
+      level: riskLevel,
+      summary: riskSummary,
+      reasons: riskReasons,
+    },
+    raw: {
+      appMetrics: metric,
+      processMemoryInfo: memory,
+      resourceUsage,
+    },
+  };
+}
+
+async function collectCurrentSessionPerformance(dialogWin) {
+  const { cardId, label } = await readSelectedTarget(dialogWin);
+  if (!cardId) {
+    return { status: false, message: '请先选择会话', meta: label || '此性能', data: null };
+  }
+  const detail = await collectSessionDetailInfo(cardId);
+  const summary = summarizeSessionPerformance(detail);
+  return {
+    status: true,
+    message: 'ok',
+    meta: `${label || cardId} · 此性能`,
+    data: {
+      timestamp: new Date().toISOString(),
+      selected: {
+        label: label || cardId,
+        cardId,
+      },
+      summary,
+    },
+  };
+}
+
+async function collectAllSessionsPerformance() {
+  const entries = Array.from(app.viewsMap?.keys?.() || []).map((cardId) => String(cardId || '').trim()).filter(Boolean);
+  const details = await Promise.all(entries.map((cardId) => collectSessionDetailInfo(cardId)));
+  const sessions = details.map((detail) => summarizeSessionPerformance(detail));
+  const totalSessionsMemoryMb = roundMetric(sumFiniteNumbers(
+    sessions.map((item) => item?.memoryMb?.workingSetMb ?? item?.memoryMb?.residentSetMb ?? item?.memoryMb?.privateBytesMb)
+  ), 1);
+  const systemTotalMemoryMb = roundMetric(os.totalmem() / 1024 / 1024, 1);
+  const sessionsMemoryPercent = systemTotalMemoryMb > 0
+    ? roundMetric((totalSessionsMemoryMb / systemTotalMemoryMb) * 100, 1)
+    : null;
+  sessions.sort((a, b) => {
+    const diff = Number(b?.risk?.score || 0) - Number(a?.risk?.score || 0);
+    if (diff !== 0) return diff;
+    return String(a.cardName || a.cardId).localeCompare(String(b.cardName || b.cardId), 'zh-CN');
+  });
+  const topRisk = sessions[0] || null;
+  return {
+    status: true,
+    message: 'ok',
+    data: {
+      timestamp: new Date().toISOString(),
+      sessionsCount: sessions.length,
+      memoryOverview: {
+        系统总内存: systemTotalMemoryMb != null ? `${systemTotalMemoryMb} MB` : '-',
+        会话总占用内存: totalSessionsMemoryMb != null ? `${totalSessionsMemoryMb} MB` : '-',
+        占比: sessionsMemoryPercent != null ? `${sessionsMemoryPercent}%` : '-',
+      },
+      topRisk: topRisk
+        ? {
+            cardId: topRisk.cardId,
+            cardName: topRisk.cardName,
+            platform: topRisk.platform,
+            pid: topRisk.pid,
+            cpuPercent: topRisk.cpuPercent,
+            workingSetMb: topRisk.memoryMb?.workingSetMb ?? null,
+            risk: topRisk.risk,
+          }
+        : null,
+      overallConclusion: topRisk
+        ? `最高风险会话：${topRisk.platform}/${topRisk.cardName}，评级=${topRisk.risk.level}，原因=${topRisk.risk.reasons.join('；') || '无明显异常'}`
+        : '当前无可分析会话',
+      sessions,
+    },
+  };
+}
+
+async function runInspectCurrentPerformance(dialogWin) {
+  const result = await collectCurrentSessionPerformance(dialogWin);
+  if (!result.status) {
+    await writeDialogResult(dialogWin, result.message || '读取失败', result.meta || '此性能', false, '此性能');
+    return;
+  }
+  await writeDialogResult(
+    dialogWin,
+    formatResultPayload(result.data),
+    result.meta || '此性能',
+    true,
+    '此性能',
+  );
+}
+
+async function runInspectAllPerformance(dialogWin) {
+  const result = await collectAllSessionsPerformance();
+  await writeDialogResult(
+    dialogWin,
+    formatResultPayload(result.data),
+    `所有性能 · ${result.data?.sessionsCount ?? 0} 项`,
+    true,
+    '所有性能',
+  );
+}
+
 async function runSessionGetInfo(dialogWin) {
   const { cardId, label } = await readSelectedTarget(dialogWin);
   if (!cardId) {
@@ -1412,6 +1692,24 @@ async function handleDebugAction(action, dialogWin, { Log }) {
     } catch (error) {
       Log.error('[showDialogDebug] inspect-content-view error:', error);
       await writeDialogResult(dialogWin, error.message || String(error), '查看 contentView', false);
+    }
+    return;
+  }
+  if (action === 'inspect-current-performance') {
+    try {
+      await runInspectCurrentPerformance(dialogWin);
+    } catch (error) {
+      Log.error('[showDialogDebug] inspect-current-performance error:', error);
+      await writeDialogResult(dialogWin, error.message || String(error), '此性能', false, '此性能');
+    }
+    return;
+  }
+  if (action === 'inspect-all-performance') {
+    try {
+      await runInspectAllPerformance(dialogWin);
+    } catch (error) {
+      Log.error('[showDialogDebug] inspect-all-performance error:', error);
+      await writeDialogResult(dialogWin, error.message || String(error), '所有性能', false, '所有性能');
     }
     return;
   }

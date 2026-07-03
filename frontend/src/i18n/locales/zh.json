@@ -55,6 +55,8 @@
     "wsContactDesc": "批量导入已注册WS的通讯录号码",
     "fans": "粉丝列表",
     "fansDesc": "查看和管理粉丝数据",
+    "performance": "性能监控",
+    "performanceDesc": "监控本机CPU和内存负载",
     "aiTranslationAndAiPolish":"AI翻译与润色",
     "aiTranslationAndAiPolishTitle":"AI翻译与润色",
     "aiPolishTitle":"AI润色",

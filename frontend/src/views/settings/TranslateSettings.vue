@@ -27,6 +27,7 @@
           :platformId="$t('whatsapp.title')"
         />
         <PlatformSettings v-else-if="activeMenu === 'platform'" />
+        <PerformanceMonitor v-else-if="activeMenu === 'performance'" />
       </div>
     </div>
   </div>
@@ -37,10 +38,12 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import translateSettingNew from './components/translateSettingNew.vue'
 import PlatformSettings from './components/PlatformSettings.vue'
+import PerformanceMonitor from './components/PerformanceMonitor.vue'
 import { useRoute } from 'vue-router'
 import { ipc } from '@/utils/ipcRenderer'
 import translateIcon from '@/assets/home/translate.png'
 import setIcon from '@/assets/svgs/set.svg'
+import toolIcon from '@/assets/svgs/tool.svg'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -49,6 +52,7 @@ const route = useRoute()
 const sidebarMenus = ref([
   { id: 'translateNew', title: t('settings.translateSettings'), icon: translateIcon },
   { id: 'platform', title: t('quickItems.platform'), icon: setIcon },
+  { id: 'performance', title: t('quickItems.performance'), icon: toolIcon },
 ])
 const activeMenu = ref(route.query.activeMenu || 'translateNew')
 

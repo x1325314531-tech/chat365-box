@@ -273,7 +273,6 @@ onUnmounted(() => {
   min-height: 100%;
   padding: 24px;
   background: #f5f7fa;
-  box-sizing: border-box;
 }
 
 .platform-settings-header {

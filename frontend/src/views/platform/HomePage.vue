@@ -330,6 +330,7 @@ import wsImportIcon from '@/assets/home/ws-import.png'
 import wsAiIcon from '@/assets/home/ws-ai.png'
 import wsContactIcon from '@/assets/home/ws-contact.png'
 import fansIcon from '@/assets/home/fans.png'
+import toolIcon from '@/assets/svgs/tool.svg'
 
 import subaccountIcon from '@/assets/home/sub-account.png'
 import charQuotaIcon from '@/assets/home/char-quota.png'
@@ -340,6 +341,7 @@ import  aiTranslateIcon from '@/assets/home/ai-translate.svg'
 const quickAccessList = ref([
   { id: 'translate', icon: translateIcon, titleKey: 'quickItems.translate', descKey: 'quickItems.translateDesc' },
   { id: 'platform', icon: setIcon, titleKey: 'quickItems.platform', descKey: 'quickItems.platformDesc' },
+  { id: 'performance', icon: toolIcon, titleKey: 'quickItems.performance', descKey: 'quickItems.performanceDesc' },
   // { id: 'aiReply', icon: aiReplyIcon, titleKey: 'quickItems.aiReply', descKey: 'quickItems.aiReplyDesc' },
   //  { id: 'aiTranslate', icon: aiTranslateIcon, titleKey: 'quickItems.aiTranslation', descKey: 'quickItems.aiTranslationDesc' },
   //  { id: 'fans', icon: fansIcon, titleKey: 'quickItems.fans', descKey: 'quickItems.fansDesc' },
@@ -357,13 +359,14 @@ const quickAccessList = ref([
 const router = useRouter()
 // 处理快捷入口点击
 const handleQuickAccess = async (item) => {
-  if (item.id === 'translate' || item.id === 'platform' || item.id === 'aiReply' || item.id === 'aiTranslate') {
+  if (item.id === 'translate' || item.id === 'platform' || item.id === 'performance' || item.id === 'aiReply' || item.id === 'aiTranslate') {
     // 跳转到设置页面前，隐藏所有活跃视图，防止遮挡
     await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
     
     const menuMap = {
       'translate': 'translate',
       'platform': 'platform',
+      'performance': 'performance',
       'aiReply': 'aiReply',
       'aiTranslate': 'aiTranslation'
     };

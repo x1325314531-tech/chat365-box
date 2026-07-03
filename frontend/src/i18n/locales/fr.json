@@ -55,6 +55,8 @@
     "wsContactDesc": "Importer en lot les contacts WS enregistrés",
     "fans": "Liste des fans",
     "fansDesc": "Voir et gérer les données des fans",
+    "performance": "Surveillance des performances",
+    "performanceDesc": "Surveiller la charge CPU et mémoire locale",
     "aiTranslationAndAiPolish":"Traduction et édition par IA",
     "aiTranslationAndAiPolishTitle":"Traduction et édition par IA",
     "aiPolishTitle":"édition par IA",
