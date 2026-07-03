@@ -238,7 +238,7 @@ const loading = ref(false);
 const isStandaloneMode = computed(() => readStandaloneFlag());
 const lastUpdatedAt = ref('');
 const refreshIntervalOptions = [
-  { label: '实时更新', value: 1000 },
+  { label: '实时更新', value: 1500 },
   { label: ' 3秒更新', value: 3000 },
   { label: '10秒更新', value: 10000 },
   { label: '30秒更新', value: 30000 },
