@@ -9,7 +9,7 @@ function normalizeText(value) {
   return String(value || '').trim();
 }
 
-class CardCtrController extends Controller {
+class CardCtrController extends Controller { 
   constructor(ctx) {
     super(ctx);
   }

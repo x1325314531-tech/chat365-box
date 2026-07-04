@@ -1127,7 +1127,7 @@ async function handleSleepSession(card) {
 
     setCardPageLoading(card, true, { source: 'user' });
     try {
-      const res = await ipc.invoke(ipcApiRoute.sleepSession, {
+      const res = await ipc.invoke(ipcApiRoute.sleepSession, { 
         cardId: card.card_id || card.cardId,
       });
       if (!res?.status) {
