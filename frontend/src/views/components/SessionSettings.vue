@@ -108,6 +108,7 @@ const probeEpoch = ref(0);
 const proxyProbeLoading = ref(null);
 const currentNetworkLoading = ref(false);
 const networkCheckResultText = ref('');
+const confirmSubmitting = ref(false);
 
 const addLanguageVisible = ref(false);
 const languageSearchQuery = ref('');
@@ -689,150 +690,210 @@ const generateRandomUA = () => {
   configForm.userAgent = browser.template.replace('{version}', version).replace('{os}', os);
 };
 
+const toBoolean = (value, fallback = false) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1') return true;
+  if (normalized === 'false' || normalized === '0') return false;
+  return fallback;
+};
+
+const hasConfigPayload = (data) => !!(data && typeof data === 'object' && Object.keys(data).length > 0);
+
+const applyCardConfigToForm = (configData = {}) => {
+  if (!hasConfigPayload(configData)) return false;
+
+  configForm.proxyStatus = configData.proxy_status || 'false';
+  configForm.proxy = configData.proxy_type || 'noProxy';
+  configForm.host = configData.proxy_host || '';
+  configForm.port = configData.proxy_port || '';
+  configForm.username = configData.proxy_username || '';
+  configForm.password = configData.proxy_password || '';
+
+  configForm.fingerprintSwitch = toBoolean(configData.fingerprint_switch, false);
+  configForm.browser = configData.browser || t('session.config.browserChrome');
+  configForm.os = configData.os || 'Windows';
+  configForm.userAgent = configData.user_agent || '';
+
+  configForm.webglMetadata = configData.webgl_metadata || '自定义';
+  configForm.webglVendor = configData.webgl_vendor || '';
+  configForm.webglRenderer = configData.webgl_renderer || '';
+  configForm.webgpu = configData.webgpu || '基于WebGL';
+  configForm.webgpuCustom = configData.webgpu_custom || '';
+  configForm.webglImage = configData.webgl_image || '噪音';
+  configForm.webglImageCustom = configData.webgl_image_custom || '';
+
+  configForm.webrtc = configData.webrtc || '替换';
+  configForm.webrtcCustom = configData.webrtc_custom || '';
+
+  configForm.timezone = configData.timezone || '基于IP';
+  configForm.timezoneCustom = configData.timezone_custom || '';
+
+  configForm.geolocation = configData.geolocation || '询问';
+  configForm.geolocationCustom = toBoolean(configData.geolocation_custom, true);
+  configForm.geolocationLatitude = configData.geolocation_latitude || '';
+  configForm.geolocationLongitude = configData.geolocation_longitude || '';
+  configForm.geolocationAccuracy = configData.geolocation_accuracy || '1000';
+
+  configForm.language = configData.language || '自定义';
+  configForm.languageCustom = configData.language_custom || '';
+
+  configForm.resolution = configData.resolution || '自定义';
+  configForm.resolutionWidth = configData.resolution_width || '';
+  configForm.resolutionHeight = configData.resolution_height || '';
+
+  configForm.cookie = configData.cookie || '';
+
+  configForm.font = configData.font || '自定义';
+  configForm.fontCustom = configData.font_custom || '';
+  configForm.canvas = configData.canvas || '噪音';
+  configForm.canvasCustom = configData.canvas_custom || '';
+  configForm.audioContext = configData.audio_context || '噪音';
+  configForm.audioContextCustom = configData.audio_context_custom || '';
+  configForm.mediaDevices = configData.media_devices || '噪音';
+  configForm.mediaDevicesCustom = configData.media_devices_custom || '';
+  configForm.clientRects = configData.client_rects || '真实';
+  configForm.clientRectsCustom = configData.client_rects_custom || '';
+  configForm.speechVoices = configData.speech_voices || '隐私';
+  configForm.speechVoicesCustom = configData.speech_voices_custom || '';
+  configForm.cpuCores = configData.cpu_cores || '自定义';
+  configForm.cpuCoresCustom = configData.cpu_cores_custom || '2';
+  configForm.memory = configData.memory || '自定义';
+  configForm.memoryCustom = configData.memory_custom || '2';
+  configForm.doNotTrack = toBoolean(configData.do_not_track, false);
+  configForm.doNotTrackCustom = configData.do_not_track_custom || '';
+  configForm.screen = configData.screen || '真实';
+  configForm.screenCustom = configData.screen_custom || '';
+  configForm.Bluetooth = configData.bluetooth || '真实';
+  configForm.BluetoothCustom = configData.bluetooth_custom || '';
+  configForm.battery = configData.battery || '隐私';
+  configForm.batteryCustom = configData.battery_custom || '';
+  configForm.portScanProtection = toBoolean(configData.port_scan_protection, true);
+  configForm.portScanProtectionCustom = configData.port_scan_protection_custom || '';
+
+  return true;
+};
+
 const fetchConfig = async () => {
   if (props.isEdit && props.card) {
     console.log('编辑模式，加载会话详情:', props.card);
     
     try {
-      // 调用会话详情接口
-      const sessionRes = await get(`/app/session/${props.card.sessionId}`);
-      
-      if (sessionRes.code === 200 && sessionRes.data) {
-        const sessionData = sessionRes.data;
-        
-        // 解析 moreOptions JSON 字符串
-        let moreOptions = {};
-        if (sessionData.moreOptions) {
-          try {
-            moreOptions = typeof sessionData.moreOptions === 'string' 
-              ? JSON.parse(sessionData.moreOptions) 
-              : sessionData.moreOptions;
-          } catch (e) {
-            console.error('解析 moreOptions 失败:', e);
-          }
-        }
-        
-        // 回显基本信息
-        configForm.sessionId = sessionData.sessionId || props.card.sessionId;
-        configForm.cardId = sessionData.cardId || props.card.card_id;
-        configForm.name = sessionData.sessionName || '';
-        configForm.platformUrl = String(props.card?.platform_url || moreOptions.platformUrl || '').trim();
-        if (configForm.platformUrl === 'about:blank') configForm.platformUrl = '';
-        syncBrowserQuickLinkSelection();
-        syncBrowserSessionNameManualFlag();
+      configForm.sessionId = props.card.sessionId || props.card.session_id || '';
+      configForm.cardId = props.card.card_id || props.card.cardId || '';
+      configForm.name = String(props.card.card_name ?? props.card.cardName ?? '').trim();
+      configForm.platformUrl = String(props.card?.platform_url || '').trim();
+      if (configForm.platformUrl === 'about:blank') configForm.platformUrl = '';
 
-        if (Object.keys(moreOptions).length > 0) {
-          // 代理配置
-          configForm.proxyStatus = moreOptions.proxyStatus || 'false';
-          configForm.proxy = moreOptions.proxy || 'noProxy';
-          configForm.host = moreOptions.host || '';
-          configForm.port = moreOptions.port || '';
-          configForm.username = moreOptions.username || '';
-          configForm.password = moreOptions.password || '';
-          
-          // 指纹配置
-          configForm.fingerprintSwitch = moreOptions.fingerprintSwitch || false;
-          configForm.browser = moreOptions.browser || t('session.config.browserChrome');
-          configForm.os = moreOptions.os || 'Windows';
-          configForm.userAgent = moreOptions.userAgent || '';
-          
-          // WebGL 配置
-          configForm.webglMetadata = moreOptions.webglMetadata || '自定义';
-          configForm.webglVendor = moreOptions.webglVendor || '';
-          configForm.webglRenderer = moreOptions.webglRenderer || '';
-          configForm.webgpu = moreOptions.webgpu || '基于WebGL';
-          configForm.webgpuCustom = moreOptions.webgpuCustom || '';
-          configForm.webglImage = moreOptions.webglImage || '噪音';
-          configForm.webglImageCustom = moreOptions.webglImageCustom || '';
-          
-          // WebRTC 配置
-          configForm.webrtc = moreOptions.webrtc || '替换';
-          configForm.webrtcCustom = moreOptions.webrtcCustom || '';
-          
-          // 时区配置
-          configForm.timezone = moreOptions.timezone || '基于IP';
-          configForm.timezoneCustom = moreOptions.timezoneCustom || '';
-          
-          // 地理位置配置
-          configForm.geolocation = moreOptions.geolocation || '询问';
-          configForm.geolocationCustom = moreOptions.geolocationCustom !== undefined ? moreOptions.geolocationCustom : true;
-          configForm.geolocationLatitude = moreOptions.geolocationLatitude || '';
-          configForm.geolocationLongitude = moreOptions.geolocationLongitude || '';
-          configForm.geolocationAccuracy = moreOptions.geolocationAccuracy || '1000';
-          
-          // 语言配置
-          configForm.language = moreOptions.language || '自定义';
-          configForm.languages = moreOptions.languages || ['英语'];
-          configForm.languageCustom = moreOptions.languageCustom || '';
-          
-          // 分辨率配置
-          configForm.resolution = moreOptions.resolution || '自定义';
-          configForm.resolutionWidth = moreOptions.resolutionWidth || '';
-          configForm.resolutionHeight = moreOptions.resolutionHeight || '';
-          if (configForm.resolutionWidth && configForm.resolutionHeight) {
-            currentResolution.value = `${configForm.resolutionWidth}*${configForm.resolutionHeight}`;
+      const localConfigRes = await ipc.invoke(ipcApiRoute.getConfigInfo, {
+        cardId: configForm.cardId,
+      });
+      const usedLocalConfig = applyCardConfigToForm(localConfigRes?.data || {});
+
+      if (!usedLocalConfig && props.card.sessionId) {
+        const sessionRes = await get(`/app/session/${props.card.sessionId}`);
+        if (sessionRes.code === 200 && sessionRes.data) {
+          const sessionData = sessionRes.data;
+          let moreOptions = {};
+          if (sessionData.moreOptions) {
+            try {
+              moreOptions = typeof sessionData.moreOptions === 'string'
+                ? JSON.parse(sessionData.moreOptions)
+                : sessionData.moreOptions;
+            } catch (e) {
+              console.error('解析 moreOptions 失败:', e);
+            }
           }
-          
-          // 字体配置
-          configForm.font = moreOptions.font || '自定义';
-          configForm.fontCustom = moreOptions.fontCustom || '';
-          
-          // Canvas 配置
-          configForm.canvas = moreOptions.canvas || '噪音';
-          configForm.canvasCustom = moreOptions.canvasCustom || '';
-          
-          // AudioContext 配置
-          configForm.audioContext = moreOptions.audioContext || '噪音';
-          configForm.audioContextCustom = moreOptions.audioContextCustom || '';
-          
-          // 媒体设备配置
-          configForm.mediaDevices = moreOptions.mediaDevices || '噪音';
-          configForm.mediaDevicesCustom = moreOptions.mediaDevicesCustom || '';
-          
-          // ClientRects 配置
-          configForm.clientRects = moreOptions.clientRects || '真实';
-          configForm.clientRectsCustom = moreOptions.clientRectsCustom || '';
-          
-          // SpeechVoices 配置
-          configForm.speechVoices = moreOptions.speechVoices || '隐私';
-          configForm.speechVoicesCustom = moreOptions.speechVoicesCustom || '';
-          
-          // CPU 配置
-          configForm.cpuCores = moreOptions.cpuCores || '自定义';
-          configForm.cpuCoresCustom = moreOptions.cpuCoresCustom || '2';
-          
-          // 内存配置
-          configForm.memory = moreOptions.memory || '自定义';
-          configForm.memoryCustom = moreOptions.memoryCustom || '2';
-          
-          // Do Not Track
-          configForm.doNotTrack = moreOptions.doNotTrack !== undefined ? moreOptions.doNotTrack : false;
-          configForm.doNotTrackCustom = moreOptions.doNotTrackCustom || '';
-          
-          // 屏幕配置
-          configForm.screen = moreOptions.screen || '真实';
-          configForm.screenCustom = moreOptions.screenCustom || '';
-          
-          // 蓝牙配置
-          configForm.Bluetooth = moreOptions.Bluetooth || '真实';
-          configForm.BluetoothCustom = moreOptions.BluetoothCustom || '';
-          
-          // 电池配置
-          configForm.battery = moreOptions.battery || '隐私';
-          configForm.batteryCustom = moreOptions.batteryCustom || '';
-          
-          // 端口扫描保护
-          configForm.portScanProtection = moreOptions.portScanProtection !== undefined ? moreOptions.portScanProtection : true;
-          configForm.portScanProtectionCustom = moreOptions.portScanProtectionCustom || '';
-          
-          // Cookie
-          configForm.cookie = moreOptions.cookie || '';
+
+          if (!configForm.sessionId) {
+            configForm.sessionId = sessionData.sessionId || props.card.sessionId || '';
+          }
+          if (!configForm.cardId) {
+            configForm.cardId = sessionData.cardId || props.card.card_id || '';
+          }
+          if (!configForm.name) {
+            configForm.name = sessionData.sessionName || '';
+          }
+          if (!configForm.platformUrl) {
+            configForm.platformUrl = String(moreOptions.platformUrl || '').trim();
+            if (configForm.platformUrl === 'about:blank') configForm.platformUrl = '';
+          }
+
+          if (Object.keys(moreOptions).length > 0) {
+            configForm.proxyStatus = moreOptions.proxyStatus || configForm.proxyStatus || 'false';
+            configForm.proxy = moreOptions.proxy || configForm.proxy || 'noProxy';
+            configForm.host = moreOptions.host || configForm.host || '';
+            configForm.port = moreOptions.port || configForm.port || '';
+            configForm.username = moreOptions.username || configForm.username || '';
+            configForm.password = moreOptions.password || configForm.password || '';
+
+            configForm.fingerprintSwitch = moreOptions.fingerprintSwitch !== undefined ? moreOptions.fingerprintSwitch : configForm.fingerprintSwitch;
+            configForm.browser = moreOptions.browser || configForm.browser || t('session.config.browserChrome');
+            configForm.os = moreOptions.os || configForm.os || 'Windows';
+            configForm.userAgent = moreOptions.userAgent || configForm.userAgent || '';
+            configForm.webglMetadata = moreOptions.webglMetadata || configForm.webglMetadata || '自定义';
+            configForm.webglVendor = moreOptions.webglVendor || configForm.webglVendor || '';
+            configForm.webglRenderer = moreOptions.webglRenderer || configForm.webglRenderer || '';
+            configForm.webgpu = moreOptions.webgpu || configForm.webgpu || '基于WebGL';
+            configForm.webgpuCustom = moreOptions.webgpuCustom || configForm.webgpuCustom || '';
+            configForm.webglImage = moreOptions.webglImage || configForm.webglImage || '噪音';
+            configForm.webglImageCustom = moreOptions.webglImageCustom || configForm.webglImageCustom || '';
+            configForm.webrtc = moreOptions.webrtc || configForm.webrtc || '替换';
+            configForm.webrtcCustom = moreOptions.webrtcCustom || configForm.webrtcCustom || '';
+            configForm.timezone = moreOptions.timezone || configForm.timezone || '基于IP';
+            configForm.timezoneCustom = moreOptions.timezoneCustom || configForm.timezoneCustom || '';
+            configForm.geolocation = moreOptions.geolocation || configForm.geolocation || '询问';
+            configForm.geolocationCustom = moreOptions.geolocationCustom !== undefined ? moreOptions.geolocationCustom : configForm.geolocationCustom;
+            configForm.geolocationLatitude = moreOptions.geolocationLatitude || configForm.geolocationLatitude || '';
+            configForm.geolocationLongitude = moreOptions.geolocationLongitude || configForm.geolocationLongitude || '';
+            configForm.geolocationAccuracy = moreOptions.geolocationAccuracy || configForm.geolocationAccuracy || '1000';
+            configForm.language = moreOptions.language || configForm.language || '自定义';
+            configForm.languages = moreOptions.languages || configForm.languages || ['英语'];
+            configForm.languageCustom = moreOptions.languageCustom || configForm.languageCustom || '';
+            configForm.resolution = moreOptions.resolution || configForm.resolution || '自定义';
+            configForm.resolutionWidth = moreOptions.resolutionWidth || configForm.resolutionWidth || '';
+            configForm.resolutionHeight = moreOptions.resolutionHeight || configForm.resolutionHeight || '';
+            configForm.font = moreOptions.font || configForm.font || '自定义';
+            configForm.fontCustom = moreOptions.fontCustom || configForm.fontCustom || '';
+            configForm.canvas = moreOptions.canvas || configForm.canvas || '噪音';
+            configForm.canvasCustom = moreOptions.canvasCustom || configForm.canvasCustom || '';
+            configForm.audioContext = moreOptions.audioContext || configForm.audioContext || '噪音';
+            configForm.audioContextCustom = moreOptions.audioContextCustom || configForm.audioContextCustom || '';
+            configForm.mediaDevices = moreOptions.mediaDevices || configForm.mediaDevices || '噪音';
+            configForm.mediaDevicesCustom = moreOptions.mediaDevicesCustom || configForm.mediaDevicesCustom || '';
+            configForm.clientRects = moreOptions.clientRects || configForm.clientRects || '真实';
+            configForm.clientRectsCustom = moreOptions.clientRectsCustom || configForm.clientRectsCustom || '';
+            configForm.speechVoices = moreOptions.speechVoices || configForm.speechVoices || '隐私';
+            configForm.speechVoicesCustom = moreOptions.speechVoicesCustom || configForm.speechVoicesCustom || '';
+            configForm.cpuCores = moreOptions.cpuCores || configForm.cpuCores || '自定义';
+            configForm.cpuCoresCustom = moreOptions.cpuCoresCustom || configForm.cpuCoresCustom || '2';
+            configForm.memory = moreOptions.memory || configForm.memory || '自定义';
+            configForm.memoryCustom = moreOptions.memoryCustom || configForm.memoryCustom || '2';
+            configForm.doNotTrack = moreOptions.doNotTrack !== undefined ? moreOptions.doNotTrack : configForm.doNotTrack;
+            configForm.doNotTrackCustom = moreOptions.doNotTrackCustom || configForm.doNotTrackCustom || '';
+            configForm.screen = moreOptions.screen || configForm.screen || '真实';
+            configForm.screenCustom = moreOptions.screenCustom || configForm.screenCustom || '';
+            configForm.Bluetooth = moreOptions.Bluetooth || configForm.Bluetooth || '真实';
+            configForm.BluetoothCustom = moreOptions.BluetoothCustom || configForm.BluetoothCustom || '';
+            configForm.battery = moreOptions.battery || configForm.battery || '隐私';
+            configForm.batteryCustom = moreOptions.batteryCustom || configForm.batteryCustom || '';
+            configForm.portScanProtection = moreOptions.portScanProtection !== undefined ? moreOptions.portScanProtection : configForm.portScanProtection;
+            configForm.portScanProtectionCustom = moreOptions.portScanProtectionCustom || configForm.portScanProtectionCustom || '';
+            configForm.cookie = moreOptions.cookie || configForm.cookie || '';
+          }
+        } else {
+          Notification.message({ message: t('session.messages.fetchDetailFailed'), type: 'error' });
         }
-        
-        console.log('会话详情加载成功:', configForm);
-      } else {
-        Notification.message({ message: t('session.messages.fetchDetailFailed'), type: 'error' });
       }
+
+      if (configForm.resolutionWidth && configForm.resolutionHeight) {
+        currentResolution.value = `${configForm.resolutionWidth}*${configForm.resolutionHeight}`;
+      }
+      syncBrowserQuickLinkSelection();
+      syncBrowserSessionNameManualFlag();
+      console.log('会话详情加载成功:', configForm);
     } catch (error) {
       console.error('获取会话详情出错:', error);
       Notification.message({ message: t('session.messages.fetchDetailError'), type: 'error' });
@@ -842,6 +903,10 @@ const fetchConfig = async () => {
     Object.keys(configForm).forEach(key => {
       if (key === 'proxyStatus') configForm[key] = 'false';
       else if (key === 'proxy') configForm[key] = 'noProxy';
+      else if (key === 'fingerprintSwitch') configForm[key] = false;
+      else if (key === 'geolocationCustom') configForm[key] = true;
+      else if (key === 'doNotTrack') configForm[key] = false;
+      else if (key === 'portScanProtection') configForm[key] = true;
       else configForm[key] = '';
     });
     
@@ -851,6 +916,7 @@ const fetchConfig = async () => {
     
     configForm.cardId = nanoid();
     // Use detected OS as default
+    configForm.fingerprintSwitch = false;
     configForm.os = currentOS.value;
     configForm.webglMetadata ='自定义';
     configForm.webgpu = '基于WebGL';
@@ -1460,6 +1526,9 @@ const handleLanguageCommand = (command, index) => {
   }
 };
 async function confirmClick() {
+  if (confirmSubmitting.value) {
+    return;
+  }
   if (!configForm.name) {
     Notification.message({ message: t('session.messages.nicknameRequired'), type: 'warning' });
     return;
@@ -1490,6 +1559,7 @@ async function confirmClick() {
   console.log('data会话参数',data);
   
   try {
+    confirmSubmitting.value = true;
     const requestMethod = props.isEdit ? put : post;
     const res = await requestMethod('/app/session', data);
     
@@ -1617,6 +1687,8 @@ async function confirmClick() {
   } catch (error) {
     console.error('保存会话失败:', error);
     Notification.message({ message: t('session.messages.saveCheckNetwork'), type: 'error' });
+  } finally {
+    confirmSubmitting.value = false;
   }
 };
 
@@ -1632,6 +1704,18 @@ const cancelClick = () => {
       <h3 class="header-title">{{ isEdit ? $t('session.config.editTitle') : $t('session.config.newTitle') }}</h3>
     </div>
 
+    <div class="settings-basic-strip">
+      <div class="session-name-row">
+        <span class="session-name-inline-label">{{ $t('session.config.nickname') }}</span>
+        <el-input
+          v-model="configForm.name"
+          class="session-name-inline-input"
+          :placeholder="$t('session.config.nicknamePlaceholder')"
+          @input="markBrowserSessionNameManual"
+        />
+      </div>
+    </div>
+
     <div class="settings-content">
       <!-- Left Column: Configuration Tabs -->
       <div class="config-section">
@@ -1639,7 +1723,6 @@ const cancelClick = () => {
           <el-tab-pane v-if="isBrowserPlatform" :label="$t('session.tabs.website')" name="website">
             <div class="browser-url-page scroll-area">
               <div class="browser-url-hero">
- 
                 <div class="browser-url-search">
                   <el-input
                     v-model="configForm.platformUrl"
@@ -1682,14 +1765,6 @@ const cancelClick = () => {
           <el-tab-pane :label="$t('session.tabs.fingerprint')" name="fingerprint">
             <div class="scroll-area">
               <el-form :model="configForm" label-width="120px" label-position="left">
-                <el-form-item :label="$t('session.config.nickname')" required>
-                  <el-input
-                    v-model="configForm.name"
-                    :placeholder="$t('session.config.nicknamePlaceholder')"
-                    @input="markBrowserSessionNameManual"
-                  ></el-input>
-                </el-form-item>
-
                 <el-form-item :label="$t('session.config.fingerprintSwitch')">
                   <el-switch v-model="configForm.fingerprintSwitch" active-color="#13ce66"></el-switch>
                 </el-form-item>
@@ -2310,7 +2385,15 @@ const cancelClick = () => {
 
     <div class="settings-footer">
       <el-button @click="cancelClick">{{ $t('session.buttons.cancel') }}</el-button>
-      <el-button type="success" class="launch-btn" @click="confirmClick">{{ $t('session.buttons.confirmLaunch') }}</el-button>
+      <el-button
+        type="success"
+        class="launch-btn"
+        :loading="confirmSubmitting"
+        :disabled="confirmSubmitting"
+        @click="confirmClick"
+      >
+        {{ $t('session.buttons.confirmLaunch') }}
+      </el-button>
     </div>
 
     <!-- 添加语言弹窗 -->
@@ -2412,6 +2495,44 @@ const cancelClick = () => {
   border-bottom: 1px solid #f0f0f0;
 }
 
+.settings-basic-strip {
+  padding: 12px 24px;
+  background: #fff;
+  flex-shrink: 0;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.session-name-row {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.session-name-inline-label {
+  flex-shrink: 0;
+  min-width: 72px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #303133;
+}
+
+.session-name-inline-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-name-inline-input :deep(.el-input__wrapper) {
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(216, 220, 224) inset !important;
+}
+
+.session-name-inline-input :deep(.el-input__inner) {
+  color: #161616;
+}
+
 .header-title {
   font-size: 16px;
   font-weight: 500;
@@ -2430,12 +2551,14 @@ const cancelClick = () => {
   border-right: 1px solid #f0f0f0;
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 
 .custom-tabs {
   height: 100%;
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 
 :deep(.el-tabs__content) {

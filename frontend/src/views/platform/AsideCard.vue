@@ -105,10 +105,10 @@ function onCardContextMenu(e, card) {
       icon: !isPlacedTop.value ? refreshIcon : refreshIcon,
       iconSize: 18,
     },
-    { 
-      label: '设置', 
-      action: 'setting', 
-      icon: !isPlacedTop.value ? settingIcon: settingIcon,
+    {
+      label: '备注',
+      action: 'remarkSession',
+      icon: remarkIcon,
       iconSize: 18,
     },
     {
@@ -117,12 +117,15 @@ function onCardContextMenu(e, card) {
       icon: quitIcon,
       iconSize: 15,
     },
-    {
-      label: '备注',
-      action: 'remarkSession',
-      icon: remarkIcon,
+
+    { 
+      label: '设置', 
+      action: 'setting', 
+      icon: !isPlacedTop.value ? settingIcon: settingIcon,
       iconSize: 18,
     },
+
+
     // {
     //   label: '会话备份',
     //   action: 'exportSession',
