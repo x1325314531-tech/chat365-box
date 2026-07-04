@@ -367,10 +367,12 @@ const appMemoryTip = computed(() => {
   const memoryPercent = Number(appSummary.value.memoryPercent);
   const totalMemoryMb = Number(hostSummary.value.totalMemoryMb);
   if (Number.isFinite(totalMemoryMb) && totalMemoryMb <= 8 * 1024 && Number.isFinite(memoryPercent) && memoryPercent > 55) {
-    return `内存偏高，当前约${memoryPercent}%，请升级相关硬件`;
+    return `内存偏高，建议升级相关硬件或控制会话数量`;
   }
-  if (Number.isFinite(memoryPercent) && memoryPercent >= 50) {
-    return `内存偏高，当前约${memoryPercent}%，请检查会话或休眠会话`;
+  if (Number.isFinite(memoryPercent) && memoryPercent >= 65) {
+    return `内存偏高，请休眠不使用的会话或重启应用`;
+  }else if (Number.isFinite(memoryPercent) && memoryPercent >= 50) {
+    return `内存紧张，建议休眠不使用的会话`;
   }else if (Number.isFinite(memoryPercent) && memoryPercent <30) {
     return `状态正常`;
   }
@@ -380,7 +382,7 @@ const appMemoryTip = computed(() => {
 const appCpuTip = computed(() => {
   const cpuPercent = Number(appSummary.value.cpuPercent);
   if (Number.isFinite(cpuPercent) && cpuPercent >= 50) {
-      return `CPU偏高，当前约${cpuPercent}%，请检查会话或休眠会话`;
+      return `CPU偏高，请检查应用或休眠会话`;
   }else if (Number.isFinite(cpuPercent) && cpuPercent <30){
       return '状态正常';
   }

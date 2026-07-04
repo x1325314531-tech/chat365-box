@@ -105,10 +105,10 @@ function onCardContextMenu(e, card) {
       icon: !isPlacedTop.value ? refreshIcon : refreshIcon,
       iconSize: 18,
     },
-    { 
-      label: '设置', 
-      action: 'setting', 
-      icon: !isPlacedTop.value ? settingIcon: settingIcon,
+    {
+      label: '备注',
+      action: 'remarkSession',
+      icon: remarkIcon,
       iconSize: 18,
     },
     {
@@ -117,20 +117,24 @@ function onCardContextMenu(e, card) {
       icon: quitIcon,
       iconSize: 15,
     },
-    {
-      label: '备注',
-      action: 'remarkSession',
-      icon: remarkIcon,
+
+    { 
+      label: '设置', 
+      action: 'setting', 
+      icon: !isPlacedTop.value ? settingIcon: settingIcon,
       iconSize: 18,
     },
+
+
     // {
     //   label: '会话备份',
     //   action: 'exportSession',
+    //    icon: settingIcon,
     // },
     // {
     //   label: '会话恢复',
     //   action: 'importSession',
-    //   icon: importSvg,
+    //   icon: settingIcon,
     //   iconSize: 18,
     // },
     { type: 'separator' },
@@ -1102,6 +1106,14 @@ async function reopenSessionAfterBackup(card) {
   }
 }
 
+function resetSleepingCardVisualState(targetCard) {
+  if (!targetCard) return;
+  targetCard.avatar_url = '';
+  targetCard.unread_count = 0;
+  targetCard.show_badge = 'false';
+  targetCard.online_status = 'false';
+}
+
 async function handleSleepSession(card) {
   try {
     const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
@@ -1118,7 +1130,7 @@ async function handleSleepSession(card) {
 
     setCardPageLoading(card, true, { source: 'user' });
     try {
-      const res = await ipc.invoke(ipcApiRoute.sleepSession, {
+      const res = await ipc.invoke(ipcApiRoute.sleepSession, { 
         cardId: card.card_id || card.cardId,
       });
       if (!res?.status) {
@@ -1127,6 +1139,9 @@ async function handleSleepSession(card) {
       }
       Notification.message({ message: res?.message || '会话已休眠', type: 'success' });
       await getAllSessions({ skipSetActiveStatus: true });
+      const cardId = String(card.card_id || card.cardId || '');
+      const refreshedCard = conversations.find((item) => String(item.card_id || item.cardId || '') === cardId);
+      resetSleepingCardVisualState(refreshedCard || card);
     } catch (error) {
       Notification.message({ message: error?.message || '休眠会话失败', type: 'error' });
     } finally {
@@ -1135,6 +1150,7 @@ async function handleSleepSession(card) {
   } catch (error) {
     Notification.message({ message: error?.message || '打开确认框失败', type: 'error' });
   }
+  
 }
 
 async function handleRemarkSession(card) {
@@ -1183,12 +1199,20 @@ async function handleRemarkSession(card) {
   }
 }
 
-function handleExportSession(card) {
-  Notification.confirm({
-    message: '注意：仅作为备份使用，不要用于多会话同时打开，避免登录失效。导出前会暂停当前会话，以便备份数据，是否继续？',
-    title: '会话备份',
-    type: 'warning'
-  }).then(async () => {
+async function handleExportSession(card) {
+  try {
+    const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
+      title: '会话登录备份',
+      message: '注意：仅作为备份使用，不要用于多会话同时打开，避免登录失效。导出过程，会暂停当前会话，以便备份数据，是否继续？',
+      confirmText: '继续备份',
+      cancelText: '取消',
+      width: 460,
+      height: 0,
+    });
+    if (!confirmRes?.status || !confirmRes?.data) {
+      return;
+    }
+
     setCardPageLoading(card, true, { source: 'user' });
     try {
       const res = await ipc.invoke(ipcApiRoute.exportSessionBackup, {
@@ -1206,15 +1230,25 @@ function handleExportSession(card) {
     } finally {
       setCardPageLoading(card, false);
     }
-  }).catch(() => {});
+  } catch (error) {
+    Notification.message({ message: error?.message || '打开确认框失败', type: 'error' });
+  }
 }
 
-function handleImportSession(card) {
-  Notification.confirm({
-    message: '注意：多次导入相同会话信息，登录可能会失效；请根据平台导入会话信息。导入会覆盖当前会话的登录态和本地存储，并暂时销毁重建当前会话，是否继续？',
-    title: '会话恢复',
-    type: 'warning'
-  }).then(async () => {
+async function handleImportSession(card) {
+  try {
+    const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
+      title: '会话登录恢复',
+      message: '注意：请核对平台，必须在未登录会话恢复；不要在多个会话同时恢复，避免登录失效。恢复后，会覆盖当前登录态，并重开会话，是否继续？',
+      confirmText: '继续恢复',
+      cancelText: '取消',
+      width: 480,
+      height: 0,
+    });
+    if (!confirmRes?.status || !confirmRes?.data) {
+      return;
+    }
+
     setCardPageLoading(card, true, { source: 'user' });
     try {
       const res = await ipc.invoke(ipcApiRoute.importSessionBackup, {
@@ -1227,18 +1261,22 @@ function handleImportSession(card) {
       }
       Notification.message({ message: res?.message || '会话信息导入成功', type: 'success' });
       if (res?.data?.requiresRelaunch) {
-        Notification.confirm({
-          message: `${props.title} 导入后需要重启软件，新的登录态和本地存储才能完整生效，是否现在重启？`,
+        const restartConfirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
           title: '需要重启软件',
-          type: 'warning'
-        }).then(async () => {
+          message: `${props.title} 导入后需要重启软件，新的登录态和本地存储才能完整生效，是否现在重启？`,
+          confirmText: '立即重启',
+          cancelText: '稍后重启',
+          width: 460,
+          height: 0,
+        });
+        if (restartConfirmRes?.status && restartConfirmRes?.data) {
           const restartRes = await ipc.invoke(ipcApiRoute.restartApplication, {});
           if (!restartRes?.status) {
             Notification.message({ message: restartRes?.message || '重启软件失败，请手动重启', type: 'error' });
           }
-        }).catch(() => {
+        } else {
           Notification.message({ message: `${props.title} 已导入，请重启软件后再检查登录状态`, type: 'warning' });
-        });
+        }
         return;
       }
       await reopenSessionAfterBackup(card);
@@ -1247,7 +1285,9 @@ function handleImportSession(card) {
     } finally {
       setCardPageLoading(card, false);
     }
-  }).catch(() => {});
+  } catch (error) {
+    Notification.message({ message: error?.message || '打开确认框失败', type: 'error' });
+  }
 }
 // 处理打开/关闭侧边栏
 const handleShrink=() => {
