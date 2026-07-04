@@ -22,6 +22,13 @@ class CardCtrController extends Controller {
 
     try {
       destroyView(cardId, { app, Log });
+      await app.sdb.update('cards', {
+        active_status: 'false',
+        online_status: 'false',
+        avatar_url: '',
+        show_badge: 'false',
+        unread_count: 0,
+      }, { card_id: cardId });
       return {
         status: true,
         message: '会话已休眠',
