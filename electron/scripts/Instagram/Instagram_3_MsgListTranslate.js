@@ -187,7 +187,7 @@
   const getMessageDirection = (messageItem) => {//判断可能不全！！！
     const label = String(messageItem?.getAttribute?.('aria-label') || '');
     const fullName = String(cachedFriendDisplayName || '').trim();
-    if (/\bby\s+you\b/i.test(label) || /,\s*you\s*$/i.test(label)) {
+    if (/\bby\s+you\b/i.test(label) || /,\s*you\s*$/i.test(label) || /\byou\s+sent\b/i.test(label) || /你\s*(发送|傳送|已发送|已傳送)/.test(label)) {
       return 'outgoing';
     }
 
@@ -225,12 +225,12 @@
         const fn = fullName.toLowerCase();
         const ex = extracted.toLowerCase();
         if (fn.includes(ex) || ex.includes(fn)) return 'incoming';
-      }  else{
-        return 'incoming';
       }
-    }else{
-      return 'incoming';//匹配到，就黑色自填吧，免得白色。
     }
+
+    const layoutDirection = inferMessageDirectionFromLayout(messageItem);
+    if (layoutDirection === 'outgoing' || layoutDirection === 'incoming') return layoutDirection;
+    return 'incoming';//匹配到，就黑色自填吧，免得白色。
     
   };
 

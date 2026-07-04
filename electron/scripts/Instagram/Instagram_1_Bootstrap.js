@@ -109,20 +109,71 @@
   ctx.getThreadComposer = getThreadComposer;
   //-----------------------------------------------通用：获取内容---------------------------------------------------//
   const getContent_UserId = () => {
+      const ds_user_id = document.cookie.match(/(?:^|;\s*)ds_user_id=([^;]*)/)?.[1];
+      if (ds_user_id) return ds_user_id;
       const html = document.documentElement?.innerHTML || '';
       if (!html || typeof html !== 'string') return null;
       const m = html.match(/"USER_ID"\s*:\s*"(\d+)"/);
       if (!m) return null;
       const n = Number(m[1]);
       if(n!=0) return Number.isFinite(n) ? n : null;
-      const ds_user_id= document.cookie.match(/(?:^|;\s*)ds_user_id=([^;]*)/)?.[1]
-      return ds_user_id
+      return null;
   };
-  /** 当前会话线程 ID：从地址栏 URL 中取第一段连续数字（≥8 位），不依赖 /messages、e2ee 等前缀。 */
+  const extractInstagramThreadIdFromHref = (hrefAttr) => {
+    try {
+      const path = new URL(String(hrefAttr || '').trim(), window.location.origin || 'https://www.instagram.com').pathname || '';
+      const m = path.match(/\/(?:messages\/(?:e2ee\/)?t\/|direct\/(?:t\/)?|t\/)?(\d{8,})(?:\/|$)/i); 
+      return m ? m[1] : '';
+    } catch (_) {
+      const m = String(hrefAttr || '').match(/\/(?:messages\/(?:e2ee\/)?t\/|direct\/(?:t\/)?|t\/)?(\d{8,})(?:\/|$)/i);
+      return m ? m[1] : '';
+    }
+  };
+
+  const getVisibleInstagramFriendListAnchors = () =>
+    Array.from(document.querySelectorAll('div[role="tabpanel"] a[href*="/t/"], div[role="tabpanel"] a[href*="/direct/"]'))
+      .filter((a) => {
+        const id = extractInstagramThreadIdFromHref(a.getAttribute('href') || a.href || '');
+        if (!id) return false;
+        const rect = a.getBoundingClientRect?.();
+        return !!rect && rect.width > 40 && rect.height > 20;
+      });
+
+  const getCurrentChatIdFromFriendList = () => {
+    const anchors = getVisibleInstagramFriendListAnchors();
+    if (!anchors.length) return '';
+    const selected = anchors.find((a) =>
+      a.getAttribute('aria-current') === 'page' ||
+      a.getAttribute('aria-selected') === 'true' ||
+      a.closest?.('[aria-selected="true"], [aria-current="page"]')
+    );
+    if (selected) return extractInstagramThreadIdFromHref(selected.getAttribute('href') || selected.href || '');
+
+    const friendName =
+      typeof getContent_FriendName_CurrentChat === 'function'
+        ? String(getContent_FriendName_CurrentChat() || '').trim()
+        : '';
+    if (friendName) {
+      const matched = anchors.find((a) => String(a.textContent || '').trim().includes(friendName));
+      if (matched) return extractInstagramThreadIdFromHref(matched.getAttribute('href') || matched.href || '');
+    }
+
+    return extractInstagramThreadIdFromHref(anchors[0].getAttribute('href') || anchors[0].href || '');
+  };
+
+  /** 当前会话线程 ID：优先 URL；Instagram SPA 不改 URL 时，从当前列表选中项/标题匹配兜底。 */
   const getContent_ChatId_CurrentChat = () => {
     const href = String(window.location?.href || '');
-    const m = href.match(/\d{8,}/);
-    return m ? m[0] : '';
+    const fromHref = extractInstagramThreadIdFromHref(href);
+    if (fromHref) return fromHref;
+    const fromList = getCurrentChatIdFromFriendList();
+    if (fromList) {
+      (window._state_instagram_ = window._state_instagram_ || {}).lastKnownCurrentThreadId = fromList;
+      return fromList;
+    }
+    const cached = String(window._state_instagram_?.lastKnownCurrentThreadId || '').trim();
+    if (cached) return cached;
+    return '';
   };
 
   /** pathname 为 `/连续数字(≥6 位)/` 的个人主页式链接（与 FriendId / Name / Avatar 共用同一锚点）。 */
@@ -198,8 +249,47 @@
   const INSTAGRAM_FRIEND_LIST_WRAP_SYNC_ATTR = 'chat_365_friend_list';
 
   /** 好友列表外层：产品确认唯一 `tabpanel`。 */
-  const getElement_FriendListWrap = () => document.querySelector('div[role="tabpanel"]');
-  const FRIEND_LIST_ITEM_SELECTOR = 'a[href*="/t/"]';
+  const getElement_FriendListWrap = () =>
+    document.querySelector('div[role="tabpanel"]') ||
+    document.querySelector('main [role="navigation"]')?.parentElement ||
+    document.body;
+  const FRIEND_LIST_ITEM_SELECTOR = 'a[href*="/t/"], a[href*="/direct/"], [role="button"][tabindex="0"]';
+  const isInInstagramDialog_IG = (node) => {
+    if (!node?.closest) return false;
+    if (node.closest('[role="dialog"], [aria-modal="true"], [data-visualcompletion="ignore"] [role="dialog"]')) return true;
+    let cur = node.parentElement;
+    for (let depth = 0; cur && depth < 8; depth += 1, cur = cur.parentElement) {
+      const text = String(cur.innerText || cur.textContent || '').trim();
+      if (
+        /(^|\n)\s*(New message|新消息)\s*(\n|$)/i.test(text) &&
+        /(To:|发给|搜索|Search)/i.test(text)
+      ) return true;
+    }
+    return false;
+  };
+  const isVisibleNode_IG = (node) => {
+    const rect = node?.getBoundingClientRect?.();
+    return !!rect && rect.width > 0 && rect.height > 0;
+  };
+  const getInstagramMessageListBounds_IG = () => {
+    const wrap = document.querySelector('div[role="tabpanel"]');
+    const rect = wrap?.getBoundingClientRect?.();
+    return rect && rect.width > 120 && rect.height > 120 ? rect : null;
+  };
+  const isInInstagramMessageListColumn_IG = (node) => {
+    const rect = node?.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    const bounds = getInstagramMessageListBounds_IG();
+    if (bounds) {
+      return (
+        rect.left >= bounds.left - 6 &&
+        rect.right <= bounds.right + 16 &&
+        rect.top >= bounds.top - 24 &&
+        rect.bottom <= bounds.bottom + 24
+      );
+    }
+    return rect.left >= 300 && rect.right <= Math.min(window.innerWidth * 0.58, 900);
+  };
 
   const clearFriendListWrapSynced = () => {
     const w = getElement_FriendListWrap();
@@ -213,7 +303,9 @@
 
   const getContent_ChatId_ByFriendListItem = (item) => {
     if (!item || typeof item.getAttribute !== 'function') return '';
-    const path = normalizeHrefPath_FB(item.getAttribute('href'));
+    const link = item.matches?.('a[href]') ? item : item.querySelector?.('a[href*="/t/"], a[href*="/direct/"]');
+    const href = link?.getAttribute?.('href') || item.getAttribute('href') || '';
+    const path = normalizeHrefPath_FB(href);
     const m = path.match(/\/t\/(\d{8,})(?:\/|$)/);
     return m ? m[1] : '';
   };
@@ -221,7 +313,8 @@
   const getElements_FriendListItem = () => {
     const wrap = getElement_FriendListWrap();
     if (!wrap) return [];
-    return Array.from(wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR));
+    return Array.from(wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR))
+      .filter((item) => !isInInstagramDialog_IG(item) && isVisibleNode_IG(item) && isInInstagramMessageListColumn_IG(item));
   };
 
   const getElement_FriendListItem_ByChatId = (chatId) => {
@@ -257,6 +350,129 @@
 
   const getElement_headImg_ByFriendListItem = (item) => (item && item.querySelector ? item.querySelector('img') : null);
 
+  const parseRgbColor_IG = (value) => {
+    const m = String(value || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+    if (!m) return null;
+    return {
+      r: Number(m[1]),
+      g: Number(m[2]),
+      b: Number(m[3]),
+    };
+  };
+
+  const isBlueUnreadDotColor_IG = (value) => {
+    const raw = String(value || '').trim();
+    if (/--ig-outgoing-message-bubble|--blue|#0095f6|#1877f2/i.test(raw)) return true;
+    const rgb = parseRgbColor_IG(value);
+    if (!rgb) return false;
+    return rgb.b >= 140 && rgb.b > rgb.r + 25 && rgb.b >= rgb.g - 10;
+  };
+
+  const isUnreadMarkerNode_IG = (node) => {
+    if (!node || typeof node.getBoundingClientRect !== 'function') return false;
+    if (isInInstagramDialog_IG(node)) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width < 1 || rect.height < 1 || rect.width > 20 || rect.height > 20) return false;
+    const ratio = rect.width / rect.height;
+    if (ratio < 0.72 || ratio > 1.38) return false;
+    const style = window.getComputedStyle(node);
+    if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity || 1) <= 0) return false;
+    const markerText = String(node.textContent || node.getAttribute?.('aria-label') || node.getAttribute?.('title') || '').trim();
+    const hasUnreadText = /^unread$/i.test(markerText) || markerText === '未读';
+    if (!hasUnreadText && !isBlueUnreadDotColor_IG(style.backgroundColor)) return false;
+    if (hasUnreadText) return true;
+    const radius = String(style.borderRadius || '');
+    return radius.includes('%') || parseFloat(radius) >= Math.min(rect.width, rect.height) / 3;
+  };
+
+  const getElement_unreadNode_ByFriendListItem = (item) => {
+    if (!item || !item.querySelectorAll) return null;
+    const nodes = Array.from(item.querySelectorAll('div, span, i, [aria-label], [title]'));
+    return nodes.find((node) => isUnreadMarkerNode_IG(node)) || null;
+  };
+
+  const isConversationClickTarget_IG = (node) => {
+    if (!node || typeof node.matches !== 'function' || !node.matches(FRIEND_LIST_ITEM_SELECTOR)) return false;
+    if (isInInstagramDialog_IG(node)) return false;
+    const rect = node.getBoundingClientRect?.();
+    return !!rect && rect.width >= 120 && rect.height >= 36 && isInInstagramMessageListColumn_IG(node);
+  };
+
+  const isConversationRowLike_IG = (node) => {
+    if (!node || isInInstagramDialog_IG(node)) return false;
+    const rect = node.getBoundingClientRect?.();
+    if (!rect || rect.width < 180 || rect.height < 36 || rect.height > 120) return false;
+    if (!isInInstagramMessageListColumn_IG(node)) return false;
+    return !!node.querySelector?.('img, span, div');
+  };
+
+  const isConversationClickOrRowTarget_IG = (node) =>
+    isConversationClickTarget_IG(node) || isConversationRowLike_IG(node);
+
+  const normalizeFriendListItem_IG = (item) => {
+    if (!item || !item.isConnected) return null;
+    if (isConversationClickOrRowTarget_IG(item)) return item;
+    let node = item.parentElement;
+    for (let depth = 0; node && depth < 10; depth += 1, node = node.parentElement) {
+      if (isConversationClickOrRowTarget_IG(node) && node.contains(item)) return node;
+    }
+    const nested = Array.from(item.querySelectorAll?.(FRIEND_LIST_ITEM_SELECTOR) || [])
+      .find((node) => isConversationClickTarget_IG(node));
+    return nested || item;
+  };
+
+  const getConversationItemByUnreadMarker = (marker) => {
+    if (!marker || !marker.isConnected) return null;
+    if (isInInstagramDialog_IG(marker)) return null;
+    const self = normalizeFriendListItem_IG(marker);
+    if (self && self.contains(marker) && isConversationClickOrRowTarget_IG(self)) return self;
+    let node = marker.parentElement;
+    for (let depth = 0; node && depth < 10; depth += 1, node = node.parentElement) {
+      if (isConversationClickOrRowTarget_IG(node)) return node;
+      const candidates = Array.from(node.querySelectorAll?.(FRIEND_LIST_ITEM_SELECTOR) || [])
+        .filter((item) => item.contains(marker) && isConversationClickTarget_IG(item));
+      if (candidates.length) return candidates[0];
+    }
+    return null;
+  };
+
+  const getElements_UnreadFriendListItemByMarkers = () => {
+    const wrap = getElement_FriendListWrap() || document.body;
+    if (!wrap) return [];
+    const items = [];
+    const seen = new Set();
+    Array.from(wrap.querySelectorAll('div, span, i, [aria-label], [title]')).forEach((node) => {
+      if (isInInstagramDialog_IG(node)) return;
+      if (!isUnreadMarkerNode_IG(node)) return;
+      const item = normalizeFriendListItem_IG(getConversationItemByUnreadMarker(node));
+      const chatId = getContent_ChatId_ByFriendListItem(item) || `node:${items.length}`;
+      if (!item || seen.has(chatId)) return;
+      seen.add(chatId);
+      items.push(item);
+    });
+    return items;
+  };
+
+  const hasUnread_ByFriendListItem = (item) => !!getElement_unreadNode_ByFriendListItem(item);
+
+  const getElements_UnreadFriendListItem = () => {
+    const seen = new Set();
+    return [
+      ...getElements_FriendListItem().filter((item) => hasUnread_ByFriendListItem(item)).map(normalizeFriendListItem_IG),
+      ...getElements_UnreadFriendListItemByMarkers(),
+    ].filter(Boolean).filter((item) => {
+      const chatId = getContent_ChatId_ByFriendListItem(item) || `node:${seen.size}`;
+      if (!chatId || seen.has(chatId)) return false;
+      seen.add(chatId);
+      return true;
+    });
+  };
+
+  const getContent_UnreadChatId = () =>
+    getElements_UnreadFriendListItem()
+      .map((item) => getContent_ChatId_ByFriendListItem(item))
+      .filter(Boolean);
+
   const getContent_AllChatId = () => {
     const wrap = getElement_FriendListWrap();
     if (!wrap) return [];
@@ -276,8 +492,12 @@
   ctx.getElement_FriendListItem_ByChatId = getElement_FriendListItem_ByChatId;
   ctx.getElement_nickname_ByFriendListItem = getElement_nickname_ByFriendListItem;
   ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
+  ctx.getElement_unreadNode_ByFriendListItem = getElement_unreadNode_ByFriendListItem;
+  ctx.hasUnread_ByFriendListItem = hasUnread_ByFriendListItem;
+  ctx.getElements_UnreadFriendListItem = getElements_UnreadFriendListItem;
   ctx.getContent_ChatId_ByFriendListItem = getContent_ChatId_ByFriendListItem;
   ctx.getContent_AllChatId = getContent_AllChatId;
+  ctx.getContent_UnreadChatId = getContent_UnreadChatId;
   ctx.clearFriendListWrapSynced = clearFriendListWrapSynced;
   ctx.markFriendListWrapSynced = markFriendListWrapSynced;
   ctx.INSTAGRAM_FRIEND_LIST_WRAP_SYNC_ATTR = INSTAGRAM_FRIEND_LIST_WRAP_SYNC_ATTR;
@@ -768,7 +988,7 @@
   ctx.isInstagramComposerFocused = isInstagramComposerFocused;
 
   /** 同步 Instagram 个人在线状态/头像到主进程（用于卡片状态更新）。 */
-  const syncInstagramProfileStatus = () => {
+  const syncInstagramProfileStatus = async () => {
     try {
       const readSvgImageHref = (image) =>
         String(
@@ -778,21 +998,44 @@
             image?.href?.animVal ||
             ''
         ).trim();
+      const readImageUrl = (image) =>
+        String(
+          image?.currentSrc ||
+            image?.src ||
+            image?.getAttribute?.('src') ||
+            readSvgImageHref(image) ||
+            ''
+        ).trim();
       const isVisibleAvatarImage = (image) => {
         if (!image) return false;
-        const href = readSvgImageHref(image);
+        const href = readImageUrl(image);
         if (!href) return false;
         const rect = image.getBoundingClientRect?.();
-        return !!rect && rect.width >= 16 && rect.height >= 16;
+        return !!rect && rect.width >= 12 && rect.height >= 12;
       };
       const pickVisibleLeftBottomAvatar = () => {
-        const images = Array.from(document.querySelectorAll('svg image'));
+        const images = Array.from(document.querySelectorAll('svg image, img'));
         const candidates = images
           .filter(isVisibleAvatarImage)
           .map((image) => ({ image, rect: image.getBoundingClientRect() }))
           .filter(({ rect }) => rect.left <= 120 && rect.top >= window.innerHeight * 0.45)
-          .sort((a, b) => a.rect.left - b.rect.left || b.rect.top - a.rect.top);
+          .sort((a, b) => a.rect.left - b.rect.left || b.rect.top - a.rect.top || b.rect.width - a.rect.width);
         return candidates[0]?.image || null;
+      };
+      const normalizeAvatarUrlForShell = async (url) => {
+        const raw = String(url || '').trim();
+        if (!raw || raw.startsWith('data:image/')) return raw;
+        if (typeof ctx.invokeWithPlatform === 'function' && /^(https?:|blob:)/i.test(raw)) {
+          try {
+            const res = await ctx.invokeWithPlatform('session-image-to-data-url', { url: raw });
+            if (res?.success && String(res.dataUrl || '').startsWith('data:image/')) {
+              return String(res.dataUrl);
+            }
+          } catch (error) {
+            console.warn('[Instagram_1_Bootstrap] convert avatar to dataUrl failed:', error);
+          }
+        }
+        return raw;
       };
 
       const profileButton =
@@ -802,25 +1045,24 @@
         document.querySelector('[aria-haspopup="menu"][role="button"]');
       const profileImage =
         profileButton?.querySelector?.('svg image') ||
+        profileButton?.querySelector?.('img') ||
         profileButton?.querySelector?.('image') ||
         pickVisibleLeftBottomAvatar();
-      console.log('profileButton', profileButton);
-      console.log('profileImage', profileImage);
 
-      let avatarUrl = readSvgImageHref(profileImage);
+      let avatarUrl = readImageUrl(profileImage);
       if (!avatarUrl) {
-        const fallbackImage = document.querySelector('div[aria-label][aria-haspopup="menu"][role="button"] svg image');
-        avatarUrl = readSvgImageHref(fallbackImage);
+        const fallbackImage = document.querySelector('div[aria-label][aria-haspopup="menu"][role="button"] svg image, div[aria-label][aria-haspopup="menu"][role="button"] img');
+        avatarUrl = readImageUrl(fallbackImage);
       }
       if (!avatarUrl) return false;
-      const isBlobAvatar = avatarUrl.startsWith('blob:');
+      avatarUrl = await normalizeAvatarUrlForShell(avatarUrl);
       const isOnline = !!avatarUrl;
       const cardId = getCardId();
       const userId= ctx.getContent_UserId()
       const payload = {
         platform: 'Instagram',
         online: isOnline,
-        avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
+        avatarUrl,
         myPhone:  String(userId),
         unreadCount: 0,
       };
@@ -851,9 +1093,9 @@
   const runProfileSyncOnPageReady = () => {
     const execute = () => {
       let attemptsLeft = 20;
-      const retry = () => {
+      const retry = async () => {
         attemptsLeft -= 1;
-        const synced = syncInstagramProfileStatus();
+        const synced = await syncInstagramProfileStatus();
         if (synced || attemptsLeft <= 0) return;
         window.setTimeout(retry, 500);
       };
