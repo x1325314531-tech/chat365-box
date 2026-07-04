@@ -129,7 +129,23 @@
             <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle(msg)">{{ getMsgAvatarLabel(msg) }}</div>
             <div class="msg-content-box">
               <div class="msg-account-name" v-if="msg.messageStatus == 1 && isMultipartServiceMessage(msg)"> {{ isSelf(msg) ? '':getMsgAvatarTitle(msg) }}</div>
-              <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
+              <div class="msg-bubble-wrapper-row">
+                <div v-if="isSelf(msg) && msg.sendFailed" class="msg-send-failed-container">
+                  <div v-if="msg.showRetryPopover" class="retry-popover" @click="handleRetryMessage(msg)">
+                    点击重试
+                  </div>
+                  <div class="fail-icon-circle" @click.stop="toggleRetryPopover(msg)">
+                    <svg class="fail-svg" viewBox="0 0 16 16" width="16" height="16">
+                      <circle cx="8" cy="8" r="8" fill="#ff4d4f" />
+                      <rect x="7.2" y="3.5" width="1.6" height="5.5" rx="0.8" fill="#ffffff" />
+                      <circle cx="8" cy="11.5" r="0.9" fill="#ffffff" />
+                    </svg>
+                  </div>
+                </div>
+                <div v-else-if="isSelf(msg) && msg.sendPending" class="msg-send-pending-container" title="发送中">
+                  <span class="send-loading-spinner" aria-hidden="true"></span>
+                </div>
+                <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
                 <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                   <template v-if="msg.translatedContent">
                     <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
@@ -204,6 +220,7 @@
                 <div v-else-if="msg.messageType == '4'" class="video-content">
                   <video :src="msg.content" controls style="max-width: 300px; border-radius: 4px;"/>
                 </div>
+              </div>
               </div>
               <div class="msg-meta">
                 {{ formatMsgTime(msg.createTime) }}
@@ -467,7 +484,7 @@ const {
   sendFromNormalPreviewPanel, sendFromAiPolishPanel,
   closeNormalPreviewPanel, closeAiPolishPanel,
   retryAiPolishZhLine, handleAiPolishShowZhChange,
-  sendMsg
+  sendMsg, handleRetryMessage
 } = ctx.methods;
 
 const messageList = ref(null);
@@ -529,9 +546,20 @@ const isMessageRead = (msg) => {
 };
 
 const getMessageStatusText = (msg) => {
+  if (msg.sendFailed) return '';
+  if (msg.sendPending) return '';
   if (isSelf(msg) && isMessageRead(msg)) return '已读';
   if (isSelf(msg)) return '发送';
   return '';
+};
+
+const toggleRetryPopover = (msg) => {
+  (messages.value || []).forEach((m) => {
+    if (m !== msg) {
+      m.showRetryPopover = false;
+    }
+  });
+  msg.showRetryPopover = !msg.showRetryPopover;
 };
 
 const shouldShowMessageStatus = (msg) => Boolean(getMessageStatusText(msg));
@@ -1668,6 +1696,91 @@ onBeforeUnmount(() => {
 .custom-refresh-btn {
   font-size: 18px;
   padding: 8px;
+}
+
+.msg-bubble-wrapper-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-bubble-wrapper-row {
+  justify-content: flex-end;
+}
+
+.msg-send-failed-container {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 12px;
+}
+
+.msg-send-pending-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 12px;
+  flex-shrink: 0;
+}
+
+.send-loading-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(64, 158, 255, 0.22);
+  border-top-color: #409eff;
+  border-radius: 50%;
+  animation: send-loading-spin 0.8s linear infinite;
+}
+
+@keyframes send-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+.retry-popover {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  padding: 5px 12px;
+  color: #4663ed;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.retry-popover::after {
+  content: '';
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  transform: translateY(-50%) rotate(45deg);
+  width: 8px;
+  height: 8px;
+  background: #ffffff;
+  border-top: 1px solid #e4e7ed;
+  border-right: 1px solid #e4e7ed;
+}
+
+.fail-icon-circle {
+  width: 16px;
+  height: 16px;
+  background-color: #ff4d4f;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
 }
 </style>
 

@@ -28,6 +28,7 @@
         >
           <div class="avatar">{{ item.user1Id.substring(0, 1).toUpperCase() }}</div>
         </el-badge>
+      
         <div class="session-info">
           <div class="info-top">
             <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
@@ -36,6 +37,7 @@
             <span class="time">{{ formatSessionTime(item) }}</span>
           </div>
           <div class="info-bottom">
+            <span v-if="hasSessionFailed(item)" class="session-failed-indicator" title="消息发送失败">!</span>
             <span class="last-msg">
               <template v-if="item.lastMessageType == 1">[图片]</template>
               <template v-else-if="item.lastMessageType == 2">[语音]</template>
@@ -75,6 +77,10 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  failedSessionIds: {
+    type: [Array, Object],
+    default: () => []
   }
 });
 
@@ -105,6 +111,17 @@ const handleEditRemark = (item) => {
 };
 
 const getSessionUnreadCount = (session) => Number(session?.user2Unread || 0);
+
+const normalizeSessionId = (session) => session?.id == null ? '' : String(session.id);
+
+const hasSessionFailed = (session) => {
+  const sessionId = normalizeSessionId(session);
+  if (!sessionId) return false;
+  const failedIds = props.failedSessionIds;
+  if (failedIds && typeof failedIds.has === 'function') return failedIds.has(sessionId);
+  if (Array.isArray(failedIds)) return failedIds.map(String).includes(sessionId);
+  return false;
+};
 
 const getSessionDisplayName = (session) => {
   if (!session) return '';
@@ -199,6 +216,23 @@ const formatSessionTime = (item) => {
   justify-content: center;
   font-weight: bold;
   font-size: 18px;
+}
+
+.session-failed-indicator {
+  align-self: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: -2px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #ff4d4f;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  box-shadow: 0 0 0 2px #fff;
 }
 
 :deep(.avatar-badge .el-badge__content) {

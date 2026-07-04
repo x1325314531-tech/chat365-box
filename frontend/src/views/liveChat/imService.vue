@@ -15,6 +15,7 @@
           <SessionList 
             :sessions="sessions" 
             :activeSession="activeSession" 
+            :failed-session-ids="failedSessionIds"
             :loading="loading"
             @select-session="handleSelectSession" 
             @edit-remark="handleEditRemark" 
@@ -121,6 +122,7 @@ const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
 const processingIncomingMessageKeys = new Set();
+const failedSessionIds = ref(new Set());
 let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
 // 按插件记录已经见过的会话。首次加载只建立基线；后续新增会话自动开启文件上传权限。
 const knownSessionIdsByPlugin = new Map();
@@ -408,7 +410,9 @@ const normalizeMessageForCache = (sessionId, msg) => {
     sendId: msg.sendId,
     createTime: msg.createTime,
     contextId: msg.contextId || null,
-    messageStatus: msg.messageStatus || 0
+    messageStatus: msg.messageStatus || 0,
+    sendFailed: msg.sendFailed || false,
+    sendPending: msg.sendPending || false
   };
 };
 
@@ -436,6 +440,57 @@ const hasRenderedMessage = (msg, sessionId = '') => {
     if (msg.messageId && (item.messageId === msg.messageId || item.contextId === msg.messageId)) return true;
     return getIncomingMessageKey(item, sessionId) === incomingKey;
   });
+};
+
+const hasLatestSendFailedMessage = (list = []) => {
+  if (!Array.isArray(list) || !list.length) return false;
+  let latest = null;
+  list.forEach((item, index) => {
+    if (!item) return;
+    const time = toSortTime(item.createTime) || 0;
+    if (!latest || time > latest.time || (time === latest.time && index > latest.index)) {
+      latest = { item, time, index };
+    }
+  });
+  return latest?.item?.sendFailed === true;
+};
+
+const setSessionFailedState = (sessionId, failed) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid) return;
+  const next = new Set(failedSessionIds.value);
+  if (failed) {
+    next.add(sid);
+  } else {
+    next.delete(sid);
+  }
+  failedSessionIds.value = next;
+};
+
+const syncSessionFailedState = (sessionId, list = []) => {
+  setSessionFailedState(sessionId, hasLatestSendFailedMessage(list));
+};
+
+const markPendingMessagesFailed = async (sessionId = activeSession.value?.id) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid) return;
+  const pendingContexts = [];
+  let changed = false;
+  messages.value.forEach((msg) => {
+    if (!msg?.sendPending || msg.sendFailed) return;
+    msg.sendPending = false;
+    msg.sendFailed = true;
+    msg.showRetryPopover = false;
+    changed = true;
+    if (msg.contextId) pendingContexts.push(msg.contextId);
+  });
+  if (!changed) return;
+  pendingContexts.forEach((contextId) => {
+    const idx = pendingSentContextIds.indexOf(contextId);
+    if (idx !== -1) pendingSentContextIds.splice(idx, 1);
+  });
+  await Promise.all(messages.value.filter((msg) => pendingContexts.includes(msg.contextId)).map((msg) => idbUpsertMessage(sid, msg)));
+  syncSessionFailedState(sid, messages.value);
 };
 
 const isTextMessage = (msg) => msg.messageType == 0 || !msg.messageType;
@@ -574,7 +629,7 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
       cachedTranslatedMap.set(translatedKey, item);
     }
   });
-  return (serverMessages || []).map(item => {
+  const merged = (serverMessages || []).map(item => {
     if (!isTextMessage(item)) return item;
     let cached = cachedMap.get(getMessageMergeKey(item));
     if (!cached && isSelf(item)) {
@@ -588,6 +643,18 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
       translatedContent: cached.translatedContent || item.translatedContent || ''
     };
   });
+  const isRepresentedByServer = (cached) =>
+    merged.some((item) => {
+      if (cached.id != null && item.id === cached.id) return true;
+      if (cached.contextId && item.contextId === cached.contextId) return true;
+      return getMessageMergeKey(item) === getMessageMergeKey(cached);
+    });
+  const failedCachedMessages = (cachedMessages || [])
+    .filter((item) => item?.sendFailed === true && !isRepresentedByServer(item));
+  const pendingCachedMessages = (cachedMessages || [])
+    .filter((item) => item?.sendPending === true && !item?.sendFailed && !isRepresentedByServer(item));
+  return [...merged, ...failedCachedMessages, ...pendingCachedMessages]
+    .sort((a, b) => (toSortTime(a.createTime) || 0) - (toSortTime(b.createTime) || 0));
 };
 
 const idbGetSessionMessages = async (sessionId) => {
@@ -615,7 +682,9 @@ const idbGetSessionMessages = async (sessionId) => {
               sendId: r.sendId,
               createTime: r.createTime,
               contextId: r.contextId,
-              messageStatus: r.messageStatus
+              messageStatus: r.messageStatus,
+              sendFailed: r.sendFailed || false,
+              sendPending: r.sendPending || false
             }))
         );
       };
@@ -1110,6 +1179,7 @@ const handleSelectSession = async (session) => {
   if (selectSeq !== sessionSelectSeq) return;
   if (cached && cached.length) {
     messages.value = cached;
+    syncSessionFailedState(session.id, cached);
     resolveSenderNames(cached);
     nextTick(scrollToBottom);
   }
@@ -1128,6 +1198,7 @@ const handleSelectSession = async (session) => {
   const orderedMessages = [...records].reverse();
   const mergedMessages = mergeServerMessagesWithCache(orderedMessages, cached);
   messages.value = await decorateMessagesForDisplay(mergedMessages);
+  syncSessionFailedState(session.id, messages.value);
   await idbReplaceSessionMessages(session && session.id, messages.value);
   nextTick(scrollToBottom);
 
@@ -1466,19 +1537,28 @@ const sendMsg = (content, type = '0', options = {}) => {
     ElMessage.warning('禁止发送中文，请到翻译设置调整');
     return;
   }
-  const uuid=  generateUUID()
-  let contextId = `${activeSession.value.id}-${uuid}`
-  pendingSentContextIds.push(contextId); // 入队：等待服务端回包后出队替换 temp 消息
-  const payload = {
-    content: content,
-     messageType: String(type),
-     privateSessionId: activeSession.value.id,
-     contextId: contextId
-
-  };
-
+  const uuid = generateUUID();
+  let contextId = `${activeSession.value.id}-${uuid}`;
+  
+  let sendFailed = false;
+  let sendPending = false;
   if (ws.value && ws.value.readyState === WebSocket.OPEN) {
-    ws.value.send(JSON.stringify(payload));
+    const payload = {
+      content: content,
+      messageType: String(type),
+      privateSessionId: activeSession.value.id,
+      contextId: contextId
+    };
+    try {
+      ws.value.send(JSON.stringify(payload));
+      pendingSentContextIds.push(contextId);
+      sendPending = true;
+    } catch (e) {
+      console.error('发送消息异常:', e);
+      sendFailed = true;
+    }
+  } else {
+    sendFailed = true;
   }
 
   const temp = {
@@ -1488,16 +1568,71 @@ const sendMsg = (content, type = '0', options = {}) => {
     messageType: type,
     sendId: currentUserId.value,
     createTime: new Date().toLocaleString().replace(/\//g, '-'),
-    contextId: contextId
+    contextId: contextId,
+    sendFailed: sendFailed,
+    sendPending: sendPending
   };
   console.log('temp', typeof type, temp);
   
   messages.value.push(temp);
   idbUpsertMessage(activeSession.value.id, temp);
+  syncSessionFailedState(activeSession.value.id, messages.value);
   updateSidebarLastMsg(content, type);
   messageText.value = '';
   resetPendingTranslation();
   nextTick(scrollToBottom);
+};
+
+const handleRetryMessage = async (msg) => {
+  if (!msg || !activeSession.value) return;
+  
+  const idx = messages.value.findIndex(m => m.contextId === msg.contextId || (m.tempId && m.tempId === msg.tempId));
+  if (idx === -1) return;
+  
+  const retryMsg = {
+    ...messages.value[idx],
+    createTime: new Date().toLocaleString().replace(/\//g, '-'),
+    showRetryPopover: false,
+    sendFailed: false,
+    sendPending: true,
+  };
+  messages.value.splice(idx, 1);
+  messages.value.push(retryMsg);
+  await idbUpsertMessage(activeSession.value.id, retryMsg);
+  syncSessionFailedState(activeSession.value.id, messages.value);
+  nextTick(scrollToBottom);
+  
+  const payload = {
+    content: retryMsg.content,
+    messageType: String(retryMsg.messageType),
+    privateSessionId: activeSession.value.id,
+    contextId: retryMsg.contextId
+  };
+  
+  let sendFailed = false;
+  if (ws.value && ws.value.readyState === WebSocket.OPEN) {
+    try {
+      ws.value.send(JSON.stringify(payload));
+      if (!pendingSentContextIds.includes(retryMsg.contextId)) {
+        pendingSentContextIds.push(retryMsg.contextId);
+      }
+    } catch (e) {
+      console.error('重试发送消息异常:', e);
+      sendFailed = true;
+    }
+  } else {
+    sendFailed = true;
+  }
+  
+  if (sendFailed) {
+    const failIdx = messages.value.findIndex(m => m.contextId === retryMsg.contextId || (retryMsg.tempId && m.tempId === retryMsg.tempId));
+    const failedMsg = failIdx !== -1 ? messages.value[failIdx] : retryMsg;
+    failedMsg.sendFailed = true;
+    failedMsg.sendPending = false;
+    await idbUpsertMessage(activeSession.value.id, failedMsg);
+    syncSessionFailedState(activeSession.value.id, messages.value);
+    ElMessage.error('重试发送失败，网络未连接');
+  }
 };
 
 const sendFromPreview = () => {
@@ -1654,9 +1789,11 @@ const onWSMessage = async (msgData) => {
           const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx);
           if (reIdx !== -1) {
             messages.value.splice(reIdx, 1, displayMsg); // 原地替换 temp
+            syncSessionFailedState(incomingSid, messages.value);
           } else if (!hasRenderedMessage(realMsg, incomingSid)) {
             // temp 已被别处清理，但消息未存在则补 push
             messages.value.push(displayMsg);
+            syncSessionFailedState(incomingSid, messages.value);
             nextTick(scrollToBottom);
           }
           await idbUpsertMessage(incomingSid, displayMsg);
@@ -1671,6 +1808,7 @@ const onWSMessage = async (msgData) => {
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
           if (!hasRenderedMessage(realMsg, incomingSid)) {
             messages.value.push(displayMsg);
+            syncSessionFailedState(incomingSid, messages.value);
             await resolveSenderNames([displayMsg]);
             await idbUpsertMessage(incomingSid, displayMsg);
             nextTick(scrollToBottom);
@@ -1696,15 +1834,26 @@ const initWebSocket = () => {
     wsStatus.value = 'connected';
     startHeartbeat();
   };
+  ws.value.onerror=(error, data)=>{
+   console.log('ERROEW', error,data);
+   void markPendingMessagesFailed();
+   
+  }
   ws.value.onmessage = (e) => {
   
     const fullRes = JSON.parse(e.data);
     if (fullRes.messageType == '-1') return;
     onWSMessage(fullRes.data || fullRes);
   };
-  ws.value.onclose = () => {
+  ws.value.onclose = (event) => {
+      console.log('WS close:', {
+    code: event.code,
+    reason: event.reason,
+    wasClean: event.wasClean
+  });
     wsStatus.value = 'disconnected';
     stopHeartbeat();
+    void markPendingMessagesFailed();
     // 仅在非主动关闭且 Token 仍有效时才尝试重连
     if (!isExpectedClose && getToken()) {
       setTimeout(initWebSocket, 5000);
@@ -1977,6 +2126,7 @@ const imContext = {
     activeSession, fileSwitch, translateSettingForm, translateConfigNew, languageOptions,
     messages, pagination, userInfo, typingPreview, previewTranslatedText,
     isEditingPreview, uploadingImage, messageText, translatingInput,
+    failedSessionIds,
     wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
     remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers,
     normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
@@ -1994,7 +2144,7 @@ const imContext = {
     sendFromNormalPreviewPanel, sendFromAiPolishPanel,
     closeNormalPreviewPanel, closeAiPolishPanel,
     retryAiPolishZhLine, handleAiPolishShowZhChange, reloadTalknowTranslateConfig,
-    sendMsg
+    sendMsg, handleRetryMessage
   },
   domRefs
 };
