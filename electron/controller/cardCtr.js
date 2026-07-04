@@ -1,0 +1,79 @@
+'use strict';
+
+const { app } = require('electron');
+const { Controller } = require('../lib/framework');
+const { logger: Log } = require('ee-core/log');
+const { destroyView } = require('../service/window-support/view-manager');
+
+function normalizeText(value) {
+  return String(value || '').trim();
+}
+
+class CardCtrController extends Controller {
+  constructor(ctx) {
+    super(ctx);
+  }
+
+  async sleepSession(args = {}) {
+    const cardId = normalizeText(args.cardId || args.card_id);
+    if (!cardId) {
+      return { status: false, message: 'cardId 不能为空', data: null };
+    }
+
+    try {
+      destroyView(cardId, { app, Log });
+      return {
+        status: true,
+        message: '会话已休眠',
+        data: { cardId },
+      };
+    } catch (error) {
+      Log.error('[cardCtr.sleepSession] failed:', error);
+      return {
+        status: false,
+        message: error?.message || '会话休眠失败',
+        data: { cardId },
+      };
+    }
+  }
+
+  async remarkSessionName(args = {}) {
+    const cardId = normalizeText(args.cardId || args.card_id);
+    const name = normalizeText(args.name);
+    if (!cardId) {
+      return { status: false, message: 'cardId 不能为空', data: null };
+    }
+    if (!name) {
+      return { status: false, message: '会话名称不能为空', data: null };
+    }
+
+    try {
+      const card = await app.sdb.selectOne('cards', { card_id: cardId });
+      if (!card) {
+        return { status: false, message: '未找到会话', data: { cardId } };
+      }
+
+      await app.sdb.update('cards', { card_name: name }, { card_id: cardId });
+
+      const cardConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
+      if (cardConfig) {
+        await app.sdb.update('card_config', { name }, { card_id: cardId });
+      }
+
+      return {
+        status: true,
+        message: '会话备注已更新',
+        data: { cardId, name },
+      };
+    } catch (error) {
+      Log.error('[cardCtr.remarkSessionName] failed:', error);
+      return {
+        status: false,
+        message: error?.message || '会话备注失败',
+        data: { cardId, name },
+      };
+    }
+  }
+}
+
+module.exports = CardCtrController;

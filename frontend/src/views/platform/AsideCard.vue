@@ -13,6 +13,8 @@ import defaultAvatar from '@/assets/svgs/defaultAvatar.svg'
 import refreshIcon from '@/assets/slide/refresh.png'
 import settingIcon from '@/assets/slide/setting.png'
 import deleteIcon from '@/assets/slide/delete.png'
+import quitIcon from '@/assets/slide/sleep-black.png'
+import remarkIcon from '@/assets/slide/remark-black.png'
 import { nanoid } from 'nanoid'; // 用于生成唯一 ID
 import { ipc } from '@/utils/ipcRenderer';
 import ContactImporter from '../components/ContactImporter.vue';
@@ -94,24 +96,49 @@ function onCardContextMenu(e, card) {
   e.preventDefault()
   e.stopPropagation()
    if (card.active_status === 'false') {
-     return
+     //return;  //==>如果直接return ,表示要选先选中，才能弹出菜单。
    }
   const menuItems = [
     { 
       label: '刷新', 
       action: 'refresh', 
-      icon: !isPlacedTop.value ? refreshIcon : refreshIcon
+      icon: !isPlacedTop.value ? refreshIcon : refreshIcon,
+      iconSize: 18,
     },
     { 
       label: '设置', 
       action: 'setting', 
-      icon: !isPlacedTop.value ? settingIcon: settingIcon
+      icon: !isPlacedTop.value ? settingIcon: settingIcon,
+      iconSize: 18,
     },
+    {
+      label: '休眠',
+      action: 'sleepSession',
+      icon: quitIcon,
+      iconSize: 15,
+    },
+    {
+      label: '备注',
+      action: 'remarkSession',
+      icon: remarkIcon,
+      iconSize: 18,
+    },
+    // {
+    //   label: '会话备份',
+    //   action: 'exportSession',
+    // },
+    // {
+    //   label: '会话恢复',
+    //   action: 'importSession',
+    //   icon: importSvg,
+    //   iconSize: 18,
+    // },
     { type: 'separator' },
     { 
       label: '删除', 
       action: 'delete', 
-      icon: !isPlacedTop.value ? deleteIcon :deleteIcon
+      icon: !isPlacedTop.value ? deleteIcon :deleteIcon,
+      iconSize: 18,
     },
   ];
 
@@ -123,6 +150,18 @@ function onCardContextMenu(e, card) {
           break;
         case 'setting':
           handleSetting(card);
+          break;
+        case 'sleepSession':
+          handleSleepSession(card);
+          break;
+        case 'remarkSession':
+          handleRemarkSession(card);
+          break;
+        case 'exportSession':
+          handleExportSession(card);
+          break;
+        case 'importSession':
+          handleImportSession(card);
           break;
         case 'delete':
           handleClose(card);
@@ -180,6 +219,13 @@ const ipcApiRoute = {
   saveSessionOrder: 'controller.window.saveSessionOrder',
   dumpViewsMapInfo: 'controller.debugWebContentsViewCtr.dumpViewsMapInfo',
   getActiveSessionInfo: 'controller.debugWebContentsViewCtr.getActiveSessionInfo',
+  showConfirmDialog: 'controller.sysDialogCtr.showConfirmDialog',
+  showInputDialog: 'controller.sysDialogCtr.showInputDialog',
+  sleepSession: 'controller.cardCtr.sleepSession',
+  remarkSessionName: 'controller.cardCtr.remarkSessionName',
+  exportSessionBackup: 'controller.sessionBackupCtr.exportSessionBackup',
+  importSessionBackup: 'controller.sessionBackupCtr.importSessionBackup',
+  restartApplication: 'controller.sessionBackupCtr.restartApplication',
 };
 
 /** 会话加载/刷新等网络类提醒的统一样式 */
@@ -1042,19 +1088,188 @@ async function handleRefresh(card) {
       setCardPageLoading(card, false);
     });
 }
+
+async function reopenSessionAfterBackup(card) {
+  const args = {
+    cardId: card.card_id || card.cardId,
+    platform: props.title,
+    accountId,
+  };
+  try {
+    await ipc.invoke(ipcApiRoute.refreshSession, args);
+  } catch (error) {
+    console.error('导出/导入后重新打开会话失败:', error);
+  }
+}
+
+async function handleSleepSession(card) {
+  try {
+    const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
+      title: '休眠会话',
+      message: '休眠会关闭会话，是否继续？',
+      confirmText: '继续休眠',
+      cancelText: '取消',
+      width: 430,
+      height: 0,
+    });
+    if (!confirmRes?.status || !confirmRes?.data) {
+      return;
+    }
+
+    setCardPageLoading(card, true, { source: 'user' });
+    try {
+      const res = await ipc.invoke(ipcApiRoute.sleepSession, {
+        cardId: card.card_id || card.cardId,
+      });
+      if (!res?.status) {
+        Notification.message({ message: res?.message || '休眠会话失败', type: 'error' });
+        return;
+      }
+      Notification.message({ message: res?.message || '会话已休眠', type: 'success' });
+      await getAllSessions({ skipSetActiveStatus: true });
+    } catch (error) {
+      Notification.message({ message: error?.message || '休眠会话失败', type: 'error' });
+    } finally {
+      setCardPageLoading(card, false);
+    }
+  } catch (error) {
+    Notification.message({ message: error?.message || '打开确认框失败', type: 'error' });
+  }
+}
+
+async function handleRemarkSession(card) {
+  const currentName = String(card?.card_name || card?.cardName || '').trim();
+  try {
+    const inputRes = await ipc.invoke(ipcApiRoute.showInputDialog, {
+      title: '备注会话',
+      message: '',
+      inputValue: currentName,
+      inputPlaceholder: '请输入会话名称',
+      confirmText: '保存备注',
+      cancelText: '取消',
+      requiredMessage: '会话名称不能为空',
+      width: 460,
+      height: 252,
+    });
+    if (!inputRes?.status || inputRes?.action !== 'confirm') {
+      return;
+    }
+
+    const nextName = String(inputRes?.data || '').trim();
+    if (!nextName) {
+      Notification.message({ message: '会话名称不能为空', type: 'error' });
+      return;
+    }
+
+    setCardPageLoading(card, true, { source: 'user' });
+    try {
+      const res = await ipc.invoke(ipcApiRoute.remarkSessionName, {
+        cardId: card.card_id || card.cardId,
+        name: nextName,
+      });
+      if (!res?.status) {
+        Notification.message({ message: res?.message || '会话备注失败', type: 'error' });
+        return;
+      }
+      Notification.message({ message: res?.message || '会话备注已更新', type: 'success' });
+      await getAllSessions({ skipSetActiveStatus: true });
+    } catch (error) {
+      Notification.message({ message: error?.message || '会话备注失败', type: 'error' });
+    } finally {
+      setCardPageLoading(card, false);
+    }
+  } catch (error) {
+    Notification.message({ message: error?.message || '打开备注对话框失败', type: 'error' });
+  }
+}
+
+function handleExportSession(card) {
+  Notification.confirm({
+    message: '注意：仅作为备份使用，不要用于多会话同时打开，避免登录失效。导出前会暂停当前会话，以便备份数据，是否继续？',
+    title: '会话备份',
+    type: 'warning'
+  }).then(async () => {
+    setCardPageLoading(card, true, { source: 'user' });
+    try {
+      const res = await ipc.invoke(ipcApiRoute.exportSessionBackup, {
+        cardId: card.card_id || card.cardId,
+        platform: props.title,
+      });
+      if (!res?.status) {
+        Notification.message({ message: res?.message || '导出会话信息失败', type: 'error' });
+        return;
+      }
+      Notification.message({ message: res?.message || '会话信息导出成功', type: 'success' });
+      await reopenSessionAfterBackup(card);
+    } catch (error) {
+      Notification.message({ message: error?.message || '导出会话信息失败', type: 'error' });
+    } finally {
+      setCardPageLoading(card, false);
+    }
+  }).catch(() => {});
+}
+
+function handleImportSession(card) {
+  Notification.confirm({
+    message: '注意：多次导入相同会话信息，登录可能会失效；请根据平台导入会话信息。导入会覆盖当前会话的登录态和本地存储，并暂时销毁重建当前会话，是否继续？',
+    title: '会话恢复',
+    type: 'warning'
+  }).then(async () => {
+    setCardPageLoading(card, true, { source: 'user' });
+    try {
+      const res = await ipc.invoke(ipcApiRoute.importSessionBackup, {
+        cardId: card.card_id || card.cardId,
+        platform: props.title,
+      });
+      if (!res?.status) {
+        Notification.message({ message: res?.message || '导入会话信息失败', type: 'error' });
+        return;
+      }
+      Notification.message({ message: res?.message || '会话信息导入成功', type: 'success' });
+      if (res?.data?.requiresRelaunch) {
+        Notification.confirm({
+          message: `${props.title} 导入后需要重启软件，新的登录态和本地存储才能完整生效，是否现在重启？`,
+          title: '需要重启软件',
+          type: 'warning'
+        }).then(async () => {
+          const restartRes = await ipc.invoke(ipcApiRoute.restartApplication, {});
+          if (!restartRes?.status) {
+            Notification.message({ message: restartRes?.message || '重启软件失败，请手动重启', type: 'error' });
+          }
+        }).catch(() => {
+          Notification.message({ message: `${props.title} 已导入，请重启软件后再检查登录状态`, type: 'warning' });
+        });
+        return;
+      }
+      await reopenSessionAfterBackup(card);
+    } catch (error) {
+      Notification.message({ message: error?.message || '导入会话信息失败', type: 'error' });
+    } finally {
+      setCardPageLoading(card, false);
+    }
+  }).catch(() => {});
+}
 // 处理打开/关闭侧边栏
 const handleShrink=() => {
   openSidebar.value= !openSidebar.value
   ipc.invoke(ipcApiRoute.changeSidebarWidth, { isShrunk: openSidebar.value });
 }
 // 处理关闭按钮点击
-function handleClose(card) {
+async function handleClose(card) {
   console.log('删除', card)
-  Notification.confirm({
-    message: t('aside.deleteConfirm'),
-    title: t('aside.deleteSession'),
-    type: 'warning'
-  }).then(async () => {
+  try {
+    const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
+      title: t('aside.deleteSession'),
+      message: t('aside.deleteConfirm'),
+      confirmText: '确认删除',
+      cancelText: '取消',
+      width: 420,
+      height: 0,
+    });
+    if (!confirmRes?.status || !confirmRes?.data) {
+      return;
+    }
+
     setCardPageLoading(card, true, { source: 'user' });
     
     // 如果 sessionId 为空，尝试紧急同步一次
@@ -1104,7 +1319,9 @@ function handleClose(card) {
         setCardPageLoading(card, false);
       }
     });
-  });
+  } catch (error) {
+    Notification.message({ message: error?.message || '打开确认框失败', type: 'error' });
+  }
 }
 // 会话栏置于顶部（仅切换侧边栏横排布局，不改变会话排序）
 function sessionPlacedTop() {
@@ -1415,7 +1632,7 @@ const onTestTwoClick = async () => {
 /* 侧边栏全局与基础结构 */
 .sidebar {
   width: 265px;
-  padding: 15px 12px;
+  padding: 0px 0px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1432,9 +1649,10 @@ const onTestTwoClick = async () => {
 
 /* 顶部 Header */
 .header {
-  margin-bottom: 12px;
+  margin-bottom: 0px;
   display: flex;
   flex-direction: column;
+  padding: 15px 12px 0px 12px;
 }
 .header-shrink { 
   display: flex;
@@ -1514,7 +1732,7 @@ const onTestTwoClick = async () => {
   flex-grow: 1;
   overflow-y: auto;
   max-height: calc(100vh - 210px);
-  padding: 4px;
+  padding: 12px;
   border-radius: 6px;
 }
 .conversation-list::-webkit-scrollbar {
@@ -1837,7 +2055,7 @@ const onTestTwoClick = async () => {
   border-bottom: 1px solid #eee;
   display: flex;
   align-items: center;
-  padding: 0 16px;
+  padding: 0 10px;
   box-sizing: border-box;
   position: relative;
   z-index: 100;
@@ -1953,5 +2171,3 @@ const onTestTwoClick = async () => {
 }
 
 </style>
-
-
