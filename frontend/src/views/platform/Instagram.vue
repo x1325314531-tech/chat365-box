@@ -173,13 +173,40 @@ const onSidebarDebugUnlockClick = () => {
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 const guideTipTitleByConversation = ref({});
+const setInstagramScriptGuideContactLock = async (locked, cardId = currentCardId.value, lockKey = 'default') => {
+  const targetCardId = String(cardId || '').trim();
+  if (!targetCardId) return false;
+  const methodName = locked ? 'beginScriptGuideFriendListLock' : 'endScriptGuideFriendListLock';
+  const normalizedLockKey = String(lockKey || 'default');
+  const code = `
+    (() => {
+      const ctx = window.__chat365_instagram_ctx;
+      if (!ctx || typeof ctx[${JSON.stringify(methodName)}] !== 'function') return { ok: false };
+      return { ok: !!ctx[${JSON.stringify(methodName)}](${JSON.stringify(normalizedLockKey)}) };
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    chatId: targetCardId,
+    code
+  }).catch((error) => {
+    console.warn(`${LOG_PREFIX} script guide contact lock failed:`, error);
+    return null;
+  });
+  const ok = !!(result?.status && result?.data?.ok !== false);
+  if (!ok) {
+    console.warn(`${LOG_PREFIX} script guide contact lock not applied:`, { locked, targetCardId, result });
+  }
+  return ok;
+};
 const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   platform: 'Instagram',
   ctxName: '__chat365_instagram_ctx',
   guideTipTitleByConversation,
   getCurrentCardId: () => currentCardId.value,
   getCurrentConversationId: () => sessionChatIdFromUrl.value,
-  getCurrentAppUserId: () => instagramUserIdFromWebview.value
+  getCurrentAppUserId: () => instagramUserIdFromWebview.value,
+  onAutoReplyStart: ({ cardId, pendingKey }) => setInstagramScriptGuideContactLock(true, cardId, pendingKey),
+  onAutoReplyEnd: ({ cardId, pendingKey }) => setInstagramScriptGuideContactLock(false, cardId, pendingKey)
 });
 
 const handleScriptGuideMainPush = (_event, payload) => {
@@ -218,10 +245,11 @@ const getActiveCard = async () => {
 const handleWebUrlChanged = async (_event, payload) => {
   console.log(LOG_PREFIX, 'webview-url-changed:', payload?.sessionKey);
   if (payload?.platform != null && String(payload.platform).toLowerCase() !== 'instagram') return;
-  const cid = String(payload?.chatId || '').trim();
+  const sessionKeyInfo = parseInstagramSessionKey(payload?.sessionKey);
+  const cid = String(payload?.chatId || sessionKeyInfo.chatId || '').trim();
   sessionChatIdFromUrl.value = cid;
   sessionKeyFromWebview.value = String(payload?.sessionKey || '').trim();
-  instagramUserIdFromWebview.value = String(payload?.userId ?? '').trim();
+  instagramUserIdFromWebview.value = String(payload?.userId || sessionKeyInfo.userId || '').trim();
 };
 
 const sendToActiveCard = async (channel, payload = {}, emptyTip = '请先在左侧选择一个 Instagram 会话') => {
@@ -268,10 +296,25 @@ const parseInstagramThreadIdFromUrl = (href) => {
   return '';
 };
 
+const parseInstagramSessionKey = (sessionKey) => {
+  const m = String(sessionKey || '').trim().match(/^instagram_([^_]+)_(\d{8,})$/i);
+  return {
+    userId: m?.[1] || '',
+    chatId: m?.[2] || ''
+  };
+};
+
 const syncThreadFromActiveWebviewForPersona = async () => {
   const jsRes = await jsOnActiveCard(`(() => {
     try {
-      return { ok: true, href: String(window.location && window.location.href || '') };
+      const ctx = window.__chat365_instagram_ctx || {};
+      return {
+        ok: true,
+        href: String(window.location && window.location.href || ''),
+        chatId: String(ctx.getContent_ChatId_CurrentChat?.() || ''),
+        userId: String(ctx.getContent_UserId?.() || ''),
+        sessionKey: String(ctx.buildInstagramTranslateSessionKey?.() || '')
+      };
     } catch (e) {
       return { ok: false, href: '' };
     }
@@ -279,9 +322,11 @@ const syncThreadFromActiveWebviewForPersona = async () => {
   if (!jsRes?.status) return;
   const d = jsRes.data;
   const href = d && typeof d === 'object' && d.href != null ? String(d.href) : '';
-  const tid = parseInstagramThreadIdFromUrl(href);
-  if (!tid) return;
-  sessionChatIdFromUrl.value = tid;
+  const sessionKeyInfo = parseInstagramSessionKey(d?.sessionKey);
+  const tid = String(d?.chatId || sessionKeyInfo.chatId || parseInstagramThreadIdFromUrl(href)).trim();
+  const userId = String(d?.userId || sessionKeyInfo.userId || '').trim();
+  if (tid) sessionChatIdFromUrl.value = tid;
+  if (userId) instagramUserIdFromWebview.value = userId;
 };
 
 const handleOpenMessagesInbox = async () => {
