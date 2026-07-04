@@ -209,8 +209,8 @@
 
       <div class="session-table-note">
         <div>1. 正在加载的会话，内存和CPU会偏高，属于正常现象。</div>
-        <div>2. 已打开的会话，如不使用，建议休眠；休眠后，内存释放需要等待系统回收。</div>
-        <div>3. 浏览器访问，可能因含有大量图片、视频、音频等资源或页面过长，导致内存偏高，请适当控制浏览器打开的会话数量。</div>
+        <div>2. 已打开的会话，如不使用，建议休眠；休眠后，预计30-60秒后系统回收对应内存。</div>
+        <div>3. 浏览器访问，可能因含有大量图片、视频、音频等资源或页面过长，导致内存偏高，请控制同时打开浏览器会话数量，不使用请休眠。</div>
       </div>
     </div>
   </div>
@@ -365,6 +365,10 @@ const appMemoryPercentText = computed(() => formatPercent(appSummary.value.memor
 const appCpuPercentText = computed(() => formatPercent(appSummary.value.cpuPercent));
 const appMemoryTip = computed(() => {
   const memoryPercent = Number(appSummary.value.memoryPercent);
+  const totalMemoryMb = Number(hostSummary.value.totalMemoryMb);
+  if (Number.isFinite(totalMemoryMb) && totalMemoryMb <= 8 * 1024 && Number.isFinite(memoryPercent) && memoryPercent > 55) {
+    return `内存偏高，当前约${memoryPercent}%，请升级相关硬件`;
+  }
   if (Number.isFinite(memoryPercent) && memoryPercent >= 50) {
     return `内存偏高，当前约${memoryPercent}%，请检查会话或休眠会话`;
   }else if (Number.isFinite(memoryPercent) && memoryPercent <30) {
@@ -645,6 +649,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.performance-monitor-header-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .refresh-interval-select {
