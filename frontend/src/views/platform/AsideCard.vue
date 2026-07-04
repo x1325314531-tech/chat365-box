@@ -96,7 +96,7 @@ function onCardContextMenu(e, card) {
   e.preventDefault()
   e.stopPropagation()
    if (card.active_status === 'false') {
-     return
+     //return;  //==>如果直接return ,表示要选先选中，才能弹出菜单。
    }
   const menuItems = [
     { 
@@ -1652,7 +1652,7 @@ const onTestTwoClick = async () => {
   margin-bottom: 0px;
   display: flex;
   flex-direction: column;
-  padding: 15px 10px 0px 10px;
+  padding: 15px 12px 0px 12px;
 }
 .header-shrink { 
   display: flex;
@@ -1732,7 +1732,7 @@ const onTestTwoClick = async () => {
   flex-grow: 1;
   overflow-y: auto;
   max-height: calc(100vh - 210px);
-  padding: 10px;
+  padding: 12px;
   border-radius: 6px;
 }
 .conversation-list::-webkit-scrollbar {
