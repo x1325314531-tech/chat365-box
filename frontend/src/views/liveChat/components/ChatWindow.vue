@@ -1726,8 +1726,9 @@ onBeforeUnmount(() => {
 }
 
 .send-loading-spinner {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
   border: 2px solid rgba(64, 158, 255, 0.22);
   border-top-color: #409eff;
   border-radius: 50%;
