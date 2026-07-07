@@ -7,7 +7,7 @@
   const ctx = window.__chat365_fb_ctx;
 
   const MAX_RECENT_BLOBS = 80;
-  const MAX_AUDIO_CACHE_ENTRIES = 48;
+  const MAX_AUDIO_CACHE_ENTRIES = 20;
   const ACTIVE_MESSAGE_TTL = 20000;
   const AUDIO_URL_RE = /\.(m4a|mp3|mp4|aac|ogg|oga|opus|webm)(\?|#|$)|voice|audio|audioclip|attachment|cdn\/v\/|fbcdn\.net/i;
   const AUDIO_CONTENT_TYPE_RE = /^(audio|video)\//i;

@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { buildChat365AdditionalArguments } = require('../../lib/chat365-session-meta');
 const { BrowserWindow, WebContentsView } = require('electron');
@@ -291,6 +292,10 @@ const PRELOAD_FILE_BY_PLATFORM = {
 function resolvePreloadPath(platform) {
   const key = String(platform || '').trim().toLowerCase();
   const fileName = PRELOAD_FILE_BY_PLATFORM[key] || DEFAULT_PRELOAD_FILE;
+  const bundledPath = path.join(__dirname, '../../preload-bundled', fileName); // 运行产物目录
+  if (fs.existsSync(bundledPath)) {
+    return bundledPath;
+  }
   return path.join(__dirname, '../../preload', fileName);
 }
 /**创建 WebContentsView 时，通过 additionalArguments 注入会话元数据，preload 中读取并暴露给页面脚本。

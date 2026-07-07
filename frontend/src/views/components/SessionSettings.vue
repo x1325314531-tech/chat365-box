@@ -2529,10 +2529,6 @@ const cancelClick = () => {
   box-shadow: 0 0 0 1px rgb(216, 220, 224) inset !important;
 }
 
-.session-name-inline-input :deep(.el-input__inner) {
-  color: #161616;
-}
-
 .header-title {
   font-size: 16px;
   font-weight: 500;

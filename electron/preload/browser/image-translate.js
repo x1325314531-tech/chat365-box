@@ -1,12 +1,13 @@
-(() => {
-  const ctx = window.__chat365_browser_ctx;
-  if (!ctx?.ipc || window.__chat365_browser_state?.imageTranslateBound) return;
-  const state = (window.__chat365_browser_state = window.__chat365_browser_state || {});
-  state.imageTranslateBound = true;
+'use strict';
 
-  const MIN_SIZE = 80;
+function createBrowserImageTranslateController(deps = {}) {
+  const { window, document, tools } = deps;
+
   let currentImg = null;
   let hideTimer = null;
+  let initialized = false;
+
+  const MIN_SIZE = 80;
 
   const getImageSize = (img) => {
     const rect = img?.getBoundingClientRect?.();
@@ -27,11 +28,6 @@
   const pointInRect = (x, y, rect) =>
     !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 
-  /**
-   * BBC 等站点常见结构：
-   * - <a><div ImageCard><img></div></div>，img 非 event.target
-   * - ImageCard 内 img 上叠 content-type-label/play 图标层，elementFromPoint 只命中 overlay
-   */
   const findHoverImage = (event) => {
     const x = event?.clientX;
     const y = event?.clientY;
@@ -79,7 +75,7 @@
   };
 
   const positionButton = () => {
-    const btn = state.imageButton;
+    const btn = tools.state.imageButton;
     if (!btn || !currentImg?.isConnected) return;
     const rect = currentImg.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
@@ -89,9 +85,16 @@
     btn.style.top = `${Math.max(8, Math.min(top, window.innerHeight - (btnRect.height || 26) - 8))}px`;
   };
 
+  const hideButton = () => {
+    window.clearTimeout(hideTimer);
+    tools.removeNode(tools.state.imageButton);
+    tools.state.imageButton = null;
+    currentImg = null;
+  };
+
   const ensureButton = () => {
-    if (state.imageButton) return state.imageButton;
-    ctx.ensureStyle();
+    if (tools.state.imageButton) return tools.state.imageButton;
+    tools.ensureStyle();
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'chat365-browser-img-btn';
@@ -109,53 +112,49 @@
       try {
         const imageData = imageToDataUrl(img);
         const imageUrl = String(img.currentSrc || img.src || '').trim();
-        const res = await ctx.invokeBrowserCtr('translateImage', {
+        const res = await tools.invokeBrowserCtr('translateImage', {
           imageData,
           imageUrl,
           imageSrc: imageUrl,
           alt: img.alt || '',
         });
-        const translated = ctx.cleanText(res?.data?.translatedText || res?.data?.translatedContent);
-        ctx.showPopover({
+        const translated = tools.cleanText(res?.data?.translatedText || res?.data?.translatedContent);
+        tools.showPopover({
           x: rect.left,
           y: Math.min(rect.bottom + 8, window.innerHeight - 80),
           text: translated || res?.msg || '图片翻译失败',
         });
       } catch (error) {
-        ctx.showPopover({ x: rect.left, y: rect.bottom + 8, text: error?.message || '图片翻译失败' });
+        tools.showPopover({ x: rect.left, y: rect.bottom + 8, text: error?.message || '图片翻译失败' });
       } finally {
         btn.textContent = '翻译';
       }
     });
     document.body.appendChild(btn);
-    state.imageButton = btn;
+    tools.state.imageButton = btn;
     return btn;
   };
 
-  function hideButton() {
-    window.clearTimeout(hideTimer);
-    ctx.removeNode(state.imageButton);
-    state.imageButton = null;
-    currentImg = null;
-  }
-
-  document.addEventListener('chat365-browser-hide-floats', hideButton, true);
-
   const showButtonForImage = (img) => {
-    if (!img || !imageSizeOk(img) || ctx.isSkipNode(img) || ctx.isVisible?.(img) === false) return;
-    ctx.fetchBrowserSettings?.().then((settings) => {
+    if (!img || !imageSizeOk(img) || tools.isSkipNode(img) || tools.isVisible?.(img) === false) return;
+    tools.fetchBrowserSettings?.().then((settings) => {
       if (settings && settings.featureToggles?.enableImageTranslate === false) return;
+      if (tools.isImageTranslateEnabled && !tools.isImageTranslateEnabled()) return;
       if (!img.isConnected) return;
       currentImg = img;
       window.clearTimeout(hideTimer);
       const btn = ensureButton();
       btn.style.display = 'block';
       positionButton();
-      ctx.markTranslateFloatVisible?.();
+      tools.markTranslateFloatVisible?.();
     }).catch(() => {});
   };
 
-  document.addEventListener('mouseover', (event) => {
+  const handleHideFloats = () => {
+    hideButton();
+  };
+
+  const handleMouseOver = (event) => {
     const img = findHoverImage(event);
     if (!img) return;
     if (!imageSizeOk(img)) {
@@ -165,16 +164,16 @@
       return;
     }
     showButtonForImage(img);
-  }, true);
+  };
 
-  document.addEventListener('mousemove', (event) => {
+  const handleMouseMove = (event) => {
     if (currentImg) return;
     const img = findHoverImage(event);
     if (!img || !imageSizeOk(img)) return;
     showButtonForImage(img);
-  }, true);
+  };
 
-  document.addEventListener('mouseout', (event) => {
+  const handleMouseOut = (event) => {
     if (!currentImg) return;
     const next = event.relatedTarget;
     if (next?.closest?.('[data-chat365-browser-ui="1"]')) return;
@@ -188,5 +187,33 @@
       if (overUi) return;
       hideButton();
     }, 60);
-  }, true);
-})();
+  };
+
+  const init = () => {
+    if (initialized) return;
+    initialized = true;
+    document.addEventListener('chat365-browser-hide-floats', handleHideFloats, true);
+    document.addEventListener('mouseover', handleMouseOver, true);
+    document.addEventListener('mousemove', handleMouseMove, true);
+    document.addEventListener('mouseout', handleMouseOut, true);
+  };
+
+  const destroy = () => {
+    if (!initialized) return;
+    initialized = false;
+    document.removeEventListener('chat365-browser-hide-floats', handleHideFloats, true);
+    document.removeEventListener('mouseover', handleMouseOver, true);
+    document.removeEventListener('mousemove', handleMouseMove, true);
+    document.removeEventListener('mouseout', handleMouseOut, true);
+    hideButton();
+  };
+
+  return {
+    init,
+    destroy,
+  };
+}
+
+module.exports = {
+  createBrowserImageTranslateController,
+};
