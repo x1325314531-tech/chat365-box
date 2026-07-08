@@ -28,7 +28,7 @@ const resolveNotificationDurationMs = (value, fallback) => {
 
 // 此函数在 preload 作用域中定义，contextBridge 和 IPC 监听器都可以直接调用
 // 解决了 contextIsolation 下 preload 无法访问 window.electronAPI 的问题
-function _showNotification({
+function _showNotificationInWebView({
   message = '默认通知',
   type = 'is-info',
   position = 'center',
@@ -136,12 +136,12 @@ function _showNotification({
   }
 }
 
-// ========== IPC 监听：在 contextBridge 之前注册，直接调用 _showNotification ==========
+// ========== IPC 监听：在 contextBridge 之前注册，直接调用 _showNotificationInWebView ==========
 // 不依赖 window.electronAPI，不依赖页面 load 事件，确保第一时间接收消息
 ipcRenderer.on('show-notify', (_event, args) => {
   console.log('🌉 [Chat365] show-notify received (preload scope):', args);
   const { type, message, position = 'center', duration, hoverDuration } = args || {};
-  _showNotification({ message, type, position, duration, hoverDuration });
+  _showNotificationInWebView({ message, type, position, duration, hoverDuration });
 });
 
 // ========== 会话元数据（createWebView 通过 additionalArguments 注入；勿 require 外部文件，沙箱 preload 不支持） ==========
@@ -210,7 +210,7 @@ const browserInputFloatController = createBrowserInputFloatController({
   ipcRenderer,
   window,
   document,
-  showNotification: _showNotification,
+  showNotification: _showNotificationInWebView,
   browserCtrIpc: BROWSER_CTR_IPC,
   chat365CardId: CHAT365_CARD_ID,
   isInputTranslateEnabled,
@@ -223,7 +223,7 @@ const browserPageTranslateTools = createBrowserPageTranslateTools({
   ipcRenderer,
   window,
   document,
-  showNotification: _showNotification,
+  showNotification: _showNotificationInWebView,
   browserCtrIpc: BROWSER_CTR_IPC,
   chat365CardId: CHAT365_CARD_ID,
   fetchBrowserSettings,
@@ -242,12 +242,9 @@ const browserImageTranslateController = createBrowserImageTranslateController({
   document,
   tools: browserPageTranslateTools,
 });
-
-function initChat365BrowserInputFloatInPreload() {
+// 初始化 Browser 平台输入框浮窗与文本/图片翻译等常驻功能模块。
+function initBrowserToolsInPreload() {  
   browserInputFloatController.init();
-}
-
-function initChat365BrowserPageToolsInPreload() {
   browserPageTranslateTools.init();
   browserTextSelectionHoverController.init();
   browserImageTranslateController.init();
@@ -269,20 +266,20 @@ B:Browser平台，platformUrl可能会变化（允许修改），可通过（2�
 contextBridge.exposeInMainWorld('electronAPI', createBrowserElectronApi({
   ipcRenderer,
   sessionMeta: CHAT365_SESSION_META,
-  showNotification: _showNotification,
+  showNotification: _showNotificationInWebView,
 }));
 
-//requestScriptInjection 在同文件被调用了 3 次（其中 2 次是兜底监听），目的是尽快调用execute-js-operation，且保证只运行一次！
+// notifyInjectJavaScript 在同文件被调用了 3 次（其中 2 次是兜底监听），目的是尽快通知主进程执行 execute-js-operation，且保证只运行一次！
 let hasRequestedScriptInjection = false;
 let lastScriptInjectionUrl = '';
 let lastScriptInjectionAt = 0;
-const requestScriptInjection = (opts = {}) => {
+const notifyInjectJavaScript = (opts = {}) => {
   const currentURL = window.location.href;
   if (!currentURL || currentURL === 'about:blank') return;
   const force = !!opts.force;
   const now = Date.now();
   if (!force && hasRequestedScriptInjection) return;
-  if (force && currentURL === lastScriptInjectionUrl && now - lastScriptInjectionAt < 350) return;
+  if (force && currentURL === lastScriptInjectionUrl && now - lastScriptInjectionAt < 350) return;//限350ms内只注入一次
   hasRequestedScriptInjection = true;
   lastScriptInjectionUrl = currentURL;
   lastScriptInjectionAt = now;
@@ -290,19 +287,18 @@ const requestScriptInjection = (opts = {}) => {
 };
 
 
-initChat365BrowserInputFloatInPreload();
-initChat365BrowserPageToolsInPreload();
+initBrowserToolsInPreload();
 // preload 阶段尽早触发一次，保证首次加载可注入到页面生命周期内。
-requestScriptInjection();
+notifyInjectJavaScript();
 // 兜底：DOMContentLoaded / load 阶段再次尝试，避免初始化时 URL 为空。
-const requestScriptInjectionForce = () => requestScriptInjection({ force: true });
-window.addEventListener('DOMContentLoaded', requestScriptInjectionForce, { once: true });
-window.addEventListener('load', requestScriptInjectionForce, { once: true });
+const notifyInjectJavaScriptForce = () => notifyInjectJavaScript({ force: true });
+window.addEventListener('DOMContentLoaded', notifyInjectJavaScriptForce, { once: true });
+window.addEventListener('load', notifyInjectJavaScriptForce, { once: true });
 // Browser 自定义网址里，用户可能在 SPA/搜索结果页尚未完全 load 时就点击输入框；
 // 这里用捕获阶段事件补触发注入，确保输入框浮窗脚本尽早绑定。
-// window.addEventListener('focusin', requestScriptInjectionForce, true);
-// window.addEventListener('pointerdown', requestScriptInjectionForce, true);
-// window.addEventListener('mousedown', requestScriptInjectionForce, true);
+// window.addEventListener('focusin', notifyInjectJavaScriptForce, true);
+// window.addEventListener('pointerdown', notifyInjectJavaScriptForce, true);
+// window.addEventListener('mousedown', notifyInjectJavaScriptForce, true);
 
 // ========== 全局渲染进程错误上报 ==========
 // 捕获未处理的同步错误（JS 运行时错误）
@@ -766,7 +762,7 @@ function createBrowserInputFloatController(deps = {}) {
     document.removeEventListener('scroll', schedulePosition, true);
     window.removeEventListener('resize', schedulePosition, true);
   };
-
+  
   const init = () => {
     if (STATE.initialized) return;
     STATE.initialized = true;

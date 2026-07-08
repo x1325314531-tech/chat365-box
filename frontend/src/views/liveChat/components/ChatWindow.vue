@@ -507,7 +507,7 @@ const recordingDurationText = computed(() => {
   const seconds = recordingSeconds.value % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 });
-
+// 规划化已读列表
 const normalizeReadList = (readList) => {
   if (Array.isArray(readList)) {
     return readList.map((item) => String(item).trim()).filter(Boolean);
@@ -517,12 +517,12 @@ const normalizeReadList = (readList) => {
   }
   return [];
 };
-
+// 判断是否有已读
 const hasPeerReadId = (readList) => {
   const currentAccountId = String(userInfo.value?.accountId || '').trim();
   return readList.some((id) => id && id !== currentAccountId);
 };
-
+// 获取最后一条已读消息
 const getLatestReadList = () => {
   const list = Array.isArray(messages.value) ? messages.value : [];
   for (let index = list.length - 1; index >= 0; index -= 1) {
@@ -531,20 +531,20 @@ const getLatestReadList = () => {
   }
   return [];
 };
-
+// 获取消息已读列表
 const getMessageReadList = (msg) => {
   const readList = normalizeReadList(msg?.readList);
   if (readList.length) return readList;
   if (msg?.readList === null) return getLatestReadList();
   return [];
 };
-
+// 判断消息是否已读
 const isMessageRead = (msg) => {
   const readList = getMessageReadList(msg);
   if (!readList.length) return false;
   return hasPeerReadId(readList);
 };
-
+// 获取消息状态文本
 const getMessageStatusText = (msg) => {
   if (msg.sendFailed) return '';
   if (msg.sendPending) return '';

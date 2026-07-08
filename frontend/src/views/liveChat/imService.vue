@@ -125,9 +125,9 @@ const fromType = ref('');
 const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
-const SEND_PENDING_TIMEOUT_MS = 30000;
+const SEND_PENDING_TIMEOUT_MS = 15000; 
 const sendPendingTimers = new Map();
-const MAX_PENDING_CONFIRM_ATTEMPTS = 3;
+const MAX_PENDING_CONFIRM_ATTEMPTS = 2;
 const sendPendingConfirmAttempts = new Map();
 const processingIncomingMessageKeys = new Set();
 const failedSessionIds = ref(new Set());
@@ -578,6 +578,35 @@ const confirmPendingMessageFromServer = async (contextId, sessionId = activeSess
     console.warn('confirm pending message failed:', error);
     return false;
   }
+};
+
+const confirmLocalMessageFromServerMessage = async (serverMsg, sessionId = activeSession.value?.id) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid || !serverMsg) return false;
+  const localIndex = messages.value.findIndex((item) => {
+    if (!item || (!item.sendPending && !item.sendFailed)) return false;
+    return findServerMessageForPending(item, [serverMsg]) || isSameRenderedMessage(serverMsg, item);
+  });
+  if (localIndex === -1) return false;
+
+  const localMsg = messages.value[localIndex];
+  const localContextId = localMsg.contextId || serverMsg.contextId || serverMsg.messageId || '';
+  const decoratedMsg = await decorateIncomingMessage(serverMsg);
+  const displayMsg = {
+    ...decoratedMsg,
+    contextId: decoratedMsg.contextId || localContextId,
+    sendFailed: false,
+    sendPending: false,
+    showRetryPopover: false
+  };
+  messages.value.splice(localIndex, 1, displayMsg);
+  if (localContextId) {
+    removePendingSentContext(localContextId);
+    clearSendPendingState(localContextId);
+  }
+  await idbUpsertMessage(sid, displayMsg);
+  syncSessionFailedState(sid, messages.value);
+  return true;
 };
 
 const handleSendPendingTimeout = async (contextId, sessionId) => {
@@ -1812,19 +1841,31 @@ const handleAccept = async () => {
   }
 };
 
+const markWebSocketDisconnected = () => {
+  wsStatus.value = 'disconnected';
+  stopHeartbeat();
+  void markPendingMessagesFailed();
+};
+
 const closeStaleWebSocket = () => {
   if (!ws.value || ws.value.readyState === WebSocket.CLOSED) return;
   console.warn('WS heartbeat timeout, closing stale connection');
-  stopHeartbeat();
+  markWebSocketDisconnected();
   try {
     ws.value.close();
   } catch (error) {
     console.warn('close stale websocket failed:', error);
   }
+  scheduleWebSocketReconnect();
 };
 
 const sendHeartbeat = () => {
-  if (ws.value?.readyState !== WebSocket.OPEN) return;
+  if (ws.value?.readyState !== WebSocket.OPEN) {
+    if (wsStatus.value === 'connected') {
+      markWebSocketDisconnected();
+    }
+    return;
+  }
   if (Date.now() - lastPongAt >= HEARTBEAT_TIMEOUT_MS) {
     closeStaleWebSocket();
     return;
@@ -1877,10 +1918,10 @@ const scheduleWebSocketReconnect = () => {
 };
 
 const handleNetworkOffline = () => {
-  wsStatus.value = 'disconnected';
+  console.log('关闭网络');
+  
   clearReconnectTimer();
-  stopHeartbeat();
-  void markPendingMessagesFailed();
+  markWebSocketDisconnected();
   if (ws.value && ws.value.readyState !== WebSocket.CLOSED) {
     try {
       ws.value.close();
@@ -1891,6 +1932,7 @@ const handleNetworkOffline = () => {
 };
 
 const handleNetworkOnline = () => {
+   console.log('开启网络');
   clearReconnectTimer();
   if (!getToken()) return;
   initWebSocket();
@@ -1957,8 +1999,8 @@ const onWSMessage = async (msgData) => {
       // 进线 与 客服接线（重新加载会话列表）
       await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
       break;
-
-    case 'SESSION_SYNC': {
+    
+    case 'SESSION_SYNC': {  //同步消息会话
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
       if (sIndex !== -1) {
@@ -1971,6 +2013,9 @@ const onWSMessage = async (msgData) => {
         syncActivePluginUnreadCount();
       } else {
         await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      }
+      if (activeSid && incomingSid === activeSid) {
+        await confirmLocalMessageFromServerMessage(realMsg, incomingSid);
       }
       break;
     }
@@ -2099,7 +2144,7 @@ const initWebSocket = () => {
   ws.value.onerror=(error, data)=>{
    if (ws.value !== socket) return;
    console.log('ERROEW', error,data);
-   void markPendingMessagesFailed();
+   markWebSocketDisconnected();
    
   }
   ws.value.onmessage = (e) => {
@@ -2121,9 +2166,7 @@ const initWebSocket = () => {
     reason: event.reason,
     wasClean: event.wasClean
   });
-    wsStatus.value = 'disconnected';
-    stopHeartbeat();
-    void markPendingMessagesFailed();
+    markWebSocketDisconnected();
     // 仅在非主动关闭且 Token 仍有效时才尝试重连
     scheduleWebSocketReconnect();
   };
