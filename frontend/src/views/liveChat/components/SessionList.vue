@@ -3,7 +3,7 @@
     <div class="sidebar-header">
       <el-input v-model="keyword" placeholder="搜索客户ID..." :prefix-icon="Search" size="large" clearable />
       <div class="filter-tabs">
-        <el-radio-group v-model="statusFilter" size="mini">
+        <el-radio-group v-model="statusFilter" size="large">
           <el-radio-button label="all">全部</el-radio-button>
           <el-radio-button label="wait">待接入 ({{ waitCount }})</el-radio-button>
           <el-radio-button label="active">已接入</el-radio-button>
@@ -48,7 +48,7 @@
               <div class="info-top">
                 <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
                 <span class="nickname" :title="getSessionDisplayName(item)">{{ getSessionDisplayName(item) }}</span>
-                <el-button type="text" class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
+                <el-button link class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
                 <span class="time">{{ formatSessionTime(item) }}</span>
               </div>
               <div class="info-bottom">

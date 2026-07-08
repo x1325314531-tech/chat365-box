@@ -88,9 +88,9 @@
             </template>
             </el-popover>
           </div> -->
-          <el-button v-if="!activeSession.user2Id" type="primary" size="mini" round @click="handleAccept">接入会话
+          <el-button v-if="!activeSession.user2Id" type="primary" size="small" round @click="handleAccept">接入会话
           </el-button>
-          <el-button :icon="Refresh" size="mini" circle @click="handleSelectSession(activeSession)"
+          <el-button :icon="Refresh" size="small" circle @click="handleSelectSession(activeSession)"
           ></el-button>
        
         </div>
