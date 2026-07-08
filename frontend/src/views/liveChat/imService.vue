@@ -5,9 +5,11 @@
         <PluginList 
           :plugins="plugins" 
           :activePluginId="activePluginId" 
-          :loading="loading" 
+          :loading="pluginPagination.loading" 
+          :has-more="pluginPagination.hasMore"
           :force-placed-top="forcePluginListPlacedTop"
           @refresh="handleRefresh" 
+          @load-more="handleLoadMorePlugins"
           @select-plugin="handleSelectPlugin"
           @layout-change="handlePluginLayoutChange"
         />
@@ -82,7 +84,7 @@ import {
   getLatestSessionList, getMessageList, readSession, acceptSession, 
   getLanguageList, imTranslation, editRemark, allowUpload, 
   disallowUpload, canUpload, revokeMessage, getPluginList,
-  getAccountProfilesByIds, aiAgentChatTranslate
+  getAccountProfilesByIds, aiAgentChatTranslate, getPluginPageList
 } from '@/api/box/imService';
 import { getToken } from '@/utils/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -128,6 +130,8 @@ const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，
 const SEND_PENDING_TIMEOUT_MS = 15000; 
 const sendPendingTimers = new Map();
 const MAX_PENDING_CONFIRM_ATTEMPTS = 2;
+const MAX_RENDERED_MESSAGES = 300;
+const IDB_SESSION_MESSAGE_LIMIT = 300;
 const sendPendingConfirmAttempts = new Map();
 const processingIncomingMessageKeys = new Set();
 const failedSessionIds = ref(new Set());
@@ -150,7 +154,13 @@ const headers = { 'box-token': getToken() };
 const translateDialogVisible = ref(false);
 const languageLoading = ref(false);
 const languageOptions = ref([]);
-
+const pluginPagination = reactive({
+  pageNum: 1,
+  pageSize: 8,
+  total: 0,
+  hasMore: true,
+  loading: false
+});
 const translateSettingForm = reactive({
   sourceLanguage: 'zh',
   targetLanguage: 'en',
@@ -684,15 +694,10 @@ const markMessageRead = (msg) => {
   if (!msg.recvId) msg.recvId = recvId;
 
   const readList = normalizeReadList(msg.readList);
-    console.log('recvId',msg.recvId)
-
-    console.log('888',msg.readList)
-
   if (!readList.includes(recvId)) {
     readList.push(recvId);
   }
-  console.log('ddd',readList);
-  
+
   msg.readList = Array.isArray(msg.readList) ? readList : readList.join(',');
 };
 
@@ -819,40 +824,59 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
     .sort((a, b) => (toSortTime(a.createTime) || 0) - (toSortTime(b.createTime) || 0));
 };
 
+const mapCachedMessageRow = (r) => ({
+  id: r.id,
+  tempId: r.tempId,
+  content: r.content,
+  translatedContent: r.translatedContent,
+  messageType: r.messageType,
+  sendId: r.sendId,
+  createTime: r.createTime,
+  contextId: r.contextId,
+  messageStatus: r.messageStatus,
+  sendFailed: r.sendFailed || false,
+  sendPending: r.sendPending || false
+});
+
+const isPinnedLocalMessage = (msg) => msg?.sendPending === true || msg?.sendFailed === true;
+
+const trimMessagesForRender = (list = []) => {
+  if (!Array.isArray(list) || list.length <= MAX_RENDERED_MESSAGES) return list || [];
+  const recentStart = Math.max(0, list.length - MAX_RENDERED_MESSAGES);
+  const recent = list.slice(recentStart);
+  const pinned = list.slice(0, recentStart).filter(isPinnedLocalMessage);
+  return [...pinned, ...recent];
+};
+
+const applyRenderedMessageLimit = () => {
+  messages.value = trimMessagesForRender(messages.value);
+};
+
 const idbGetSessionMessages = async (sessionId) => {
   const sid = normalizeSessionId(sessionId);
   if (!sid) return [];
   try {
     const db = await openMsgDb();
-    return await new Promise((resolve, reject) => {
+    const rows = await new Promise((resolve, reject) => {
       const tx = db.transaction(['messages'], 'readonly');
       const store = tx.objectStore('messages');
       const index = store.index('bySessionTime');
       const range = window.IDBKeyRange.bound([sid, 0], [sid, Number.MAX_SAFE_INTEGER]);
-      const req = index.getAll(range);
-      req.onsuccess = () => {
-        const rows = req.result || [];
-        resolve(
-          rows
-            .sort((a, b) => (a.sortTime || 0) - (b.sortTime || 0))
-            .map(r => ({
-              id: r.id,
-              tempId: r.tempId,
-              content: r.content,
-              translatedContent: r.translatedContent,
-              messageType: r.messageType,
-              sendId: r.sendId,
-              createTime: r.createTime,
-              contextId: r.contextId,
-              messageStatus: r.messageStatus,
-              sendFailed: r.sendFailed || false,
-              sendPending: r.sendPending || false
-            }))
-        );
+      const rows = [];
+      const req = index.openCursor(range, 'prev');
+      req.onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (!cursor || rows.length >= IDB_SESSION_MESSAGE_LIMIT) {
+          resolve(rows.reverse().map(mapCachedMessageRow));
+          return;
+        }
+        rows.push(cursor.value);
+        cursor.continue();
       };
-      req.onerror = () => reject(req.error || new Error('getAll failed'));
+      req.onerror = () => reject(req.error || new Error('cursor failed'));
       tx.oncomplete = () => db.close();
     });
+    return rows;
   } catch (e) {
     return [];
   }
@@ -879,6 +903,7 @@ const idbReplaceSessionMessages = async (sessionId, msgs) => {
   const sid = normalizeSessionId(sessionId);
   if (!sid) return;
   try {
+    const limitedMessages = trimMessagesForRender(msgs || []);
     const db = await openMsgDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(['messages'], 'readwrite');
@@ -892,7 +917,7 @@ const idbReplaceSessionMessages = async (sessionId, msgs) => {
           cursor.delete();
           cursor.continue();
         } else {
-          (msgs || []).forEach(m => {
+          limitedMessages.forEach(m => {
             store.put(normalizeMessageForCache(sid, m));
           });
         }
@@ -1226,28 +1251,66 @@ const loadSessions = async (params = {}) => {
   }
 };
 
-const loadPlugins = async () => {
+const mergePluginList = (currentList = [], nextList = []) => {
+  const map = new Map();
+  [...currentList, ...nextList].forEach((item) => {
+    if (item?.id == null) return;
+    map.set(String(item.id), item);
+  });
+  return Array.from(map.values());
+};
+
+const loadPlugins = async ({ reset = false } = {}) => {
+
   if (!getToken()) return;
+  if (pluginPagination.loading) return reset ? null : plugins.value;
+  if (!reset && !pluginPagination.hasMore) return plugins.value;
   try {
-    const res = await getPluginList();
-    const pluginList = res.data || [];
-    plugins.value = pluginList;
-    if (!pluginList.length) {
+    if (reset) {
+      pluginPagination.pageNum = 1;
+      pluginPagination.total = 0;
+      pluginPagination.hasMore = true;
+    }
+    pluginPagination.loading = true;
+    const params = {
+      pageNum:  pluginPagination.pageNum,
+      pageSize: isMaximized.value ? 10 :pluginPagination.pageSize
+    };
+    const res = await getPluginPageList(params);
+    const data = res.data || {};
+    const total = Number(res.total ?? data?.total ?? data?.totalCount ?? data?.count ?? 0);
+    const pluginList = Array.isArray(data?.records) ? data.records : (Array.isArray(data) ? data : []);
+    const nextPlugins = reset ? pluginList : mergePluginList(plugins.value, pluginList);
+    plugins.value = nextPlugins;
+    pluginPagination.total = Number.isFinite(total) ? total : 0;
+    pluginPagination.hasMore = pluginPagination.total > 0
+      ? nextPlugins.length < pluginPagination.total
+      : pluginList.length >= pluginPagination.pageSize;
+    if (pluginPagination.hasMore) {
+      pluginPagination.pageNum += 1;
+    }
+    if (!nextPlugins.length) {
       activePluginId.value = null;
       fromType.value = '';
       fromId.value = '';
       clearActiveConversation();
       return null;
     }
-    const initialPlugin = pluginList[0];
-    activePluginId.value = initialPlugin.id;
-    fromType.value = initialPlugin.fromType;
-    fromId.value = initialPlugin.id;
-    movePluginToFront(initialPlugin.id);
+    const initialPlugin = reset || !activePluginId.value
+      ? nextPlugins[0]
+      : nextPlugins.find((item) => String(item.id) === String(activePluginId.value)) || nextPlugins[0];
+    if (reset || !activePluginId.value) {
+      activePluginId.value = initialPlugin.id;
+      fromType.value = initialPlugin.fromType;
+      fromId.value = initialPlugin.id;
+      movePluginToFront(initialPlugin.id);
+    }
     return initialPlugin;
   } catch (e) {
     console.error('获取插件列表失败:', e);
     return null;
+  } finally {
+    pluginPagination.loading = false;
   }
 };
 
@@ -1340,7 +1403,7 @@ const handleSelectSession = async (session) => {
   const cached = await idbGetSessionMessages(session && session.id);
   if (selectSeq !== sessionSelectSeq) return;
   if (cached && cached.length) {
-    messages.value = cached;
+    messages.value = trimMessagesForRender(cached);
     syncSessionFailedState(session.id, cached);
     resolveSenderNames(cached);
     nextTick(scrollToBottom);
@@ -1359,7 +1422,7 @@ const handleSelectSession = async (session) => {
 
   const orderedMessages = [...records].reverse();
   const mergedMessages = mergeServerMessagesWithCache(orderedMessages, cached);
-  messages.value = await decorateMessagesForDisplay(mergedMessages);
+  messages.value = trimMessagesForRender(await decorateMessagesForDisplay(mergedMessages));
   syncSessionFailedState(session.id, messages.value);
   await idbReplaceSessionMessages(session && session.id, messages.value);
   nextTick(scrollToBottom);
@@ -1484,9 +1547,21 @@ const translateText = async ({ text, targetLang, fromLang, useAi = false }) => {
   }
 };
 
-const handleRefresh =() => { 
-    loadPlugins()
-}
+const handleRefresh = async () => { 
+  const initialPlugin = await loadPlugins({ reset: true });
+  if (initialPlugin) {
+    const initialSessions = await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
+    if (initialSessions && initialSessions.length > 0) {
+      await handleSelectSession(initialSessions[0]);
+    } else {
+      clearActiveConversation();
+    }
+  }
+};
+
+const handleLoadMorePlugins = () => {
+  void loadPlugins();
+};
 
 const handlePluginLayoutChange = (placedTop) => {
   isPluginListPlacedTop.value = !!placedTop;
@@ -1734,9 +1809,8 @@ const sendMsg = (content, type = '0', options = {}) => {
     sendFailed: sendFailed,
     sendPending: sendPending
   };
-  console.log('temp', typeof type, temp);
-  
   messages.value.push(temp);
+  applyRenderedMessageLimit();
   idbUpsertMessage(activeSession.value.id, temp);
   if (sendPending) {
     startSendPendingTimer(contextId, activeSession.value.id);
@@ -1763,6 +1837,7 @@ const handleRetryMessage = async (msg) => {
   };
   messages.value.splice(idx, 1);
   messages.value.push(retryMsg);
+  applyRenderedMessageLimit();
   await idbUpsertMessage(activeSession.value.id, retryMsg);
   syncSessionFailedState(activeSession.value.id, messages.value);
   nextTick(scrollToBottom);
@@ -1918,8 +1993,6 @@ const scheduleWebSocketReconnect = () => {
 };
 
 const handleNetworkOffline = () => {
-  console.log('关闭网络');
-  
   clearReconnectTimer();
   markWebSocketDisconnected();
   if (ws.value && ws.value.readyState !== WebSocket.CLOSED) {
@@ -1932,15 +2005,12 @@ const handleNetworkOffline = () => {
 };
 
 const handleNetworkOnline = () => {
-   console.log('开启网络');
   clearReconnectTimer();
   if (!getToken()) return;
   initWebSocket();
 };
 
 const onWSMessage = async (msgData) => {
-  console.log('接收消息-原始数据', msgData);
-  
   // 1. 过滤空值与心跳等非对象类型（如格式 1 'pong'），严防误入普通消息渲染分支
   if (!msgData || typeof msgData !== 'object' || msgData.messageType == '-1') return;
 
@@ -2089,6 +2159,7 @@ const onWSMessage = async (msgData) => {
           } else if (!hasRenderedMessage(realMsg, incomingSid)) {
             // temp 已被别处清理，但消息未存在则补 push
             messages.value.push(displayMsg);
+            applyRenderedMessageLimit();
             syncSessionFailedState(incomingSid, messages.value);
             nextTick(scrollToBottom);
           }
@@ -2104,6 +2175,7 @@ const onWSMessage = async (msgData) => {
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
           if (!hasRenderedMessage(realMsg, incomingSid)) {
             messages.value.push(displayMsg);
+            applyRenderedMessageLimit();
             syncSessionFailedState(incomingSid, messages.value);
             await resolveSenderNames([displayMsg]);
             await idbUpsertMessage(incomingSid, displayMsg);
@@ -2143,14 +2215,11 @@ const initWebSocket = () => {
   };
   ws.value.onerror=(error, data)=>{
    if (ws.value !== socket) return;
-   console.log('ERROEW', error,data);
    markWebSocketDisconnected();
    
   }
   ws.value.onmessage = (e) => {
     if (ws.value !== socket) return;
-         console.log('wwwwww接收',e);
-         
     const fullRes = JSON.parse(e.data);
     if (isHeartbeatMessage(fullRes) || isHeartbeatMessage(fullRes.data)) {
       markHeartbeatAlive();
@@ -2161,11 +2230,6 @@ const initWebSocket = () => {
   };
   ws.value.onclose = (event) => {
     if (ws.value !== socket) return;
-      console.log('WS close:', {
-    code: event.code,
-    reason: event.reason,
-    wasClean: event.wasClean
-  });
     markWebSocketDisconnected();
     // 仅在非主动关闭且 Token 仍有效时才尝试重连
     scheduleWebSocketReconnect();
@@ -2388,7 +2452,7 @@ onMounted(async () => {
   ipc.on('window-maximize-change', (event, data) => {
     isMaximized.value = !!data?.isMaximized;
   });
-  const initialPlugin = await loadPlugins();
+  const initialPlugin = await loadPlugins({ reset: true });
   if (initialPlugin) {
     const initialSessions = await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
     if (initialSessions && initialSessions.length > 0) {

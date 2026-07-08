@@ -24,7 +24,12 @@
       </div>
     </div>
 
-    <div v-if="sortedPlugins.length > 0"  class="conversation-list" ref="conversationListRef">
+    <div
+      v-if="sortedPlugins.length > 0"
+      class="conversation-list"
+      ref="conversationListRef"
+      @scroll.passive="handlePluginListScroll"
+    >
       <div
         v-for="(item, index) in sortedPlugins"
         :key="item.id"
@@ -78,6 +83,10 @@
           <div class="subtitle-desc">{{ getPluginPlatform(item) }}</div>
         </div>
       </div>
+      <div class="plugin-load-status">
+        <span v-if="loading">加载中...</span>
+        <span v-else-if="!hasMore">已加载全部</span>
+      </div>
     </div>
 
     <div v-else class="plugin-empty">暂无插件</div>
@@ -104,7 +113,12 @@
       </el-button>
     </div>
 
-    <div v-if="sortedPlugins.length > 0" class="conversation-list-horizontal" ref="conversationListRef">
+    <div
+      v-if="sortedPlugins.length > 0"
+      class="conversation-list-horizontal"
+      ref="conversationListRef"
+      @scroll.passive="handlePluginListScroll"
+    >
       <div
         v-for="(item, index) in sortedPlugins"
         :key="item.id"
@@ -165,6 +179,10 @@
           {{ getPluginDisplayName(item) }}
         </div>
       </div>
+      <div class="plugin-load-status plugin-load-status--horizontal">
+        <span v-if="loading">加载中...</span>
+        <span v-else-if="!hasMore">已加载全部</span>
+      </div>
     </div>
     <div v-else class="plugin-empty plugin-empty--horizontal">暂无插件</div>
 
@@ -195,13 +213,17 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  hasMore: {
+    type: Boolean,
+    default: true,
+  },
   forcePlacedTop: {
     type: Boolean,
     default: false,
   },
 });
 
-const emit = defineEmits(['refresh', 'select-plugin', 'layout-change', 'reorder']);
+const emit = defineEmits(['refresh', 'load-more', 'select-plugin', 'layout-change', 'reorder']);
 
 const openSidebar = ref(false);
 const isPlacedTop = ref(false);
@@ -452,6 +474,18 @@ const handleRefresh = () => {
   emit('refresh');
 };
 
+const handlePluginListScroll = (event) => {
+  if (props.loading || !props.hasMore) return;
+  const el = event.target;
+  const threshold = 40;
+  const remaining = effectivePlacedTop.value
+    ? el.scrollWidth - el.scrollLeft - el.clientWidth
+    : el.scrollHeight - el.scrollTop - el.clientHeight;
+  if (remaining <= threshold) {
+    emit('load-more');
+  }
+};
+
 const handleSelectPlugin = (item) => {
   emit('select-plugin', item);
 };
@@ -621,6 +655,23 @@ const isPluginOnline = (item) => {
 .conversation-list::-webkit-scrollbar-thumb {
   background-color: #d1d9e2;
   border-radius: 4px;
+}
+
+.plugin-load-status {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8a98a8;
+  font-size: 12px;
+}
+
+.plugin-load-status--horizontal {
+  flex: 0 0 auto;
+  width: 78px;
+  min-height: 36px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .conversation-card {

@@ -7,7 +7,7 @@ export function getLatestSessionList(params) {
     params
   })
 }
-
+// 插件列表  无分页
 export function getPluginList(params) {
   return request({
     url: '/app/im/chat',
@@ -15,7 +15,14 @@ export function getPluginList(params) {
     params
   })
 }
-
+// 插件列表  有分页
+export function getPluginPageList(params) {
+  return request({
+    url: '/app/im/chat/pagePlugin/v2',
+    method: 'get',
+    params
+  })
+}
 export function getMessageList(query) {
   return request({
     url: '/app/im/chat/message/list',

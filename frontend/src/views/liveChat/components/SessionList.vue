@@ -11,48 +11,65 @@
       </div>
     </div>
 
-    <div class="im-session-list" v-loading="loading" element-loading-text="加载中...">
+    <div
+      ref="sessionListRef"
+      class="im-session-list"
+      v-loading="loading"
+      element-loading-text="加载中..."
+      @scroll="handleListScroll"
+    >
       <div
-        v-for="item in filteredSessions"
-        :key="item.id"
-        class="session-item"
-        :class="{ 'is-active': activeSession && activeSession.id === item.id }"
-        @click="handleSelectSession(item)"
+        v-if="filteredSessions.length > 0"
+        class="session-virtual-spacer"
+        :style="{ height: totalListHeight + 'px' }"
       >
-        <el-badge
-          :value="getSessionUnreadCount(item)"
-          :hidden="getSessionUnreadCount(item) <= 0"
-          :max="99"
-          class="avatar-badge"
-          type="danger"
+        <div
+          class="session-virtual-list"
+          :style="{ transform: `translateY(${virtualOffsetY}px)` }"
         >
-          <div class="avatar">{{ item.user1Id.substring(0, 1).toUpperCase() }}</div>
-        </el-badge>
-      
-        <div class="session-info">
-          <div class="info-top">
-            <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
-            <span class="nickname" :title="getSessionDisplayName(item)">{{ getSessionDisplayName(item) }}</span>
-            <el-button type="text" class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
-            <span class="time">{{ formatSessionTime(item) }}</span>
-          </div>
-          <div class="info-bottom">
-            <span v-if="hasSessionFailed(item)" class="session-failed-indicator" title="消息发送失败">!</span>
-            <span class="last-msg">
-              <template v-if="item.lastMessageType == 1">[图片]</template>
-              <template v-else-if="item.lastMessageType == 2">[语音]</template>
-              <template v-else-if="item.lastMessageType == 4">[视频]</template>
-              <template v-else-if="item.lastMessageType == 6">[文件</template>
-              <template v-else>{{ item.lastContent || '[新会话]' }}</template>
-            </span>
-            <div class="status-tag">
-              <span v-if="!item.user2Id" class="dot-wait">待接入</span>
-              <span v-else class="dot-active">服务中</span>
+          <div
+            v-for="item in visibleSessions"
+            :key="item.id"
+            class="session-item"
+            :class="{ 'is-active': activeSession && activeSession.id === item.id }"
+            @click="handleSelectSession(item)"
+          >
+            <el-badge
+              :value="getSessionUnreadCount(item)"
+              :hidden="getSessionUnreadCount(item) <= 0"
+              :max="99"
+              class="avatar-badge"
+              type="danger"
+            >
+              <div class="avatar">{{ item.user1Id.substring(0, 1).toUpperCase() }}</div>
+            </el-badge>
+          
+            <div class="session-info">
+              <div class="info-top">
+                <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
+                <span class="nickname" :title="getSessionDisplayName(item)">{{ getSessionDisplayName(item) }}</span>
+                <el-button type="text" class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
+                <span class="time">{{ formatSessionTime(item) }}</span>
+              </div>
+              <div class="info-bottom">
+                <span v-if="hasSessionFailed(item)" class="session-failed-indicator" title="消息发送失败">!</span>
+                <span class="last-msg">
+                  <template v-if="item.lastMessageType == 1">[图片]</template>
+                  <template v-else-if="item.lastMessageType == 2">[语音]</template>
+                  <template v-else-if="item.lastMessageType == 4">[视频]</template>
+                  <template v-else-if="item.lastMessageType == 6">[文件</template>
+                  <template v-else>{{ item.lastContent || '[新会话]' }}</template>
+                </span>
+                <div class="status-tag">
+                  <span v-if="!item.user2Id" class="dot-wait">待接入</span>
+                  <span v-else class="dot-active">服务中</span>
+                </div>
+              </div>
+              <div class="address-info">
+                <span class="label"> {{ getIpAddress(item, 'ipAddress') }} </span>
+                <span class="label"> {{ getIpAddress(item, 'address') }} </span>
+              </div>
             </div>
-          </div>
-          <div class="address-info">
-            <span class="label"> {{ getIpAddress(item, 'ipAddress') }} </span>
-            <span class="label"> {{ getIpAddress(item, 'address') }} </span>
           </div>
         </div>
       </div>
@@ -62,7 +79,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import { Search } from '@element-plus/icons-vue';
 import { formatChatTime } from '@/utils/formatTime.js';
 const props = defineProps({
@@ -88,6 +105,12 @@ const emit = defineEmits(['select-session', 'edit-remark']);
 
 const keyword = ref('');
 const statusFilter = ref('all');
+const sessionListRef = ref(null);
+const scrollTop = ref(0);
+const viewportHeight = ref(0);
+const SESSION_ITEM_HEIGHT = 96;
+const VIRTUAL_OVERSCAN = 6;
+let resizeObserver = null;
 
 const filteredSessions = computed(() => {
   return props.sessions.filter(s => {
@@ -100,6 +123,66 @@ const filteredSessions = computed(() => {
 
 const waitCount = computed(() => {
   return props.sessions.filter(s => !s.user2Id).length;
+});
+
+const totalListHeight = computed(() => filteredSessions.value.length * SESSION_ITEM_HEIGHT);
+
+const visibleRange = computed(() => {
+  const total = filteredSessions.value.length;
+  if (!total) return { start: 0, end: 0 };
+  const start = Math.max(0, Math.floor(scrollTop.value / SESSION_ITEM_HEIGHT) - VIRTUAL_OVERSCAN);
+  const visibleCount = Math.ceil(viewportHeight.value / SESSION_ITEM_HEIGHT) + VIRTUAL_OVERSCAN * 2;
+  const end = Math.min(total, start + visibleCount);
+  return { start, end };
+});
+
+const visibleSessions = computed(() => {
+  const { start, end } = visibleRange.value;
+  return filteredSessions.value.slice(start, end);
+});
+
+const virtualOffsetY = computed(() => visibleRange.value.start * SESSION_ITEM_HEIGHT);
+
+const updateViewportHeight = () => {
+  viewportHeight.value = sessionListRef.value?.clientHeight || 0;
+};
+
+const handleListScroll = (event) => {
+  scrollTop.value = event.target?.scrollTop || 0;
+};
+
+const resetVirtualScroll = () => {
+  nextTick(() => {
+    if (sessionListRef.value) sessionListRef.value.scrollTop = 0;
+    scrollTop.value = 0;
+    updateViewportHeight();
+  });
+};
+
+watch([keyword, statusFilter], resetVirtualScroll);
+
+watch(() => filteredSessions.value.length, () => {
+  nextTick(() => {
+    updateViewportHeight();
+    const maxScrollTop = Math.max(0, totalListHeight.value - viewportHeight.value);
+    if (scrollTop.value > maxScrollTop) {
+      scrollTop.value = maxScrollTop;
+      if (sessionListRef.value) sessionListRef.value.scrollTop = maxScrollTop;
+    }
+  });
+});
+
+onMounted(() => {
+  updateViewportHeight();
+  if (typeof ResizeObserver !== 'undefined' && sessionListRef.value) {
+    resizeObserver = new ResizeObserver(updateViewportHeight);
+    resizeObserver.observe(sessionListRef.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
 });
 
 const handleSelectSession = (item) => {
@@ -180,6 +263,19 @@ const formatSessionTime = (item) => {
   position: relative;
 }
 
+.session-virtual-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.session-virtual-list {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
+}
+
 .messages-empty { 
   display: flex;
   justify-content: center;
@@ -191,6 +287,8 @@ const formatSessionTime = (item) => {
 
 .session-item {
   display: flex;
+  height: 96px;
+  box-sizing: border-box;
   padding: 14px;
   cursor: pointer;
   transition: background 0.2s;
