@@ -503,6 +503,13 @@ const syncSessionFailedState = (sessionId, list = []) => {
   setSessionFailedState(sessionId, hasLatestSendFailedMessage(list));
 };
 
+const syncCachedSessionFailedState = async (sessionId) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid) return;
+  const cached = await idbGetSessionMessages(sid);
+  syncSessionFailedState(sid, cached);
+};
+
 const removePendingSentContext = (contextId) => {
   if (!contextId) return;
   let idx = pendingSentContextIds.indexOf(contextId);
@@ -528,7 +535,22 @@ const markMessageSendFailedByContext = async (contextId, sessionId = activeSessi
   const sid = normalizeSessionId(sessionId);
   if (!sid || !contextId) return;
   const msg = messages.value.find((item) => item?.contextId === contextId);
-  if (!msg || !msg.sendPending || msg.sendFailed) return;
+  if (!msg) {
+    const cached = await idbGetSessionMessages(sid);
+    const cachedIndex = cached.findIndex((item) => item?.contextId === contextId);
+    const cachedMsg = cachedIndex !== -1 ? cached[cachedIndex] : null;
+    if (!cachedMsg || !cachedMsg.sendPending || cachedMsg.sendFailed) return;
+    cachedMsg.sendPending = false;
+    cachedMsg.sendFailed = true;
+    cachedMsg.showRetryPopover = false;
+    cached[cachedIndex] = cachedMsg;
+    removePendingSentContext(contextId);
+    clearSendPendingState(contextId);
+    await idbReplaceSessionMessages(sid, cached);
+    syncSessionFailedState(sid, cached);
+    return;
+  }
+  if (!msg.sendPending || msg.sendFailed) return;
   msg.sendPending = false;
   msg.sendFailed = true;
   msg.showRetryPopover = false;
@@ -616,6 +638,36 @@ const confirmLocalMessageFromServerMessage = async (serverMsg, sessionId = activ
   }
   await idbUpsertMessage(sid, displayMsg);
   syncSessionFailedState(sid, messages.value);
+  return true;
+};
+
+const confirmCachedMessageFromServerMessage = async (serverMsg, sessionId) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid || !serverMsg) return false;
+  const cached = await idbGetSessionMessages(sid);
+  const localIndex = cached.findIndex((item) => {
+    if (!item || (!item.sendPending && !item.sendFailed)) return false;
+    return findServerMessageForPending(item, [serverMsg]) || isSameRenderedMessage(serverMsg, item);
+  });
+  if (localIndex === -1) return false;
+
+  const localMsg = cached[localIndex];
+  const localContextId = localMsg.contextId || serverMsg.contextId || serverMsg.messageId || '';
+  const decoratedMsg = await decorateIncomingMessage(serverMsg);
+  const displayMsg = {
+    ...decoratedMsg,
+    contextId: decoratedMsg.contextId || localContextId,
+    sendFailed: false,
+    sendPending: false,
+    showRetryPopover: false
+  };
+  cached.splice(localIndex, 1, displayMsg);
+  if (localContextId) {
+    removePendingSentContext(localContextId);
+    clearSendPendingState(localContextId);
+  }
+  await idbReplaceSessionMessages(sid, cached);
+  syncSessionFailedState(sid, cached);
   return true;
 };
 
@@ -814,6 +866,8 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
     merged.some((item) => {
       if (cached.id != null && item.id === cached.id) return true;
       if (cached.contextId && item.contextId === cached.contextId) return true;
+      if (findServerMessageForPending(cached, [item])) return true;
+      if (isSameRenderedMessage(item, cached)) return true;
       return getMessageMergeKey(item) === getMessageMergeKey(cached);
     });
   const failedCachedMessages = (cachedMessages || [])
@@ -1426,7 +1480,8 @@ const handleSelectSession = async (session) => {
   syncSessionFailedState(session.id, messages.value);
   await idbReplaceSessionMessages(session && session.id, messages.value);
   nextTick(scrollToBottom);
-
+  console.log('handleSelectSession', session);
+  
   if (session.user2Unread > 0) {
     await readSession(session.id).catch(() => {});
     session.user2Unread = 0;
@@ -2072,6 +2127,7 @@ const onWSMessage = async (msgData) => {
     
     case 'SESSION_SYNC': {  //同步消息会话
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
+      const selfMessage = isSelf(realMsg);
       const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
       if (sIndex !== -1) {
         const target = sessions.value[sIndex];
@@ -2086,6 +2142,8 @@ const onWSMessage = async (msgData) => {
       }
       if (activeSid && incomingSid === activeSid) {
         await confirmLocalMessageFromServerMessage(realMsg, incomingSid);
+      } else if (selfMessage && incomingSid) {
+        await confirmCachedMessageFromServerMessage(realMsg, incomingSid);
       }
       break;
     }
@@ -2094,6 +2152,7 @@ const onWSMessage = async (msgData) => {
     default: {
       // 3. 核心解包：针对普通新消息，若是含有内层 data 对象，自动解包获取真实的消息主体
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
+      const selfMessage = isSelf(realMsg);
       
       const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
       
@@ -2102,7 +2161,7 @@ const onWSMessage = async (msgData) => {
         target.lastContent = realMsg.content;
         target.lastTime = realMsg.createTime;
         target.lastMessageType = realMsg.messageType;
-        if (incomingSid !== activeSid) {
+        if (!selfMessage && incomingSid !== activeSid) {
           target.user2Unread = (target.user2Unread || 0) + 1;
         }
         const row = sessions.value.splice(sIndex, 1)[0];
@@ -2122,7 +2181,7 @@ const onWSMessage = async (msgData) => {
         try {
 
         // ── 情形一：自己发的消息（服务端回包），从 FIFO 队列出队匹配 temp 消息 ──
-        if (isSelf(realMsg) && realMsg.contextId) {
+        if (selfMessage && realMsg.contextId) {
           const pendingCtx = realMsg.contextId;
           const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx && m.sendPending && !m.sendFailed);
           if (reIdx !== -1) {
@@ -2142,7 +2201,7 @@ const onWSMessage = async (msgData) => {
             break;
           }
         }
-        if (isSelf(realMsg) && pendingSentContextIds.length > 0) {
+        if (selfMessage && pendingSentContextIds.length > 0) {
           const pendingCtx = pendingSentContextIds.shift(); // FIFO 出队
           clearSendPendingState(pendingCtx);
           const displayMsg = await decorateIncomingMessage(realMsg);
@@ -2186,6 +2245,8 @@ const onWSMessage = async (msgData) => {
         } finally {
           if (incomingMessageKey) processingIncomingMessageKeys.delete(incomingMessageKey);
         }
+      } else if (selfMessage && incomingSid) {
+        await confirmCachedMessageFromServerMessage(realMsg, incomingSid);
       }
       break;
     }

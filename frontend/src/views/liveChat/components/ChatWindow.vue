@@ -523,19 +523,36 @@ const hasPeerReadId = (readList) => {
   return readList.some((id) => id && id !== currentAccountId);
 };
 // 获取最后一条已读消息
-const getLatestReadList = () => {
+const getMessageIndex = (msg) => {
   const list = Array.isArray(messages.value) ? messages.value : [];
-  for (let index = list.length - 1; index >= 0; index -= 1) {
+  return list.findIndex((item) => item === msg);
+};
+
+// Only inherit read state from newer messages; older read receipts must not mark newer null readList messages as read.
+const getLaterReadList = (msg) => {
+  const list = Array.isArray(messages.value) ? messages.value : [];
+  const currentIndex = getMessageIndex(msg);
+  if (currentIndex === -1) return [];
+  for (let index = list.length - 1; index > currentIndex; index -= 1) {
     const readList = normalizeReadList(list[index]?.readList);
     if (readList.length && hasPeerReadId(readList)) return readList;
   }
   return [];
 };
+
+const isLastMessage = (msg) => {
+  const list = Array.isArray(messages.value) ? messages.value : [];
+  return list.length > 0 && list[list.length - 1] === msg;
+};
+
 // 获取消息已读列表
 const getMessageReadList = (msg) => {
   const readList = normalizeReadList(msg?.readList);
   if (readList.length) return readList;
-  if (msg?.readList === null) return getLatestReadList();
+  //1. 只有当readList为null时且不是最后一条消息时，才返回最后一条msg?.readList有值已读消息
+  //2 只有当readList为null时且是最后一条消息时， getMessageStatusText 显示已发送
+  if (msg?.readList === null && !isLastMessage(msg)) return getLaterReadList(msg);
+
   return [];
 };
 // 判断消息是否已读
