@@ -22,7 +22,7 @@
               />
             </div>
             <div class="file-refresh">
-              <el-button :icon="Refresh" class="custom-refresh-btn" circle @click="handlenfileSwitchRefresh(activeSession)"></el-button>
+              <el-button :icon="Refresh" size="small"  class="custom-refresh-btn" circle @click="handlenfileSwitchRefresh(activeSession)"></el-button>
             </div>
           </div>
           <!-- <div class="tools-translate">
