@@ -189,30 +189,6 @@ async function applySessionProxyConfig(webContents, config, Log, logLabel = '') 
   return false;
 }
 
-async function reloadSessionProxy(cardId, { app, Log }) {
-  const view = app.viewsMap.get(cardId);
-  if (!view || !view.webContents || view.webContents.isDestroyed()) {
-    Log.warn(`[Proxy] 视图不存在或已销毁，跳过重载代理: ${cardId}`);
-    return false;
-  }
-  const dbConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
-  if (!dbConfig) {
-    await applyProxySettings(view.webContents, null, Log);
-    Log.warn(`[Proxy] 未找到会话配置，已清除代理: ${cardId}`);
-    return false;
-  }
-  const proxyConfig = {
-    proxyType: dbConfig.proxy_type || null,
-    proxyStatus: dbConfig.proxy_status || null,
-    host: dbConfig.proxy_host || null,
-    port: dbConfig.proxy_port || null,
-    username: dbConfig.proxy_username || null,
-    password: dbConfig.proxy_password || null,
-  };
-  await applySessionProxyConfig(view.webContents, proxyConfig, Log, '[Proxy] 会话切回前台，');
-  return true;
-}
-
 function isViewVisible(view) {
   if (!view || view.webContents.isDestroyed()) return false;
   return typeof view.getVisible !== 'function' || view.getVisible();
@@ -684,7 +660,6 @@ module.exports = {
   resizeView,
   applyProxySettings,
   applySessionProxyConfig,
-  reloadSessionProxy,
   addListener,
   syncSessionViewDisplay,
   createWebView,

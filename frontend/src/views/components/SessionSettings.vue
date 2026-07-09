@@ -237,6 +237,7 @@ const ipcApiRoute = {
   updateCardPlatformUrl: 'controller.window.updateCardPlatformUrl',
   getConfigInfo: 'controller.window.getConfigInfo',
   addConfigInfo: 'controller.window.addConfigInfo',
+  refreshSession: 'controller.window.refreshSession',
   getIPInfo: 'get-ip-info-backend',
   runFetchIpGeoByService: 'controller.window.runFetchIpGeoByService',
   detectFingerprint: 'controller.window.detectFingerprint',
@@ -1676,6 +1677,21 @@ async function confirmClick() {
       if (configRes && configRes.status === false) {
           Notification.message({ message: configRes.message || t('session.messages.saveFailed'), type: 'error' });
           return;
+      }
+
+      if (props.isEdit) {
+        ipc.invoke(ipcApiRoute.refreshSession, {
+          cardId: configForm.cardId,
+          platform: props.platform,
+          accountId,
+        }).then((refreshRes) => {
+          if (refreshRes && refreshRes.status === false) {
+            Notification.message({ message: refreshRes.message || '保存成功，但刷新会话失败', type: 'warning' });
+          }
+        }).catch((error) => {
+          Notification.message({ message: error?.message || '保存成功，但刷新会话失败', type: 'warning' });
+        });
+        await new Promise((resolve) => setTimeout(resolve, 567));
       }
       
       Notification.message({ message: props.isEdit ? t('session.messages.updateSuccess') : t('session.messages.addSuccess'), type: 'success' });

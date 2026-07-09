@@ -1,7 +1,7 @@
 'use strict';
 const ChromeExtensionService = require('../system/chrome-extension');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
-const { syncSessionViewDisplay, reloadSessionProxy } = require('./view-manager');
+const { syncSessionViewDisplay } = require('./view-manager');
 const {
   setUserSessionIntent,
   clearUserSessionIntentIfMatch,
@@ -376,6 +376,11 @@ async function refreshCard(args, helpers) {
     const id = view.webContents.id;
     await app.sdb.update('cards', { window_id: id }, { card_id: cardId });
     await loadConfig(cardId);
+    const canDisplaySessionView = app.allowSessionViewDisplay !== false;
+    if (cardInfo.active_status === 'true' && canDisplaySessionView) {
+      syncSessionViewDisplay(app, cardId);
+      loadingWave_setSessionLoadingWave(cardId, view, true, { resolveMainWindow });
+    }
     const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, loadHelpers);
     // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 syncSessionViewDisplay(旧卡) 盖住新会话。
     const latest = await findCardWithPlatformFallback(app, args);
@@ -459,11 +464,6 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
         }
         if (isStaleSessionToken(app, currentToken)) {
           return staleResult(app, Log, '忽略过期切换请求（错误页重载后）', currentToken);
-        }
-      } else {
-        await reloadSessionProxy(cardId, { app, Log });
-        if (isStaleSessionToken(app, currentToken)) {
-          return staleResult(app, Log, '忽略过期切换请求（已有视图重载代理后）', currentToken);
         }
       }
       if (canDisplaySessionView) {
