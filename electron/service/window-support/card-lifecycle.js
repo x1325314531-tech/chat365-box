@@ -1,7 +1,7 @@
 'use strict';
 const ChromeExtensionService = require('../system/chrome-extension');
 const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
-const { syncSessionViewDisplay } = require('./view-manager');
+const { syncSessionViewDisplay, reloadSessionProxy } = require('./view-manager');
 const {
   setUserSessionIntent,
   clearUserSessionIntentIfMatch,
@@ -459,6 +459,11 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
         }
         if (isStaleSessionToken(app, currentToken)) {
           return staleResult(app, Log, '忽略过期切换请求（错误页重载后）', currentToken);
+        }
+      } else {
+        await reloadSessionProxy(cardId, { app, Log });
+        if (isStaleSessionToken(app, currentToken)) {
+          return staleResult(app, Log, '忽略过期切换请求（已有视图重载代理后）', currentToken);
         }
       }
       if (canDisplaySessionView) {

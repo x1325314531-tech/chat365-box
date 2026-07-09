@@ -172,6 +172,47 @@ async function applyProxySettings(webContents, config, Log) {
   }
 }
 
+async function applySessionProxyConfig(webContents, config, Log, logLabel = '') {
+  const label = logLabel ? `${logLabel} ` : '';
+  if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
+    await applyProxySettings(webContents, config, Log);
+    Log.info(`${label}代理配置已应用:`, {
+      proxyType: config.proxyType,
+      host: config.host,
+      port: config.port,
+      username: config.username,
+    });
+    return true;
+  }
+  await applyProxySettings(webContents, null, Log);
+  Log.info(`${label}代理配置已清除`);
+  return false;
+}
+
+async function reloadSessionProxy(cardId, { app, Log }) {
+  const view = app.viewsMap.get(cardId);
+  if (!view || !view.webContents || view.webContents.isDestroyed()) {
+    Log.warn(`[Proxy] 视图不存在或已销毁，跳过重载代理: ${cardId}`);
+    return false;
+  }
+  const dbConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
+  if (!dbConfig) {
+    await applyProxySettings(view.webContents, null, Log);
+    Log.warn(`[Proxy] 未找到会话配置，已清除代理: ${cardId}`);
+    return false;
+  }
+  const proxyConfig = {
+    proxyType: dbConfig.proxy_type || null,
+    proxyStatus: dbConfig.proxy_status || null,
+    host: dbConfig.proxy_host || null,
+    port: dbConfig.proxy_port || null,
+    username: dbConfig.proxy_username || null,
+    password: dbConfig.proxy_password || null,
+  };
+  await applySessionProxyConfig(view.webContents, proxyConfig, Log, '[Proxy] 会话切回前台，');
+  return true;
+}
+
 function isViewVisible(view) {
   if (!view || view.webContents.isDestroyed()) return false;
   return typeof view.getVisible !== 'function' || view.getVisible();
@@ -512,7 +553,6 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
   */
   if (isGooglePlatformUrl(platformUrl)) {// google 校验非常严格，会提醒浏览器不安全，因此不设置 UA
     Log.info('[UA] Google 平台，跳过 UA 修改:', cardId, platformUrl);
-    return;
   } else if (true) {// 常规修改 UA（不含 worker preload）
     const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig);
     Log.info('[UA] 最小配置（真实 Chromium）:', cardId, platformUrl, minimalUa);
@@ -540,13 +580,7 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
       Log.info('会话指纹保护已启用');
     }
   }
-  if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
-    await applyProxySettings(view.webContents, config, Log);
-    Log.info('代理配置已应用:', { proxyType: config.proxyType, host: config.host, port: config.port, username: config.username });
-  } else {
-    await applyProxySettings(view.webContents, null, Log);
-    Log.info('代理配置已清除');
-  }
+  await applySessionProxyConfig(view.webContents, config, Log);
 
   if (config.cookie) {
     let platformUrl = '';
@@ -649,6 +683,8 @@ async function openFingerprintDetectWindow(args, { app, Log }) {
 module.exports = {
   resizeView,
   applyProxySettings,
+  applySessionProxyConfig,
+  reloadSessionProxy,
   addListener,
   syncSessionViewDisplay,
   createWebView,
