@@ -1173,15 +1173,21 @@ const refreshTranslatePanelsForInput = async () => {
     return;
   }
 
-  if (fyType === Chat365FyType.NORMAL_PREVIEW) {
+  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
     aiPolishVisible.value = false;
     translatingInput.value = true;
     try {
-      const translated = await invokeNormalTranslate({
-        sessionKey,
-        content,
-        fyType,
-      });
+      const translated = fyType === Chat365FyType.AI_PREVIEW
+        ? await invokeAiTranslateSimple({
+          sessionKey,
+          content,
+          history: buildTalknowHistory(3),
+        })
+        : await invokeNormalTranslate({
+          sessionKey,
+          content,
+          fyType,
+        });
       normalPreviewText.value = translated;
       previewTranslatedText.value = translated;
       normalPreviewVisible.value = !!translated;
@@ -1822,7 +1828,7 @@ const handleMessageInputChange = () => {
     return;
   }
 
-  if (fyType === Chat365FyType.NORMAL_PREVIEW) {
+  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
     if (previewTimer) clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
       void refreshTranslatePanelsForInput();
@@ -2369,7 +2375,7 @@ const sendTextMessage = async () => {
     return;
   }
 
-  if (fyType === Chat365FyType.NORMAL_PREVIEW) {
+  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
     if (normalPreviewText.value.trim()) {
       sendFromNormalPreviewPanel();
       return;
@@ -2399,7 +2405,7 @@ const sendTextMessage = async () => {
   try {
     const originalText = content;
     let translatedText = '';
-    if (fyType === Chat365FyType.AI_DIRECT) {
+    if (fyType === Chat365FyType.AI_DIRECT || fyType === Chat365FyType.AI_PREVIEW) {
       translatedText = await invokeAiTranslateSimple({
         sessionKey,
         content: originalText,

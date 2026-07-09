@@ -17,6 +17,7 @@ export const Chat365FyType = {
   NORMAL_DIRECT: 1,     // 普通翻译-直接发送
   NORMAL_PREVIEW: 2,    // 普通翻译-预览模式
   AI_DIRECT: 5,         // AI翻译-直接发送
+  AI_PREVIEW: 7,        // AI翻译-预览模式
   AI_POLISH: 6,         // AI翻译-润色模式
 };
 
@@ -30,6 +31,7 @@ export const Chat365FyOptions = [
   { value: Chat365FyType.NORMAL_DIRECT, label: '普通翻译(直发)' },
   { value: Chat365FyType.NORMAL_PREVIEW, label: '普通翻译(预览)' },
   { value: Chat365FyType.AI_DIRECT, label: 'AI翻译(直发)' },
+  { value: Chat365FyType.AI_PREVIEW, label: 'AI翻译(预览)' },
   { value: Chat365FyType.AI_POLISH, label: 'AI翻译(润色)' },
 ];
 
@@ -41,7 +43,7 @@ export const Chat365FyOptions = [
  */
 export function normalizeFyType(value) {
   const raw = Number(value);  // 转换为数字类型
-  const allowed = new Set([0, 1, 2, 5, 6, 9]);  // 允许的翻译类型值集合
+  const allowed = new Set([0, 1, 2, 5, 6, 7, 9]);  // 允许的翻译类型值集合
   return allowed.has(raw) ? raw : Chat365FyType.NORMAL_DIRECT;  // 验证并返回
 }
 
@@ -233,6 +235,7 @@ export function applyFyTypeToLegacyForm(form, fyType) {
       form.translatePreview = false;  // 关闭预览模式
       break;
     case 2:  // 普通翻译-预览
+    case 7:  // AI翻译-预览
     case 6:  // AI翻译-润色
       form.translateToggle = true;    // 开启翻译开关
       form.sendTranslate = true;      // 开启发送翻译
