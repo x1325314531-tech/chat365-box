@@ -31,28 +31,28 @@
             v-for="item in visibleSessions"
             :key="item.id"
             class="session-item"
-            :class="{ 'is-active': activeSession && activeSession.id === item.id }"
+            :class="{ 'is-active': getSessionMeta(item).active }"
             @click="handleSelectSession(item)"
           >
             <el-badge
-              :value="getSessionUnreadCount(item)"
-              :hidden="getSessionUnreadCount(item) <= 0"
+              :value="getSessionMeta(item).unreadCount"
+              :hidden="getSessionMeta(item).unreadCount <= 0"
               :max="99"
               class="avatar-badge"
               type="danger"
             >
-              <div class="avatar">{{ item.user1Id.substring(0, 1).toUpperCase() }}</div>
+              <div class="avatar">{{ getSessionMeta(item).avatarLabel }}</div>
             </el-badge>
           
             <div class="session-info">
               <div class="info-top">
                 <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
-                <span class="nickname" :title="getSessionDisplayName(item)">{{ getSessionDisplayName(item) }}</span>
+                <span class="nickname" :title="getSessionMeta(item).displayName">{{ getSessionMeta(item).displayName }}</span>
                 <el-button link class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
-                <span class="time">{{ formatSessionTime(item) }}</span>
+                <span class="time">{{ getSessionMeta(item).timeText }}</span>
               </div>
               <div class="info-bottom">
-                <span v-if="hasSessionFailed(item)" class="session-failed-indicator" title="消息发送失败">!</span>
+                <span v-if="getSessionMeta(item).failed" class="session-failed-indicator" title="消息发送失败">!</span>
                 <span class="last-msg">
                   <template v-if="item.lastMessageType == 1">[图片]</template>
                   <template v-else-if="item.lastMessageType == 2">[语音]</template>
@@ -66,8 +66,8 @@
                 </div>
               </div>
               <div class="address-info">
-                <span class="label"> {{ getIpAddress(item, 'ipAddress') }} </span>
-                <span class="label"> {{ getIpAddress(item, 'address') }} </span>
+                <span class="label"> {{ getSessionMeta(item).ipAddress }} </span>
+                <span class="label"> {{ getSessionMeta(item).address }} </span>
               </div>
             </div>
           </div>
@@ -143,6 +143,47 @@ const visibleSessions = computed(() => {
 
 const virtualOffsetY = computed(() => visibleRange.value.start * SESSION_ITEM_HEIGHT);
 
+const parsePluginProfiles = (value) => {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try {
+    return JSON.parse(value);
+  } catch (e) {
+    return {};
+  }
+};
+
+const sessionMetaMap = computed(() => {
+  const activeId = normalizeSessionId(props.activeSession);
+  const map = new Map();
+  visibleSessions.value.forEach((session) => {
+    const profiles = parsePluginProfiles(session?.pluginProfiles);
+    const displayName = session?.remark || session?.user1Id || '';
+    map.set(session, {
+      active: activeId && normalizeSessionId(session) === activeId,
+      unreadCount: Number(session?.user2Unread || 0),
+      avatarLabel: String(session?.user1Id || '').substring(0, 1).toUpperCase(),
+      displayName,
+      timeText: formatSessionTime(session),
+      failed: hasSessionFailed(session),
+      ipAddress: profiles.ipAddress || '',
+      address: profiles.address || ''
+    });
+  });
+  return map;
+});
+
+const getSessionMeta = (session) => sessionMetaMap.value.get(session) || {
+  active: false,
+  unreadCount: 0,
+  avatarLabel: '',
+  displayName: '',
+  timeText: '',
+  failed: false,
+  ipAddress: '',
+  address: ''
+};
+
 const updateViewportHeight = () => {
   viewportHeight.value = sessionListRef.value?.clientHeight || 0;
 };
@@ -193,8 +234,6 @@ const handleEditRemark = (item) => {
   emit('edit-remark', item);
 };
 
-const getSessionUnreadCount = (session) => Number(session?.user2Unread || 0);
-
 const normalizeSessionId = (session) => session?.id == null ? '' : String(session.id);
 
 const hasSessionFailed = (session) => {
@@ -204,20 +243,6 @@ const hasSessionFailed = (session) => {
   if (failedIds && typeof failedIds.has === 'function') return failedIds.has(sessionId);
   if (Array.isArray(failedIds)) return failedIds.map(String).includes(sessionId);
   return false;
-};
-
-const getSessionDisplayName = (session) => {
-  if (!session) return '';
-  return session.remark || session.user1Id;
-};
-
-const getIpAddress = (item, key) => {
-  try {
-    const pluginProfiles = JSON.parse(item.pluginProfiles);
-    return pluginProfiles[key] || '';
-  } catch (e) {
-    return '';
-  }
 };
 
 const formatSessionTime = (item) => {

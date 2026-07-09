@@ -139,7 +139,6 @@ export async function invokeNormalTranslate({ sessionKey, content, fyType, scene
  * @throws {Error} AI翻译失败时抛出错误
  */
 export async function invokeAiTranslateSimple({ sessionKey, content, history = [] }) {
-  console.log('invokeAiTranslateSimple', sessionKey, content, history);
   const res = await ipc.invoke('controller.translateWorkCtr.aiTranslateSimple', {
     platform: TALKNOW_PLATFORM,
     sessionKey,

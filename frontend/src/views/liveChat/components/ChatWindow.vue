@@ -97,7 +97,7 @@
         
       </div>
 
-      <div ref="messageList" class="message-container" @scroll="handleScroll">
+      <div ref="messageList" class="message-container" @scroll="handleMessageListScroll">
         <div class="translate-type-tip" aria-label="translate languages">
           <span class="hint-label">接收语言</span>
           <span class="hint-left"> {{ receiveLanguageDisplay }}</span>
@@ -112,25 +112,25 @@
           已显示全部历史记录 
         </div>
         <div
-          v-for="msg in messages"
-          :key="msg.id || msg.tempId"
+          v-for="msg in visibleMessages"
+          :key="getMessageMeta(msg).key"
           class="message-wrapper"
-          :class="[isSelf(msg) ? 'is-self' : 'is-other', { 'is-system': msg.messageType == 21 || msg.messageStatus == 2 }]"
-          :data-message-id="msg.id || msg.messageId || ''"
-          :data-context-id="msg.contextId || ''"
-          :data-create-time="msg.createTime || ''"
-          @contextmenu.prevent="isSelf(msg) && msg.messageStatus != 2 && handleContextMenu($event, msg)"
+          :class="getMessageMeta(msg).wrapperClass"
+          :data-message-id="getMessageMeta(msg).messageId"
+          :data-context-id="getMessageMeta(msg).contextId"
+          :data-create-time="getMessageMeta(msg).createTime"
+          @contextmenu.prevent="getMessageMeta(msg).canContextMenu && handleContextMenu($event, msg)"
         >
           <div v-if="msg.messageType == 21" class="msg-system-text">
             <span>{{ msg.content }}</span>
           </div>
 
           <template v-else>
-            <div class="msg-avatar" :class="getMsgAvatarTheme(msg)" :title="getMsgAvatarTitle(msg)">{{ getMsgAvatarLabel(msg) }}</div>
+            <div class="msg-avatar" :class="getMessageMeta(msg).avatarTheme" :title="getMessageMeta(msg).avatarTitle">{{ getMessageMeta(msg).avatarLabel }}</div>
             <div class="msg-content-box">
-              <div class="msg-account-name" v-if="msg.messageStatus == 1 && isMultipartServiceMessage(msg)"> {{ isSelf(msg) ? '':getMsgAvatarTitle(msg) }}</div>
+              <div class="msg-account-name" v-if="getMessageMeta(msg).showAccountName"> {{ getMessageMeta(msg).accountName }}</div>
               <div class="msg-bubble-wrapper-row">
-                <div v-if="isSelf(msg) && msg.sendFailed" class="msg-send-failed-container">
+                <div v-if="getMessageMeta(msg).isSelf && msg.sendFailed" class="msg-send-failed-container">
                   <div v-if="msg.showRetryPopover" class="retry-popover" @click="handleRetryMessage(msg)">
                     点击重试
                   </div>
@@ -142,15 +142,15 @@
                     </svg>
                   </div>
                 </div>
-                <div v-else-if="isSelf(msg) && msg.sendPending" class="msg-send-pending-container" title="发送中">
+                <div v-else-if="getMessageMeta(msg).isSelf && msg.sendPending" class="msg-send-pending-container" title="发送中">
                   <span class="send-loading-spinner" aria-hidden="true"></span>
                 </div>
                 <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
                 <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                   <template v-if="msg.translatedContent">
-                    <div class="origin-text"> {{isSelf(msg) ? msg.translatedContent : `${msg.content}`}}</div>
+                    <div class="origin-text"> {{ getMessageMeta(msg).originText }}</div>
                                           <div class="translated-text">
-                      <template v-if="isSelf(msg)">
+                      <template v-if="getMessageMeta(msg).isSelf">
                         <div class="translate-line">
                           <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z"/><path d="M9 15L11 9L13 15"/><path d="M9.5 13H12.5"/></svg>
                           <span class="translate-value">{{ msg.content }}</span>
@@ -172,7 +172,7 @@
                 <el-image
                   v-else-if="msg.messageType == '1'"
                   :src="msg.content"
-                  :preview-src-list="[msg.content]"
+                  :preview-src-list="getMessageMeta(msg).previewSrcList"
                   class="img-content"
                   fit="cover"
                 >
@@ -189,7 +189,7 @@
                 <div v-else-if="msg.messageType == '6'" class="file-content">
                   <div class="file-info">
                     <i class="el-icon-document"></i>
-                    <span class="file-name">{{ msg.content.split('/').pop() }}</span>
+                    <span class="file-name">{{ getMessageMeta(msg).fileName }}</span>
                   </div>
                   <el-link :href="msg.content" target="_blank" type="primary" :underline="false">下载文件</el-link>
                 </div>
@@ -209,6 +209,7 @@
                     <span class="audio-duration-text">{{ getChatAudioDurationText(msg) }}</span>
                   </button>
                   <audio
+                    v-if="!hasChatAudioDuration(msg)"
                     :src="msg.content"
                     preload="metadata"
                     class="audio-duration-probe"
@@ -224,13 +225,13 @@
               </div>
               <div class="msg-meta">
                 {{ formatMsgTime(msg.createTime) }}
-                <span v-if="msg.messageStatus == 2" class="revoke-text">({{ isSelf(msg) ? (userInfo.name|| '我') : (activeSession?.remark || getMsgAvatarTitle(msg) || '对方') }} 已撤回)</span>
+                <span v-if="msg.messageStatus == 2" class="revoke-text">({{ getMessageMeta(msg).revokeName }} 已撤回)</span>
                 <span
-                  v-else-if="shouldShowMessageStatus(msg)"
+                  v-else-if="getMessageMeta(msg).showStatus"
                   class="msg-status"
-                  :class="isMessageRead(msg) ? 'is-read' : 'is-unread'"
+                  :class="getMessageMeta(msg).statusClass"
                 >
-                  {{ getMessageStatusText(msg) }}
+                  {{ getMessageMeta(msg).statusText }}
                   <svg class="status-icon" viewBox="0 0 1024 1024" width="12" height="12">
                     <path d="M512 0C229.23 0 0 229.23 0 512s229.23 512 512 512 512-229.23 512-512S794.77 0 512 0z m0 960C264.95 960 64 759.05 64 512S264.95 64 512 64s448 200.95 448 448-200.95 448-448 448z" fill="currentColor"></path>
                     <path d="M725.33 346.67L448 624 298.67 474.67 253.33 520l194.67 194.67 322.67-322.67z" fill="currentColor"></path>
@@ -449,7 +450,7 @@
 </template>
 
 <script setup>
-import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
+import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera } from '@element-plus/icons-vue';
 import { Picker, EmojiIndex } from 'emoji-mart-vue-fast/src';
@@ -501,6 +502,28 @@ let voiceStream = null;
 let recordingTimer = null;
 let chatAudioPlayer = null;
 const emojiIndex = new EmojiIndex(data);
+const MESSAGE_RENDER_LIMIT = 240;
+const renderAllLoadedMessages = ref(false);
+
+const visibleMessages = computed(() => {
+  const list = Array.isArray(messages.value) ? messages.value : [];
+  if (renderAllLoadedMessages.value || list.length <= MESSAGE_RENDER_LIMIT) return list;
+  return list.slice(-MESSAGE_RENDER_LIMIT);
+});
+
+const handleMessageListScroll = (event) => {
+  if (!renderAllLoadedMessages.value && (event?.target?.scrollTop || 0) <= 80) {
+    renderAllLoadedMessages.value = true;
+  }
+  handleScroll(event);
+};
+
+watch(
+  () => activeSession.value?.id,
+  () => {
+    renderAllLoadedMessages.value = false;
+  }
+);
 
 const recordingDurationText = computed(() => {
   const minutes = Math.floor(recordingSeconds.value / 60);
@@ -523,37 +546,32 @@ const hasPeerReadId = (readList) => {
   return readList.some((id) => id && id !== currentAccountId);
 };
 // 获取最后一条已读消息
-const getMessageIndex = (msg) => {
+const messageReadListMap = computed(() => {
   const list = Array.isArray(messages.value) ? messages.value : [];
-  return list.findIndex((item) => item === msg);
-};
+  const readMap = new Map();
+  let latestPeerReadList = [];
 
-// Only inherit read state from newer messages; older read receipts must not mark newer null readList messages as read.
-const getLaterReadList = (msg) => {
-  const list = Array.isArray(messages.value) ? messages.value : [];
-  const currentIndex = getMessageIndex(msg);
-  if (currentIndex === -1) return [];
-  for (let index = list.length - 1; index > currentIndex; index -= 1) {
-    const readList = normalizeReadList(list[index]?.readList);
-    if (readList.length && hasPeerReadId(readList)) return readList;
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const msg = list[index];
+    const readList = normalizeReadList(msg?.readList);
+    if (readList.length) {
+      readMap.set(msg, readList);
+      if (hasPeerReadId(readList)) latestPeerReadList = readList;
+      continue;
+    }
+    readMap.set(
+      msg,
+      msg?.readList === null && index !== list.length - 1 && latestPeerReadList.length
+        ? latestPeerReadList
+        : []
+    );
   }
-  return [];
-};
-
-const isLastMessage = (msg) => {
-  const list = Array.isArray(messages.value) ? messages.value : [];
-  return list.length > 0 && list[list.length - 1] === msg;
-};
+  return readMap;
+});
 
 // 获取消息已读列表
 const getMessageReadList = (msg) => {
-  const readList = normalizeReadList(msg?.readList);
-  if (readList.length) return readList;
-  //1. 只有当readList为null时且不是最后一条消息时，才返回最后一条msg?.readList有值已读消息
-  //2 只有当readList为null时且是最后一条消息时， getMessageStatusText 显示已发送
-  if (msg?.readList === null && !isLastMessage(msg)) return getLaterReadList(msg);
-
-  return [];
+  return messageReadListMap.value.get(msg) || [];
 };
 // 判断消息是否已读
 const isMessageRead = (msg) => {
@@ -613,15 +631,14 @@ const getChatAudioDurationText = (msg) => {
   return audioDurationMap.value[getChatAudioKey(msg)] || '--:--';
 };
 
+const hasChatAudioDuration = (msg) => getChatAudioDurationText(msg) !== '--:--';
+
 const setChatAudioDuration = (msg, duration) => {
   const text = formatAudioDuration(duration);
   if (!text) return;
   const key = getChatAudioKey(msg);
   if (audioDurationMap.value[key] === text) return;
-  audioDurationMap.value = {
-    ...audioDurationMap.value,
-    [key]: text,
-  };
+  audioDurationMap.value[key] = text;
 };
 
 const handleChatAudioMetadataLoaded = (msg, event) => {
@@ -805,6 +822,67 @@ const isMultipartServiceMessage = (msg) => {
   const raw = String(multipartServiceId).trim();
   if (!raw) return false;
   return raw.split(/[,，\s]+/).some((id) => id.trim() === senderId) || raw.includes(senderId);
+};
+
+const messageMetaMap = computed(() => {
+  const map = new Map();
+  visibleMessages.value.forEach((msg) => {
+    const selfMessage = isSelf(msg);
+    const messageRead = isMessageRead(msg);
+    const statusText = msg?.sendFailed || msg?.sendPending
+      ? ''
+      : (selfMessage ? (messageRead ? '已读' : '发送') : '');
+    const avatarTitle = getMsgAvatarTitle(msg);
+    const multipartServiceMessage = isMultipartServiceMessage(msg);
+    const content = String(msg?.content || '');
+    map.set(msg, {
+      key: msg?.id || msg?.tempId || msg?.contextId || `${msg?.createTime || ''}:${content}`,
+      isSelf: selfMessage,
+      wrapperClass: [
+        selfMessage ? 'is-self' : 'is-other',
+        { 'is-system': msg?.messageType == 21 || msg?.messageStatus == 2 }
+      ],
+      messageId: msg?.id || msg?.messageId || '',
+      contextId: msg?.contextId || '',
+      createTime: msg?.createTime || '',
+      canContextMenu: selfMessage && msg?.messageStatus != 2,
+      avatarTheme: getMsgAvatarTheme(msg),
+      avatarTitle,
+      avatarLabel: getMsgAvatarLabel(msg),
+      showAccountName: msg?.messageStatus == 1 && multipartServiceMessage,
+      accountName: selfMessage ? '' : avatarTitle,
+      originText: selfMessage ? msg?.translatedContent : content,
+      previewSrcList: content ? [content] : [],
+      fileName: content.split('/').pop() || content,
+      revokeName: selfMessage ? (userInfo.value?.name || '我') : (activeSession.value?.remark || avatarTitle || '对方'),
+      showStatus: Boolean(statusText),
+      statusText,
+      statusClass: messageRead ? 'is-read' : 'is-unread'
+    });
+  });
+  return map;
+});
+
+const getMessageMeta = (msg) => messageMetaMap.value.get(msg) || {
+  key: msg?.id || msg?.tempId || msg?.contextId || `${msg?.createTime || ''}:${msg?.content || ''}`,
+  isSelf: isSelf(msg),
+  wrapperClass: [isSelf(msg) ? 'is-self' : 'is-other'],
+  messageId: msg?.id || msg?.messageId || '',
+  contextId: msg?.contextId || '',
+  createTime: msg?.createTime || '',
+  canContextMenu: false,
+  avatarTheme: getMsgAvatarTheme(msg),
+  avatarTitle: getMsgAvatarTitle(msg),
+  avatarLabel: getMsgAvatarLabel(msg),
+  showAccountName: false,
+  accountName: '',
+  originText: msg?.content || '',
+  previewSrcList: msg?.content ? [msg.content] : [],
+  fileName: String(msg?.content || '').split('/').pop() || '',
+  revokeName: '',
+  showStatus: false,
+  statusText: '',
+  statusClass: 'is-unread'
 };
 
 onMounted(() => {

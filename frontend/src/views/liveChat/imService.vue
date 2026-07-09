@@ -134,6 +134,8 @@ const MAX_RENDERED_MESSAGES = 300;
 const IDB_SESSION_MESSAGE_LIMIT = 300;
 const sendPendingConfirmAttempts = new Map();
 const processingIncomingMessageKeys = new Set();
+const readSessionTimers = new Map();
+const READ_SESSION_DEBOUNCE_MS = 800;
 const failedSessionIds = ref(new Set());
 let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
 // 按插件记录已经见过的会话。首次加载只建立基线；后续新增会话自动开启文件上传权限。
@@ -313,8 +315,9 @@ const getPluginUnreadTotal = (sessionList = []) => {
 const movePluginToFront = (pluginId) => {
   const pluginIndex = plugins.value.findIndex(item => String(item.id) === String(pluginId));
   if (pluginIndex <= 0) return;
-  const [selectedPlugin] = plugins.value.splice(pluginIndex, 1);
-  plugins.value.unshift(selectedPlugin);
+  const nextPlugins = plugins.value.slice();
+  const [selectedPlugin] = nextPlugins.splice(pluginIndex, 1);
+  plugins.value = [selectedPlugin, ...nextPlugins];
 };
 
 const syncPluginUnreadCount = (pluginId, unreadCount) => {
@@ -323,9 +326,52 @@ const syncPluginUnreadCount = (pluginId, unreadCount) => {
   targetPlugin.unreadCount = Number(unreadCount || 0);
 };
 
+const adjustPluginUnreadCount = (pluginId, delta) => {
+  const countDelta = Number(delta || 0);
+  if (!pluginId || !countDelta) return;
+  const targetPlugin = plugins.value.find(item => String(item.id) === String(pluginId));
+  if (!targetPlugin) return;
+  targetPlugin.unreadCount = Math.max(0, Number(targetPlugin.unreadCount || 0) + countDelta);
+};
+
 const syncActivePluginUnreadCount = () => {
   if (!activePluginId.value) return;
   syncPluginUnreadCount(activePluginId.value, getPluginUnreadTotal(sessions.value));
+};
+
+const moveSessionToFrontWithPatch = (sessionId, patch = {}) => {
+  const sessionIndex = sessions.value.findIndex(s => String(s.id) === String(sessionId));
+  if (sessionIndex === -1) return false;
+  const cleanPatch = Object.fromEntries(
+    Object.entries(patch).filter(([, value]) => value !== undefined)
+  );
+  const oldUnread = Number(sessions.value[sessionIndex]?.user2Unread || 0);
+  const target = {
+    ...sessions.value[sessionIndex],
+    ...cleanPatch
+  };
+  const newUnread = Number(target?.user2Unread || 0);
+  const nextSessions = sessions.value.slice();
+  nextSessions.splice(sessionIndex, 1);
+  sessions.value = [target, ...nextSessions];
+  adjustPluginUnreadCount(activePluginId.value, newUnread - oldUnread);
+  return true;
+};
+
+const scheduleReadSession = (sessionId) => {
+  const sid = String(sessionId || '');
+  if (!sid) return;
+  const oldTimer = readSessionTimers.get(sid);
+  if (oldTimer) clearTimeout(oldTimer);
+  readSessionTimers.set(sid, setTimeout(() => {
+    readSessionTimers.delete(sid);
+    readSession(sid).catch(() => {});
+  }, READ_SESSION_DEBOUNCE_MS));
+};
+
+const clearReadSessionTimers = () => {
+  readSessionTimers.forEach((timer) => clearTimeout(timer));
+  readSessionTimers.clear();
 };
 
 const contextMenuVisible = ref(false);
@@ -1480,12 +1526,11 @@ const handleSelectSession = async (session) => {
   syncSessionFailedState(session.id, messages.value);
   await idbReplaceSessionMessages(session && session.id, messages.value);
   nextTick(scrollToBottom);
-  console.log('handleSelectSession', session);
-  
   if (session.user2Unread > 0) {
+    const readCount = Number(session.user2Unread || 0);
     await readSession(session.id).catch(() => {});
     session.user2Unread = 0;
-    syncActivePluginUnreadCount();
+    adjustPluginUnreadCount(activePluginId.value, -readCount);
   }
 };
 
@@ -2128,16 +2173,12 @@ const onWSMessage = async (msgData) => {
     case 'SESSION_SYNC': {  //同步消息会话
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
-      const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
-      if (sIndex !== -1) {
-        const target = sessions.value[sIndex];
-        target.lastContent = realMsg.content ?? target.lastContent;
-        target.lastTime = realMsg.createTime ?? target.lastTime;
-        target.lastMessageType = realMsg.messageType ?? target.lastMessageType;
-        const row = sessions.value.splice(sIndex, 1)[0];
-        sessions.value.unshift(row);
-        syncActivePluginUnreadCount();
-      } else {
+      const sessionUpdated = moveSessionToFrontWithPatch(incomingSid, {
+        lastContent: realMsg.content,
+        lastTime: realMsg.createTime,
+        lastMessageType: realMsg.messageType
+      });
+      if (!sessionUpdated) {
         await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
       }
       if (activeSid && incomingSid === activeSid) {
@@ -2154,20 +2195,17 @@ const onWSMessage = async (msgData) => {
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
       
-      const sIndex = sessions.value.findIndex(s => String(s.id) === incomingSid);
-      
-      if (sIndex !== -1) {
-        const target = sessions.value[sIndex];
-        target.lastContent = realMsg.content;
-        target.lastTime = realMsg.createTime;
-        target.lastMessageType = realMsg.messageType;
-        if (!selfMessage && incomingSid !== activeSid) {
-          target.user2Unread = (target.user2Unread || 0) + 1;
-        }
-        const row = sessions.value.splice(sIndex, 1)[0];
-        sessions.value.unshift(row);
-        syncActivePluginUnreadCount();
-      } else {
+      const sessionPatch = {
+        lastContent: realMsg.content,
+        lastTime: realMsg.createTime,
+        lastMessageType: realMsg.messageType
+      };
+      if (!selfMessage && incomingSid !== activeSid) {
+        const currentSession = sessions.value.find(s => String(s.id) === incomingSid);
+        sessionPatch.user2Unread = Number(currentSession?.user2Unread || 0) + 1;
+      }
+      const sessionUpdated = moveSessionToFrontWithPatch(incomingSid, sessionPatch);
+      if (!sessionUpdated) {
         await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
       }
 
@@ -2239,7 +2277,7 @@ const onWSMessage = async (msgData) => {
             await resolveSenderNames([displayMsg]);
             await idbUpsertMessage(incomingSid, displayMsg);
             nextTick(scrollToBottom);
-            readSession(incomingSid).catch(() => {});
+            scheduleReadSession(incomingSid);
           }
         }
         } finally {
@@ -2558,6 +2596,7 @@ onUnmounted(() => {
   ipc.removeListener('translate-config-updated', onTranslateConfigUpdated);
   ipc.removeListener('config-updated', onTranslateConfigUpdated);
   clearTypingPreview();
+  clearReadSessionTimers();
   closeWebSocket();
 });
 

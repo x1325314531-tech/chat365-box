@@ -54,33 +54,33 @@
           @dragstart.prevent.stop
         >
           <el-badge
-            :value="getPluginUnreadCount(item)"
-            :hidden="getPluginUnreadCount(item) <= 0"
+            :value="getPluginMeta(item).unreadCount"
+            :hidden="getPluginMeta(item).unreadCount <= 0"
             :max="99"
             class="plugin-avatar-badge"
             type="danger"
           >
             <div class="avatar-wrapper">
               <el-avatar class="avatar" :size="42">
-                <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
+                <img class="avatar-img" :src="getPluginMeta(item).avatar" alt="" draggable="false" />
               </el-avatar>
               <span
                 class="online-status"
-                :class="{ 'online-status-online': isPluginOnline(item) }"
+                :class="{ 'online-status-online': getPluginMeta(item).online }"
               ></span>
             </div>
           </el-badge>
           <div v-if="openSidebar" class="shrunk-label">
-            {{ getPluginDisplayName(item) }}
+            {{ getPluginMeta(item).displayName }}
           </div>
         </div>
 
         <div v-if="!openSidebar" class="card-content-area">
           <div class="card-title-row">
-            <span class="title">{{ getPluginDisplayName(item) }}</span>
+            <span class="title">{{ getPluginMeta(item).displayName }}</span>
           </div>
-          <div class="subtitle-phone">{{ getPluginPhone(item) }}</div>
-          <div class="subtitle-desc">{{ getPluginPlatform(item) }}</div>
+          <div class="subtitle-phone">{{ getPluginMeta(item).phone }}</div>
+          <div class="subtitle-desc">{{ getPluginMeta(item).platform }}</div>
         </div>
       </div>
       <div class="plugin-load-status">
@@ -133,8 +133,8 @@
         @click="onPluginClick(index, item)"
       >
         <el-badge
-          v-if="getPluginUnreadCount(item) > 0"
-          :value="getPluginUnreadCount(item)"
+          v-if="getPluginMeta(item).unreadCount > 0"
+          :value="getPluginMeta(item).unreadCount"
           :max="99"
           type="danger"
         >
@@ -148,11 +148,11 @@
             @dragstart.prevent.stop
           >
             <el-avatar class="avatar-row" :size="36">
-              <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
+              <img class="avatar-img" :src="getPluginMeta(item).avatar" alt="" draggable="false" />
             </el-avatar>
             <span
               class="online-status"
-              :class="{ 'online-status-online': isPluginOnline(item) }"
+              :class="{ 'online-status-online': getPluginMeta(item).online }"
             ></span>
           </div>
         </el-badge>
@@ -167,16 +167,16 @@
             @dragstart.prevent.stop
           >
             <el-avatar class="avatar-row" :size="36">
-              <img class="avatar-img" :src="getPluginAvatar(item)" alt="" draggable="false" />
+              <img class="avatar-img" :src="getPluginMeta(item).avatar" alt="" draggable="false" />
             </el-avatar>
             <span
               class="online-status"
-              :class="{ 'online-status-online': isPluginOnline(item) }"
+              :class="{ 'online-status-online': getPluginMeta(item).online }"
             ></span>
           </div>
         </template>
         <div class="shrunk-label">
-          {{ getPluginDisplayName(item) }}
+          {{ getPluginMeta(item).displayName }}
         </div>
       </div>
       <div class="plugin-load-status plugin-load-status--horizontal">
@@ -507,6 +507,35 @@ const getPluginConfig = (item) => {
   } catch (e) {
     return {};
   }
+};
+
+const pluginMetaMap = computed(() => {
+  const map = new Map();
+  sortedPlugins.forEach((item) => {
+    const config = getPluginConfig(item);
+    const onlineValue = item.onlineStatus ?? item.online_status ?? item.online ??
+      config.onlineStatus ?? config.online_status ?? config.online;
+    map.set(item, {
+      displayName: item.configName || item.name || '插件',
+      phone: item.phone || item.phoneNumber || item.mobile || item.account ||
+        config.phone || config.phoneNumber || config.mobile || config.account || '--',
+      platform: item.platform || config.platform || 'TalkNow',
+      avatar: config.merchantLogo || defaultAvatar,
+      unreadCount: Number(item?.unreadCount || 0),
+      online: onlineValue === true || onlineValue === 1 || onlineValue === '1' ||
+        onlineValue === 'true' || onlineValue === 'online'
+    });
+  });
+  return map;
+});
+
+const getPluginMeta = (item) => pluginMetaMap.value.get(item) || {
+  displayName: item?.configName || item?.name || '插件',
+  phone: '--',
+  platform: 'TalkNow',
+  avatar: defaultAvatar,
+  unreadCount: Number(item?.unreadCount || 0),
+  online: false
 };
 
 const getPluginDisplayName = (item) => item.configName || item.name || '插件';

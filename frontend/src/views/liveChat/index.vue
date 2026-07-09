@@ -23,11 +23,6 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue';
-
-onMounted(() => {
-  console.log('Live Chat page mounted');
-});
 </script>
 
 <style scoped>
