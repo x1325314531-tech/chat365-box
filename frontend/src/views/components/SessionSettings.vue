@@ -406,8 +406,15 @@ watch(
   () => configForm.platformUrl,
   () => {
     if (!isBrowserPlatform.value) return;
-    syncBrowserQuickLinkSelection();
-    applyBrowserSessionNameFromUrl();
+    // New condition: only auto-update name if it's a new session OR the current name starts with 'chat_'
+    // AND the user has not manually set the session name
+    const shouldAutoUpdateName =
+      (!props.isEdit || String(configForm.name || '').startsWith('chat_')) && !browserSessionNameManual.value;
+
+    if (shouldAutoUpdateName) {
+      syncBrowserQuickLinkSelection();
+      applyBrowserSessionNameFromUrl();
+    }
   }
 );
 
@@ -1678,8 +1685,9 @@ async function confirmClick() {
           Notification.message({ message: configRes.message || t('session.messages.saveFailed'), type: 'error' });
           return;
       }
-
+      Notification.message({ message: props.isEdit ? t('session.messages.updateSuccess') : t('session.messages.addSuccess'), type: 'success' });
       if (props.isEdit) {
+        // 保存成功后触发会话刷新（不阻塞等待完成），让新配置尽快生效
         ipc.invoke(ipcApiRoute.refreshSession, {
           cardId: configForm.cardId,
           platform: props.platform,
@@ -1691,10 +1699,10 @@ async function confirmClick() {
         }).catch((error) => {
           Notification.message({ message: error?.message || '保存成功，但刷新会话失败', type: 'warning' });
         });
+        // 等待一小段时间给刷新请求启动，再关闭设置窗口
         await new Promise((resolve) => setTimeout(resolve, 567));
       }
       
-      Notification.message({ message: props.isEdit ? t('session.messages.updateSuccess') : t('session.messages.addSuccess'), type: 'success' });
       // 触发 confirm 事件，父组件（如 WhatsApp.vue）会监听到并调用 getAllSessions() 刷新列表
       emit('confirm', { cardId: configForm.cardId, isNew: !props.isEdit });
     } else {
