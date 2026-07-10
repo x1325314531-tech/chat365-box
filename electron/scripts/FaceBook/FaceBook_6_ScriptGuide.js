@@ -29,7 +29,7 @@
     let started = false;
     let unreadIdleTicks = 0;
     let currentIdleTicks = 0;
-    let currentState = { conversationId: '', historySignature: '' };
+    let currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
     // 页面是否可见
     const isPageVisible = () => document.visibilityState !== 'hidden' && !document.hidden;
     // 安全字符串
@@ -82,6 +82,13 @@
         return '';
       }
     };
+    const getMessageSignature = (message) => {
+      try {
+        return message?.type && message?.content ? JSON.stringify(message) : '';
+      } catch (_) {
+        return '';
+      }
+    };
   // 发送自动回复
     const emitAutoReply = (conversationId, history, source) => {
       const payload = {
@@ -102,18 +109,27 @@
       if (!isPageVisible()) return false;
       const conversationId = safeString(safeCall('getCurrentConversationId'));
       if (!conversationId) {
-        currentState = { conversationId: '', historySignature: '' };
+        currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
         return false;
       }
       const previewHistory = getHistory(currentPreviewCount);
       const signature = getHistorySignature(previewHistory);
+      const latest = previewHistory[previewHistory.length - 1];
+      const latestMessageSignature = getMessageSignature(latest);
       if (currentState.conversationId !== conversationId) {
-        currentState = { conversationId, historySignature: signature };
+        currentState = { conversationId, historySignature: signature, latestMessageSignature };
         return true;
       }
       if (!previewHistory.length || !signature || currentState.historySignature === signature) return false;
+      const previousLatestMessageSignature = currentState.latestMessageSignature;
       currentState.historySignature = signature;
-      const latest = previewHistory[previewHistory.length - 1];
+      currentState.latestMessageSignature = latestMessageSignature;
+      if (
+        previousLatestMessageSignature &&
+        !previewHistory.some((item) => getMessageSignature(item) === previousLatestMessageSignature)
+      ) {
+        return true;
+      }
       if (latest.type !== 'user' || !latest.content) return true;
       const history = getHistory(historyCount);
       if (!history.length) return true;
@@ -235,7 +251,7 @@
       started = false;
       unreadIdleTicks = 0;
       currentIdleTicks = 0;
-      currentState = { conversationId: '', historySignature: '' };
+      currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
     };
 
     return { start, stop, processCurrentConversation, processOneUnreadConversation };
