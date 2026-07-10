@@ -186,12 +186,30 @@
                   </template>
                 </el-image>
 
-                <div v-else-if="msg.messageType == '6'" class="file-content">
+                <div
+                  v-else-if="msg.messageType == '6'"
+                  class="file-content"
+                  role="button"
+                  tabindex="0"
+                  @click.stop="downloadChatFile(msg)"
+                  @keydown.enter.prevent.stop="downloadChatFile(msg)"
+                  @keydown.space.prevent.stop="downloadChatFile(msg)"
+                >
                   <div class="file-info">
-                    <i class="el-icon-document"></i>
-                    <span class="file-name">{{ getMessageMeta(msg).fileName }}</span>
+                    <span class="file-type-icon" aria-hidden="true">
+                      <el-icon><Paperclip /></el-icon>
+                    </span>
+                    <span class="file-name" :title="getMessageMeta(msg).fileExtName">{{ getMessageMeta(msg).fileName }}</span>
                   </div>
-                  <el-link :href="msg.content" target="_blank" type="primary" :underline="false">下载文件</el-link>
+                  <el-button
+                    link
+                    class="file-download-btn"
+                    title="下载文件"
+                    aria-label="下载文件"
+                    @click.stop="downloadChatFile(msg)"
+                  >
+                    <el-icon><Download /></el-icon>
+                  </el-button>
                 </div>
 
                 <div v-else-if="msg.messageType == '2'" class="audio-content">
@@ -348,21 +366,36 @@
             <component :is="uploadingVoice ? Loading : Microphone" />
           </el-icon>
           <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
-                     :before-upload="() => handleUploadStart('4')"
-                     :on-success="(res) => handleUploadSuccess(res, '4')"
-                     :on-error="() => handleUploadError('4')"
+                     :before-upload="handleVideoUploadStart"
+                     :on-success="handleVideoUploadSuccess"
+                     :on-error="handleVideoUploadError"
+                     :disabled="uploadingVideo"
                      name="file"
                      accept="video/*"
           >
-            <el-icon title="视频" :size="20" class="tool-icon">
-              <VideoCamera />
+            <el-icon
+              :title="uploadingVideo ? '视频上传中...' : '视频'"
+              :size="20"
+              class="tool-icon"
+              :class="{ 'is-loading': uploadingVideo }"
+            >
+              <component :is="uploadingVideo ? Loading : VideoCamera" />
             </el-icon>
           </el-upload>
           <el-upload :action="uploadUrl" :headers="headers" :show-file-list="false"
-                     :on-success="(res) => handleUploadSuccess(res, '6')" name="file"
+                     :before-upload="handleFileUploadStart"
+                     :on-success="handleFileUploadSuccess"
+                     :on-error="handleFileUploadError"
+                     :disabled="uploadingFile"
+                     name="file"
           >
-           <el-icon title="文件" :size="20" class="folder-icon">
-          <FolderAdd />
+           <el-icon
+             :title="uploadingFile ? '文件上传中...' : '文件'"
+             :size="20"
+             class="folder-icon"
+             :class="{ 'is-loading': uploadingFile }"
+           >
+          <component :is="uploadingFile ? Loading : FolderAdd" />
           </el-icon>
           </el-upload>
         </div>
@@ -452,13 +485,14 @@
 <script setup>
 import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera } from '@element-plus/icons-vue';
+import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera, Paperclip, Download } from '@element-plus/icons-vue';
 import { Picker, EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
 import 'emoji-mart-vue-fast/css/emoji-mart.css';
 import FyTypeSelector from './FyTypeSelector.vue';
 import TranslateNormalPreviewPanel from './TranslateNormalPreviewPanel.vue';
 import TranslateAiPolishPanel from './TranslateAiPolishPanel.vue';
+import { ipc } from '@/utils/ipcRenderer';
 
 const ctx = inject('imContext');
 // Extract states as refs so they can be mutated/read in template just like local refs
@@ -493,6 +527,8 @@ const previewInput = ref(null);
 const emojiPickerVisible = ref(false);
 const isRecordingVoice = ref(false);
 const uploadingVoice = ref(false);
+const uploadingVideo = ref(false);
+const uploadingFile = ref(false);
 const recordingSeconds = ref(0);
 const playingAudioKey = ref('');
 const audioDurationMap = ref({});
@@ -545,6 +581,97 @@ const hasPeerReadId = (readList) => {
   const currentAccountId = String(userInfo.value?.accountId || '').trim();
   return readList.some((id) => id && id !== currentAccountId);
 };
+
+const getChatFileName = (msg) => {
+  const content = String(msg?.content || '').trim();
+  const rawName = String(msg?.fileName || msg?.name || '').trim();
+  if (rawName) return rawName;
+  if (!content) return 'download';
+  try {
+    const pathname = new URL(content, window.location.href).pathname;
+    const baseName = pathname.split('/').filter(Boolean).pop();
+    return baseName ? decodeURIComponent(baseName) : 'download';
+  } catch (_) {
+    const baseName = content.split('?')[0].split('#')[0].split('/').filter(Boolean).pop();
+    try {
+      return baseName ? decodeURIComponent(baseName) : 'download';
+    } catch (_) {
+      return baseName || 'download';
+    }
+  }
+};
+const getmaskedName=(name) => {
+  // 截取14个字符，中间6个字符用*代替
+  const fileName = String(name || '');
+  const extMatch = fileName.match(/(\.[^./\\]+)$/);
+  const ext = extMatch ? extMatch[1] : '';
+  const baseName = ext ? fileName.slice(0, -ext.length) : fileName;
+  if (baseName.length <= 14) return `${baseName}${ext}`;
+  return `${baseName.slice(0, 8)}******${baseName.slice(-6)}${ext}`;
+}
+const downloadChatFileByLink = (msg, url) => {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = getmaskedName(getChatFileName(msg));
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+const downloadChatFile = async (msg) => {
+  const url = String(msg?.content || '').trim();
+  if (!url) {
+    ElMessage.warning('文件地址为空');
+    return;
+  }
+  const fileName = getChatFileName(msg);
+  if (ipc?.invoke && /^https?:\/\//i.test(url)) {
+    try {
+      const res = await ipc.invoke('download-chat-file', { url, fileName });
+      if (res?.success) {
+        ElMessage.success(res?.filePath ? `文件下载完成，已保存到：${res.filePath}` : '文件下载完成');
+        return;
+      }
+      console.warn('[ChatWindow] download-chat-file failed:', res?.error || res);
+    } catch (error) {
+      console.warn('[ChatWindow] download-chat-file error:', error);
+    }
+  }
+  downloadChatFileByLink(msg, url);
+  ElMessage.success('已开始下载');
+};
+
+const handleVideoUploadStart = () => {
+  uploadingVideo.value = true;
+  return handleUploadStart('4');
+};
+
+const handleVideoUploadSuccess = (res) => {
+  uploadingVideo.value = false;
+  handleUploadSuccess(res, '4');
+};
+
+const handleVideoUploadError = () => {
+  uploadingVideo.value = false;
+  handleUploadError('4');
+};
+
+const handleFileUploadStart = () => {
+  uploadingFile.value = true;
+  return handleUploadStart('6');
+};
+
+const handleFileUploadSuccess = (res) => {
+  uploadingFile.value = false;
+  handleUploadSuccess(res, '6');
+};
+
+const handleFileUploadError = () => {
+  uploadingFile.value = false;
+  handleUploadError('6');
+};
+
 // 获取最后一条已读消息
 const messageReadListMap = computed(() => {
   const list = Array.isArray(messages.value) ? messages.value : [];
@@ -853,7 +980,8 @@ const messageMetaMap = computed(() => {
       accountName: selfMessage ? '' : avatarTitle,
       originText: selfMessage ? msg?.translatedContent : content,
       previewSrcList: content ? [content] : [],
-      fileName: content.split('/').pop() || content,
+      fileName: getmaskedName(getChatFileName(msg)),
+      fileExtName: getChatFileName(msg),
       revokeName: selfMessage ? (userInfo.value?.name || '我') : (activeSession.value?.remark || avatarTitle || '对方'),
       showStatus: Boolean(statusText),
       statusText,
@@ -878,7 +1006,8 @@ const getMessageMeta = (msg) => messageMetaMap.value.get(msg) || {
   accountName: '',
   originText: msg?.content || '',
   previewSrcList: msg?.content ? [msg.content] : [],
-  fileName: String(msg?.content || '').split('/').pop() || '',
+  fileName: getmaskedName(getChatFileName(msg)) ,
+  fileExtName: getChatFileName(msg),
   revokeName: '',
   showStatus: false,
   statusText: '',
@@ -1374,22 +1503,80 @@ onBeforeUnmount(() => {
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content {
-  min-width: 180px;
+  display: flex;
+  align-items: center;
+  width: 260px;
+  max-width: 100%;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 4px 0 0;
+  cursor: pointer;
+  user-select: none;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info {
   display: flex;
   align-items: center;
-  margin-bottom: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
 }
 
-.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info i {
-  font-size: 24px;
-  margin-right: 8px;
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-type-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  margin-right: 9px;
+  border-radius: 6px;
+  background: #5a8cff;
+  color: #fff;
+  font-size: 16px;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.08);
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info .file-name {
-  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  color: #111827;
+  font-size: 14px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .file-content .file-info .file-name {
+  color: #fff;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  color: #8a96a8;
+  font-size: 21px;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .file-content .file-download-btn {
+  color: #fff;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content:hover .file-download-btn,
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content:focus-visible .file-download-btn {
+  color: #409eff;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .file-content:hover .file-download-btn,
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .file-content:focus-visible .file-download-btn {
+  color: #fff;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .video-content video {
@@ -1505,6 +1692,7 @@ onBeforeUnmount(() => {
 .im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .audio-duration-text {
   right: 35%;
   margin-right: 8px;
+  color: #fff;
 }
 
 .im-main .message-container .message-wrapper.is-other .msg-content-box .msg-bubble .audio-duration-text {
@@ -1653,6 +1841,12 @@ onBeforeUnmount(() => {
 }
 
 .im-main .chat-footer .footer-tools .voice-tool.is-loading {
+  color: #409eff;
+  animation: image-loading-spin 0.9s linear infinite;
+}
+
+.im-main .chat-footer .footer-tools .tool-icon.is-loading,
+.im-main .chat-footer .footer-tools .folder-icon.is-loading {
   color: #409eff;
   animation: image-loading-spin 0.9s linear infinite;
 }

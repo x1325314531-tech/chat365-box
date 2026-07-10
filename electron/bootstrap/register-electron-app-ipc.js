@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
+const TolkNowDownFileCtrController = require('../controller/tolkNowDownFileCtr');
 
 
 /**
@@ -390,6 +391,8 @@ function registerElectronAppIpc({
       return { success: false, error: err.message };
     }
   });
+
+  TolkNowDownFileCtrController.registerIpc({ ipcMain, app, Log });
 
   const collectDiagnosticData = async () => {
     try {
