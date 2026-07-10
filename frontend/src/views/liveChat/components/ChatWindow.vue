@@ -1440,45 +1440,44 @@ onBeforeUnmount(() => {
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 8px;
-  width: 5px;
-  height: 6px;
-  background: currentColor;
-  border-radius: 1px 0 0 1px;
+  display: none;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i {
   position: absolute;
   top: 50%;
-  left: 5px;
   display: block;
+  transform: translateY(-50%);
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(1) {
+  width: 4px;
+  height: 4px;
+  left: 4px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(2) {
+  width: 8px;
+  height: 10px;
+  left: 4px;
   border: 2px solid currentColor;
   border-left: 0;
   border-top-color: transparent;
   border-bottom-color: transparent;
   border-radius: 0 999px 999px 0;
-  transform: translateY(-50%);
-}
-
-.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(1) {
-  width: 7px;
-  height: 8px;
-  left: 6px;
-}
-
-.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(2) {
-  width: 12px;
-  height: 14px;
-  left: 6px;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-voice-icon i:nth-child(3) {
-  width: 17px;
-  height: 20px;
-  left: 6px;
+  width: 12px;
+  height: 16px;
+  left: 4px;
+  border: 2px solid currentColor;
+  border-left: 0;
+  border-top-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 0 999px 999px 0;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .wechat-audio-bubble.is-playing .wechat-voice-icon i {
