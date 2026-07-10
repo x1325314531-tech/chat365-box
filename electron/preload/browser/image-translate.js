@@ -7,7 +7,7 @@ function createBrowserImageTranslateController(deps = {}) {
   let hideTimer = null;
   let initialized = false;
 
-  const MIN_SIZE = 80;
+  const MIN_SIZE = 50;
 
   const getImageSize = (img) => {
     const rect = img?.getBoundingClientRect?.();
