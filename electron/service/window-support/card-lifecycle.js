@@ -157,6 +157,19 @@ function formatLoadUrlErrorMessage(error) {
   return detail ? `页面加载失败，请检查网络或代理设置` : '页面加载失败，请检查网络或代理设置后重试';
 }
 
+function shouldForceNetworkErrorPage(error) {
+  // 明确的网络/代理失败码：直接强制展示网络异常页，避免落到 chrome-error 空白
+  const code = String(error && (error.code || error.errno) || '').trim();
+  return code === 'ERR_TUNNEL_CONNECTION_FAILED' ||
+    code === 'ERR_PROXY_CONNECTION_FAILED' ||
+    code === 'ERR_TIMED_OUT' ||
+    code === 'ERR_CONNECTION_TIMED_OUT' ||
+    code === 'ERR_CONNECTION_CLOSED' ||
+    code === 'ERR_NAME_NOT_RESOLVED' ||
+    code === '-111' ||
+    code === '-100';
+}
+
 // ERR_ABORTED 时检查重定向后页面是否已成功加载 新增by 20260610
 async function tryRecoverLoadAfterAbort(view, { Log, requestedUrl }) {
   const stableUrl = await waitForStablePageUrl(view.webContents);
@@ -177,12 +190,13 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
   const sessionHomeUrl = String(homeUrl || url || '');
   if (view && !view.webContents.isDestroyed()) {
     view.__chat365_platform_url = sessionHomeUrl;
-    view.webContents.__chat365HasStablePage = false;
+    view.webContents.__chat365HasStablePage = false; // 每次 loadURL 前清理稳定标记，避免复用旧状态影响错误页判断
   }
   try {
     await loadUrlAfterExtensionsReady(view, url);
   } catch (error) {
     const code = error && (error.code || error.errno);
+    const forceNetworkErrorPage = shouldForceNetworkErrorPage(error); // 命中明确网络错误时，不走“保留旧页”逻辑
     if ((code === 'ERR_ABORTED' || code === -3) && !view.webContents.isDestroyed()) {
       const recoveredUrl = await tryRecoverLoadAfterAbort(view, { Log, requestedUrl: url });
       if (recoveredUrl) {
@@ -204,7 +218,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
           Log.info(`会话加载失败，已从错误页恢复旧视图 cardId=${cardId} previousUrl=${previousUrl}`);
         }
       }
-      shouldDestroyView = !restoredOldPage && (isBrokenPageUrl(view.webContents.getURL()) || !hadUsablePageBefore);
+      shouldDestroyView = forceNetworkErrorPage || (!restoredOldPage && (isBrokenPageUrl(view.webContents.getURL()) || !hadUsablePageBefore));
       if (!shouldDestroyView && Log) {
         Log.info(`会话加载失败但保留原视图 cardId=${cardId} currentUrl=${view.webContents.getURL()}`);
       }
@@ -262,7 +276,7 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
     return { ok: false, message: '页面加载失败，请检查网络或代理设置后重试', errorPageShown };
   }
   return { ok: true, url: currentUrl };
-}
+}//end loadUrlAfterExtensionsReady
 
 async function findCardWithPlatformFallback(app, { cardId, platform, accountId }) {
   const query = { card_id: cardId, platform, account_id: accountId };

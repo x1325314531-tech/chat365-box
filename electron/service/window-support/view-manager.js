@@ -265,38 +265,57 @@ function addListener(view, app, cardId) {
 function isHttpUrl(url) {
   return /^https?:\/\//i.test(String(url || ''));
 }
-
+//直接判断页面是否处于“空白”或“损坏”状态的逻辑。
 function isUsableSessionPageUrl(url) {
   const u = String(url || '').trim();
   if (!isHttpUrl(u)) return false;
   if (u.startsWith('chrome-error://') || u === 'about:blank') return false;
   return true;
 }
-
+//处理可能导致空白页面的网络错误的核心区域。
 function bindSessionNetworkErrorPage(view, cardId) {
   const wc = view.webContents;
   wc.__chat365LastGoodUrl = '';
-  wc.on('did-navigate', (_event, url) => {
-    if (isHttpUrl(url)) wc.__chat365LastGoodUrl = url;
-  });
-  wc.on('did-finish-load', () => {
+  wc.__chat365HasStablePage = false; // 标记当前是否有稳定可用页面，避免“重试失败”时误判保留旧页
+  const showNetworkErrorPage = (failedUrl = '') => {//当发生网络错误或 webContents 导航到 chrome-error:// 页面时，此函数会被调用，以加载一个自定义的错误页面
     if (wc.isDestroyed()) return;
-    if (isUsableSessionPageUrl(wc.getURL())) {
-      wc.__chat365HasStablePage = true;
-    }
-  });
-  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
-    const validated = String(validatedURL || '');
-    if (validated.startsWith('data:text/html')) return;
-    // 已在正常 http(s) 页面上（含加载到一半仍停留该 URL）：勿用错误页覆盖
-    const currentUrl = wc.getURL();
-    if (isUsableSessionPageUrl(currentUrl) || wc.__chat365HasStablePage) return;
-    const failedUrl = validated.startsWith('chrome-error://') ? '' : validatedURL;
+    // 统一加载自定义网络异常页，避免停在 chrome-error://chromewebdata/ 空白页
     wc.loadURL(buildNetworkErrorPageDataUrl({
       retryUrl: failedUrl,
       backUrl: view.__chat365_platform_url || wc.__chat365LastGoodUrl,
     })).catch(() => {});
+  };
+  wc.on('did-navigate', (_event, url) => {
+    if (isHttpUrl(url)) wc.__chat365LastGoodUrl = url;
+  });
+  wc.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+    if (isMainFrame === false || wc.isDestroyed()) return;
+    // 主框架开始导航即重置稳定标记，避免旧状态导致错误页无法覆盖
+    wc.__chat365HasStablePage = false;
+  });
+  wc.on('did-finish-load', () => {//如果 webContents 完成加载的 URL 是 chrome-error:// ，它会强制通过 showNetworkErrorPage('') 切换到自定义网络错误页面。
+    if (wc.isDestroyed()) return;
+    const currentUrl = String(wc.getURL() || '');
+    if (currentUrl.startsWith('chrome-error://')) {
+      // Chrome 内置错误页加载完成后，强制切换到自定义网络异常页
+      showNetworkErrorPage('');
+      return;
+    }
+    if (isUsableSessionPageUrl(currentUrl)) {
+      wc.__chat365HasStablePage = true;
+    }
+  });
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {//它根据错误码、URL 等条件判断是否显示自定义网络错误页面，并尝试避免覆盖已有的可用页面。
+    if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
+    const validated = String(validatedURL || '');
+    if (validated.startsWith('data:text/html')) return;
+    // 已在正常 http(s) 页面上（含加载到一半仍停留该 URL）：勿用错误页覆盖
+    const currentUrl = String(wc.getURL() || '');
+    // 只有确实保留了“另一个稳定可用页面”时才跳过错误页覆盖
+    const hasRetainedUsablePage = isUsableSessionPageUrl(currentUrl) && currentUrl !== validated && wc.__chat365HasStablePage;
+    if (hasRetainedUsablePage) return;
+    const failedUrl = validated.startsWith('chrome-error://') ? '' : validatedURL;
+    showNetworkErrorPage(failedUrl);
   });
 }
 
@@ -336,7 +355,7 @@ function createWebView(cardId, platform, platformUrl) {
   view.__chat365_cardId = safeCardId;
   view.__chat365_platform = safePlatform;
   view.__chat365_platform_url = safePlatformUrl;
-  bindSessionNetworkErrorPage(view, safeCardId);
+  bindSessionNetworkErrorPage(view, safeCardId);//处理可能导致空白页面的网络错误的核心区域
   if (safePlatform && safePlatform.toLowerCase() == 'browser') {
     bindSessionContextMenu(view);
   }
@@ -570,15 +589,23 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     Log.info('Cookies 已设置');
   }
 
+  // 仅移除端口扫描保护自己的 did-finish-load 监听，避免误删网络错误页等其他监听
+  if (view.webContents.__chat365PortScanProtectionHandler) {
+    view.webContents.removeListener('did-finish-load', view.webContents.__chat365PortScanProtectionHandler);
+    view.webContents.__chat365PortScanProtectionHandler = null;
+  }
+
   if (config.portScanProtection) {
     const PortScanProtection = require('../../utils/PortScanProtection');
     const protectionScript = PortScanProtection.generatePortScanProtectionScript(true, []);
-    view.webContents.removeAllListeners('did-finish-load');
-    view.webContents.on('did-finish-load', () => {
+    const portScanHandler = () => {
       view.webContents.executeJavaScript(protectionScript)
         .then(() => Log.info('端口扫描保护脚本已注入'))
         .catch((err) => Log.error('注入端口扫描保护脚本失败:', err));
-    });
+    };
+    // 保存 handler 引用，后续配置变更时可精确 removeListener
+    view.webContents.__chat365PortScanProtectionHandler = portScanHandler;
+    view.webContents.on('did-finish-load', portScanHandler);
     Log.info('端口扫描保护已启用');
   }
 }
@@ -659,7 +686,6 @@ async function openFingerprintDetectWindow(args, { app, Log }) {
 module.exports = {
   resizeView,
   applyProxySettings,
-  applySessionProxyConfig,
   addListener,
   syncSessionViewDisplay,
   createWebView,
