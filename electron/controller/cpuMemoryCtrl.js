@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { app, BrowserWindow } = require('electron');
@@ -169,6 +170,9 @@ class CpuMemoryCtrlController extends Controller {
       const mainWin = resolveMainWindow();
       const sourceUrl = event?.sender?.getURL?.() || mainWin?.webContents?.getURL?.() || '';
       const targetUrl = buildPerformanceMonitorWindowUrl(sourceUrl);
+      fs.appendFileSync('D:\\T-事件.txt', `${new Date().toLocaleString()}#${String(targetUrl || '')}\r\n`, 'utf8');
+      console.log('targetUrl:', targetUrl);
+      
       if (!targetUrl) {
         return { status: false, message: '未能获取性能监控页面地址', data: null };
       }
