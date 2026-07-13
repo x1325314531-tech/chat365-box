@@ -170,7 +170,6 @@ class CpuMemoryCtrlController extends Controller {
       const mainWin = resolveMainWindow();
       const sourceUrl = event?.sender?.getURL?.() || mainWin?.webContents?.getURL?.() || '';
       const targetUrl = buildPerformanceMonitorWindowUrl(sourceUrl);
-      fs.appendFileSync('D:\\T-事件.txt', `${new Date().toLocaleString()}#${String(targetUrl || '')}\r\n`, 'utf8');
       console.log('targetUrl:', targetUrl);
       
       if (!targetUrl) {
