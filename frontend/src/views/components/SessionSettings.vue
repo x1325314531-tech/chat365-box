@@ -278,10 +278,13 @@ function isMultiLineTimeoutMessage(msg) {
 function formatMultiLineIpGeoFailure(res, isTimeout) {
   const reason = res && res.message ? res.message : '未知';
   const sec = res && res.elapsedSec != null ? res.elapsedSec : '0.0';
-  if (isTimeout) {
-    return `❌ 获取超时，请重试！原因：【${reason}】（用时${sec}秒）`;
-  }
-  return `❌ 获取失败！原因：【${reason}】（用时${sec}秒）`;
+  // if (isTimeout) {
+  //   return `❌ 获取超时，请重试！原因：【${reason}】（用时${sec}秒）`;
+  // }
+  return `❌ 检测失败！用时${sec}秒！建议如下：
+1.请检查代理IP、协议、端口、账号、密码等是否正确，再重试。
+2.如有开启VPN，请开启系统代理和虚拟网卡。
+3.如有开启VPN，请确保VPN节点能访问代理服务器，可尝试切换VPN节点。`;
 }
 
 const normalizeBrowserUrl = (rawUrl) => {
