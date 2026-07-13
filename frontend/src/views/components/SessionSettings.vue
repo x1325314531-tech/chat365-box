@@ -33,7 +33,7 @@ const configForm = reactive({
   sessionId:'',
   cardId: '',
   name: '',
-  fingerprintSwitch: false,
+  fingerprintSwitch:  true,
   browser: t('session.config.browserChrome'),
   os: 'Windows',
   userAgent: '',
@@ -720,7 +720,7 @@ const applyCardConfigToForm = (configData = {}) => {
   configForm.username = configData.proxy_username || '';
   configForm.password = configData.proxy_password || '';
 
-  configForm.fingerprintSwitch = toBoolean(configData.fingerprint_switch, false);
+  configForm.fingerprintSwitch = toBoolean(configData.fingerprint_switch, true);
   configForm.browser = configData.browser || t('session.config.browserChrome');
   configForm.os = configData.os || 'Windows';
   configForm.userAgent = configData.user_agent || '';
@@ -911,7 +911,7 @@ const fetchConfig = async () => {
     Object.keys(configForm).forEach(key => {
       if (key === 'proxyStatus') configForm[key] = 'false';
       else if (key === 'proxy') configForm[key] = 'noProxy';
-      else if (key === 'fingerprintSwitch') configForm[key] = false;
+      else if (key === 'fingerprintSwitch') configForm[key] = true;
       else if (key === 'geolocationCustom') configForm[key] = true;
       else if (key === 'doNotTrack') configForm[key] = false;
       else if (key === 'portScanProtection') configForm[key] = true;
@@ -924,7 +924,7 @@ const fetchConfig = async () => {
     
     configForm.cardId = nanoid();
     // Use detected OS as default
-    configForm.fingerprintSwitch = false;
+    configForm.fingerprintSwitch = true;
     configForm.os = currentOS.value;
     configForm.webglMetadata ='自定义';
     configForm.webgpu = '基于WebGL';
