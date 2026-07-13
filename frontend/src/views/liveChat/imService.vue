@@ -417,7 +417,7 @@ const handleRevoke = async () => {
       idbUpsertMessage(activeSession.value.id, contextMenuMsg.value);
       closeContextMenu();
     } catch(e) {
-      ElMessage.error('撤回失败');
+      // ElMessage.error('撤回失败');
     }
   }).catch(() => {
     closeContextMenu();

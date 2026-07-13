@@ -142,7 +142,16 @@
               <span class="sender">{{ getSenderName(item) }} <span class="is-revoke-text" v-if="isRevokedMessage(item)">已撤回</span> </span>
               <span class="time">{{ formatTime(item.createTime || item.sendTime || item.time) }}</span>
             </div>
-            <div class="content" :class="{ 'is-revoked': isRevokedMessage(item) }" v-if="isTextMessage(item)">{{ getContent(item) || '[空消息]' }}</div>
+            <div class="content" :class="{ 'is-revoked': isRevokedMessage(item) }" v-if="isTextMessage(item)">
+              <template v-if="getContent(item)">
+                <span
+                  v-for="(part, index) in getHighlightedContentParts(item)"
+                  :key="index"
+                  :class="{ 'search-keyword-highlight': part.highlighted }"
+                >{{ part.text }}</span>
+              </template>
+              <template v-else>[空消息]</template>
+            </div>
             <div class="content media-content image-content" v-else-if="isImageMessage(item)" @click.stop>
               <el-image
                 v-if="getMediaUrl(item)"
@@ -203,7 +212,16 @@
             </div>
               <span v-else class="media-empty">文件加载失败</span>
             </div>
-            <div class="content" :class="{ 'is-revoked': isRevokedMessage(item) }" v-else>{{ getContent(item) || '[空消息]' }}</div>
+            <div class="content" :class="{ 'is-revoked': isRevokedMessage(item) }" v-else>
+              <template v-if="getContent(item)">
+                <span
+                  v-for="(part, index) in getHighlightedContentParts(item)"
+                  :key="index"
+                  :class="{ 'search-keyword-highlight': part.highlighted }"
+                >{{ part.text }}</span>
+              </template>
+              <template v-else>[空消息]</template>
+            </div>
             <div class="meta">
               <span class="tag tag-type">{{ getMessageTypeLabel(item.messageType) }}</span>
               <span class="tag tag-source">{{ getSourceLabel(item) }}</span>
@@ -484,6 +502,43 @@ const confirmDatePicker = () => {
 // 获取消息内容
 const getContent = (item) =>
   String(item?.content || item?.message || item?.text || item?.translatedContent || '').trim();
+
+const getHighlightedContentParts = (item) => {
+  const text = getContent(item);
+  const keyword = String(filters.content || '').trim();
+  if (!text || !keyword) return [{ text, highlighted: false }];
+
+  const lowerText = text.toLowerCase();
+  const lowerKeyword = keyword.toLowerCase();
+  const parts = [];
+  let startIndex = 0;
+  let matchIndex = lowerText.indexOf(lowerKeyword, startIndex);
+
+  while (matchIndex !== -1) {
+    if (matchIndex > startIndex) {
+      parts.push({
+        text: text.slice(startIndex, matchIndex),
+        highlighted: false,
+      });
+    }
+    const endIndex = matchIndex + keyword.length;
+    parts.push({
+      text: text.slice(matchIndex, endIndex),
+      highlighted: true,
+    });
+    startIndex = endIndex;
+    matchIndex = lowerText.indexOf(lowerKeyword, startIndex);
+  }
+
+  if (startIndex < text.length) {
+    parts.push({
+      text: text.slice(startIndex),
+      highlighted: false,
+    });
+  }
+
+  return parts;
+};
 
 // 获取消息类型
 const getMessageType = (item) => String(item?.messageType ?? '').trim();
@@ -1623,6 +1678,11 @@ const getAvatarStyle = (msg) => ({
   text-decoration: line-through;
   text-decoration-thickness: 1px;
   opacity: 0.86;
+}
+
+.search-keyword-highlight {
+  color: #16a34a;
+  font-weight: 600;
 }
 
 .media-content {
