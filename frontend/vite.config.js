@@ -28,8 +28,8 @@ export default defineConfig(({ command, mode }) => {
       proxy: {
         '/box': {
           // 本地联调：与本机/局域网后端一致（无后端时请改为可访问的 API 根地址）
-          //target: 'http://192.168.3.18:38080/box',
-          target: 'https://chat365.cc/api/box',   
+          // target: 'http://192.168.3.18:38080/box',
+           target: 'https://chat365.cc/api/box',
           changeOrigin: true,
           ws: true,
           rewrite: (path) => path.replace(/^\/box/, ''),
@@ -61,7 +61,7 @@ export default defineConfig(({ command, mode }) => {
           drop_debugger: true,
         },
       },
-      // 定义 Rollup 打包的多个入口文件，包括主应用和性能监控独立页面。input是 Rollup 的一个核心选项，用于定义应用程序的入口点（或称为“输入”）。
+      // 定义 Rollup 打包的多个入口文件，包括主应用和性能监控独立页面。
       // 这个 rollupOptions.input 配置告诉 Vite 构建两个独立的“应用程序”或“页面”
       rollupOptions: {
         input: {
@@ -72,4 +72,5 @@ export default defineConfig(({ command, mode }) => {
     },
   }
 })
+
 
