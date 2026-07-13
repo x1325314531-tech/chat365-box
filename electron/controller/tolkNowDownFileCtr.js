@@ -2,6 +2,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const { app, ipcMain, shell } = require('electron');
+const { logger: Log } = require('ee-core/log');
 const { Controller } = require('../lib/framework');
 
 function sanitizeDownloadFileName(fileName) {
@@ -27,7 +29,7 @@ class TolkNowDownFileCtrController extends Controller {
     super(ctx);
   }
 
-  static registerIpc({ ipcMain, app, Log } = {}) {
+  static registerIpc() {
     if (!ipcMain || !app) return;
     if (ipcMain.__chat365DownloadChatFileRegistered) return;
     ipcMain.__chat365DownloadChatFileRegistered = true;
@@ -76,9 +78,21 @@ class TolkNowDownFileCtrController extends Controller {
       });
     });
 
+    ipcMain.handle('open-downloaded-file-folder', async (_event, payload = {}) => {
+      const filePath = String(payload?.filePath || '').trim();
+      if (!filePath) return { success: false, error: 'File path is empty' };
+      try {
+        shell.showItemInFolder(filePath);
+        return { success: true };
+      } catch (err) {
+        return { success: false, error: err?.message || String(err) };
+      }
+    });
+
     Log?.info?.('[tolkNowDownFileCtr] download-chat-file IPC registered');
   }
 }
 
+TolkNowDownFileCtrController.registerIpc();
 TolkNowDownFileCtrController.toString = () => '[class TolkNowDownFileCtrController]';
 module.exports = TolkNowDownFileCtrController;
