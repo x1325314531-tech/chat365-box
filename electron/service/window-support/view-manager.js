@@ -29,6 +29,34 @@ const {
   bindSessionPageScripts,
   mountMinimalSessionUserAgent,
 } = require('../../utils/userAgentWorkerPreload');
+
+// 清理旧代理认证监听，避免多次保存/刷新后 login handler 叠加。by 20260713
+function clearProxyAuthHandler(webContents) {
+  if (!webContents || !webContents.__chat365ProxyAuthHandler) return;
+  webContents.removeListener('login', webContents.__chat365ProxyAuthHandler);
+  webContents.__chat365ProxyAuthHandler = null;
+}
+
+// 代理配置变更后刷新 Chromium 连接池，避免继续复用旧代理连接/DNS/socket。by 20260713
+async function closeSessionConnections(webContents, Log, reason) {
+  const currentSession = webContents && webContents.session;
+  if (!currentSession || typeof currentSession.closeAllConnections !== 'function') return;
+  try {
+    await currentSession.closeAllConnections();
+    Log.info(`[Proxy] 已刷新会话连接池: ${reason}`);
+  } catch (error) {
+    Log.warn(`[Proxy] 刷新会话连接池失败: ${error.message}`);
+  }
+}
+
+// 统一设置 Electron 会话代理，并在设置完成后关闭旧连接。by 20260713
+async function setSessionProxy(webContents, proxyOptions, Log, message) {
+  await webContents.session.setProxy(proxyOptions, () => {
+    if (message) Log.info(message);
+  });
+  await closeSessionConnections(webContents, Log, message || '代理设置变更');
+}
+
 function resizeView(mainWin, view, layout = {}) {
   if (!(mainWin && view)) {
     return;
@@ -62,14 +90,17 @@ async function applyProxySettings(webContents, config, Log) {
 
   if (!config) {
     Log.info('当前会话未提供代理config，删除现有的代理设置');
+    // 切回系统代理前先移除旧认证监听，防止后续页面认证被误拦截。by 20260713
+    clearProxyAuthHandler(webContents);
     if (webContents._twoLevelProxyCtx) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
-    await webContents.session.setProxy({ proxyRules: '', mode: 'system' }, () => {
-      Log.info('代理设置已删除');
-    });
+    await setSessionProxy(webContents, { proxyRules: '', mode: 'system' }, Log, '代理设置已删除');
     return;
   }
+
+  // 每次重新应用代理都先清理旧认证监听，后面按最新账号密码重新绑定。by 20260713
+  clearProxyAuthHandler(webContents);
 
   const requiredFields = ['proxyType', 'host', 'port'];
   for (const field of requiredFields) {
@@ -78,9 +109,8 @@ async function applyProxySettings(webContents, config, Log) {
       if (webContents._twoLevelProxyCtx) {
         gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
       }
-      webContents.session.setProxy({ proxyRules: '' }, () => {
-        Log.info('代理设置已删除');
-      });
+      // 配置无效时清空代理并刷新连接，避免残留旧代理继续生效。by 20260713
+      await setSessionProxy(webContents, { proxyRules: '' }, Log, '代理设置已删除');
       return;
     }
   }
@@ -91,17 +121,18 @@ async function applyProxySettings(webContents, config, Log) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
     Log.info('配置代理：direct://');
-    await webContents.session.setProxy({ proxyRules: 'direct://' }, () => {
-      Log.info('代理设置为: direct://');
-    });
+    await setSessionProxy(webContents, { proxyRules: 'direct://' }, Log, '代理设置为: direct://');
     return;
   }
 
   let proxyConfig = '';
   switch (config.proxyType) {
     case 'http':
-    case 'https':
       proxyConfig = `http://${config.host}:${config.port}`;
+      break;
+    case 'https':
+      // HTTPS 代理服务器按 https:// 传给 Electron，保持与检测链路语义一致。by 20260713
+      proxyConfig = `https://${config.host}:${config.port}`;
       break;
     case 'socks4':
       proxyConfig = `socks4://${config.host}:${config.port}`;
@@ -137,7 +168,9 @@ async function applyProxySettings(webContents, config, Log) {
           customProxyNodeUrl,
           20000
         );
+        Log.info(`[ProxyDebug] localProxyUrl from gost_ensureGostProxyChain: ${localProxyUrl}`);
         const localProxyRules = gost_toElectronProxyRulesFromUrl(localProxyUrl);
+        Log.info(`[ProxyDebug] localProxyRules from gost_toElectronProxyRulesFromUrl: ${localProxyRules}`);
         if (localProxyRules) {
           appliedProxyRules = localProxyRules;//应用的gost代理规则
           isTwoLevelProxyApplied = true;
@@ -154,19 +187,22 @@ async function applyProxySettings(webContents, config, Log) {
     gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
   }
 
+  Log.info('[ProxyDebug] Final appliedProxyRules:', appliedProxyRules, '; isTwoLevelProxyApplied:', isTwoLevelProxyApplied);
   Log.info('配置代理：', appliedProxyRules);
-  await webContents.session.setProxy({ proxyRules: appliedProxyRules }, () => {
-    Log.info(`代理设置为: ${appliedProxyRules}`);
-  });
+  // setProxy 后立即关闭旧连接，确保新导航使用最新代理规则。by 20260713
+  await setSessionProxy(webContents, { proxyRules: appliedProxyRules }, Log, `代理设置为: ${appliedProxyRules}`);
 
   if (!isTwoLevelProxyApplied && config.username && config.password) {
-    webContents.on('login', (event, request, authInfo, callback) => {
-      event.preventDefault();
+    // 只处理当前代理的认证请求，不拦截网页自身的 HTTP Basic 登录。by 20260713
+    const proxyAuthHandler = (event, request, authInfo, callback) => {
       if (authInfo.isProxy && authInfo.host === config.host && authInfo.port === Number(config.port)) {
+        event.preventDefault();
         Log.info('提供代理凭据');
         callback(config.username, config.password);
       }
-    });
+    };
+    webContents.__chat365ProxyAuthHandler = proxyAuthHandler;
+    webContents.on('login', proxyAuthHandler);
   } else {
     Log.info('代理配置中没有提供用户名和密码，跳过身份验证配置');
   }
