@@ -275,16 +275,25 @@ function isMultiLineTimeoutMessage(msg) {
     /超时/.test(String(msg || ''))
   );
 }
-function formatMultiLineIpGeoFailure(res, isTimeout) {
-  const reason = res && res.message ? res.message : '未知';
+function formatNetworkIpGeoFailure(res, kind) {
   const sec = res && res.elapsedSec != null ? res.elapsedSec : '0.0';
-  // if (isTimeout) {
-  //   return `❌ 获取超时，请重试！原因：【${reason}】（用时${sec}秒）`;
-  // }
-  return `❌ 检测失败！用时${sec}秒！建议如下：
+  const isTimeout = isMultiLineTimeoutMessage(res && res.message);
+  if (kind === 'proxy') {
+    const title = isTimeout
+      ? `❌ 连接超时！用时${sec}秒！建议如下：`
+      : `❌ 检测失败！用时${sec}秒！建议如下：`;
+    return `${title}
 1.请检查代理IP、协议、端口、账号、密码等是否正确，再重试。
-2.如有开启VPN，请开启系统代理和虚拟网卡。
-3.如有开启VPN，请确保VPN节点能访问代理服务器，可尝试切换VPN节点。`;
+2.如已开启VPN，请开启系统代理和虚拟网卡。
+3.如已开启VPN，请确保VPN网络能访问代理IP，可尝试切换VPN节点，再重试。`;
+  }
+  const title = isTimeout
+    ? `❌ 连接超时！用时${sec}秒！建议如下：`
+    : `❌ 检测失败！用时${sec}秒！建议如下：`;
+  return `${title}
+1.请检查本机网络是否正常，再重试。
+2.如已开启VPN，请开启系统代理和虚拟网卡。
+3.如已开启VPN，可尝试切换VPN节点后再重试。`;
 }
 
 const normalizeBrowserUrl = (rawUrl) => {
@@ -486,17 +495,15 @@ async function runMultiLineIpGeo() {
       networkCheckResultText.value = formatMultiLineIpGeoSuccess(res);
       return;
     }
-    const timeout = isMultiLineTimeoutMessage(res && res.message);
-    networkCheckResultText.value = formatMultiLineIpGeoFailure(res, timeout);
+    networkCheckResultText.value = formatNetworkIpGeoFailure(res, 'proxy');
   } catch (e) {
     if (isProbeStale(epoch)) {
       return;
     }
     const reason = e && e.message ? e.message : String(e);
-    const timeout = isMultiLineTimeoutMessage(reason);
-    networkCheckResultText.value = formatMultiLineIpGeoFailure(
+    networkCheckResultText.value = formatNetworkIpGeoFailure(
       { message: reason, elapsedSec: '0.0' },
-      timeout,
+      'proxy',
     );
   } finally {
     if (!isProbeStale(epoch)) {
@@ -522,17 +529,15 @@ async function runCurrentNetworkInfo() {
       networkCheckResultText.value = formatMultiLineIpGeoSuccess(res);
       return;
     }
-    const timeout = isMultiLineTimeoutMessage(res && res.message);
-    networkCheckResultText.value = formatMultiLineIpGeoFailure(res, timeout);
+    networkCheckResultText.value = formatNetworkIpGeoFailure(res, 'direct');
   } catch (e) {
     if (isProbeStale(epoch)) {
       return;
     }
     const reason = e && e.message ? e.message : String(e);
-    const timeout = isMultiLineTimeoutMessage(reason);
-    networkCheckResultText.value = formatMultiLineIpGeoFailure(
+    networkCheckResultText.value = formatNetworkIpGeoFailure(
       { message: reason, elapsedSec: '0.0' },
-      timeout,
+      'direct',
     );
   } finally {
     if (!isProbeStale(epoch)) {
