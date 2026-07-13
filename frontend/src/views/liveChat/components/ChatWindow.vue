@@ -199,7 +199,10 @@
                     <span class="file-type-icon" aria-hidden="true">
                       <el-icon><Paperclip /></el-icon>
                     </span>
-                    <span class="file-name" :title="getMessageMeta(msg).fileExtName">{{ getMessageMeta(msg).fileName }}</span>
+                    <span class="file-name" :title="getMessageMeta(msg).fileFullName">
+                      <span class="file-name-main">{{ getMessageMeta(msg).fileName }}</span>
+                      <span class="file-name-ext">{{ getMessageMeta(msg).fileExtName }}</span>
+                    </span>
                   </div>
                   <el-button
                     link
@@ -483,8 +486,8 @@
 </template>
 
 <script setup>
-import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch, h } from 'vue';
+import { ElMessage, ElNotification } from 'element-plus';
 import { Refresh, Loading, Picture, FolderAdd, Microphone, VideoCamera, Paperclip, Download } from '@element-plus/icons-vue';
 import { Picker, EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
@@ -609,6 +612,15 @@ const getmaskedName=(name) => {
   if (baseName.length <= 14) return `${baseName}${ext}`;
   return `${baseName.slice(0, 8)}******${baseName.slice(-6)}${ext}`;
 }
+
+const getMaskedFileNameParts = (name) => {
+  const fileName = String(name || '');
+  const extMatch = fileName.match(/(\.[^./\\]+)$/);
+  const ext = extMatch ? extMatch[1] : '';
+  const baseName = ext ? fileName.slice(0, -ext.length) : fileName;
+  const displayBaseName = baseName.length <= 10 ? baseName : `${baseName.slice(0, 18)}...`;
+  return { displayBaseName, ext, fullName: fileName };
+};
 const downloadChatFileByLink = (msg, url) => {
   const link = document.createElement('a');
   link.href = url;
@@ -617,6 +629,41 @@ const downloadChatFileByLink = (msg, url) => {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+};
+
+const openDownloadedFileFolder = async (filePath) => {
+  if (!filePath || !ipc?.invoke) return;
+  try {
+    await ipc.invoke('open-downloaded-file-folder', { filePath });
+  } catch (error) {
+    console.warn('[ChatWindow] open downloaded file folder failed:', error);
+  }
+};
+
+const showDownloadCompleteNotification = (filePath) => {
+  let notification = null;
+  notification = ElNotification({
+    title: '文件下载完成',
+    type: 'success',
+    duration: 6000,
+    message: h('div', { class: 'download-complete-notification' }, [
+      h('div', { class: 'download-complete-desc' }, '已保存到“下载”文件夹'),
+      filePath
+        ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'download-complete-open-btn',
+            onClick: () => {
+              openDownloadedFileFolder(filePath);
+              notification?.close?.();
+            },
+          },
+          '打开文件夹'
+        )
+        : null,
+    ]),
+  });
 };
 
 const downloadChatFile = async (msg) => {
@@ -630,7 +677,7 @@ const downloadChatFile = async (msg) => {
     try {
       const res = await ipc.invoke('download-chat-file', { url, fileName });
       if (res?.success) {
-        ElMessage.success(res?.filePath ? `文件下载完成，已保存到：${res.filePath}` : '文件下载完成');
+        showDownloadCompleteNotification(res?.filePath);
         return;
       }
       console.warn('[ChatWindow] download-chat-file failed:', res?.error || res);
@@ -962,6 +1009,7 @@ const messageMetaMap = computed(() => {
     const avatarTitle = getMsgAvatarTitle(msg);
     const multipartServiceMessage = isMultipartServiceMessage(msg);
     const content = String(msg?.content || '');
+    const fileNameParts = getMaskedFileNameParts(getChatFileName(msg));
     map.set(msg, {
       key: msg?.id || msg?.tempId || msg?.contextId || `${msg?.createTime || ''}:${content}`,
       isSelf: selfMessage,
@@ -980,8 +1028,9 @@ const messageMetaMap = computed(() => {
       accountName: selfMessage ? '' : avatarTitle,
       originText: selfMessage ? msg?.translatedContent : content,
       previewSrcList: content ? [content] : [],
-      fileName: getmaskedName(getChatFileName(msg)),
-      fileExtName: getChatFileName(msg),
+      fileName: fileNameParts.displayBaseName,
+      fileExtName: fileNameParts.ext,
+      fileFullName: fileNameParts.fullName,
       revokeName: selfMessage ? (userInfo.value?.name || '我') : (activeSession.value?.remark || avatarTitle || '对方'),
       showStatus: Boolean(statusText),
       statusText,
@@ -1006,8 +1055,9 @@ const getMessageMeta = (msg) => messageMetaMap.value.get(msg) || {
   accountName: '',
   originText: msg?.content || '',
   previewSrcList: msg?.content ? [msg.content] : [],
-  fileName: getmaskedName(getChatFileName(msg)) ,
-  fileExtName: getChatFileName(msg),
+  fileName: getMaskedFileNameParts(getChatFileName(msg)).displayBaseName,
+  fileExtName: getMaskedFileNameParts(getChatFileName(msg)).ext,
+  fileFullName: getChatFileName(msg),
   revokeName: '',
   showStatus: false,
   statusText: '',
@@ -1538,12 +1588,27 @@ onBeforeUnmount(() => {
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info .file-name {
+  display: inline-flex;
+  align-items: center;
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
+  max-width: 100%;
   color: #111827;
   font-size: 14px;
   line-height: 20px;
+  white-space: nowrap;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info .file-name-main {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .file-content .file-info .file-name-ext {
+  flex: 0 0 auto;
+  margin-left: 2px;
   white-space: nowrap;
 }
 
@@ -1865,6 +1930,33 @@ onBeforeUnmount(() => {
 
 :global(.emoji-popover .emoji-mart-scroll) {
   height: 238px;
+}
+
+:global(.download-complete-notification) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+:global(.download-complete-desc) {
+  color: #606266;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+:global(.download-complete-open-btn) {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #409eff;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+:global(.download-complete-open-btn:hover) {
+  color: #66b1ff;
 }
 
 @keyframes record-pulse {
