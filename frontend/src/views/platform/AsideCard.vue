@@ -240,6 +240,12 @@ const sessionNetworkNotifOpts = {
   dedupeMs: 1000*10,//相同消息 dedupe 间隔时间
 };
 
+// 会话加载/刷新网络异常统一提示入口；当前错误页已提供重连操作，故暂时隐藏重复浮窗。by 20260714
+function showSessionNetworkNotification(message) {
+  if (!message) return;
+  // Notification.message({ message, ...sessionNetworkNotifOpts });
+}
+
 function sortSessionList(list) {
   return [...list].sort((a, b) => {
     const ao = Number(a.sort_order) || 0;
@@ -884,10 +890,10 @@ function setActiveStatus() {
     setCardPageLoading(activeCard, true, { source: 'user' });
     ipc.invoke(ipcApiRoute.selectSession, {cardId:activeCard.card_id, platform:props.title, accountId: accountId}).then(res => {
       if (!res?.status && res?.message) {
-        Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
+        showSessionNetworkNotification(res.message);
       }
     }).catch((error) => {
-      Notification.message({ message: error?.message || '恢复会话显示失败，请重试', ...sessionNetworkNotifOpts });
+      showSessionNetworkNotification(error?.message || '恢复会话显示失败，请重试');
     }).finally(() => {
       setCardPageLoading(activeCard, false);
     });
@@ -967,13 +973,10 @@ function selectCard(index, card) {
         accountId: accountId,
       }).then((res) => {
         if (!res?.status && res?.message) {
-          Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
+          showSessionNetworkNotification(res.message);
         }
       }).catch((error) => {
-        Notification.message({
-          message: error?.message || '恢复会话显示失败，请重试',
-          ...sessionNetworkNotifOpts,
-        });
+        showSessionNetworkNotification(error?.message || '恢复会话显示失败，请重试');
       });
       resolve();
       return;
@@ -996,7 +999,7 @@ function selectCard(index, card) {
         .then((res) => {
           setCardPageLoading(card, false);
           if (!res?.status && res?.message) {
-            Notification.message({ message: res.message, ...sessionNetworkNotifOpts });
+            showSessionNetworkNotification(res.message);
           }
           const isStale = requestId !== selectRequestSeq || latestSelectedCardId !== card.card_id;
           if (isStale) {
@@ -1019,7 +1022,7 @@ function selectCard(index, card) {
         .catch((error) => {
           console.error('选择卡片时出错:', error);
           setCardPageLoading(card, false);
-          Notification.message({ message: error?.message || '切换会话失败，请检查网络或代理后重试', ...sessionNetworkNotifOpts });
+          showSessionNetworkNotification(error?.message || '切换会话失败，请检查网络或代理后重试');
           resolve();
         });
   });
@@ -1081,12 +1084,12 @@ async function handleRefresh(card) {
         console.log('刷新成功：', res);
       } else {
         console.log('刷新失败：', res);
-        Notification.message({ message: res?.message || '刷新失败，请重试', ...sessionNetworkNotifOpts });
+        showSessionNetworkNotification(res?.message || '刷新失败，请重试');
       }
     })
     .catch((error) => {
       console.error('刷新会话时出错:', error);
-      Notification.message({ message: error?.message || '刷新会话失败，请检查网络或代理后重试', ...sessionNetworkNotifOpts });
+      showSessionNetworkNotification(error?.message || '刷新会话失败，请检查网络或代理后重试');
     })
     .finally(() => {
       setCardPageLoading(card, false);
