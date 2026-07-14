@@ -160,7 +160,7 @@
     let currentTimer = null;
     let unreadIdleTicks = 0;
     let currentIdleTicks = 0;
-    let currentState = { conversationId: '', historySignature: '' };
+    let currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
 
     const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
     const isPageVisible = () => document.visibilityState !== 'hidden' && !document.hidden;
@@ -217,6 +217,13 @@
         return '';
       }
     };
+    const getMessageSignature = (message) => {
+      try {
+        return message?.type && safeText(message?.content) ? JSON.stringify(message) : '';
+      } catch (_) {
+        return '';
+      }
+    };
     const emitAutoReply = (conversationId, history, source) => {
       ctx.ipc.send('script-guide-main-push', {
         action: 'persona-auto-reply-unread',
@@ -234,18 +241,27 @@
       if (!isPageVisible()) return false;
       const conversationId = safeText(ctx.getContent_ChatId_CurrentChat?.());
       if (!conversationId) {
-        currentState = { conversationId: '', historySignature: '' };
+        currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
         return false;
       }
       const previewHistory = getHistory(currentPreviewCount);
       const signature = getHistorySignature(previewHistory);
+      const latest = previewHistory[previewHistory.length - 1];
+      const latestMessageSignature = getMessageSignature(latest);
       if (currentState.conversationId !== conversationId) {
-        currentState = { conversationId, historySignature: signature };
+        currentState = { conversationId, historySignature: signature, latestMessageSignature };
         return true;
       }
       if (!previewHistory.length || !signature || currentState.historySignature === signature) return false;
+      const previousLatestMessageSignature = currentState.latestMessageSignature;
       currentState.historySignature = signature;
-      const latest = previewHistory[previewHistory.length - 1];
+      currentState.latestMessageSignature = latestMessageSignature;
+      if (
+        previousLatestMessageSignature &&
+        !previewHistory.some((item) => getMessageSignature(item) === previousLatestMessageSignature)
+      ) {
+        return true;
+      }
       if (latest?.type !== 'user' || !safeText(latest?.content)) return true;
       const history = getHistory(historyCount);
       if (!history.length) return true;
@@ -541,7 +557,7 @@
       unreadRunning = false;
       unreadIdleTicks = 0;
       currentIdleTicks = 0;
-      currentState = { conversationId: '', historySignature: '' };
+      currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
       if (ctx.scriptGuideAutoReply) ctx.scriptGuideAutoReply.started = false;
     };
     const start = () => {
