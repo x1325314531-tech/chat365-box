@@ -1,6 +1,6 @@
 'use strict';
 const ChromeExtensionService = require('../system/chrome-extension');
-const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
+const { loadNetworkErrorPage } = require('./network-error-page');
 const { syncSessionViewDisplay } = require('./view-manager');
 const {
   setUserSessionIntent,
@@ -227,11 +227,11 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
     if (shouldDestroyView && !view.webContents.isDestroyed()) {//destroyView(cardId);//之前设计是销毁webContentsView，现在统一显示！！
       // 原来：加载失败 → 销毁 WebContentsView=》destroyView(cardId);
       // 现在：加载失败 → 不直接销毁，改为在当前会话里加载统一的网络错误提示页
-      await view.webContents.loadURL(buildNetworkErrorPageDataUrl({
+      await loadNetworkErrorPage(view.webContents, {
         retryUrl: url,
         backUrl: sessionHomeUrl,
         message: failMessageFrom(error),
-      }));
+      });
       errorPageShown = true;
     }
     return { ok: false, message: failMessageFrom(error), error, errorPageShown };
@@ -266,11 +266,11 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
     }
     let errorPageShown = false;
     if (!view.webContents.isDestroyed()) {
-      await view.webContents.loadURL(buildNetworkErrorPageDataUrl({
+      await loadNetworkErrorPage(view.webContents, {
         retryUrl: url,
         backUrl: sessionHomeUrl,
         message: '页面加载失败，请检查网络或代理设置后重试',
-      }));
+      });
       errorPageShown = true;
     }
     return { ok: false, message: '页面加载失败，请检查网络或代理设置后重试', errorPageShown };

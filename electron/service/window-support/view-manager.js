@@ -7,7 +7,7 @@ const { BrowserWindow, WebContentsView } = require('electron');
 const { logger: Log } = require('ee-core/log');
 const { resolveMainWindow } = require('../../lib/main-window');
 const FingerprintProfile = require('../../utils/buildFingerprintProfile');
-const { buildNetworkErrorPageDataUrl } = require('./network-error-page');
+const { loadNetworkErrorPage, resetNetworkAutoRetry } = require('./network-error-page');
 const { bindSessionContextMenu } = require('./session-context-menu');
 const { isIntentCardId } = require('./user-session-intent');
 const {
@@ -206,7 +206,7 @@ async function applyProxySettings(webContents, config, Log) {
   } else {
     Log.info('代理配置中没有提供用户名和密码，跳过身份验证配置');
   }
-}
+}//end applyProxySettings
 
 async function applySessionProxyConfig(webContents, config, Log, logLabel = '') {
   const label = logLabel ? `${logLabel} ` : '';
@@ -313,21 +313,28 @@ function bindSessionNetworkErrorPage(view, cardId) {
   const wc = view.webContents;
   wc.__chat365LastGoodUrl = '';
   wc.__chat365HasStablePage = false; // 标记当前是否有稳定可用页面，避免“重试失败”时误判保留旧页
+  wc.__chat365MainFrameLoadFailed = false; // 主导航失败时不能把自动重连计数误清零。by 20260714
+  wc.__chat365ManualRetryInProgress = false; // 手动重试失败后禁止再次自动重连。by 20260714
   const showNetworkErrorPage = (failedUrl = '') => {//当发生网络错误或 webContents 导航到 chrome-error:// 页面时，此函数会被调用，以加载一个自定义的错误页面
     if (wc.isDestroyed()) return;
     // 统一加载自定义网络异常页，避免停在 chrome-error://chromewebdata/ 空白页
-    wc.loadURL(buildNetworkErrorPageDataUrl({
-      retryUrl: failedUrl,
+    loadNetworkErrorPage(wc, {
+      retryUrl: failedUrl || view.__chat365_platform_url || wc.__chat365LastGoodUrl,
       backUrl: view.__chat365_platform_url || wc.__chat365LastGoodUrl,
-    })).catch(() => {});
+    }).catch(() => {});
   };
   wc.on('did-navigate', (_event, url) => {
     if (isHttpUrl(url)) wc.__chat365LastGoodUrl = url;
   });
-  wc.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+  wc.on('did-start-navigation', (_event, url, _isInPlace, isMainFrame) => {
     if (isMainFrame === false || wc.isDestroyed()) return;
     // 主框架开始导航即重置稳定标记，避免旧状态导致错误页无法覆盖
     wc.__chat365HasStablePage = false;
+    if (isHttpUrl(url)) {
+      wc.__chat365MainFrameLoadFailed = false;
+      // 手动重试 URL 中的 hash 标记可能在 did-fail-load 被移除，故在导航开始时保存状态。by 20260714
+      wc.__chat365ManualRetryInProgress = String(url).includes('__chat365_manual_retry=1');
+    }
   });
   wc.on('did-finish-load', () => {//如果 webContents 完成加载的 URL 是 chrome-error:// ，它会强制通过 showNetworkErrorPage('') 切换到自定义网络错误页面。
     if (wc.isDestroyed()) return;
@@ -337,12 +344,15 @@ function bindSessionNetworkErrorPage(view, cardId) {
       showNetworkErrorPage('');
       return;
     }
-    if (isUsableSessionPageUrl(currentUrl)) {
+    if (isUsableSessionPageUrl(currentUrl) && !wc.__chat365MainFrameLoadFailed) {
       wc.__chat365HasStablePage = true;
+      resetNetworkAutoRetry(wc);
+      wc.__chat365ManualRetryInProgress = false;
     }
   });
   wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {//它根据错误码、URL 等条件判断是否显示自定义网络错误页面，并尝试避免覆盖已有的可用页面。
     if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
+    wc.__chat365MainFrameLoadFailed = true;
     const validated = String(validatedURL || '');
     if (validated.startsWith('data:text/html')) return;
     // 已在正常 http(s) 页面上（含加载到一半仍停留该 URL）：勿用错误页覆盖
