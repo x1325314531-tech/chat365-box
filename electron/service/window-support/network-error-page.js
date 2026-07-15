@@ -2,12 +2,19 @@
 
 // 生成会话内网络错误提示页，避免 chrome-error://chromewebdata/ 空白 新增by 20260611
 // 自动重连最大次数；修改此处即可调整默认次数，0 表示关闭自动重连。by 20260714
-const DEFAULT_AUTO_RETRY_MAX = 3;
+const DEFAULT_AUTO_RETRY_MAX = 6;
+// 从首次失败开始的自动重连总时间窗口；超过后恢复人工「重试」按钮。by 20260715
+const DEFAULT_AUTO_RETRY_WINDOW_MS = 60 * 1000;
 const MANUAL_RETRY_MARKER = '__chat365_manual_retry=1';
 
 function normalizeAutoRetryMax(value) {
   const max = Number.parseInt(String(value), 10);
   return Number.isFinite(max) ? Math.max(0, max) : DEFAULT_AUTO_RETRY_MAX;
+}
+
+function normalizeAutoRetryWindowMs(value) {
+  const ms = Number.parseInt(String(value), 10);
+  return Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_AUTO_RETRY_WINDOW_MS;
 }
 
 // 手动重试时在 URL hash 写入标记；hash 不会发送给平台服务器。by 20260714
@@ -28,12 +35,13 @@ function isManualRetryUrl(url) {
   return String(url || '').includes(MANUAL_RETRY_MARKER);
 }
 
-function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry }) {
+function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry, autoRetryDelayMs }) {
   const retryJson = JSON.stringify(String(retryUrl || ''));
   const manualRetryJson = JSON.stringify(buildManualRetryUrl(retryUrl));
   const backJson = JSON.stringify(String(backUrl || ''));
   const hasBackUrl = Boolean(String(backUrl || '').trim());
   const shouldAutoRetry = Boolean(autoRetry) && Boolean(String(retryUrl || '').trim());
+  const retryDelayMs = Math.max(0, Number(autoRetryDelayMs) || 0);
   const backButtonHtml = hasBackUrl ? '<button class="back" id="back">首页</button>' : '';
   const safeMessage2 = '';
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -53,13 +61,13 @@ function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry })
     <div class="networking" id="networking" hidden></div>
     <div class="actions" id="actions">${backButtonHtml}<button class="retry" id="retry">重试</button></div>
   </div></div><script>
-    const retryUrl=${retryJson}; const manualRetryUrl=${manualRetryJson}; const backUrl=${backJson}; const autoRetry=${shouldAutoRetry ? 'true' : 'false'};
+    const retryUrl=${retryJson}; const manualRetryUrl=${manualRetryJson}; const backUrl=${backJson}; const autoRetry=${shouldAutoRetry ? 'true' : 'false'}; const retryDelayMs=${retryDelayMs};
     const retryBtn = document.getElementById('retry');
     const actions = document.getElementById('actions');
     const networking = document.getElementById('networking');
     let restoreTimer = null;
     // 联网过程中用独立状态标签替代操作按钮，避免用户重复触发导航。by 20260714
-    const showNetworking = (text) => {
+    const showNetworking = (text, restoreDelayMs = 8000) => {
       actions.hidden = true;
       networking.hidden = false;
       networking.textContent = text;
@@ -68,7 +76,7 @@ function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry })
       restoreTimer = setTimeout(() => {
         networking.hidden = true;
         actions.hidden = false;
-      }, 8000);
+      }, restoreDelayMs);
     };
     const doRetry = (url, text) => {
       if (!url || retryBtn.disabled) return;
@@ -89,46 +97,64 @@ function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry })
     // 仅由主进程传入一次；再次失败时不再自动重试，按钮恢复为初始「重试」。by 20260714
     if (autoRetry) {
       retryBtn.disabled = true;
-      showNetworking('努力联网中...');
+      showNetworking('努力联网中，稍后自动重试...', retryDelayMs + 2000);
       setTimeout(() => {
         if (!document.body.contains(retryBtn)) return;
         location.href = retryUrl;
-      }, 450);
+      }, retryDelayMs);
     }
   </script></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
-// 统一控制每个 WebContents 的自动重连次数；达到上限后清零，错误页恢复初始按钮状态。by 20260714
-function loadNetworkErrorPage(webContents, { retryUrl, backUrl, message, maxRetries } = {}) {
+// 统一控制每个 WebContents 的自动重连次数与时间窗口；达到任一上限后恢复人工重试。by 20260715
+function loadNetworkErrorPage(webContents, { retryUrl, backUrl, message, maxRetries, retryWindowMs } = {}) {
   if (!webContents || webContents.isDestroyed()) return Promise.resolve();
 
   const max = normalizeAutoRetryMax(
     maxRetries === undefined ? process.env.CHAT365_NETWORK_AUTO_RETRY_MAX : maxRetries
   );
+  const windowMs = normalizeAutoRetryWindowMs(
+    retryWindowMs === undefined ? process.env.CHAT365_NETWORK_AUTO_RETRY_WINDOW_MS : retryWindowMs
+  );
   const attempts = Number(webContents.__chat365NetworkAutoRetryAttempts || 0);
+  const now = Date.now();
+  const startedAt = Number(webContents.__chat365NetworkAutoRetryStartedAt || 0) || now;
+  const elapsedMs = Math.max(0, now - startedAt);
   // 用户手动重试失败时不再触发自动重连，避免「重试」后重新循环显示自动重试。by 20260714
   const autoRetry = Boolean(String(retryUrl || '').trim()) &&
     !isManualRetryUrl(retryUrl) &&
     !webContents.__chat365ManualRetryInProgress &&
-    attempts < max;
+    attempts < max &&
+    elapsedMs < windowMs;
 
-  // 达到上限后保留计数，只恢复错误页的「重试」按钮；避免同一次失败的多个事件入口把计数清零后再次自动重连。by 20260714
+  // 在剩余时间内均分剩余次数，避免短时间连续重试造成代理或目标网站压力。by 20260715
+  const remainingAttempts = Math.max(1, max - attempts);
+  const remainingMs = Math.max(0, windowMs - elapsedMs);
+  const autoRetryDelayMs = autoRetry
+    ? Math.max(1000, Math.floor(remainingMs / remainingAttempts))
+    : 0;
+
+  // 达到次数或时间上限后保留状态，只恢复错误页的「重试」按钮，避免同一次失败事件重新自动重连。by 20260715
   // 只有平台页真正加载成功时，才通过 resetNetworkAutoRetry 清零并开启下一轮自动重连。
   if (autoRetry) {
     webContents.__chat365NetworkAutoRetryAttempts = attempts + 1;
+    webContents.__chat365NetworkAutoRetryStartedAt = startedAt;
   }
   return webContents.loadURL(buildNetworkErrorPageDataUrl({
     retryUrl,
     backUrl,
     message,
     autoRetry,
+    autoRetryDelayMs,
   }));
 }
 
 // 页面成功加载后重置次数，下一次独立网络故障可按配置再次自动重连。by 20260714
 function resetNetworkAutoRetry(webContents) {
-  if (webContents) webContents.__chat365NetworkAutoRetryAttempts = 0;
+  if (!webContents) return;
+  webContents.__chat365NetworkAutoRetryAttempts = 0;
+  webContents.__chat365NetworkAutoRetryStartedAt = 0;
 }
 
 module.exports = {
