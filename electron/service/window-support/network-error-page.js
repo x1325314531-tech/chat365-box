@@ -1,11 +1,14 @@
 'use strict';
 
 // 生成会话内网络错误提示页，避免 chrome-error://chromewebdata/ 空白 新增by 20260611
-// 自动重连最大次数；修改此处即可调整默认次数，0 表示关闭自动重连。by 20260714
+// 自动重连最大组数；每组依次执行「普通重试 → 网络恢复重试」。by 20260715
 const DEFAULT_AUTO_RETRY_MAX = 6;
 // 从首次失败开始的自动重连总时间窗口；超过后恢复人工「重试」按钮。by 20260715
 const DEFAULT_AUTO_RETRY_WINDOW_MS = 60 * 1000;
+const NORMAL_RETRY_DELAY_MS = 2000;
+const NETWORK_RECOVERY_RETRY_DELAY_MS = 2000;
 const MANUAL_RETRY_MARKER = '__chat365_manual_retry=1';
+const NETWORK_RECOVERY_RETRY_MARKER = '__chat365_network_recovery_retry=1';
 
 function normalizeAutoRetryMax(value) {
   const max = Number.parseInt(String(value), 10);
@@ -35,9 +38,27 @@ function isManualRetryUrl(url) {
   return String(url || '').includes(MANUAL_RETRY_MARKER);
 }
 
-function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry, autoRetryDelayMs }) {
+// 网络恢复标记仅供主进程拦截；hash 不会发送给平台服务器。by 20260715
+function buildNetworkRecoveryRetryUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    const target = new URL(raw);
+    if (target.hash.includes(NETWORK_RECOVERY_RETRY_MARKER)) return target.toString();
+    target.hash = `${target.hash || '#'}${target.hash ? '&' : ''}${NETWORK_RECOVERY_RETRY_MARKER}`;
+    return target.toString();
+  } catch (_) {
+    return raw;
+  }
+}
+
+function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry, autoRetryDelayMs, autoRetryNeedsRecovery }) {
   const retryJson = JSON.stringify(String(retryUrl || ''));
-  const manualRetryJson = JSON.stringify(buildManualRetryUrl(retryUrl));
+  // 人工点击也执行一次网络恢复，解决 VPN/系统代理刚恢复时旧连接池仍不可用的问题。by 20260715
+  const manualRetryJson = JSON.stringify(buildManualRetryUrl(buildNetworkRecoveryRetryUrl(retryUrl)));
+  const autoRetryJson = JSON.stringify(
+    autoRetryNeedsRecovery ? buildNetworkRecoveryRetryUrl(retryUrl) : String(retryUrl || '')
+  );
   const backJson = JSON.stringify(String(backUrl || ''));
   const hasBackUrl = Boolean(String(backUrl || '').trim());
   const shouldAutoRetry = Boolean(autoRetry) && Boolean(String(retryUrl || '').trim());
@@ -61,7 +82,7 @@ function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry, a
     <div class="networking" id="networking" hidden></div>
     <div class="actions" id="actions">${backButtonHtml}<button class="retry" id="retry">重试</button></div>
   </div></div><script>
-    const retryUrl=${retryJson}; const manualRetryUrl=${manualRetryJson}; const backUrl=${backJson}; const autoRetry=${shouldAutoRetry ? 'true' : 'false'}; const retryDelayMs=${retryDelayMs};
+    const retryUrl=${retryJson}; const manualRetryUrl=${manualRetryJson}; const autoRetryUrl=${autoRetryJson}; const backUrl=${backJson}; const autoRetry=${shouldAutoRetry ? 'true' : 'false'}; const retryDelayMs=${retryDelayMs}; const autoRetryNeedsRecovery=${autoRetryNeedsRecovery ? 'true' : 'false'};
     const retryBtn = document.getElementById('retry');
     const actions = document.getElementById('actions');
     const networking = document.getElementById('networking');
@@ -84,7 +105,7 @@ function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry, a
       showNetworking(text);
       location.href = url;
     };
-    retryBtn.onclick = () => doRetry(manualRetryUrl, '重试中...');
+    retryBtn.onclick = () => doRetry(manualRetryUrl, '正在刷新网络配置并重试...');
     const backBtn = document.getElementById('back');
     if (backBtn) {
       backBtn.onclick = () => {
@@ -97,21 +118,21 @@ function buildNetworkErrorPageDataUrl({ retryUrl, backUrl, message, autoRetry, a
     // 仅由主进程传入一次；再次失败时不再自动重试，按钮恢复为初始「重试」。by 20260714
     if (autoRetry) {
       retryBtn.disabled = true;
-      showNetworking('努力联网中，稍后自动重试...', retryDelayMs + 2000);
+      showNetworking(autoRetryNeedsRecovery ? '即将刷新网络配置并重试...' : '努力联网中，稍后自动重试...', retryDelayMs + 2000);
       setTimeout(() => {
         if (!document.body.contains(retryBtn)) return;
-        location.href = retryUrl;
+        location.href = autoRetryUrl;
       }, retryDelayMs);
     }
   </script></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
-// 统一控制每个 WebContents 的自动重连次数与时间窗口；达到任一上限后恢复人工重试。by 20260715
+// 统一控制每个 WebContents 的自动重连组数与时间窗口；达到任一上限后恢复人工重试。by 20260715
 function loadNetworkErrorPage(webContents, { retryUrl, backUrl, message, maxRetries, retryWindowMs } = {}) {
   if (!webContents || webContents.isDestroyed()) return Promise.resolve();
 
-  const max = normalizeAutoRetryMax(
+  const maxGroups = normalizeAutoRetryMax(
     maxRetries === undefined ? process.env.CHAT365_NETWORK_AUTO_RETRY_MAX : maxRetries
   );
   const windowMs = normalizeAutoRetryWindowMs(
@@ -121,21 +142,26 @@ function loadNetworkErrorPage(webContents, { retryUrl, backUrl, message, maxRetr
   const now = Date.now();
   const startedAt = Number(webContents.__chat365NetworkAutoRetryStartedAt || 0) || now;
   const elapsedMs = Math.max(0, now - startedAt);
+  const maxAttempts = maxGroups * 2;
   // 用户手动重试失败时不再触发自动重连，避免「重试」后重新循环显示自动重试。by 20260714
   const autoRetry = Boolean(String(retryUrl || '').trim()) &&
     !isManualRetryUrl(retryUrl) &&
     !webContents.__chat365ManualRetryInProgress &&
-    attempts < max &&
+    attempts < maxAttempts &&
     elapsedMs < windowMs;
 
-  // 在剩余时间内均分剩余次数，避免短时间连续重试造成代理或目标网站压力。by 20260715
-  const remainingAttempts = Math.max(1, max - attempts);
+  // 每组固定两步：等待 1 秒普通重试，失败后等待 2 秒执行网络恢复重试。by 20260715
+  const retryNumber = attempts + 1;
+  const autoRetryNeedsRecovery = autoRetry && retryNumber % 2 === 0;
   const remainingMs = Math.max(0, windowMs - elapsedMs);
   const autoRetryDelayMs = autoRetry
-    ? Math.max(1000, Math.floor(remainingMs / remainingAttempts))
+    ? Math.min(
+      autoRetryNeedsRecovery ? NETWORK_RECOVERY_RETRY_DELAY_MS : NORMAL_RETRY_DELAY_MS,
+      remainingMs
+    )
     : 0;
 
-  // 达到次数或时间上限后保留状态，只恢复错误页的「重试」按钮，避免同一次失败事件重新自动重连。by 20260715
+  // 达到组数或时间上限后保留状态，只恢复错误页的「重试」按钮，避免同一次失败事件重新自动重连。by 20260715
   // 只有平台页真正加载成功时，才通过 resetNetworkAutoRetry 清零并开启下一轮自动重连。
   if (autoRetry) {
     webContents.__chat365NetworkAutoRetryAttempts = attempts + 1;
@@ -147,6 +173,7 @@ function loadNetworkErrorPage(webContents, { retryUrl, backUrl, message, maxRetr
     message,
     autoRetry,
     autoRetryDelayMs,
+    autoRetryNeedsRecovery,
   }));
 }
 

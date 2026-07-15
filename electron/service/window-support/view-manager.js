@@ -308,6 +308,29 @@ function isUsableSessionPageUrl(url) {
   if (u.startsWith('chrome-error://') || u === 'about:blank') return false;
   return true;
 }
+
+const NETWORK_RECOVERY_RETRY_MARKER = '__chat365_network_recovery_retry=1';
+
+function isNetworkRecoveryRetryUrl(url) {
+  return String(url || '').includes(NETWORK_RECOVERY_RETRY_MARKER);
+}
+
+// 移除仅供主进程识别的 hash 标记，保留页面原有 hash 与人工重试标记。by 20260715
+function stripNetworkRecoveryRetryMarker(url) {
+  const raw = String(url || '').trim();
+  try {
+    const target = new URL(raw);
+    const parts = String(target.hash || '')
+      .replace(/^#/, '')
+      .split('&')
+      .filter((part) => part && part !== NETWORK_RECOVERY_RETRY_MARKER);
+    target.hash = parts.length ? `#${parts.join('&')}` : '';
+    return target.toString();
+  } catch (_) {
+    return raw.replace(NETWORK_RECOVERY_RETRY_MARKER, '');
+  }
+}
+
 //处理可能导致空白页面的网络错误的核心区域。
 function bindSessionNetworkErrorPage(view, cardId) {
   const wc = view.webContents;
@@ -323,6 +346,32 @@ function bindSessionNetworkErrorPage(view, cardId) {
       backUrl: view.__chat365_platform_url || wc.__chat365LastGoodUrl,
     }).catch(() => {});
   };
+  // 错误页的“网络恢复重试”在主进程完成，确保 VPN/系统代理变更后重新建立 gost、代理规则和连接池。by 20260715
+  wc.on('will-navigate', (event, url) => {
+    if (!isNetworkRecoveryRetryUrl(url) || wc.isDestroyed()) return;
+    event.preventDefault();
+    if (wc.__chat365NetworkRecoveryInProgress) return;
+
+    wc.__chat365NetworkRecoveryInProgress = true;
+    const targetUrl = stripNetworkRecoveryRetryMarker(url);
+    Promise.resolve()
+      .then(async () => {
+        await applySessionProxyConfig(
+          wc,
+          wc.__chat365AppliedProxyConfig || null,
+          Log,
+          `[网络恢复重试 cardId=${cardId}]`
+        );
+        if (!wc.isDestroyed()) await wc.loadURL(targetUrl);
+      })
+      .catch((error) => {
+        Log.warn(`[网络恢复重试] cardId=${cardId} 失败: ${error.message}`);
+        if (!wc.isDestroyed()) showNetworkErrorPage(targetUrl);
+      })
+      .finally(() => {
+        wc.__chat365NetworkRecoveryInProgress = false;
+      });
+  });
   wc.on('did-navigate', (_event, url) => {
     if (isHttpUrl(url)) wc.__chat365LastGoodUrl = url;
   });
@@ -587,6 +636,8 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     timezoneCustom: dbConfig.timezone_custom || null,
     bluetoothCustom: dbConfig.bluetooth_custom || null
   };
+  // 缓存当前已读取的代理配置，网络异常页触发“网络恢复重试”时无需销毁会话即可重新应用。by 20260715
+  view.webContents.__chat365AppliedProxyConfig = config;
   /*
     1. 不显示设置ua，whatsapp会提醒【版本太低】
     2. 设置ua（不管有没有含worker），google会提醒【浏览器不安全】
