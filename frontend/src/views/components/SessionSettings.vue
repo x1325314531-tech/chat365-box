@@ -479,6 +479,9 @@ async function runMultiLineIpGeo() {
     return;
   }
 
+  // 检测参数完整且协议非 No Proxy 时，同步打开本页代理开关；保存后才会写入会话配置。by 20260715
+  configForm.proxyStatus = 'true';
+
   const epoch = probeEpoch.value;
   proxyProbeLoading.value = 'multiline';
   networkCheckResultText.value = `${multilineProbeLoadingHint(payload)} 请耐心等待…`;
