@@ -126,17 +126,17 @@ function onCardContextMenu(e, card) {
     },
 
 
-    {
-      label: '会话备份',
-      action: 'exportSession',
-       icon: settingIcon,
-    },
-    {
-      label: '会话恢复',
-      action: 'importSession',
-      icon: settingIcon,
-      iconSize: 18,
-    },
+    // {
+    //   label: '会话备份',
+    //   action: 'exportSession',
+    //    icon: settingIcon,
+    // },
+    // {
+    //   label: '会话恢复',
+    //   action: 'importSession',
+    //   icon: settingIcon,
+    //   iconSize: 18,
+    // },
     { type: 'separator' },
     { 
       label: '删除', 
@@ -841,8 +841,7 @@ async function syncSessionIdsFromBackend() {
     params: {
       pageSize: 1000,
       page: 1,
-      platform: props.title,
-      accountId: accountId
+
     }
   }).then(res => {
     // 兼容后端不同响应结构 (res.data 直接是数组，或 res.data.list 是数组)
