@@ -32,6 +32,8 @@
     'textarea-ex[inputmode="text"]',
   ].join(',');
   const LINE_ACTION_BOX_SELECTOR = 'div[class*="actionGroup-module__action_box__"]';
+  const LINE_MSG_LIST_BOTTOM_SPACER_ATTR = 'data-chat365-line-msglist-bottom-spacer';
+  const LINE_MSG_LIST_BOTTOM_GAP_PX = 30;
 
   const isVisible = (el) => {
     if (!el || !document.contains(el instanceof ShadowRoot ? el.host : el)) return false;
@@ -531,14 +533,16 @@
     return String(readNode(textEl) || '').trim();
   };
 
-  const getLineConversationMessageItems = () => {
-    const list =
+  const getLineMessageListElement = () =>
       document.querySelector('div.message_list[role="log"]') ||
       document.querySelector('div.message_list') ||
       document.querySelector('div[class*="messageList-module__list__"]') ||
       document.querySelector('div[class*="messageList-module__"]') ||
       document.querySelector('div[class*="chat-list" i]') ||
       document.querySelector('[class*="message-list" i]');
+
+  const getLineConversationMessageItems = () => {
+    const list = getLineMessageListElement();
     if (!list) return [];
     const items = Array.from(
       list.querySelectorAll(
@@ -564,6 +568,57 @@
       );
       return hasMessageImage || (text && !shouldSkipMessageText(text));
     });
+  };
+
+  const resolveLineMessageListBottomGapPx = (explicitPx) => {
+    if (typeof explicitPx === 'number' && Number.isFinite(explicitPx) && explicitPx >= 0) {
+      return Math.round(explicitPx);
+    }
+    const ov = window._state_line_?.lineAiRecommendBottomGapPx;
+    if (typeof ov === 'number' && Number.isFinite(ov) && ov >= 0) return Math.round(ov);
+    return LINE_MSG_LIST_BOTTOM_GAP_PX;
+  };
+
+  const ensureMessageListBottomMargin = (explicitPx) => {
+    const list = getLineMessageListElement();
+    if (!list) return;
+    const gapPx = resolveLineMessageListBottomGapPx(explicitPx);
+    const items = getLineConversationMessageItems();
+    const lastItem = items[items.length - 1] || null;
+    const target = lastItem?.parentElement && list.contains(lastItem.parentElement) ? lastItem.parentElement : list;
+    const targetStyle = window.getComputedStyle?.(target);
+    const isReverse = String(targetStyle?.flexDirection || '').includes('reverse');
+    const spacerSel = `[${LINE_MSG_LIST_BOTTOM_SPACER_ATTR}]`;
+    const allSpacers = [...list.querySelectorAll(spacerSel)];
+    const soleSpacer = allSpacers.length === 1 ? allSpacers[0] : null;
+    const spacerAtBottom =
+      soleSpacer &&
+      soleSpacer.parentElement === target &&
+      (isReverse
+        ? soleSpacer.previousSibling === null && soleSpacer === target.firstChild
+        : soleSpacer.nextSibling === null && soleSpacer === target.lastChild);
+
+    let spacer = soleSpacer;
+    if (!spacerAtBottom) {
+      allSpacers.forEach((el) => el.remove());
+      spacer = document.createElement('div');
+      spacer.setAttribute(LINE_MSG_LIST_BOTTOM_SPACER_ATTR, '1');
+      spacer.setAttribute('aria-hidden', 'true');
+      if (isReverse) target.insertBefore(spacer, target.firstChild);
+      else target.appendChild(spacer);
+    }
+    list.style.scrollPaddingBottom = `${gapPx}px`;
+
+    spacer.style.cssText = [
+      'display:block',
+      'flex-shrink:0',
+      `height:${gapPx}px`,
+      `min-height:${gapPx}px`,
+      'width:100%',
+      'background-color:#ffffff',
+      'pointer-events:none',
+      'box-sizing:border-box',
+    ].join(';');
   };
 
   const getMessageDirection = (messageItem) => {
@@ -716,7 +771,10 @@
   ctx.getElement_nickname_ByFriendListItem = getElement_nickname_ByFriendListItem;
   ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
   ctx.getContent_AllChatId = getContent_AllChatId;
+  ctx.getLineMessageListElement = getLineMessageListElement;
   ctx.getLineConversationMessageItems = getLineConversationMessageItems;
+  ctx.ensureMessageListBottomMargin = ensureMessageListBottomMargin;
+  ctx.LINE_MSG_LIST_BOTTOM_GAP_PX = LINE_MSG_LIST_BOTTOM_GAP_PX;
   ctx.getMsgItemTextEl = getMsgItemTextEl;
   ctx.getLineMessageText = getLineMessageText;
   ctx.getMessageDirection = getMessageDirection;

@@ -15,9 +15,9 @@
     style.textContent = `
       #__chat365_line_normal_translate__,
       #__chat365_line_ai_polish_translate__ {
-        width: min(760px, calc(100vw - 150px)) !important;
-        max-width: calc(100vw - 24px) !important;
+        max-width: min(760px, calc(100vw - 120px)) !important;
         box-sizing: border-box !important;
+        overflow: hidden !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);

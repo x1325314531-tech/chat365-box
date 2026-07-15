@@ -1,0 +1,71 @@
+{
+  "name": "Chat365",
+  "version": "2.2.8",
+  "description": "Chat365,多账号管理工具.独立会话;独立IP;独立Cookie;聊天实时翻译.",
+  "main": "./public/electron/main.js",
+  "scripts": {
+    "dev": "npm run sync-preload && chcp 65001&ee-bin dev",
+    "build": "npm run build-frontend && npm run build-electron && ee-bin encrypt",
+    "build-pre": "npm run build-frontend-pre && npm run build-electron-pre && ee-bin encrypt",
+    "start": "npm run build-electron && ee-bin start",
+    "dev-frontend": "ee-bin dev --serve=frontend",
+    "dev-electron": "npm run sync-preload && ee-bin dev --serve=electron",
+    "build-frontend": "ee-bin build --cmds=frontend && ee-bin move --flag=frontend_dist",
+    "build-frontend-pre": "cd frontend && npm run build:pre && cd .. && ee-bin move --flag=frontend_dist",
+    "build-electron": "npm run sync-preload && ee-bin build --cmds=electron",
+    "build-electron-pre": "npm run sync-preload && set EE_ENV=pre && ee-bin build --cmds=electron",
+    "encrypt": "ee-bin encrypt",
+    "sync-preload": "node ./cmd/build-preload-bundles.js",
+    "icon": "ee-bin icon",
+    "re-sqlite": "electron-rebuild -f -w better-sqlite3",
+    "build-w": "ee-bin build --cmds=win64",
+    "build-w-64": "ee-bin build --cmds=win64",
+    "build-w-e": "npm run build-frontend && npm run build-electron && npm run encrypt && ee-bin build --cmds=win64",
+    "build-we": "ee-bin build --cmds=win_e",
+    "build-m": "ee-bin build --cmds=mac",
+    "build-m-arm64": "ee-bin build --cmds=mac_arm64",
+    "build-l": "ee-bin build --cmds=linux"
+  },
+  "_scripts_help": {
+    "build-w-e": "完整发布：build-frontend → build-electron → encrypt → win64 打包（含混淆）。"
+  },
+  "repository": "https://github.com/dromara/electron-egg.git",
+  "keywords": [
+    "Electron",
+    "electron-egg",
+    "ElectronEgg"
+  ],
+  "author": "CHAT365",
+  "license": "Apache",
+  "devDependencies": {
+    "@electron/rebuild": "^3.7.1",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.19.1",
+    "debug": "^4.4.0",
+    "ee-bin": "^4.2.0",
+    "electron": "^39.2.6",
+    "electron-builder": "^26.3.5",
+    "icon-gen": "^5.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "better-sqlite3": "^12.5.0",
+    "bitcoin-address-validation": "^3.0.0",
+    "dayjs": "^1.11.13",
+    "ee-core": "^4.1.5",
+    "electron-updater": "^6.7.3",
+    "form-data": "^4.0.5",
+    "html2canvas": "^1.4.1",
+    "http-proxy-agent": "^9.0.0",
+    "https-proxy-agent": "^9.0.0",
+    "libphonenumber-js": "^1.12.39",
+    "lodash": "^4.17.21",
+    "lottie-web": "^5.12.2",
+    "multicoin-address-validator": "^0.5.26",
+    "node-machine-id": "^1.1.12",
+    "socks-proxy-agent": "^10.0.0",
+    "systeminformation": "^5.30.7",
+    "validator": "^13.15.26",
+    "vue3-lottie": "^3.3.1"
+  }
+}

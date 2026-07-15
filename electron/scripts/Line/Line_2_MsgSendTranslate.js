@@ -11,12 +11,22 @@
   const FT = window.Chat365FyType;
   if (!FT || typeof window.createChat365TranslateSendUi !== 'function') return;
 
+  /** Line 下拉项：与 FaceBook/WhatsApp/Zalo 一致，含 AI翻译(预览) */
+  const LINE_FY_OPTIONS = [
+    { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
+    { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
+    { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
+    { value: FT.AI_PREVIEW, label: 'AI翻译(预览)' },
+    { value: FT.AI_POLISH, label: 'AI翻译(润色)' },
+  ];
+
   const normalizeFyType =
     typeof window.Chat365NormalizeFyType === 'function'
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
 
   let currentFyType = FT.NORMAL_PREVIEW;
@@ -67,10 +77,10 @@
   };
 
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(getCurrentFyType());
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
 
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH].includes(fyType);
+    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
 
   const composerTextEquals = (a, b) => {
     const left = normalizeComposerText(a);
@@ -347,9 +357,15 @@
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
     if (
-      [FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(
-        saved,
-      )
+      [
+        FT.LEGACY_NONE,
+        FT.NORMAL_DIRECT,
+        FT.NORMAL_PREVIEW,
+        FT.AI_DIRECT,
+        FT.AI_PREVIEW,
+        FT.AI_POLISH,
+        FT.NONE_CHECK_CN,
+      ].includes(saved)
     ) {
       currentFyType = saved;
     }
@@ -524,14 +540,74 @@
 
   const shouldConfirmNormalPreviewSend = (sourceText) => {
     const fyType = getCurrentFyType();
-    if (fyType !== FT.NORMAL_PREVIEW) return false;
+    if (fyType !== FT.NORMAL_PREVIEW && fyType !== FT.AI_PREVIEW) return false;
     const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
     const current = String(sourceText || ctx.getLineComposerText?.() || '').trim();
     return !!(normalTranslateTranslation && normalTranslateSource && current && current === normalTranslateSource);
   };
 
+  const placeLineTranslatePanel = (panelEl, composerEl) => {
+    if (!panelEl || !composerEl) return false;
+    const rect = composerEl.getBoundingClientRect();
+    const margin = 12;
+    const listRect = ctx.getLineMessageListElement?.()?.getBoundingClientRect?.();
+    const composerWrapRect = ctx.getElement_ChatInputWrap?.()?.getBoundingClientRect?.();
+    const panelRightBoundary = Number.isFinite(composerWrapRect?.right)
+      ? composerWrapRect.right
+      : Number.isFinite(rect?.right)
+        ? rect.right
+        : window.innerWidth;
+    const usableRight = Math.max(
+      margin + 320,
+      Math.min(
+        window.innerWidth - margin,
+        panelRightBoundary - margin,
+      ),
+    );
+    const usableLeft = Math.max(
+      margin,
+      Math.min(
+        Number.isFinite(listRect?.left) ? listRect.left : rect.left,
+        Number.isFinite(composerWrapRect?.left) ? composerWrapRect.left : rect.left,
+        rect.left,
+      ),
+    );
+    const maxWidth = Math.max(320, usableRight - usableLeft);
+    const desiredWidth = Math.min(760, Math.max(360, rect.width || 420), maxWidth);
+    const left = Math.max(usableLeft, usableRight - desiredWidth);
+    const bottom = Math.max(10, window.innerHeight - rect.top + 10);
+    const maxHeight = Math.max(220, rect.top - 24);
+    panelEl.style.position = 'fixed';
+    panelEl.style.left = `${left}px`;
+    panelEl.style.right = 'auto';
+    panelEl.style.width = `${desiredWidth}px`;
+    panelEl.style.maxWidth = `${Math.max(320, usableRight - left)}px`;
+    panelEl.style.maxHeight = `${maxHeight}px`;
+    panelEl.style.bottom = `${bottom}px`;
+    panelEl.style.boxSizing = 'border-box';
+    return true;
+  };
+
+  const fitLineAiPolishPanelLayout = () => {
+    const panel = translateUi?.getAiPolishTranslatePanelEl?.();
+    if (!panel || panel.style.display === 'none') return;
+    const compact = panel.getBoundingClientRect().width < 620;
+    const list = panel.querySelector('div[style*="flex-direction:column"]');
+    if (list) list.style.maxHeight = 'min(50vh, 430px)';
+    panel.querySelectorAll('[data-ai-item]').forEach((item) => {
+      item.style.flexDirection = compact ? 'column' : 'row';
+      item.style.alignItems = compact ? 'stretch' : 'center';
+    });
+    panel.querySelectorAll('[data-ai-send]').forEach((btn) => {
+      btn.style.alignSelf = compact ? 'flex-end' : 'center';
+      btn.style.minWidth = compact ? '56px' : '';
+      btn.style.marginTop = compact ? '2px' : '';
+    });
+  };
+
   translateUi = window.createChat365TranslateSendUi({
     platform: 'Line',
+    fyOptions: LINE_FY_OPTIONS,
     idPrefix: 'line',
     themeColor: '#06c755',
     getCurrentFyType,
@@ -540,12 +616,14 @@
     getThreadComposer: ctx.getThreadComposer,
     getComposerElement: ctx.getLineComposerElement,
     focusComposerCaretEnd: ctx.focusChatInputCaretEnd,
+    placePanelNearComposer: placeLineTranslatePanel,
     getAiPolishShowZh: () => !!(window._state_line_ && window._state_line_.aiRecommendShowZh),
     setAiPolishShowZh: (value) => {
       (window._state_line_ = window._state_line_ || {}).aiRecommendShowZh = !!value;
     },
     fetchAiPolishZhOne,
     syncAiPolishZhLines,
+    onAiPolishPanelLayoutChange: scheduleSyncAiPolishMessageListBottomMargin,
     hideLoadingOverlay: hideSendTranslateLoadingOverlayImmediate,
     onNormalPreviewSendClick: () => sendNormalPreviewSelectedText(),
     onAiPolishSendClick: (idx) => sendAiPolishSelectedText(idx),
@@ -589,6 +667,32 @@
   };
 
   const getAiPolishShowZh = () => !!(window._state_line_ && window._state_line_.aiRecommendShowZh);
+
+  function syncAiPolishMessageListBottomMargin() {
+    try {
+      fitLineAiPolishPanelLayout();
+      const gapDefault =
+        typeof ctx.LINE_MSG_LIST_BOTTOM_GAP_PX === 'number' ? ctx.LINE_MSG_LIST_BOTTOM_GAP_PX : 30;
+      window._state_line_ = window._state_line_ || {};
+      const aiPanel = translateUi.getAiPolishTranslatePanelEl?.();
+      if (!translateUi.isAiPolishTranslateVisible?.() || !aiPanel) {
+        delete window._state_line_.lineAiRecommendBottomGapPx;
+        if (typeof ctx.ensureMessageListBottomMargin === 'function') ctx.ensureMessageListBottomMargin();
+        return;
+      }
+      const h = Math.ceil(aiPanel.getBoundingClientRect().height);
+      window._state_line_.lineAiRecommendBottomGapPx = Math.max(gapDefault, h);
+      if (typeof ctx.ensureMessageListBottomMargin === 'function') ctx.ensureMessageListBottomMargin();
+    } catch (_) {}
+  }
+
+  function scheduleSyncAiPolishMessageListBottomMargin() {
+    const run = () => syncAiPolishMessageListBottomMargin();
+    window.requestAnimationFrame(() => window.requestAnimationFrame(run));
+    window.setTimeout(run, 60);
+    window.setTimeout(run, 280);
+    window.setTimeout(run, 600);
+  }
 
   const resolveAiPolishZhOriginalText = (polishIndex) => {
     if (getCurrentFyType() !== FT.AI_POLISH || !getAiPolishShowZh()) return '';
@@ -634,6 +738,7 @@
   const aiTranslateSimple = (content) =>
     ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslateSimple', {
       content,
+      fyType: getCurrentFyType(),
       ...optionalSessionKeyPayload(),
     });
 
@@ -715,6 +820,19 @@
     await sendTranslatedTextDirectly(ctx.getLineComposerElement?.(), translated, { sourceText });
   };
 
+  const handleAiPreview = async (sourceText) => {
+    translateUi.resetNormalTranslate();
+    const res = await aiTranslateSimple(sourceText);
+    const translated = String(res?.data?.content || res?.data?.translatedContent || '').trim();
+    if (!res?.success || !translated) {
+      notify(res?.msg || 'AI 翻译失败', 'is-danger');
+      return;
+    }
+    if (!(await validateTranslatedTextBeforeSend(translated))) return;
+    translateUi.setNormalTranslateState(sourceText, translated, translated);
+    translateUi.showNormalTranslateDialog(translated, ctx.getLineComposerElement?.());
+  };
+
   const handleAiPolish = async (sourceText) => {
     if (hasActiveAiPolishTranslateDialog()) {
       await sendAiPolishSelectedText();
@@ -751,6 +869,7 @@
       else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
       else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
+      else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);
     } finally {
       isProcessingSend = false;
