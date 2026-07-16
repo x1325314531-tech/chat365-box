@@ -37,10 +37,10 @@ async function logOut(args, { app, session, resolveMainWindow, destroyView, Log 
     const cardSession = session.fromPartition(partitionKey);
 
     try {
-      await cardSession.clearStorageData({
-        storages: ['cookies', 'localstorage', 'cachestorage', 'serviceworkers', 'websql'],
-        quotas: ['persistent', 'temporary', 'syncable']
-      });
+      // await cardSession.clearStorageData({
+      //   storages: ['cookies', 'localstorage', 'cachestorage', 'serviceworkers', 'websql'],
+      //   quotas: ['persistent', 'temporary', 'syncable']
+      // });
       Log.info(`已注销分区存储(保留IndexedDB): ${partitionKey}`);
     } catch (error) {
       Log.error(`注销分区数据失败 ${partitionKey}:`, error);

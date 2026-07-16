@@ -841,7 +841,8 @@ async function syncSessionIdsFromBackend() {
     params: {
       pageSize: 1000,
       page: 1,
-
+      platform: props.title,
+      accountId: accountId
     }
   }).then(res => {
     // 兼容后端不同响应结构 (res.data 直接是数组，或 res.data.list 是数组)

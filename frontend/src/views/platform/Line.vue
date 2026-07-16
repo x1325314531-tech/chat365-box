@@ -98,6 +98,8 @@
         v-if="currentCardId"
         :chat-id="currentCardId"
         :conversation-id="sessionChatIdFromUrl"
+        :app-user-id="lineUserIdFromWebview"
+        :guide-tip-title="guideTipTitleByConversation"
         platform="Line"
         @close="scriptGuideVisible = false"
       />
@@ -133,6 +135,7 @@ import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslat
 import UserPersonaLine from "@/views/drawerRight/UserPersona/UserPersonaLine.vue";
 import ScriptGuide from '@/views/scriptGuide/index.vue';
 import { ipc } from '@/utils/ipcRenderer';
+import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 
 const { t } = useI18n();
@@ -169,6 +172,51 @@ const onSidebarDebugUnlockClick = () => {
 
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
+const guideTipTitleByConversation = ref({});
+const setLineScriptGuideContactLock = async (locked, cardId = currentCardId.value, lockKey = 'default') => {
+  const targetCardId = String(cardId || '').trim();
+  if (!targetCardId) return false;
+  const methodName = locked ? 'beginScriptGuideFriendListLock' : 'endScriptGuideFriendListLock';
+  const normalizedLockKey = String(lockKey || 'default');
+  const code = `
+    (() => {
+      const ctx = window.__chat365_line_ctx;
+      if (!ctx || typeof ctx[${JSON.stringify(methodName)}] !== 'function') return { ok: false };
+      return { ok: !!ctx[${JSON.stringify(methodName)}](${JSON.stringify(normalizedLockKey)}) };
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
+    chatId: targetCardId,
+    code
+  }).catch((error) => {
+    console.warn(`${LOG_PREFIX} script guide contact lock failed:`, error);
+    return null;
+  });
+  const ok = !!(result?.status && result?.data?.ok !== false);
+  if (!ok) {
+    console.warn(`${LOG_PREFIX} script guide contact lock not applied:`, { locked, targetCardId, result });
+  }
+  return ok;
+};
+const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
+  platform: 'Line',
+  ctxName: '__chat365_line_ctx',
+  guideTipTitleByConversation,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentConversationId: () => sessionChatIdFromUrl.value,
+  getCurrentAppUserId: () => lineUserIdFromWebview.value,
+  onAutoReplyStart: ({ cardId, pendingKey }) => setLineScriptGuideContactLock(true, cardId, pendingKey),
+  onAutoReplyEnd: ({ cardId, pendingKey }) => setLineScriptGuideContactLock(false, cardId, pendingKey),
+  fallbackSenders: ['sendLinePlainTextMessage']
+});
+
+const handleScriptGuideMainPush = (_event, payload) => {
+  if (String(payload?.platform || '').toLowerCase() !== 'line') return;
+  console.log(LOG_PREFIX, 'script-guide-main-push:', payload);
+  if (payload?.action === 'persona-auto-reply-unread') {
+    handlePersonaAutoReplyPush(payload);
+  }
+};
 
 const showSystemDialog = async (title, text) => {
   try {
@@ -735,6 +783,7 @@ onMounted(() => {
   });
 
   ipc.on('webview-url-changed', handleWebUrlChanged);
+  ipc.on('script-guide-main-push', handleScriptGuideMainPush);
 });
 
 watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], ([aiVis, personaVis, scriptVis]) => {
@@ -753,6 +802,7 @@ onBeforeUnmount(() => {
   ipc.removeAllListeners('chat-id-change');
   ipc.removeAllListeners('window-maximize-change');
   ipc.removeListener('webview-url-changed', handleWebUrlChanged);
+  ipc.removeListener('script-guide-main-push', handleScriptGuideMainPush);
 });
 </script>
 

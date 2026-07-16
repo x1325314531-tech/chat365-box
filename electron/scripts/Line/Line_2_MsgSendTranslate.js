@@ -260,6 +260,8 @@
     return true;
   };
 
+  ctx.armLineNativeSendBypass = armNativeSendBypass;
+
   const sendTranslatedTextDirectly = async (
     composer,
     translatedText,

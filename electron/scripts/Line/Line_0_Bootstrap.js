@@ -622,7 +622,7 @@
   };
 
   const getMessageDirection = (messageItem) => {
-    if (!messageItem) return 'incoming';
+    if (!messageItem) return 'unknown';
     const directionNode =
       (messageItem.matches?.('[data-direction]') ? messageItem : null) ||
       messageItem.closest?.('[data-direction]') ||
@@ -648,13 +648,25 @@
       const list =
         messageItem.closest?.('div[class*="messageList-module__"]') ||
         document.querySelector('div[class*="messageList-module__list__"]');
-      const textRect = textEl?.getBoundingClientRect?.();
       const listRect = list?.getBoundingClientRect?.();
-      if (textRect && listRect && textRect.width > 0 && listRect.width > 0) {
-        const textCenter = textRect.left + textRect.width / 2;
+      const rectNodes = [];
+      let node = textEl;
+      while (node && node !== messageItem?.parentElement) {
+        if (node.nodeType === Node.ELEMENT_NODE) rectNodes.push(node);
+        if (node === messageItem) break;
+        node = node.parentElement;
+      }
+      if (messageItem && !rectNodes.includes(messageItem)) rectNodes.push(messageItem);
+      const rects = rectNodes
+        .map((el) => el.getBoundingClientRect?.())
+        .filter((rect) => rect && rect.width > 0 && rect.height > 0);
+      if (listRect && listRect.width > 0 && rects.length) {
         const listCenter = listRect.left + listRect.width / 2;
-        if (textCenter > listCenter) return 'outgoing';
-        if (textCenter < listCenter) return 'incoming';
+        const narrowRects = rects.filter((rect) => rect.width < listRect.width * 0.82);
+        const targetRect = narrowRects[0] || rects[0];
+        const textCenter = targetRect.left + targetRect.width / 2;
+        if (textCenter > listCenter + 24 || targetRect.left > listCenter) return 'outgoing';
+        if (textCenter < listCenter - 24 || targetRect.right < listCenter) return 'incoming';
       }
     } catch (_) {}
     try {
@@ -663,7 +675,7 @@
         return 'outgoing';
       }
     } catch (_) {}
-    return 'incoming';
+    return 'unknown';
   };
 
   const UNSUPPORTED_MSG_RE =
@@ -716,8 +728,10 @@
     if (!count) return [];
     return getLineConversationMessageItems()
       .map((item) => {
+        const direction = getMessageDirection(item);
         return {
-          type: getMessageDirection(item) === 'outgoing' ? 'assistant' : 'user',
+          type: direction === 'incoming' ? 'user' : 'assistant',
+          direction,
           content: getLineMessageText(item),
         };
       })
