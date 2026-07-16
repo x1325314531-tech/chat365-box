@@ -8,6 +8,11 @@
       </div>
     </div>
     <div class="window-controls">
+      <div class="control-btn network-check-btn" @click="handleNetworkCheck" title="网络通道检测" style="display: none;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" >
+          <path d="M5 12.5a10 10 0 0 1 14 0M8.2 15.7a5.5 5.5 0 0 1 7.6 0M11.95 19h.1" stroke-linecap="round" />
+        </svg>
+      </div>
       <div class="control-btn" @click="handleMinimize" title="最小化">
         <svg width="12" height="12" viewBox="0 0 12 12">
           <rect x="2" y="5.5" width="8" height="1" fill="currentColor" />
@@ -44,6 +49,7 @@ const ipcApiRoute = {
   close: 'controller.window.handleClose',
   getStatus: 'controller.window.getWindowStatus',
   getAppInfo: 'controller.updater.appInfo',
+  openNetCheckWindow: 'controller.netCheckCtr.openNetCheckWindow',
 };
 
 const handleMinimize = () => {
@@ -58,6 +64,12 @@ const handleMaximize = () => {
 
 const handleClose = () => {
   ipc.invoke(ipcApiRoute.close);
+};
+
+const handleNetworkCheck = () => {
+  ipc.invoke(ipcApiRoute.openNetCheckWindow).catch((error) => {
+    console.error('打开网络检测失败:', error);
+  });
 };
 
 const updateStatus = () => {
@@ -150,6 +162,10 @@ onUnmounted(() => {
 
 .control-btn:hover {
   background-color: rgba(0, 0, 0, 0.05);
+}
+
+.network-check-btn {
+  width: 40px;
 }
 
 .close-btn:hover {
