@@ -8,7 +8,7 @@
       </div>
     </div>
     <div class="window-controls">
-      <div class="control-btn network-check-btn" @click="handleNetworkCheck" title="网络通道检测" style="display: none;">
+      <div class="control-btn network-check-btn" @click="handleNetworkCheck" title="网络通道检测" style="display: none1;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" >
           <path d="M5 12.5a10 10 0 0 1 14 0M8.2 15.7a5.5 5.5 0 0 1 7.6 0M11.95 19h.1" stroke-linecap="round" />
         </svg>

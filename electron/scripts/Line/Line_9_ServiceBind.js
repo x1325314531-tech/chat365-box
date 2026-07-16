@@ -7,6 +7,36 @@
   if (window._state_line_?.servicesBound) return;
   (window._state_line_ = window._state_line_ || {}).servicesBound = true;
 
+  const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, Math.max(0, Number(ms) || 0)));
+
+  const sendLinePlainTextMessage = async (text, typingMs = 0) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const composer = ctx.getLineComposerElement?.();
+    if (!composer || typeof ctx.replaceLineComposerText !== 'function') return false;
+    const ok = await ctx.replaceLineComposerText(composer, content);
+    if (!ok) return false;
+    ctx.focusChatInputCaretEnd?.();
+    await delay(typingMs);
+    ctx.armLineNativeSendBypass?.(content);
+    return !!ctx.sendLineComposerByEnter?.();
+  };
+
+  const applyLineDraftText = async (text) => {
+    const content = String(text || '').trim();
+    if (!content) return false;
+    const composer = ctx.getLineComposerElement?.();
+    if (!composer || typeof ctx.replaceLineComposerText !== 'function') return false;
+    const ok = await ctx.replaceLineComposerText(composer, content);
+    if (ok) ctx.focusChatInputCaretEnd?.();
+    return !!ok;
+  };
+
+  ctx.sendLinePlainTextMessage = sendLinePlainTextMessage;
+  ctx.sendChat365PersonaText = async (text, options = {}) =>
+    sendLinePlainTextMessage(text, options?.typingMs, options?.totalDuration);
+  ctx.applyLineDraftText = applyLineDraftText;
+
   const TRANSLATE_PANEL_WIDTH_STYLE_ID = '__chat365_line_translate_panel_width_style__';
   const ensureTranslatePanelWidthStyle = () => {
     if (document.getElementById(TRANSLATE_PANEL_WIDTH_STYLE_ID)) return;
@@ -33,6 +63,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
+    ctx.setupScriptGuideAutoReply?.();
   };
 
   const startWhenReady = () => {
@@ -82,6 +113,20 @@
         showCancel: false,
         confirmText: '确定',
       }).catch(() => {});
+    });
+    ctx.ipc.on('apply-polish-to-draft', async (_event, text) => {
+      try {
+        await applyLineDraftText(text);
+      } catch (error) {
+        console.error('[Line_9_ServiceBind] apply polish draft failed:', error);
+      }
+    });
+    ctx.ipc.on('send-polished-message', async (_event, text) => {
+      try {
+        await sendLinePlainTextMessage(text);
+      } catch (error) {
+        console.error('[Line_9_ServiceBind] send polished message failed:', error);
+      }
     });
   } catch (_) {}
 })();
