@@ -57,6 +57,12 @@ async function setSessionProxy(webContents, proxyOptions, Log, message) {
   await closeSessionConnections(webContents, Log, message || '代理设置变更');
 }
 
+// 会话销毁或刷新时结束专属 gost，避免启用代理的会话留下 tunnel.exe 孤儿进程。by 20260715
+function stopWebContentsGostProxy(webContents) {
+  if (!webContents || !webContents._twoLevelProxyCtx) return;
+  gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
+}
+
 function resizeView(mainWin, view, layout = {}) {
   if (!(mainWin && view)) {
     return;
@@ -102,9 +108,20 @@ async function applyProxySettings(webContents, config, Log) {
   // 每次重新应用代理都先清理旧认证监听，后面按最新账号密码重新绑定。by 20260713
   clearProxyAuthHandler(webContents);
 
+  const proxyType = String(config.proxyType || '').toLowerCase();
+  // NO PROXY 不依赖主机和端口，必须在必填项校验前处理。by 20260715
+  if (proxyType === 'noproxy') {
+    if (webContents._twoLevelProxyCtx) {
+      gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
+    }
+    Log.info('配置代理：direct://');
+    await setSessionProxy(webContents, { proxyRules: 'direct://' }, Log, '代理设置为: direct://');
+    return;
+  }
+
   const requiredFields = ['proxyType', 'host', 'port'];
   for (const field of requiredFields) {
-    if (!config[field] || config[field].trim() === '') {
+    if (!config[field] || String(config[field]).trim() === '') {
       Log.warn(`代理配置缺失或无效: ${field} 是必须的`);
       if (webContents._twoLevelProxyCtx) {
         gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
@@ -115,102 +132,60 @@ async function applyProxySettings(webContents, config, Log) {
     }
   }
 
-  if (config.proxyType === 'noProxy') {
-    //noProxy 使用 direct:// 并提前 return 是合理的，能保证“不使用代理”就是强制直连，不被系统代理或二级代理链影响。
-    if (webContents._twoLevelProxyCtx) {
-      gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
-    }
-    Log.info('配置代理：direct://');
-    await setSessionProxy(webContents, { proxyRules: 'direct://' }, Log, '代理设置为: direct://');
-    return;
+  if (!['http', 'https', 'socks4', 'socks5', 'socks5h'].includes(proxyType)) {
+    throw new Error(`不支持的会话代理协议: ${config.proxyType}`);
   }
 
-  let proxyConfig = '';
-  switch (config.proxyType) {
-    case 'http':
-      proxyConfig = `http://${config.host}:${config.port}`;
-      break;
-    case 'https':
-      // HTTPS 代理服务器按 https:// 传给 Electron，保持与检测链路语义一致。by 20260713
-      proxyConfig = `https://${config.host}:${config.port}`;
-      break;
-    case 'socks4':
-      proxyConfig = `socks4://${config.host}:${config.port}`;
-      break;
-    case 'socks5':
-      proxyConfig = `socks5://${config.host}:${config.port}`;
-      break;
-    default:
-      Log.warn('未知的代理类型，使用直接连接');
-      proxyConfig = 'direct://';
-      break;
-  }
-  //万一 ipapi.co 不能访问会怎样？不会有异常：因为代码路径里没有对 probeUrl 做网络探测，只有字符串判断。
-  const probeUrl = 'https://ipapi.co/json/';//这里根本不会去访问 ipapi.co，所以那个网站能不能打开，对这段逻辑没有影响。
+  // 只要会话启用代理，统一经本地 gost 转发；有系统代理时自动形成「系统代理 -> 会话代理」。by 20260715
+  const probeUrl = 'https://ipapi.co/json/'; // 仅用于选择 Windows 系统代理的 https 节点，不发起网络请求。
   const systemProxyNodeUrl = await gost_getSystemProxyForUrl(probeUrl).catch(() => null);
-  let appliedProxyRules = proxyConfig;//应用的代理规则
-  let isTwoLevelProxyApplied = false;//是否应该启用二级代理链路
+  const customProxyNodeUrl = gost_buildProxyNodeUrl({
+    proxyType,
+    host: config.host,
+    port: config.port,
+    username: config.username,
+    password: config.password,
+  });
+  if (!customProxyNodeUrl) {
+    throw new Error('会话代理配置无效，无法构建 gost 上游节点');
+  }
 
-  if (systemProxyNodeUrl) {//有系统代理节点（+windows平台），则启用二级代理链路
-    try {
-      const customProxyNodeUrl = gost_buildProxyNodeUrl({
-        proxyType: config.proxyType,
-        host: config.host,
-        port: config.port,
-        username: config.username,
-        password: config.password,
-      });
-      if (customProxyNodeUrl) {//自定义代理节点 URL 不为空，则启用二级代理链路
-        webContents._twoLevelProxyCtx = webContents._twoLevelProxyCtx || {};// 赋值 {}。下一次另一个会话也是赋值{}，是不是相同呢？答案：不是同一个对象。
-        const localProxyUrl = await gost_ensureGostProxyChain(
-          webContents._twoLevelProxyCtx,
-          systemProxyNodeUrl,
-          customProxyNodeUrl,
-          20000
-        );
-        Log.info(`[ProxyDebug] localProxyUrl from gost_ensureGostProxyChain: ${localProxyUrl}`);
-        const localProxyRules = gost_toElectronProxyRulesFromUrl(localProxyUrl);
-        Log.info(`[ProxyDebug] localProxyRules from gost_toElectronProxyRulesFromUrl: ${localProxyRules}`);
-        if (localProxyRules) {
-          appliedProxyRules = localProxyRules;//应用的gost代理规则
-          isTwoLevelProxyApplied = true;
-          Log.info('检测到系统代理，已启用二级代理链路');
-        }
-      }
-    } catch (error) {
-      Log.warn(`启用二级代理失败，回退一级代理: ${error.message}`);
-      if (webContents._twoLevelProxyCtx) {
-        gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
-      }
-    }
-  } else if (webContents._twoLevelProxyCtx) {
+  // 网络恢复时系统代理可能已切换；关闭旧 gost 后重建，避免复用旧链路。by 20260715
+  if (webContents._twoLevelProxyCtx) {
     gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
   }
+  webContents._twoLevelProxyCtx = webContents._twoLevelProxyCtx || {};
 
-  Log.info('[ProxyDebug] Final appliedProxyRules:', appliedProxyRules, '; isTwoLevelProxyApplied:', isTwoLevelProxyApplied);
-  Log.info('配置代理：', appliedProxyRules);
-  // setProxy 后立即关闭旧连接，确保新导航使用最新代理规则。by 20260713
-  await setSessionProxy(webContents, { proxyRules: appliedProxyRules }, Log, `代理设置为: ${appliedProxyRules}`);
-
-  if (!isTwoLevelProxyApplied && config.username && config.password) {
-    // 只处理当前代理的认证请求，不拦截网页自身的 HTTP Basic 登录。by 20260713
-    const proxyAuthHandler = (event, request, authInfo, callback) => {
-      if (authInfo.isProxy && authInfo.host === config.host && authInfo.port === Number(config.port)) {
-        event.preventDefault();
-        Log.info('提供代理凭据');
-        callback(config.username, config.password);
-      }
-    };
-    webContents.__chat365ProxyAuthHandler = proxyAuthHandler;
-    webContents.on('login', proxyAuthHandler);
-  } else {
-    Log.info('代理配置中没有提供用户名和密码，跳过身份验证配置');
+  try {
+    const localProxyUrl = await gost_ensureGostProxyChain(
+      webContents._twoLevelProxyCtx,
+      systemProxyNodeUrl,
+      customProxyNodeUrl,
+      20000
+    );
+    const appliedProxyRules = gost_toElectronProxyRulesFromUrl(localProxyUrl);
+    if (!appliedProxyRules) {
+      throw new Error('gost 本地代理地址无效');
+    }
+    Log.info(
+      systemProxyNodeUrl
+        ? `会话代理已启用 gost 二级链路: 系统代理 -> 会话代理 (${appliedProxyRules})`
+        : `会话代理已启用 gost 链路: 会话代理 (${appliedProxyRules})`
+    );
+    await setSessionProxy(webContents, { proxyRules: appliedProxyRules }, Log, `代理设置为 gost: ${appliedProxyRules}`);
+  } catch (error) {
+    // 启用会话代理时不允许回退为 Electron 直连/一级代理，确保流量始终遵循会话代理设置。by 20260715
+    gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
+    throw new Error(`启动会话 gost 代理失败: ${error.message}`);
   }
 }//end applyProxySettings
 
 async function applySessionProxyConfig(webContents, config, Log, logLabel = '') {
   const label = logLabel ? `${logLabel} ` : '';
-  if (config.proxyStatus === 'true' && config.proxyType && config.host && config.port) {
+  const proxyType = String(config?.proxyType || '').toLowerCase();
+  const hasEnabledProxy = config?.proxyStatus === 'true' &&
+    (proxyType === 'noproxy' || (proxyType && config.host && config.port));
+  if (hasEnabledProxy) {
     await applyProxySettings(webContents, config, Log);
     Log.info(`${label}代理配置已应用:`, {
       proxyType: config.proxyType,
@@ -450,6 +425,9 @@ function createWebView(cardId, platform, platformUrl) {
   view.__chat365_cardId = safeCardId;
   view.__chat365_platform = safePlatform;
   view.__chat365_platform_url = safePlatformUrl;
+  // 非 destroyView 路径导致 WebContents 销毁时，同样释放该会话的 gost 子进程。by 20260715
+  const sessionWebContents = view.webContents;
+  sessionWebContents.once('destroyed', () => stopWebContentsGostProxy(sessionWebContents));
   bindSessionNetworkErrorPage(view, safeCardId);//处理可能导致空白页面的网络错误的核心区域
   if (safePlatform && safePlatform.toLowerCase() == 'browser') {
     bindSessionContextMenu(view);
@@ -716,6 +694,7 @@ function destroyView(cardId, { app, Log }) {
     }
     if (view.webContents.isDestroyed()) {
       // 加载失败等路径可能已销毁 webContents，仅清理 viewsMap 残留
+      stopWebContentsGostProxy(view.webContents);
       loadingWave_onSessionDestroyed(cardId);
       app.viewsMap.delete(cardId);
       return;
@@ -724,6 +703,7 @@ function destroyView(cardId, { app, Log }) {
       app.__chat365_activeViewId = null;
     }
     view.setVisible(false);
+    stopWebContentsGostProxy(view.webContents);
     const mainWindow = resolveMainWindow();
     if (mainWindow) {
       loadingWave_onSessionDestroyed(cardId);
@@ -758,6 +738,9 @@ async function openFingerprintDetectWindow(args, { app, Log }) {
       sandbox: true
     }
   });
+  // 指纹检测窗启用会话代理时同样会启动 gost，窗口销毁后必须回收该子进程。by 20260716
+  const detectWebContents = detectWin.webContents;
+  detectWebContents.once('destroyed', () => stopWebContentsGostProxy(detectWebContents));
 
   const { ua: resolvedUserAgent, locale } = applySessionUserAgent(detectWin.webContents, dbConfig, cardId);
 

@@ -2,7 +2,7 @@
 
 // 生成会话内网络错误提示页，避免 chrome-error://chromewebdata/ 空白 新增by 20260611
 // 自动重连最大组数；每组依次执行「普通重试 → 网络恢复重试」。by 20260715
-const DEFAULT_AUTO_RETRY_MAX = 6;
+const DEFAULT_AUTO_RETRY_MAX = 4;
 // 从首次失败开始的自动重连总时间窗口；超过后恢复人工「重试」按钮。by 20260715
 const DEFAULT_AUTO_RETRY_WINDOW_MS = 60 * 1000;
 const NORMAL_RETRY_DELAY_MS = 2000;

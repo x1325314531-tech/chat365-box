@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * 二级代理工具：在「本机已配置系统代理」且「会话还要走自定义代理」时，
- * 通过本地 gost（tunnel.exe）把两条链串成「系统代理 -> 自定义代理」，
+ * gost 代理工具：通过本地 gost（tunnel.exe）转发会话代理。
+ * 有 Windows 系统代理时链路为「系统代理 -> 自定义代理」；没有时为「自定义代理」。
  * 供 Node 侧探测或 Electron session.setProxy 使用。
  */
 
@@ -135,8 +135,15 @@ function gost_buildProxyNodeUrl(opts) {
     if (!h || Number.isNaN(pt)) {
         return '';
     }
-    if (pType === 'socks5') {
+    if (pType === 'socks5' || pType === 'socks5h') {
         return buildSocksAuthUrl(h, pt, u, p);
+    }
+    // SOCKS4 不支持用户名密码认证；保留协议语义，避免被错误转换为 HTTP 上游。by 20260715
+    if (pType === 'socks4') {
+        return `socks4://${h}:${pt}`;
+    }
+    if (pType !== 'http' && pType !== 'https') {
+        return '';
     }
     const scheme = pType === 'https' ? 'https' : 'http';
     return buildProxyAuthUrl(scheme, h, pt, u, p);
@@ -216,7 +223,8 @@ function gost_stopGostProxyChain(ctx) {
 
 /**
  * 在 ctx（如 webContents._twoLevelProxyCtx）上确保有一条本地 gost：
- * -L 本地 http 代理，-F 系统代理，-F 自定义代理；返回本地监听 URL（http://127.0.0.1:port）。
+ * -L 本地 http 代理；有系统代理时依次 -F 系统代理、-F 自定义代理，
+ * 无系统代理时仅 -F 自定义代理；返回本地监听 URL（http://127.0.0.1:port）。
  * 同一 ctx 重复调用会复用未退出的进程与 URL。
  */
 async function gost_ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNodeUrl, timeoutMs) {
@@ -234,11 +242,20 @@ async function gost_ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNod
     if (ctx._gostPromise) {
         return ctx._gostPromise;
     }
+    const upstreams = [systemProxyNodeUrl, customProxyNodeUrl]
+        .map((value) => String(value || '').trim())
+        .filter(Boolean);
+    if (!String(customProxyNodeUrl || '').trim()) {
+        throw new Error('会话代理节点无效，无法启动 gost');
+    }
     ctx._gostPromise = (async () => {
         const port = await gost_pickFreeLocalPort();
         const listenUrl = `http://127.0.0.1:${port}`;
         const exe = gost_resolveGostExePath();
-        const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
+        const args = ['-L', listenUrl];
+        for (const upstream of upstreams) {
+            args.push('-F', upstream);
+        }
         const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
         ctx._gostProc = proc;
         ctx._gostProxyUrl = listenUrl;
@@ -318,7 +335,16 @@ class GostProxyChain {
             const port = await gost_pickFreeLocalPort();
             const listenUrl = `http://127.0.0.1:${port}`;
             const exe = this.exePath || gost_resolveGostExePath();
-            const args = ['-L', listenUrl, '-F', systemProxyNodeUrl, '-F', customProxyNodeUrl];
+            const upstreams = [systemProxyNodeUrl, customProxyNodeUrl]
+                .map((value) => String(value || '').trim())
+                .filter(Boolean);
+            if (!String(customProxyNodeUrl || '').trim()) {
+                throw new Error('会话代理节点无效，无法启动 gost');
+            }
+            const args = ['-L', listenUrl];
+            for (const upstream of upstreams) {
+                args.push('-F', upstream);
+            }
             const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
             this.proc = proc;
             this.localProxyUrl = listenUrl;
