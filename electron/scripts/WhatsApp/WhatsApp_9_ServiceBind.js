@@ -165,7 +165,7 @@
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
       ctx.setupWhatsAppFansSync?.();
-      syncProfileStatus();
+      syncProfileStatus(); 
     }, 500);
   });
 })();
