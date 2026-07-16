@@ -29,6 +29,7 @@ const {
   bindSessionPageScripts,
   mountMinimalSessionUserAgent,
 } = require('../../utils/userAgentWorkerPreload');
+const { enqueueSessionNetworkLog } = require('../../utils/network-error-log');
 
 // 清理旧代理认证监听，避免多次保存/刷新后 login handler 叠加。by 20260713
 function clearProxyAuthHandler(webContents) {
@@ -102,6 +103,13 @@ async function applyProxySettings(webContents, config, Log) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
     await setSessionProxy(webContents, { proxyRules: '', mode: 'system' }, Log, '代理设置已删除');
+    webContents.__chat365AppliedProxyRuntime = {
+      routeMode: 'system',
+      systemProxyNodeUrl: '',
+      gostLocalUrl: '',
+      appliedProxyRules: 'system',
+      appliedAt: new Date().toISOString(),
+    };
     return;
   }
 
@@ -115,6 +123,13 @@ async function applyProxySettings(webContents, config, Log) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
     Log.info('配置代理：direct://');
+    webContents.__chat365AppliedProxyRuntime = {
+      routeMode: 'direct',
+      systemProxyNodeUrl: '',
+      gostLocalUrl: '',
+      appliedProxyRules: 'direct://',
+      appliedAt: new Date().toISOString(),
+    };
     await setSessionProxy(webContents, { proxyRules: 'direct://' }, Log, '代理设置为: direct://');
     return;
   }
@@ -172,6 +187,13 @@ async function applyProxySettings(webContents, config, Log) {
         ? `会话代理已启用 gost 二级链路: 系统代理 -> 会话代理 (${appliedProxyRules})`
         : `会话代理已启用 gost 链路: 会话代理 (${appliedProxyRules})`
     );
+    webContents.__chat365AppliedProxyRuntime = {
+      routeMode: systemProxyNodeUrl ? 'gost:system->session' : 'gost:session',
+      systemProxyNodeUrl: String(systemProxyNodeUrl || ''),
+      gostLocalUrl: String(localProxyUrl || ''),
+      appliedProxyRules,
+      appliedAt: new Date().toISOString(),
+    };
     await setSessionProxy(webContents, { proxyRules: appliedProxyRules }, Log, `代理设置为 gost: ${appliedProxyRules}`);
   } catch (error) {
     // 启用会话代理时不允许回退为 Electron 直连/一级代理，确保流量始终遵循会话代理设置。by 20260715
@@ -313,8 +335,20 @@ function bindSessionNetworkErrorPage(view, cardId) {
   wc.__chat365HasStablePage = false; // 标记当前是否有稳定可用页面，避免“重试失败”时误判保留旧页
   wc.__chat365MainFrameLoadFailed = false; // 主导航失败时不能把自动重连计数误清零。by 20260714
   wc.__chat365ManualRetryInProgress = false; // 手动重试失败后禁止再次自动重连。by 20260714
-  const showNetworkErrorPage = (failedUrl = '') => {//当发生网络错误或 webContents 导航到 chrome-error:// 页面时，此函数会被调用，以加载一个自定义的错误页面
+  const showNetworkErrorPage = (failedUrl = '', logOptions = {}) => {//当发生网络错误或 webContents 导航到 chrome-error:// 页面时，此函数会被调用，以加载一个自定义的错误页面
     if (wc.isDestroyed()) return;
+    enqueueSessionNetworkLog({
+      code: 'SHOW_NETWORK_ERROR_PAGE',
+      content: '会话进入网络异常页',
+      webContents: wc,
+      view,
+      cardId,
+      failedUrl,
+      event: 'show_network_error_page',
+      errorCode: logOptions.errorCode,
+      errorDescription: logOptions.errorDescription,
+      extra: logOptions.extra,
+    });
     // 统一加载自定义网络异常页，避免停在 chrome-error://chromewebdata/ 空白页
     loadNetworkErrorPage(wc, {
       retryUrl: failedUrl || view.__chat365_platform_url || wc.__chat365LastGoodUrl,
@@ -341,6 +375,15 @@ function bindSessionNetworkErrorPage(view, cardId) {
       })
       .catch((error) => {
         Log.warn(`[网络恢复重试] cardId=${cardId} 失败: ${error.message}`);
+        enqueueSessionNetworkLog({
+          code: 'NETWORK_RECOVERY_RETRY_FAILED',
+          content: error && error.message ? error.message : String(error),
+          webContents: wc,
+          view,
+          cardId,
+          failedUrl: targetUrl,
+          event: 'network_recovery_retry_failed',
+        });
         if (!wc.isDestroyed()) showNetworkErrorPage(targetUrl);
       })
       .finally(() => {
@@ -377,6 +420,17 @@ function bindSessionNetworkErrorPage(view, cardId) {
   wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {//它根据错误码、URL 等条件判断是否显示自定义网络错误页面，并尝试避免覆盖已有的可用页面。
     if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
     wc.__chat365MainFrameLoadFailed = true;
+    enqueueSessionNetworkLog({
+      code: `MAIN_FRAME_FAIL_${String(errorCode)}`,
+      content: String(errorDescription || 'did-fail-load'),
+      webContents: wc,
+      view,
+      cardId,
+      errorCode,
+      errorDescription,
+      failedUrl: validatedURL,
+      event: 'did-fail-load',
+    });
     const validated = String(validatedURL || '');
     if (validated.startsWith('data:text/html')) return;
     // 已在正常 http(s) 页面上（含加载到一半仍停留该 URL）：勿用错误页覆盖
@@ -385,7 +439,7 @@ function bindSessionNetworkErrorPage(view, cardId) {
     const hasRetainedUsablePage = isUsableSessionPageUrl(currentUrl) && currentUrl !== validated && wc.__chat365HasStablePage;
     if (hasRetainedUsablePage) return;
     const failedUrl = validated.startsWith('chrome-error://') ? '' : validatedURL;
-    showNetworkErrorPage(failedUrl);
+    showNetworkErrorPage(failedUrl, { errorCode, errorDescription });
   });
 }
 
