@@ -12,6 +12,8 @@ import zaloDefaultIcon from '@/assets/svgs/zalo.svg'
 import defaultAvatar from '@/assets/svgs/defaultAvatar.svg'
 import refreshIcon from '@/assets/slide/refresh.png'
 import settingIcon from '@/assets/slide/setting.png'
+import sessionBackupIcon from '@/assets/slide/session-backup.png'
+import sessionRestoreIcon from '@/assets/slide/session-restore.png'
 import deleteIcon from '@/assets/slide/delete.png'
 import quitIcon from '@/assets/slide/sleep-black.png'
 import remarkIcon from '@/assets/slide/remark-black.png'
@@ -19,7 +21,7 @@ import { nanoid } from 'nanoid'; // 用于生成唯一 ID
 import { ipc } from '@/utils/ipcRenderer';
 import ContactImporter from '../components/ContactImporter.vue';
 import UserPortrait from '../components/UserPortrait.vue';
-import {post,get, del} from "@/utils/request";
+import {post,get, put, del} from "@/utils/request";
 import Notification from "@/utils/notification";
 const addLoading = ref(false)
 const { t } = useI18n()
@@ -126,17 +128,18 @@ function onCardContextMenu(e, card) {
     },
 
 
-    // {
-    //   label: '会话备份',
-    //   action: 'exportSession',
-    //    icon: settingIcon,
-    // },
-    // {
-    //   label: '会话恢复',
-    //   action: 'importSession',
-    //   icon: settingIcon,
-    //   iconSize: 18,
-    // },
+    {
+      label: '会话备份',
+      action: 'exportSession',
+      icon: sessionBackupIcon,
+      iconSize: 18,
+    },
+    {
+      label: '会话恢复',
+      action: 'importSession',
+      icon: sessionRestoreIcon,
+      iconSize: 18,
+    },
     { type: 'separator' },
     { 
       label: '删除', 
@@ -202,6 +205,35 @@ const CARD_PAGE_LOADING_MAX_MS = 3678;//一旦开始转圈，最多显示 3 秒�
 const CARD_PAGE_LOADING_COOLDOWN_MS = 5000;//— 转圈结束后多久不能再因 IPC 转
 const cardPageLoadingMaxTimers = new Map();
 const cardPageLoadingCooldownUntil = new Map();
+const SESSION_BACKUP_UPLOAD_PROGRESS_CHANNEL = 'chat365-session-backup-upload-progress';
+const SESSION_BACKUP_RESTORE_PROGRESS_CHANNEL = 'chat365-session-backup-restore-progress';
+const backupUploadProgressVisible = ref(false);
+const backupUploadPercent = ref(0);
+const backupUploadLoadedText = ref('0 KB');
+const backupUploadTotalText = ref('0 KB');
+const backupUploadFileName = ref('');
+const backupUploadStatusText = ref('');
+const currentBackupUploadId = ref('');
+const backupRestoreProgressVisible = ref(false);
+const backupRestorePercent = ref(0);
+const backupRestoreLoadedText = ref('0 KB');
+const backupRestoreTotalText = ref('0 KB');
+const backupRestoreSessionName = ref('');
+const backupRestoreStatusText = ref('');
+const backupRestoreDetailText = ref('');
+const backupRestorePhase = ref('');
+const currentBackupRestoreId = ref('');
+const REMOTE_SESSION_SYNC_MIN_MS = 1000 * 10;
+let remoteSessionSyncPromise = null;
+let lastRemoteSessionSyncAt = 0;
+const BACKUP_RESTORE_PHASES = [
+  { key: 'list', label: '查询备份' },
+  { key: 'url', label: '生成链接' },
+  { key: 'download', label: '下载文件' },
+  { key: 'extract', label: '解压校验' },
+  { key: 'restore', label: '恢复数据' },
+  { key: 'restart', label: '重启客户端' },
+];
 // 定义通信频道，即路由
 const ipcApiRoute = {
   getSessions: 'controller.window.getSessions',
@@ -214,6 +246,7 @@ const ipcApiRoute = {
   getConfigInfo: 'controller.window.getConfigInfo',
   executeJavaScript: 'controller.window.executeJavaScript',
   hideWindow: 'controller.window.hideWindow',
+  restoreActiveViews: 'controller.window.restoreActiveViews',
   setUserSessionIntent: 'controller.window.setUserSessionIntent',
   clearUserSessionIntent: 'controller.window.clearUserSessionIntent',
   showContextMenu: 'controller.window.showContextMenu',
@@ -227,8 +260,10 @@ const ipcApiRoute = {
   showInputDialog: 'controller.sysDialogCtr.showInputDialog',
   sleepSession: 'controller.cardCtr.sleepSession',
   remarkSessionName: 'controller.cardCtr.remarkSessionName',
+  updateSessionMeta: 'controller.cardCtr.updateSessionMeta',
   exportSessionBackup: 'controller.sessionBackupCtr.exportSessionBackup',
   importSessionBackup: 'controller.sessionBackupCtr.importSessionBackup',
+  importSessionBackupFromUrl: 'controller.sessionBackupCtr.importSessionBackupFromUrl',
   restartApplication: 'controller.sessionBackupCtr.restartApplication',
 };
 
@@ -246,6 +281,116 @@ function showSessionNetworkNotification(message) {
   // Notification.message({ message, ...sessionNetworkNotifOpts });
 }
 
+function formatBackupBytes(value) {
+  const size = Number(value) || 0;
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
+  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${size} B`;
+}
+
+function resetBackupUploadProgress(uploadId = '') {
+  currentBackupUploadId.value = uploadId;
+  backupUploadProgressVisible.value = Boolean(uploadId);
+  backupUploadPercent.value = 0;
+  backupUploadLoadedText.value = '0 KB';
+  backupUploadTotalText.value = '0 KB';
+  backupUploadFileName.value = '';
+  backupUploadStatusText.value = uploadId ? '正在准备备份文件上传' : '';
+}
+
+function handleBackupUploadProgress(_event, payload = {}) {
+  if (!payload?.uploadId || payload.uploadId !== currentBackupUploadId.value) return;
+  const percent = Math.max(0, Math.min(100, Number(payload.percent) || 0));
+  backupUploadPercent.value = percent;
+  backupUploadLoadedText.value = formatBackupBytes(payload.loaded);
+  backupUploadTotalText.value = formatBackupBytes(payload.total);
+  backupUploadFileName.value = payload.fileName || backupUploadFileName.value;
+  if (payload.phase === 'presigned') {
+    backupUploadStatusText.value = '正在获取上传签名';
+  } else if (payload.phase === 'done') {
+    backupUploadStatusText.value = '备份文件上传完成';
+    backupUploadPercent.value = 100;
+  } else {
+    backupUploadStatusText.value = '正在上传备份文件';
+  }
+}
+
+function resetBackupRestoreProgress(restoreId = '', card = null) {
+  currentBackupRestoreId.value = restoreId;
+  backupRestoreProgressVisible.value = Boolean(restoreId);
+  backupRestorePercent.value = 0;
+  backupRestoreLoadedText.value = '0 KB';
+  backupRestoreTotalText.value = '0 KB';
+  backupRestoreSessionName.value = String(card?.card_name || card?.cardName || card?.name || '').trim();
+  backupRestoreStatusText.value = restoreId ? '正在准备恢复会话' : '';
+  backupRestoreDetailText.value = '';
+  backupRestorePhase.value = restoreId ? 'prepare' : '';
+}
+
+function setBackupRestorePhase(phase, percent, statusText, detailText = '') {
+  backupRestorePhase.value = phase;
+  backupRestorePercent.value = Math.max(backupRestorePercent.value, Math.max(0, Math.min(100, Number(percent) || 0)));
+  backupRestoreStatusText.value = statusText;
+  backupRestoreDetailText.value = detailText;
+}
+
+function handleBackupRestoreProgress(_event, payload = {}) {
+  if (!payload?.restoreId || payload.restoreId !== currentBackupRestoreId.value) return;
+  const percent = Math.max(0, Math.min(100, Number(payload.percent) || 0));
+  backupRestorePhase.value = payload.phase || backupRestorePhase.value;
+  backupRestorePercent.value = Math.max(backupRestorePercent.value, percent);
+  backupRestoreStatusText.value = payload.message || backupRestoreStatusText.value;
+  if (payload.loaded != null) backupRestoreLoadedText.value = formatBackupBytes(payload.loaded);
+  if (payload.total != null) backupRestoreTotalText.value = formatBackupBytes(payload.total);
+  if (payload.phase === 'download') {
+    const downloadPercent = Number(payload.downloadPercent);
+    backupRestoreDetailText.value = Number.isFinite(downloadPercent)
+      ? `下载进度 ${Math.max(0, Math.min(100, downloadPercent))}%`
+      : '正在下载备份压缩包';
+  } else if (payload.phase === 'extract') {
+    backupRestoreDetailText.value = '正在校验并解压备份压缩包';
+  } else if (payload.phase === 'restore') {
+    backupRestoreDetailText.value = '正在写入登录态、Cookie 和会话配置';
+  } else if (payload.phase === 'done') {
+    backupRestoreDetailText.value = '恢复完成，客户端即将重启';
+    backupRestorePercent.value = 100;
+  }
+}
+
+function getBackupRestorePhaseIndex(phase = backupRestorePhase.value) {
+  const key = phase === 'prepare' ? 'list' : phase === 'done' ? 'restart' : phase;
+  return BACKUP_RESTORE_PHASES.findIndex((item) => item.key === key);
+}
+
+function getBackupRestoreStepClass(phaseKey) {
+  const currentIndex = getBackupRestorePhaseIndex();
+  const stepIndex = BACKUP_RESTORE_PHASES.findIndex((item) => item.key === phaseKey);
+  return {
+    'is-active': stepIndex === currentIndex,
+    'is-done': stepIndex >= 0 && currentIndex > stepIndex,
+  };
+}
+
+function handleBackupRestoreDialogClosed() {
+  if (backupRestorePercent.value < 100) {
+    requestRestoreActiveViews();
+  }
+  currentBackupRestoreId.value = '';
+}
+
+function resolveSessionBackupId(listRes) {
+  const data = listRes?.data;
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.list)
+      ? data.list
+      : data
+        ? [data]
+        : [];
+  const backup = list.find((item) => item?.backupId || item?.id || item?.sessionBackupId);
+  return String(backup?.backupId || backup?.id || backup?.sessionBackupId || '').trim();
+}
+
 function sortSessionList(list) {
   return [...list].sort((a, b) => {
     const ao = Number(a.sort_order) || 0;
@@ -255,6 +400,255 @@ function sortSessionList(list) {
     if (bo) return 1;
     return 0;
   });
+}
+
+function parseSessionMoreOptions(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (error) {
+    console.warn('[AsideCard] parse backend session moreOptions failed', error);
+    return {};
+  }
+}
+
+function getBackendSessionCardId(session, moreOptions = {}) {
+  return String(session?.cardId || session?.card_id || moreOptions.cardId || '').trim();
+}
+
+function getBackendSessionId(session) {
+  return String(session?.id || session?.sessionId || session?.session_id || '').trim();
+}
+
+function getBackendSessionName(session, cardId) {
+  return String(
+    session?.sessionName ||
+    session?.session_name ||
+    session?.cardName ||
+    session?.card_name ||
+    session?.name ||
+    cardId ||
+    ''
+  ).trim();
+}
+
+function getBackendSessionPlatformUrl(session, moreOptions = {}) {
+  return String(
+    moreOptions.platformUrl ||
+    session?.platformUrl ||
+    session?.platform_url ||
+    ''
+  ).trim();
+}
+
+function compactObject(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
+}
+
+function buildLocalCardConfigFromBackend(session, moreOptions, cardId, sessionName) {
+  return compactObject({
+    card_id: cardId,
+    name: sessionName,
+    user_agent: moreOptions.userAgent,
+    cookie: moreOptions.cookie,
+    proxy_status: moreOptions.proxyStatus != null ? String(moreOptions.proxyStatus) : undefined,
+    proxy_type: moreOptions.proxy,
+    proxy_host: moreOptions.host,
+    proxy_port: moreOptions.port,
+    proxy_username: moreOptions.username,
+    proxy_password: moreOptions.password,
+    fingerprint_switch: moreOptions.fingerprintSwitch != null ? String(moreOptions.fingerprintSwitch) : undefined,
+    browser: moreOptions.browser,
+    os: moreOptions.os,
+    webgl_metadata: moreOptions.webglMetadata,
+    webgl_vendor: moreOptions.webglVendor,
+    webgl_renderer: moreOptions.webglRenderer,
+    webgpu: moreOptions.webgpu,
+    webgl_image: moreOptions.webglImage,
+    webrtc: moreOptions.webrtc,
+    webrtc_custom: moreOptions.webrtcCustom,
+    timezone: moreOptions.timezone,
+    geolocation: moreOptions.geolocation,
+    geolocation_custom: moreOptions.geolocationCustom != null ? String(moreOptions.geolocationCustom) : undefined,
+    language: Array.isArray(moreOptions.language) ? JSON.stringify(moreOptions.language) : moreOptions.language,
+    language_custom: moreOptions.languageCustom,
+    resolution: moreOptions.resolution,
+    resolution_width: moreOptions.resolutionWidth,
+    resolution_height: moreOptions.resolutionHeight,
+    font: moreOptions.font,
+    font_custom: moreOptions.fontCustom,
+    canvas: moreOptions.canvas,
+    audio_context: moreOptions.audioContext,
+    media_devices: moreOptions.mediaDevices,
+    client_rects: moreOptions.clientRects,
+    speech_voices: moreOptions.speechVoices,
+    cpu_cores: moreOptions.cpuCores,
+    cpu_cores_custom: moreOptions.cpuCoresCustom,
+    memory: moreOptions.memory,
+    memory_custom: moreOptions.memoryCustom,
+    do_not_track: moreOptions.doNotTrack != null ? String(moreOptions.doNotTrack) : undefined,
+    do_not_track_custom: moreOptions.doNotTrackCustom,
+    screen: moreOptions.screen,
+    screen_custom: moreOptions.screenCustom,
+    bluetooth: moreOptions.Bluetooth,
+    battery: moreOptions.battery,
+    battery_custom: moreOptions.batteryCustom,
+    port_scan_protection: moreOptions.portScanProtection != null ? String(moreOptions.portScanProtection) : undefined,
+    port_scan_protection_custom: moreOptions.portScanProtectionCustom,
+    geolocation_latitude: moreOptions.geolocationLatitude != null ? String(moreOptions.geolocationLatitude) : undefined,
+    geolocation_longitude: moreOptions.geolocationLongitude != null ? String(moreOptions.geolocationLongitude) : undefined,
+    geolocation_accuracy: moreOptions.geolocationAccuracy != null ? String(moreOptions.geolocationAccuracy) : undefined,
+    canvas_custom: moreOptions.canvasCustom,
+    audio_context_custom: moreOptions.audioContextCustom,
+    media_devices_custom: moreOptions.mediaDevicesCustom,
+    client_rects_custom: moreOptions.clientRectsCustom,
+    speech_voices_custom: moreOptions.speechVoicesCustom,
+    webgl_image_custom: moreOptions.webglImageCustom,
+    webgpu_custom: moreOptions.webgpuCustom,
+    timezone_custom: moreOptions.timezoneCustom,
+    bluetooth_custom: moreOptions.BluetoothCustom,
+  });
+}
+
+async function fetchBackendSessions() {
+  const res = await get('/app/session/list', {
+    params: {
+      pageSize: 1000,
+      page: 1,
+      platform: props.title,
+      accountId: accountId,
+    },
+  });
+  return Array.isArray(res.data) ? res.data : (res.data && Array.isArray(res.data.list) ? res.data.list : []);
+}
+
+async function syncBackendSessionsToLocal(options = {}) {
+  const { force = false } = options;
+  const now = Date.now();
+  if (!force && now - lastRemoteSessionSyncAt < REMOTE_SESSION_SYNC_MIN_MS) {
+    return { createdCount: 0, removedCount: 0, backendSessions: [] };
+  }
+  if (remoteSessionSyncPromise) return remoteSessionSyncPromise;
+
+  remoteSessionSyncPromise = (async () => {
+    const backendSessions = await fetchBackendSessions();
+    lastRemoteSessionSyncAt = Date.now();
+    const localRes = await ipc.invoke(ipcApiRoute.getSessions, { platform: props.title, accountId });
+    const localSessions = Array.isArray(localRes?.data) ? localRes.data : [];
+    const localSessionByCardId = new Map(
+      localSessions
+        .map((item) => [String(item.card_id || item.cardId || '').trim(), item])
+        .filter(([cardId]) => Boolean(cardId))
+    );
+    const localCardIds = new Set(localSessions.map((item) => String(item.card_id || item.cardId || '').trim()).filter(Boolean));
+    const backendCardIds = new Set(
+      backendSessions
+        .map((item) => getBackendSessionCardId(item, parseSessionMoreOptions(item.moreOptions || item.more_options)))
+        .filter(Boolean)
+    );
+    let createdCount = 0;
+    let removedCount = 0;
+    let updatedCount = 0;
+
+    const canPruneLocalSessions = backendSessions.length === 0 || backendCardIds.size > 0;
+    if (canPruneLocalSessions) {
+      for (const localSession of localSessions) {
+        const localCardId = String(localSession.card_id || localSession.cardId || '').trim();
+        if (!localCardId || backendCardIds.has(localCardId)) continue;
+        const deleteRes = await ipc.invoke(ipcApiRoute.deleteSession, {
+          platform: props.title,
+          cardId: localCardId,
+          accountId,
+        });
+        if (!deleteRes?.status) {
+          console.warn('[AsideCard] prune local session failed', localCardId, deleteRes?.message);
+          continue;
+        }
+        localCardIds.delete(localCardId);
+        if (String(latestSelectedCardId || '') === localCardId) {
+          latestSelectedCardId = null;
+        }
+        removedCount += 1;
+      }
+    } else {
+      console.warn('[AsideCard] skip local prune: backend session list has no usable cardId');
+    }
+
+    for (const backendSession of backendSessions) {
+      const moreOptions = parseSessionMoreOptions(backendSession.moreOptions || backendSession.more_options);
+      const cardId = getBackendSessionCardId(backendSession, moreOptions);
+      if (!cardId) continue;
+      const sessionId = getBackendSessionId(backendSession);
+      const sessionName = getBackendSessionName(backendSession, cardId);
+      const platformUrl = getBackendSessionPlatformUrl(backendSession, moreOptions);
+      const configArgs = buildLocalCardConfigFromBackend(backendSession, moreOptions, cardId, sessionName);
+      const localSession = localSessionByCardId.get(cardId);
+
+      if (localSession) {
+        const localName = String(localSession.card_name || localSession.cardName || localSession.name || '').trim();
+        const localSessionId = String(localSession.session_id || localSession.sessionId || '').trim();
+        const localPlatformUrl = String(localSession.platform_url || localSession.platformUrl || '').trim();
+        const hasMetaDiff =
+          (sessionName && sessionName !== localName) ||
+          (sessionId && sessionId !== localSessionId) ||
+          (platformUrl && platformUrl !== 'about:blank' && platformUrl !== localPlatformUrl);
+
+        if (hasMetaDiff) {
+          const updateRes = await ipc.invoke(ipcApiRoute.updateSessionMeta, {
+            cardId,
+            name: sessionName,
+            sessionId,
+            platform: props.title,
+            accountId,
+            platformUrl,
+          });
+          if (!updateRes?.status) {
+            console.warn('[AsideCard] update local session meta failed', cardId, updateRes?.message);
+          } else {
+            updatedCount += 1;
+          }
+        }
+
+        await ipc.invoke(ipcApiRoute.addConfigInfo, configArgs).catch((error) => {
+          console.warn('[AsideCard] sync existing backend session config failed', cardId, error);
+        });
+        continue;
+      }
+
+      const addArgs = {
+        activeStatus: false,
+        cardId,
+        title: sessionName,
+        name: sessionName,
+        online: false,
+        platform: props.title,
+        accountId,
+        sessionId,
+      };
+      if (platformUrl && platformUrl !== 'about:blank') {
+        addArgs.platformUrl = platformUrl;
+      }
+
+      const addRes = await ipc.invoke(ipcApiRoute.addSession, addArgs);
+      if (!addRes?.status) {
+        console.warn('[AsideCard] sync backend session to local failed', cardId, addRes?.message);
+        continue;
+      }
+      localCardIds.add(cardId);
+      createdCount += 1;
+      await ipc.invoke(ipcApiRoute.addConfigInfo, configArgs).catch((error) => {
+        console.warn('[AsideCard] sync backend session config failed', cardId, error);
+      });
+    }
+
+    return { createdCount, removedCount, updatedCount, backendSessions };
+  })().finally(() => {
+    remoteSessionSyncPromise = null;
+  });
+
+  return remoteSessionSyncPromise;
 }
 
 function reorderConversations(fromIndex, toIndex) {
@@ -515,6 +909,8 @@ onMounted(async () => {
   ipc.removeAllListeners('new-message-notify');
   ipc.removeAllListeners('session-geo-update');
   ipc.removeAllListeners('chat365-session-loading');
+  ipc.removeAllListeners(SESSION_BACKUP_UPLOAD_PROGRESS_CHANNEL);
+  ipc.removeAllListeners(SESSION_BACKUP_RESTORE_PROGRESS_CHANNEL);
   
   // 使用防抖处理高频事件，避免接口风暴
   const debouncedRefresh = debounce(() => {
@@ -572,6 +968,8 @@ onMounted(async () => {
     }
   };
   ipc.on('chat365-session-loading', handleSessionPageLoading);
+  ipc.on(SESSION_BACKUP_UPLOAD_PROGRESS_CHANNEL, handleBackupUploadProgress);
+  ipc.on(SESSION_BACKUP_RESTORE_PROGRESS_CHANNEL, handleBackupRestoreProgress);
 
   geoFreshTimerId = setInterval(() => {
     geoFreshClock.value += 1
@@ -616,6 +1014,8 @@ onUnmounted(() => {
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
   ipc.removeAllListeners('chat365-session-loading');
+  ipc.removeAllListeners(SESSION_BACKUP_UPLOAD_PROGRESS_CHANNEL);
+  ipc.removeAllListeners(SESSION_BACKUP_RESTORE_PROGRESS_CHANNEL);
   document.removeEventListener('click', onDocumentClick)
   document.removeEventListener('contextmenu', onDocumentClick)
 });
@@ -668,6 +1068,10 @@ watch([importPanel, userPortraitPanel], ([newImport, newUserPortrait]) => {
 
 function requestHideWindow(options = {}) {
   return ipc.invoke(ipcApiRoute.hideWindow, options);
+}
+
+function requestRestoreActiveViews() {
+  return ipc.invoke(ipcApiRoute.restoreActiveViews).catch(() => {});
 }
 
 function syncUserSessionIntent(card) {
@@ -777,10 +1181,25 @@ function applyUserIntentToSessionList(sessionList) {
 
 // 获取所有会话数据 (本地库同步)
 async function getAllSessions(options = {}) {
-  const { skipSetActiveStatus = false } = options;
+  const { skipSetActiveStatus = false, syncRemote = true } = options;
   const isInitial = !sessionsInitialLoaded.value;
   if (isInitial) sessionsListLoading.value = true;
   try {
+    if (syncRemote) {
+      try {
+        const syncResult = await syncBackendSessionsToLocal({ force: isInitial });
+        if (syncResult?.createdCount > 0 || syncResult?.removedCount > 0 || syncResult?.updatedCount > 0) {
+          console.log('[AsideCard] 已按后端同步本地会话:', {
+            createdCount: syncResult.createdCount,
+            removedCount: syncResult.removedCount,
+            updatedCount: syncResult.updatedCount,
+          });
+        }
+      } catch (syncError) {
+        console.warn('[AsideCard] 后端会话同步失败，继续读取本地列表:', syncError);
+      }
+    }
+
     // 1. 记录当前已有的 sessionId，防止刷新时丢失后端同步的数据
     const sessionIdMap = new Map();
     conversations.forEach(c => {
@@ -837,25 +1256,17 @@ async function getAllSessions(options = {}) {
 // 异步从后端同步 sessionId 等扩展字段 (低频调用)
 async function syncSessionIdsFromBackend() {
   console.log('🚀 [AsideCard] 开始从后端同步会话完整数据...');
-  return get('/app/session/list', {
-    params: {
-      pageSize: 1000,
-      page: 1,
-      platform: props.title,
-      accountId: accountId
-    }
-  }).then(res => {
-    // 兼容后端不同响应结构 (res.data 直接是数组，或 res.data.list 是数组)
-    const backendSessions = Array.isArray(res.data) ? res.data : (res.data && Array.isArray(res.data.list) ? res.data.list : []);
-    
+  return fetchBackendSessions().then(backendSessions => {
     if (backendSessions.length > 0) {
       console.log('✅ 从后端同步会话成功，数量:', backendSessions.length);
       backendSessions.forEach(backendCard => {
         // 尝试通过 cardId 或 card_id 匹配
-        const bCardId = backendCard.cardId || backendCard.card_id;
+        const moreOptions = parseSessionMoreOptions(backendCard.moreOptions || backendCard.more_options);
+        const bCardId = getBackendSessionCardId(backendCard, moreOptions);
         const localCard = conversations.find(c => String(c.card_id) === String(bCardId));
         if (localCard) {
-          localCard.sessionId = backendCard.id || backendCard.sessionId;
+          localCard.sessionId = getBackendSessionId(backendCard);
+          localCard.session_id = localCard.sessionId;
           console.log(`🔗 [AsideCard] 已成功为本地卡片 ${bCardId} 关联后端 sessionId: ${localCard.sessionId}`);
         } else {
           console.warn(`⚠️ [AsideCard] 未在本地列表中找到匹配的后端卡片 ID: ${bCardId}`);
@@ -869,6 +1280,74 @@ async function syncSessionIdsFromBackend() {
     console.error('❌ 从后端获取会话列表失败:', err);
     throw err;
   });
+}
+
+async function getBackendSessionForCard(card) {
+  const cardId = String(card?.card_id || card?.cardId || '').trim();
+  const sessionId = String(card?.sessionId || card?.session_id || '').trim();
+
+  if (sessionId) {
+    try {
+      const detailRes = await get(`/app/session/${sessionId}`);
+      if (detailRes?.code === 200 && detailRes?.data) {
+        return detailRes.data;
+      }
+    } catch (error) {
+      console.warn('[AsideCard] get backend session detail failed, fallback to list', error);
+    }
+  }
+
+  const backendSessions = await fetchBackendSessions();
+  return backendSessions.find((session) => {
+    const moreOptions = parseSessionMoreOptions(session.moreOptions || session.more_options);
+    return getBackendSessionCardId(session, moreOptions) === cardId;
+  }) || null;
+}
+
+function stringifyBackendMoreOptions(value, fallback = {}) {
+  const moreOptions = parseSessionMoreOptions(value);
+  return JSON.stringify({ ...fallback, ...moreOptions });
+}
+
+async function updateBackendSessionName(card, nextName) {
+  const cardId = String(card?.card_id || card?.cardId || '').trim();
+  if (!cardId) throw new Error('cardId 不能为空');
+
+  let sessionId = String(card?.sessionId || card?.session_id || '').trim();
+  if (!sessionId) {
+    await syncSessionIdsFromBackend();
+    sessionId = String(card?.sessionId || card?.session_id || '').trim();
+  }
+  if (!sessionId) throw new Error('会话未关联后端 sessionId，无法同步备注');
+
+  const backendSession = await getBackendSessionForCard({ ...card, sessionId });
+  const moreOptions = parseSessionMoreOptions(backendSession?.moreOptions || backendSession?.more_options);
+  const platformUrl = getBackendSessionPlatformUrl(backendSession || {}, moreOptions)
+    || String(card?.platform_url || card?.platformUrl || '').trim();
+  const payload = {
+    sessionId,
+    sessionName: nextName,
+    avatarUrl: backendSession?.avatarUrl || backendSession?.avatar_url || card?.avatar_url || '',
+    groupName: backendSession?.groupName || backendSession?.group_name || '',
+    moreOptions: stringifyBackendMoreOptions(backendSession?.moreOptions || backendSession?.more_options, {
+      ...moreOptions,
+      cardId,
+      name: nextName,
+      platformUrl,
+    }),
+    status: backendSession?.status ?? 0,
+    platform: backendSession?.platform || props.title,
+    cardId,
+    activeStatus: backendSession?.activeStatus ?? backendSession?.active_status ?? (String(card?.active_status) === 'true' ? 1 : 0),
+    onlineStatus: backendSession?.onlineStatus ?? backendSession?.online_status ?? (String(card?.online_status) === 'true' ? 1 : 0),
+    accountId: backendSession?.accountId || backendSession?.account_id || accountId,
+  };
+
+  const res = await put('/app/session', payload);
+  if (res?.code !== 200) {
+    throw new Error(res?.msg || '同步后端会话名称失败');
+  }
+  return { ...res, sessionId, platformUrl };
 }
 //根据平台获取默认头像
 const getplatformDefaultIcon =( platform) => { 
@@ -1184,9 +1663,14 @@ async function handleRemarkSession(card) {
 
     setCardPageLoading(card, true, { source: 'user' });
     try {
-      const res = await ipc.invoke(ipcApiRoute.remarkSessionName, {
+      const backendRes = await updateBackendSessionName(card, nextName);
+      const res = await ipc.invoke(ipcApiRoute.updateSessionMeta, {
         cardId: card.card_id || card.cardId,
         name: nextName,
+        sessionId: backendRes.sessionId || card.sessionId || card.session_id,
+        platform: props.title,
+        accountId,
+        platformUrl: backendRes.platformUrl || card.platform_url || card.platformUrl,
       });
       if (!res?.status) {
         Notification.message({ message: res?.message || '会话备注失败', type: 'error' });
@@ -1218,21 +1702,45 @@ async function handleExportSession(card) {
       return;
     }
 
+    if (!card.sessionId) {
+      try {
+        await syncSessionIdsFromBackend();
+      } catch (error) {
+        console.error('[AsideCard] sync sessionId before backup failed', error);
+      }
+    }
+    if (!card.sessionId) {
+      Notification.message({ message: '未找到后端 sessionId，无法上传会话备份', type: 'error' });
+      return;
+    }
+
+    const uploadId = `${card.card_id || card.cardId}-${Date.now()}`;
+    resetBackupUploadProgress(uploadId);
     setCardPageLoading(card, true, { source: 'user' });
     try {
       const res = await ipc.invoke(ipcApiRoute.exportSessionBackup, {
         cardId: card.card_id || card.cardId,
+        sessionId: card.sessionId,
         platform: props.title,
+        uploadId,
       });
       if (!res?.status) {
         Notification.message({ message: res?.message || '导出会话信息失败', type: 'error' });
         return;
       }
       Notification.message({ message: res?.message || '会话信息导出成功', type: 'success' });
+      backupUploadPercent.value = 100;
+      backupUploadStatusText.value = '备份文件上传完成';
       await reopenSessionAfterBackup(card);
     } catch (error) {
       Notification.message({ message: error?.message || '导出会话信息失败', type: 'error' });
     } finally {
+      setTimeout(() => {
+        if (currentBackupUploadId.value === uploadId) {
+          backupUploadProgressVisible.value = false;
+          currentBackupUploadId.value = '';
+        }
+      }, backupUploadPercent.value >= 100 ? 800 : 0);
       setCardPageLoading(card, false);
     }
   } catch (error) {
@@ -1244,6 +1752,96 @@ async function handleImportSession(card) {
   try {
     const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
       title: '会话登录恢复',
+      message: '注意：将从云端下载当前会话的备份文件并覆盖本机会话登录状态。恢复完成后客户端会自动重启，是否继续？',
+      confirmText: '继续恢复',
+      cancelText: '取消',
+      width: 480,
+      height: 0,
+    });
+    if (!confirmRes?.status || !confirmRes?.data) {
+      return;
+    }
+
+    if (!card.sessionId) {
+      try {
+        await syncSessionIdsFromBackend();
+      } catch (error) {
+        console.error('[AsideCard] sync sessionId before remote restore failed', error);
+      }
+    }
+    if (!card.sessionId) {
+      Notification.message({ message: '未找到后端 sessionId，无法恢复会话备份', type: 'error' });
+      return;
+    }
+
+    const restoreId = `${card.card_id || card.cardId}-${Date.now()}`;
+    await requestHideWindow({ ignoreUserIntent: true });
+    resetBackupRestoreProgress(restoreId, card);
+    setCardPageLoading(card, true, { source: 'user' });
+    try {
+      setBackupRestorePhase('list', 8, '正在查询云端备份', '正在查找当前会话可恢复的备份文件');
+      const listRes = await get('/app/sessionBackup/list', {
+        params: { sessionId: card.sessionId },
+      });
+      const backupId = resolveSessionBackupId(listRes);
+      if (!backupId) {
+        await requestRestoreActiveViews();
+        setBackupRestorePhase('list', 100, '未找到可恢复备份', '当前会话暂无云端备份文件');
+        Notification.message({ message: '当前会话暂无可恢复的备份文件', type: 'warning' });
+        return;
+      }
+
+      setBackupRestorePhase('url', 18, '正在获取下载地址', '正在生成备份文件临时下载链接');
+      const visualUrlRes = await get(`/app/sessionBackup/visualUrl/${backupId}`);
+      const fileUrl = String(visualUrlRes?.data || '').trim();
+      if (!fileUrl) {
+        await requestRestoreActiveViews();
+        setBackupRestorePhase('url', 100, '获取下载地址失败', '请稍后重试或重新备份该会话');
+        Notification.message({ message: '获取备份下载地址失败', type: 'error' });
+        return;
+      }
+
+      setBackupRestorePhase('download', 25, '正在下载备份文件', '下载完成后会自动解压并恢复会话');
+      const res = await ipc.invoke(ipcApiRoute.importSessionBackupFromUrl, {
+        cardId: card.card_id || card.cardId,
+        platform: props.title,
+        backupId,
+        fileUrl,
+        restoreId,
+      });
+      if (!res?.status) {
+        await requestRestoreActiveViews();
+        backupRestoreStatusText.value = '会话恢复失败';
+        backupRestoreDetailText.value = res?.message || '请检查备份文件或稍后重试';
+        Notification.message({ message: res?.message || '会话备份恢复失败', type: 'error' });
+        return;
+      }
+
+      Notification.message({ message: res?.message || '会话备份恢复成功，正在重启客户端', type: 'success' });
+      setBackupRestorePhase('restart', 100, '恢复完成，正在重启客户端', '客户端重启后即可使用恢复后的会话');
+      const restartRes = await ipc.invoke(ipcApiRoute.restartApplication, {});
+      if (!restartRes?.status) {
+        Notification.message({ message: restartRes?.message || '重启客户端失败，请手动重启', type: 'error' });
+      }
+    } catch (error) {
+      backupRestoreStatusText.value = '会话恢复失败';
+      backupRestoreDetailText.value = error?.message || '请检查网络后重试';
+      Notification.message({ message: error?.message || '会话备份恢复失败', type: 'error' });
+    } finally {
+      if (backupRestorePercent.value < 100 && currentBackupRestoreId.value === restoreId) {
+        backupRestoreDetailText.value = '恢复未完成，请检查网络后重试';
+      }
+      setCardPageLoading(card, false);
+    }
+  } catch (error) {
+    Notification.message({ message: error?.message || '打开确认框失败', type: 'error' });
+  }
+}
+
+async function handleImportSessionLegacy(card) {
+  try {
+    const confirmRes = await ipc.invoke(ipcApiRoute.showConfirmDialog, {
+      title: '会话登录恢复',
       message: '注意：请核对平台，必须在未登录会话恢复；不要在多个会话同时恢复，避免登录失效。恢复后，会覆盖当前登录态，并重开会话，是否继续？',
       confirmText: '继续恢复',
       cancelText: '取消',
@@ -1251,6 +1849,18 @@ async function handleImportSession(card) {
       height: 0,
     });
     if (!confirmRes?.status || !confirmRes?.data) {
+      return;
+    }
+
+    if (!card.sessionId) {
+      try {
+        await syncSessionIdsFromBackend();
+      } catch (error) {
+        console.error('[AsideCard] sync sessionId before remote restore failed', error);
+      }
+    }
+    if (!card.sessionId) {
+      Notification.message({ message: '未找到后端 sessionId，无法恢复会话备份', type: 'error' });
       return;
     }
 
@@ -1671,6 +2281,72 @@ const onTestTwoClick = async () => {
     </div>
 
   </div>
+
+  <el-dialog
+    v-model="backupUploadProgressVisible"
+    title="会话备份上传"
+    :show-close="false"
+    :close-on-click-modal="false"
+    :close-on-press-escape="false"
+    append-to-body
+    :z-index="10000"
+    width="420px"
+    class="session-backup-upload-dialog"
+  >
+    <div class="session-backup-upload">
+      <div class="session-backup-upload__status">{{ backupUploadStatusText }}</div>
+      <div class="session-backup-upload__file" :title="backupUploadFileName">{{ backupUploadFileName }}</div>
+      <div class="session-backup-upload__bar">
+        <el-progress :percentage="backupUploadPercent" :show-text="false" :stroke-width="8" color="#16c063" />
+        <span class="session-backup-upload__percent">{{ backupUploadPercent }}%</span>
+      </div>
+      <div class="session-backup-upload__size">
+        <span>{{ backupUploadLoadedText }}</span>
+        <span>{{ backupUploadTotalText }}</span>
+      </div>
+    </div>
+  </el-dialog>
+
+  <el-dialog
+    v-model="backupRestoreProgressVisible"
+    title="会话恢复"
+    :close-on-click-modal="false"
+    :close-on-press-escape="false"
+    append-to-body
+    :z-index="10000"
+    @closed="handleBackupRestoreDialogClosed"
+    width="460px"
+    class="session-backup-restore-dialog"
+  >
+    <div class="session-backup-restore">
+      <div class="session-backup-restore__head">
+        <div class="session-backup-restore__title">{{ backupRestoreStatusText }}</div>
+        <div class="session-backup-restore__session" :title="backupRestoreSessionName">
+          {{ backupRestoreSessionName || '当前会话' }}
+        </div>
+      </div>
+      <div class="session-backup-restore__steps">
+        <div
+          v-for="step in BACKUP_RESTORE_PHASES"
+          :key="step.key"
+          class="session-backup-restore__step"
+          :class="getBackupRestoreStepClass(step.key)"
+        >
+          <span class="session-backup-restore__dot"></span>
+          <span>{{ step.label }}</span>
+        </div>
+      </div>
+      <div class="session-backup-restore__bar">
+        <el-progress :percentage="backupRestorePercent" :show-text="false" :stroke-width="8" color="#2b91ff" />
+        <span class="session-backup-restore__percent">{{ backupRestorePercent }}%</span>
+      </div>
+      <div class="session-backup-restore__detail">{{ backupRestoreDetailText }}</div>
+      <div class="session-backup-restore__size">
+        <span>{{ backupRestoreLoadedText }}</span>
+        <span>{{ backupRestoreTotalText }}</span>
+      </div>
+    </div>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -2213,6 +2889,126 @@ const onTestTwoClick = async () => {
   left: 5px;
   transform: translateY(-50%) translateX(-50%);
   border: none;
+}
+
+.session-backup-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.session-backup-upload__status {
+  color: #1f2d3d;
+  font-size: 14px;
+  font-weight: 600;
+}
+.session-backup-upload__file {
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-backup-upload__bar {
+  display: grid;
+  grid-template-columns: 1fr 42px;
+  align-items: center;
+  gap: 10px;
+}
+.session-backup-upload__percent {
+  color: #16c063;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+}
+.session-backup-upload__size {
+  display: flex;
+  justify-content: space-between;
+  color: #8a94a6;
+  font-size: 12px;
+}
+
+.session-backup-restore {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.session-backup-restore__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-backup-restore__title {
+  color: #1f2d3d;
+  font-size: 15px;
+  font-weight: 700;
+}
+.session-backup-restore__session {
+  color: #6b7280;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-backup-restore__steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+  padding: 8px 0 2px;
+}
+.session-backup-restore__step {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  color: #9aa4b2;
+  font-size: 12px;
+  line-height: 18px;
+}
+.session-backup-restore__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d7dee8;
+  flex: 0 0 auto;
+}
+.session-backup-restore__step.is-active {
+  color: #2b91ff;
+  font-weight: 700;
+}
+.session-backup-restore__step.is-active .session-backup-restore__dot {
+  background: #2b91ff;
+  box-shadow: 0 0 0 4px rgba(43, 145, 255, 0.12);
+}
+.session-backup-restore__step.is-done {
+  color: #16c063;
+}
+.session-backup-restore__step.is-done .session-backup-restore__dot {
+  background: #16c063;
+}
+.session-backup-restore__bar {
+  display: grid;
+  grid-template-columns: 1fr 42px;
+  align-items: center;
+  gap: 10px;
+}
+.session-backup-restore__percent {
+  color: #2b91ff;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+}
+.session-backup-restore__detail {
+  min-height: 18px;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 18px;
+}
+.session-backup-restore__size {
+  display: flex;
+  justify-content: space-between;
+  color: #8a94a6;
+  font-size: 12px;
 }
 
 </style>

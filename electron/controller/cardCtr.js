@@ -81,6 +81,61 @@ class CardCtrController extends Controller {
       };
     }
   }
+
+  async updateSessionMeta(args = {}) {
+    const cardId = normalizeText(args.cardId || args.card_id);
+    const name = normalizeText(args.name || args.sessionName || args.cardName);
+    const sessionId = normalizeText(args.sessionId || args.session_id);
+    const platformUrl = normalizeText(args.platformUrl || args.platform_url);
+    const platform = normalizeText(args.platform);
+    const accountId = normalizeText(args.accountId || args.account_id);
+
+    if (!cardId) {
+      return { status: false, message: 'cardId 不能为空', data: null };
+    }
+
+    try {
+      const card = await app.sdb.selectOne('cards', { card_id: cardId });
+      if (!card) {
+        return { status: false, message: '未找到会话', data: { cardId } };
+      }
+
+      const cardUpdate = {};
+      if (name) cardUpdate.card_name = name;
+      if (sessionId) cardUpdate.session_id = sessionId;
+      if (platformUrl && platformUrl !== 'about:blank') cardUpdate.platform_url = platformUrl;
+
+      if (Object.keys(cardUpdate).length > 0) {
+        const conditions = { card_id: cardId };
+        if (platform) conditions.platform = platform;
+        if (accountId) conditions.account_id = accountId;
+        const count = await app.sdb.update('cards', cardUpdate, conditions);
+        if (count === 0) {
+          await app.sdb.update('cards', cardUpdate, { card_id: cardId });
+        }
+      }
+
+      if (name) {
+        const cardConfig = await app.sdb.selectOne('card_config', { card_id: cardId });
+        if (cardConfig) {
+          await app.sdb.update('card_config', { name }, { card_id: cardId });
+        }
+      }
+
+      return {
+        status: true,
+        message: '会话信息已更新',
+        data: { cardId, name, sessionId, platformUrl },
+      };
+    } catch (error) {
+      Log.error('[cardCtr.updateSessionMeta] failed:', error);
+      return {
+        status: false,
+        message: error?.message || '会话信息更新失败',
+        data: { cardId, name, sessionId, platformUrl },
+      };
+    }
+  }
 }
 
 module.exports = CardCtrController;
