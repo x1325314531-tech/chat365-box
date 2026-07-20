@@ -326,10 +326,10 @@ const handleAccountLogin = async () => {
 
       // 登录成功后跳转逻辑：优先检查 session.db 中是否有该用户的翻译配置
       try {
-        const clearRes = await ipc.invoke('controller.setting.clearTranslationConfigs');
-        if (!clearRes?.status) {
-          console.warn('清空 translation_configs 失败:', clearRes);
-        }
+        // const clearRes = await ipc.invoke('controller.setting.clearTranslationConfigs');
+        // if (!clearRes?.status) {
+        //   console.warn('清空 translation_configs 失败:', clearRes);
+        // }
 
         const translateCfg = await ipc.invoke('controller.translateConfigCtr.getTranslateCfgByPlatform_onFile', {
           platform: 'whatsapp',
