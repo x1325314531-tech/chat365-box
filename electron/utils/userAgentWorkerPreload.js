@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app } = require('electron');
+const { logger: Log } = require('ee-core/log');
 const {
   generateUserAgentSpoofScript,
   resolveSessionUserAgent,
@@ -25,6 +26,7 @@ const {
   resolveLocaleFromDbConfig,
   buildSessionPageScript,
   buildDefaultDesktopUserAgent,
+  buildFixedDesktopUserAgent,
   normalizeUserAgentForChromium,
 } = require('./userAgentClientHints');
 
@@ -86,7 +88,8 @@ function mountSessionUserAgent(webContents, ua, cardId, locale) {
     }
   }
   webContents.setUserAgent(ua);
-  app.userAgentFallback = ua;
+  const osHint = '';
+  app.userAgentFallback = buildFixedDesktopUserAgent(osHint);
   return ua;
 }
 
@@ -99,17 +102,28 @@ function mountMinimalSessionUserAgent(webContents, dbConfig) {
   if (!webContents || webContents.isDestroyed()) {
     return '';
   }
-  const osHint = String(dbConfig?.os ?? '').trim();
-  const ua = normalizeUserAgentForChromium(buildDefaultDesktopUserAgent(osHint), { osHint });
+  let userAgent = String(dbConfig?.user_agent ?? '').trim();
   const locale = resolveLocaleFromDbConfig(dbConfig);
-
+  if (!userAgent) {
+    const osHint = String(dbConfig?.os ?? '').trim();
+    const builtUa = buildDefaultDesktopUserAgent(osHint);
+    userAgent = normalizeUserAgentForChromium(builtUa, { osHint });
+    Log.info('[UA][minimal] osHint=', osHint || '(empty)');
+    Log.info('[UA][minimal] buildDefaultDesktopUserAgent(osHint)=', builtUa);
+    Log.info('[UA][minimal] normalize options=', { osHint });
+    Log.info('[UA][minimal] final ua=', userAgent);
+    Log.info('[UA][minimal] acceptLanguages=', locale.acceptLanguages);
+  }
   const ses = webContents.session;
   if (ses) {
-    ses.setUserAgent(ua, locale.acceptLanguages);
+    ses.setUserAgent(userAgent, locale.acceptLanguages);
   }
-  webContents.setUserAgent(ua);
-  app.userAgentFallback = ua;
-  return ua;
+  webContents.setUserAgent(userAgent);
+  const osHint = String(dbConfig?.os ?? '').trim();
+  // 本来是设置userAgent（UA方面，不会被指纹识别到伪装），但app.userAgentFallback会影响全局，所以这里设置固定ua.
+  app.userAgentFallback = userAgent ;
+  //  app.userAgentFallback=buildFixedDesktopUserAgent(osHint);
+  return userAgent;
 }
 
 /**

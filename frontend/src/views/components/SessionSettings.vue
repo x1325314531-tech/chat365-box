@@ -1,7 +1,7 @@
 <script setup>
 import { reactive, onMounted, watch, ref, computed, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Refresh } from '@element-plus/icons-vue';
+import { Refresh, Iphone } from '@element-plus/icons-vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { post, put, get } from "@/utils/request";
 import { nanoid } from 'nanoid';
@@ -241,6 +241,8 @@ const ipcApiRoute = {
   getIPInfo: 'get-ip-info-backend',
   runFetchIpGeoByService: 'controller.window.runFetchIpGeoByService',
   detectFingerprint: 'controller.window.detectFingerprint',
+  generateRandomDesktopUA: 'controller.fingerprintCtr.generateRandomDesktopUA',
+  generateMobileBrowserUA: 'controller.fingerprintCtr.generateMobileBrowserUA',
   getBluetoothInfo: 'controller.window.getBluetoothInfo',
 };
 
@@ -688,25 +690,26 @@ const getIPLanguage = async () => {
   }
 };
 
-const generateRandomUA = () => {
-  const browsers = [
-    {
-      name: 'Chrome',
-      versions: Array.from({ length: 31 }, (_, i) => 100 + i), // 100 to 130
-      template: 'Mozilla/5.0 ({os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36'
+const generateRandomUA = async () => {
+  try {
+    const res = await ipc.invoke(ipcApiRoute.generateRandomDesktopUA, { os: configForm.os });
+    if (res?.status && res.ua) {
+      configForm.userAgent = res.ua;
     }
-  ];
-  const oss = [
-    'Windows NT 10.0; Win64; x64',
-    'Windows NT 11.0; Win64; x64',
-    'Macintosh; Intel Mac OS X 10_15_7',
-  ];
-  
-  const browser = browsers[Math.floor(Math.random() * browsers.length)];
-  const version = browser.versions[Math.floor(Math.random() * browser.versions.length)];
-  const os = oss[Math.floor(Math.random() * oss.length)];
-  
-  configForm.userAgent = browser.template.replace('{version}', version).replace('{os}', os);
+  } catch (error) {
+    console.error('generateRandomDesktopUA IPC failed:', error);
+  }
+};
+
+const generateMobileUA = async () => {
+  try {
+    const res = await ipc.invoke(ipcApiRoute.generateMobileBrowserUA);
+    if (res?.status && res.ua) {
+      configForm.userAgent = res.ua;
+    }
+  } catch (error) {
+    console.error('generateMobileBrowserUA IPC failed:', error);
+  }
 };
 
 const toBoolean = (value, fallback = false) => {
@@ -981,9 +984,8 @@ onMounted(() => {
   
 });
 
-const generateFingerprint = () => {
-    generateRandomUA();
-    // Here we could add more randomization for other fingerprint items if needed
+const generateFingerprint = async () => {
+    await generateRandomUA();
     Notification.message({ message: t('session.messages.newFingerprint'), type: 'success' });
 };
 
@@ -1804,7 +1806,7 @@ const cancelClick = () => {
                   <el-switch v-model="configForm.fingerprintSwitch" active-color="#13ce66"></el-switch>
                 </el-form-item>
                 
-                <el-form-item :label="$t('session.config.browser')">
+                <el-form-item :label="$t('session.config.browser')"  style="display:none" >
                   <el-select v-model="configForm.browser" :placeholder="$t('session.config.browserAuto')" style="width: 100%">
                     <template #prefix>
                         <i class="iconfont icon-chrome" style="color: #409EFF; margin-right: 4px;"></i>
@@ -1818,7 +1820,7 @@ const cancelClick = () => {
                   </el-select>
                 </el-form-item>
 
-                <el-form-item :label="$t('session.config.os')">
+                <el-form-item :label="$t('session.config.os')" style="display:none">
                   <div class="flex-column">
                   <el-radio-group v-model="configForm.os">
                     <el-radio-button label="Windows" :disabled="currentOS !== 'Windows'">
@@ -1833,20 +1835,23 @@ const cancelClick = () => {
                 </el-form-item>
 
                 <el-form-item :label="$t('session.config.userAgent')">
+                  <div class="flex-column ua-form-wrap">
                   <div class="fex-row-textarea">
-                  <el-input 
-                    type="textarea" 
-                    v-model="configForm.userAgent" 
-                    :rows="4" 
-                    readonly
-                    placeholder="Mozilla/5.0..."
-                  >
-                    <template #append>
-                      <el-button :icon="Refresh" @click="generateRandomUA"> {{ $t('session.config.autoGenerate') }} </el-button>
-                    </template>
-                  </el-input>
-                  <span class="refresh-btn"  @click="generateRandomUA"><i class="iconfont icon-refresh"></i> </span>
-                 </div>
+                    <el-input
+                      class="ua-textarea-main"
+                      type="textarea"
+                      v-model="configForm.userAgent"
+                      :rows="4"
+                      readonly
+                      placeholder="Mozilla/5.0..."
+                    />
+                    <div class="ua-generate-btns">
+                      <el-button :icon="Refresh" @click="generateRandomUA">{{ $t('session.config.autoGenerate') }}</el-button>
+                      <el-button :icon="Iphone" @click="generateMobileUA">{{ $t('session.config.generateMobileUA') }}</el-button>
+                    </div>
+                  </div>
+                  <div class="form-sub-tip ua-tip">{{ $t('session.config.userAgentDesktopTip') }}</div>
+                  </div>
                 </el-form-item>
                 <el-form-item :label="$t('session.config.webglMetadata')">
                   <div class="flex-column">
@@ -2652,21 +2657,44 @@ const cancelClick = () => {
   background: #e5e5e5;
   border-radius: 2px;
 }
-.refresh-btn  { 
-  cursor: pointer;
-  margin-left: 20px;
-  color: #409EFF;
-}
 .flex-column { 
   display: flex;
   flex-direction: column;
   text-align: left;
 }
+.ua-form-wrap {
+  width: 100%;
+  margin-bottom: 4px;
+  text-align: left;
+}
+.ua-generate-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-left: 14px;
+  align-items: stretch;
+}
+.ua-generate-btns :deep(.el-button) {
+  width: 116px;
+  height: 32px;
+  margin: 0;
+}
 .fex-row-textarea{ 
   width: 100%;
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
+}
+.ua-textarea-main {
+  flex: 1;
+  min-width: 0;
+}
+.ua-tip {
+  margin-top: 10px;
+  line-height: 1.5;
+  text-align: left;
+  align-self: flex-start;
+  width: 100%;
 }
 .form-box { 
   border: 1px solid #d9d9d9;
