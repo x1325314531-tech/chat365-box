@@ -332,6 +332,7 @@ async function updateCardPlatformUrl(args, { app, Log }) {
 
 async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRandomDesktopUA, Log }) {
   const { cardId, platform, online, name, sessionId, accountId, platformUrl } = args;
+  const requestedSortOrder = Number(args.sortOrder ?? args.sort_order) || 0;
   console.log('33333333', args)
   const customUrl = String(platformUrl || '').trim();
   const url = customUrl || getPlatformUrl(app.platforms || defaultPlatforms, platform);
@@ -360,7 +361,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
     card_name: name || '',
     session_id: sessionId || '',
     account_id: accountId || '',
-    sort_order: maxSortOrder + 1,
+    sort_order: requestedSortOrder > 0 ? requestedSortOrder : maxSortOrder + 1,
   });
   await app.sdb.insert('card_config', {
     card_id: cardId,

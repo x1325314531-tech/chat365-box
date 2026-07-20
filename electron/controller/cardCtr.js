@@ -89,6 +89,7 @@ class CardCtrController extends Controller {
     const platformUrl = normalizeText(args.platformUrl || args.platform_url);
     const platform = normalizeText(args.platform);
     const accountId = normalizeText(args.accountId || args.account_id);
+    const sortOrder = Number(args.sortOrder ?? args.sort_order) || 0;
 
     if (!cardId) {
       return { status: false, message: 'cardId 不能为空', data: null };
@@ -104,6 +105,7 @@ class CardCtrController extends Controller {
       if (name) cardUpdate.card_name = name;
       if (sessionId) cardUpdate.session_id = sessionId;
       if (platformUrl && platformUrl !== 'about:blank') cardUpdate.platform_url = platformUrl;
+      if (sortOrder > 0) cardUpdate.sort_order = sortOrder;
 
       if (Object.keys(cardUpdate).length > 0) {
         const conditions = { card_id: cardId };
@@ -125,14 +127,14 @@ class CardCtrController extends Controller {
       return {
         status: true,
         message: '会话信息已更新',
-        data: { cardId, name, sessionId, platformUrl },
+        data: { cardId, name, sessionId, platformUrl, sortOrder },
       };
     } catch (error) {
       Log.error('[cardCtr.updateSessionMeta] failed:', error);
       return {
         status: false,
         message: error?.message || '会话信息更新失败',
-        data: { cardId, name, sessionId, platformUrl },
+        data: { cardId, name, sessionId, platformUrl, sortOrder },
       };
     }
   }
