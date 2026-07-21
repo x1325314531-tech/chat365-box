@@ -970,18 +970,18 @@ const fetchConfig = async () => {
     selectedBrowserQuickHost.value = '';
     browserSessionNameManual.value = false;
     if (isBrowserPlatform.value) activeTab.value = 'website';
+    // 新建会话：默认填入随机桌面 UA（需在 os 等默认值设好之后）
+    await generateRandomUA();
   }
 };
 
-onMounted(() => {
+onMounted(async () => {
   detectOS();
   if (isBrowserPlatform.value) activeTab.value = 'website';
-  fetchConfig();
+  await fetchConfig();
   initTimezoneList();
-  generateRandomUA()
-  webglRenderer()
+  webglRenderer();
   console.log('timezoneList', timezoneList.value);
-  
 });
 
 const generateFingerprint = async () => {
@@ -1847,7 +1847,7 @@ const cancelClick = () => {
                     />
                     <div class="ua-generate-btns">
                       <el-button :icon="Refresh" @click="generateRandomUA">{{ $t('session.config.autoGenerate') }}</el-button>
-                      <el-button :icon="Iphone" @click="generateMobileUA">{{ $t('session.config.generateMobileUA') }}</el-button>
+                      <el-button v-if="isBrowserPlatform" :icon="Iphone" @click="generateMobileUA">{{ $t('session.config.generateMobileUA') }}</el-button>
                     </div>
                   </div>
                   <div class="form-sub-tip ua-tip">{{ $t('session.config.userAgentDesktopTip') }}</div>
@@ -2675,7 +2675,7 @@ const cancelClick = () => {
   align-items: stretch;
 }
 .ua-generate-btns :deep(.el-button) {
-  width: 116px;
+  width: 99px;
   height: 32px;
   margin: 0;
 }
