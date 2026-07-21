@@ -1,12 +1,43 @@
 import axios from 'axios';
 import Notification from '@/utils/notification';
 import router from '@/router';
+import { ipc } from '@/utils/ipcRenderer';
 
 // 创建一个 axios 实例
 const service = axios.create({
     baseURL: import.meta.env.VITE_BASE_API,
     timeout: 30000,
 });
+
+/** 防止并发 401 重复提示 / 重复休眠 */
+let authExpiredHandling = false;
+
+/**
+ * 登录过期：提示、清本地登录态、休眠主进程 viewsMap 全部会话、跳转登录页
+ */
+function handleLoginExpired() { //后端也有一个notify-auth-expired.js处理登录过期
+    if (authExpiredHandling) {
+        return;
+    }
+    authExpiredHandling = true;
+
+    Notification.message({ message: '登录状态已过期，请重新登录', type: 'error' });
+    localStorage.removeItem('box-token');
+    localStorage.removeItem('userInfo');
+
+    // 休眠 app.viewsMap 中全部会话 WebContentsView
+    if (ipc) {
+        ipc.invoke('controller.cardCtr.sleepAllSessions', {}).catch((err) => {
+            console.error('[auth-expired] 全部休眠失败:', err);
+        });
+    }
+
+    router.push('/login');
+
+    setTimeout(() => {
+        authExpiredHandling = false;
+    }, 3000);
+}
 
 // 请求拦截器
 service.interceptors.request.use(
@@ -41,10 +72,7 @@ service.interceptors.response.use(
         if (res.code !== 200) {
             // Token 失效
             if (res.code === 401) {
-                Notification.message({ message: '登录状态已过期，请重新登录', type: 'error' });
-                localStorage.removeItem('box-token');
-                localStorage.removeItem('userInfo');
-                router.push('/login');
+                handleLoginExpired();
                 const e = new Error('Auth failed');
                 e.isHandled = true;
                 return Promise.reject(e);
@@ -68,10 +96,7 @@ service.interceptors.response.use(
         if (error.response) {
             const { status, data } = error.response;
             if (status === 401) {
-                Notification.message({ message: '登录状态已过期，请重新登录', type: 'error' });
-                localStorage.removeItem('box-token');
-                localStorage.removeItem('userInfo');
-                router.push('/login');
+                handleLoginExpired();
                 error.isHandled = true;
                 return Promise.reject(error);
             }
