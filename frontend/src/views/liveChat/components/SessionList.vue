@@ -377,7 +377,14 @@ const formatSessionTime = (item) => {
   align-items: center;
   gap: 6px;
 }
-
+.session-item .session-info .pluginName { 
+  font-weight: 600;
+  color: #303133;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .session-item .session-info .info-top .nickname {
   font-weight: 600;
   color: #303133;

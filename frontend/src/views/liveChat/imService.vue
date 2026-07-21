@@ -221,7 +221,8 @@ const aiPolishOptions = ref([]);
 const aiPolishSelectedIndex = ref(0);
 const aiPolishShowZh = ref(false);
 const aiPolishZhLines = ref([]);
-
+ //状态变量区域定义一个全局锁
+const isSendingLock = ref(false); 
 const currentTranslateCardId = computed(() => String(activePluginId.value || ''));
 const currentTranslateSessionKey = computed(() => {
   if (!activeSession.value?.id || !activePluginId.value) return '';
@@ -575,6 +576,20 @@ const clearSendPendingTimer = (contextId) => {
 const clearSendPendingState = (contextId) => {
   clearSendPendingTimer(contextId);
   sendPendingConfirmAttempts.delete(contextId);
+};
+
+const isPluginUnavailablePayload = (payload) => {
+  if (!payload || typeof payload !== 'object') return false;
+  const msg = String(payload.msg || payload.message || '').trim();
+  return Number(payload.code) === 500 && activePluginId.value===payload.data&& (msg === '会话对应插件不可用' || msg.includes('插件不可用'));
+};
+
+const getPluginUnavailablePayload = (payload) => {
+  if (isPluginUnavailablePayload(payload)) return payload;
+  if (payload?.data && typeof payload.data === 'object' && isPluginUnavailablePayload(payload.data)) {
+    return payload.data;
+  }
+  return null;
 };
 
 const markMessageSendFailedByContext = async (contextId, sessionId = activeSession.value?.id) => {
@@ -2119,6 +2134,48 @@ const handleNetworkOnline = () => {
 const onWSMessage = async (msgData) => {
   // 1. 过滤空值与心跳等非对象类型（如格式 1 'pong'），严防误入普通消息渲染分支
   if (!msgData || typeof msgData !== 'object' || msgData.messageType == '-1') return;
+// 拦截服务端错误响应（如插件不可用），禁止进入聊天流，改为 Toast 提示
+  if (isPluginUnavailablePayload(msgData)) {
+    const activeSidForError = activeSession.value ? String(activeSession.value.id) : null;
+    
+    if (activeSidForError) {
+      let restoredText = '';
+      
+      // 1. 找出当前处于 pending 发送状态的消息原文并准备恢复
+      const pendingMessages = messages.value.filter(m => m.sendPending && !m.sendFailed);
+      const pendingMsg = pendingMessages[pendingMessages.length - 1];
+      if (pendingMsg) {
+        restoredText = String(pendingMsg.content || pendingMsg.originalContent || '');
+      }
+
+      // 2. 彻底从渲染的聊天流中将该发送中的临时消息过滤掉（彻底不进入/不留在聊天流）
+      messages.value = messages.value.filter(m => !m.sendPending);
+
+      // 3. 恢复输入框内的文字，保留用户刚才发送的内容
+      if (restoredText) {
+        messageText.value = restoredText;
+      }
+      
+      // 4. 同步更新本地缓存 IndexedDB，把发送中的废弃消息清除
+      await idbReplaceSessionMessages(activeSidForError, messages.value);
+      syncSessionFailedState(activeSidForError, messages.value);
+      
+      // 5. 清理对应的超时定时器与 FIFO 队列，防止后续匹配错乱
+      pendingMessages.forEach((msg) => {
+        if (!msg?.contextId) return;
+        removePendingSentContext(msg.contextId);
+        clearSendPendingState(msg.contextId);
+      });
+    }
+    
+    // 6. 瞬间弹出带有警告图标的轻提示（Toast），不进入聊天流
+    ElMessage({
+      message: '发送失败，相关插件已被卸载或者停用',
+      type: 'warning',
+      duration: 2000 // 提示持续时间
+    });
+    return;
+  }
 
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
   const action = msgData.action;
@@ -2325,9 +2382,21 @@ const initWebSocket = () => {
   }
   ws.value.onmessage = (e) => {
     if (ws.value !== socket) return;
-    const fullRes = JSON.parse(e.data);
+    let fullRes;
+    try {
+      fullRes = JSON.parse(e.data);
+    } catch (error) {
+      console.warn('parse websocket message failed:', error);
+      return;
+    }
     if (isHeartbeatMessage(fullRes) || isHeartbeatMessage(fullRes.data)) {
       markHeartbeatAlive();
+      return;
+    }
+    const pluginUnavailablePayload = getPluginUnavailablePayload(fullRes);
+    if (pluginUnavailablePayload) {
+      markHeartbeatAlive();
+      void onWSMessage(pluginUnavailablePayload);
       return;
     }
     markHeartbeatAlive();
@@ -2349,88 +2418,98 @@ const closeWebSocket = () => {
 };
 
 const sendTextMessage = async () => {
-  if (translatingInput.value) return;
+  if (translatingInput.value || isSendingLock.value) return; // 如果正在翻译或正在发送锁定时，直接拦截
   if (!messageText.value.trim()) return;
 
   const fyType = normalizeFyType(translateSettingForm.fyType);
   const content = messageText.value.trim();
   const sessionKey = currentTranslateSessionKey.value;
 
-  if (isTranslateSkippableText(content)) {
-    sendMsg(content, '0');
-    messageText.value = '';
-    resetPendingTranslation();
-    resetTranslatePanels();
-    return;
-  }
+  // 开启发送锁，防止多次回车并发进入
+  isSendingLock.value = true;
 
-  if (fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
-    if (fyType === Chat365FyType.NONE_CHECK_CN && getSendBlockChinese() && hasChinese(content)) {
-      ElMessage.warning('禁止发送中文，请到翻译设置调整');
-      return;
-    }
-    sendMsg(content, '0');
-    messageText.value = '';
-    resetTranslatePanels();
-    return;
-  }
-
-  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
-    if (normalPreviewText.value.trim()) {
-      sendFromNormalPreviewPanel();
-      return;
-    }
-    await refreshTranslatePanelsForInput();
-    if (normalPreviewText.value.trim()) {
-      sendFromNormalPreviewPanel();
-    }
-    return;
-  }
-
-  if (fyType === Chat365FyType.AI_POLISH) {
-    if (aiPolishVisible.value && aiPolishOptions.value.length) {
-      sendFromAiPolishPanel(aiPolishSelectedIndex.value);
-      return;
-    }
-    await refreshTranslatePanelsForInput();
-    return;
-  }
-
-  if (!sessionKey) {
-    ElMessage.warning('请先选择会话');
-    return;
-  }
-
-  translatingInput.value = true;
   try {
-    const originalText = content;
-    let translatedText = '';
-    if (fyType === Chat365FyType.AI_DIRECT || fyType === Chat365FyType.AI_PREVIEW) {
-      translatedText = await invokeAiTranslateSimple({
-        sessionKey,
-        content: originalText,
-        history: buildTalknowHistory(3),
-      });
-    } else {
-      translatedText = await invokeNormalTranslate({
-        sessionKey,
-        content: originalText,
-        fyType,
-      });
+    if (isTranslateSkippableText(content)) {
+      sendMsg(content, '0');
+      messageText.value = '';
+      resetPendingTranslation();
+      resetTranslatePanels();
+      return;
     }
-    if (!translatedText) return;
-    if (!validateTranslatedBeforeSend(translatedText)) return;
-    sendMsg(translatedText, '0', {
-      originalContent: originalText,
-      translatedContent: translatedText,
-    });
-    messageText.value = '';
-    resetPendingTranslation();
-    resetTranslatePanels();
-  } catch (error) {
-    ElMessage.warning(error?.message || '翻译失败');
+
+    if (fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
+      if (fyType === Chat365FyType.NONE_CHECK_CN && getSendBlockChinese() && hasChinese(content)) {
+        ElMessage.warning('禁止发送中文，请到翻译设置调整');
+        return;
+      }
+      sendMsg(content, '0');
+      messageText.value = '';
+      resetTranslatePanels();
+      return;
+    }
+
+    if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
+      if (normalPreviewText.value.trim()) {
+        sendFromNormalPreviewPanel();
+        return;
+      }
+      await refreshTranslatePanelsForInput();
+      if (normalPreviewText.value.trim()) {
+        sendFromNormalPreviewPanel();
+      }
+      return;
+    }
+
+    if (fyType === Chat365FyType.AI_POLISH) {
+      if (aiPolishVisible.value && aiPolishOptions.value.length) {
+        sendFromAiPolishPanel(aiPolishSelectedIndex.value);
+        return;
+      }
+      await refreshTranslatePanelsForInput();
+      return;
+    }
+
+    if (!sessionKey) {
+      ElMessage.warning('请先选择会话');
+      return;
+    }
+
+    translatingInput.value = true;
+    try {
+      const originalText = content;
+      let translatedText = '';
+      if (fyType === Chat365FyType.AI_DIRECT || fyType === Chat365FyType.AI_PREVIEW) {
+        translatedText = await invokeAiTranslateSimple({
+          sessionKey,
+          content: originalText,
+          history: buildTalknowHistory(3),
+        });
+      } else {
+        translatedText = await invokeNormalTranslate({
+          sessionKey,
+          content: originalText,
+          fyType,
+        });
+      }
+      if (!translatedText) return;
+      if (!validateTranslatedBeforeSend(translatedText)) return;
+      sendMsg(translatedText, '0', {
+        originalContent: originalText,
+        translatedContent: translatedText,
+      });
+      messageText.value = '';
+      resetPendingTranslation();
+      resetTranslatePanels();
+    } catch (error) {
+      ElMessage.warning(error?.message || '翻译失败');
+    } finally {
+      translatingInput.value = false;
+    }
   } finally {
-    translatingInput.value = false;
+    // 解锁延迟一点点（比如200毫秒），彻底过滤掉震荡回车
+    setTimeout(() => {
+      isSendingLock.value = false;
+    }, 200);
   }
 };
 
