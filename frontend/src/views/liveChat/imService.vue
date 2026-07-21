@@ -216,6 +216,7 @@ const isPluginListPlacedTop = ref(false);
 const translateConfigNew = ref(null);
 const normalPreviewVisible = ref(false);
 const normalPreviewText = ref('');
+const normalPreviewSourceText = ref('');
 const aiPolishVisible = ref(false);
 const aiPolishOptions = ref([]);
 const aiPolishSelectedIndex = ref(0);
@@ -1055,6 +1056,7 @@ const deriveFyTypeFromLegacySettings = (settings = {}) => {
 const resetTranslatePanels = () => {
   normalPreviewVisible.value = false;
   normalPreviewText.value = '';
+  normalPreviewSourceText.value = '';
   previewTranslatedText.value = '';
   aiPolishVisible.value = false;
   aiPolishOptions.value = [];
@@ -1204,6 +1206,7 @@ const refreshTranslatePanelsForInput = async () => {
           fyType,
         });
       normalPreviewText.value = translated;
+      normalPreviewSourceText.value = content;
       previewTranslatedText.value = translated;
       normalPreviewVisible.value = !!translated;
     } catch (error) {
@@ -1275,6 +1278,7 @@ const handleAiPolishShowZhChange = async (next) => {
 const closeNormalPreviewPanel = () => {
   normalPreviewVisible.value = false;
   normalPreviewText.value = '';
+  normalPreviewSourceText.value = '';
 };
 
 const closeAiPolishPanel = () => {
@@ -1831,6 +1835,13 @@ const decorateMessagesForDisplay = async (list) => {
 };
 
 let previewTimer = null;
+const clearPreviewTranslateTimer = () => {
+  if (previewTimer) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+};
+
 const handleMessageInputChange = () => {
   const current = (messageText.value || '').trim();
   if (pendingTranslatedText.value && current !== pendingTranslatedText.value.trim()) {
@@ -1844,7 +1855,10 @@ const handleMessageInputChange = () => {
   }
 
   if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
-    if (previewTimer) clearTimeout(previewTimer);
+    if (normalPreviewSourceText.value && current !== normalPreviewSourceText.value.trim()) {
+      resetTranslatePanels();
+    }
+    clearPreviewTranslateTimer();
     previewTimer = setTimeout(() => {
       void refreshTranslatePanelsForInput();
     }, 800);
@@ -1852,10 +1866,7 @@ const handleMessageInputChange = () => {
   }
 
   if (fyType === Chat365FyType.AI_POLISH) {
-    if (previewTimer) {
-      clearTimeout(previewTimer);
-      previewTimer = null;
-    }
+    clearPreviewTranslateTimer();
     closeNormalPreviewPanel();
     closeAiPolishPanel();
     return;
@@ -2449,14 +2460,18 @@ const sendTextMessage = async () => {
     }
 
     if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
-      if (normalPreviewText.value.trim()) {
+      clearPreviewTranslateTimer();
+      const previewSource = normalPreviewSourceText.value.trim();
+      if (
+        normalPreviewVisible.value &&
+        normalPreviewText.value.trim() &&
+        previewSource &&
+        content === previewSource
+      ) {
         sendFromNormalPreviewPanel();
         return;
       }
       await refreshTranslatePanelsForInput();
-      if (normalPreviewText.value.trim()) {
-        sendFromNormalPreviewPanel();
-      }
       return;
     }
 
