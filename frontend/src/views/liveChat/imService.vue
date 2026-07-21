@@ -128,6 +128,7 @@ const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
 const SEND_PENDING_TIMEOUT_MS = 15000; 
+const PLUGIN_UNAVAILABLE_TOAST_MESSAGE = '发送失败，相关插件';
 const sendPendingTimers = new Map();
 const MAX_PENDING_CONFIRM_ATTEMPTS = 2;
 const MAX_RENDERED_MESSAGES = 300;
@@ -582,7 +583,13 @@ const clearSendPendingState = (contextId) => {
 const isPluginUnavailablePayload = (payload) => {
   if (!payload || typeof payload !== 'object') return false;
   const msg = String(payload.msg || payload.message || '').trim();
-  return Number(payload.code) === 500 && activePluginId.value===payload.data&& (msg === '会话对应插件不可用' || msg.includes('插件不可用'));
+  if (Number(payload.code) !== 500) return false;
+  const isMissingPluginConfig = msg === '不存在的插件配置' || (msg.includes('插件配置') && msg.includes('不存在'));
+  if (isMissingPluginConfig) return true;
+  const isUnavailableMsg = msg === '会话对应插件不可用' || msg.includes('插件不可用');
+  if (!isUnavailableMsg) return false;
+  if (payload.data == null || payload.data === '') return true;
+  return String(activePluginId.value || '') === String(payload.data);
 };
 
 const getPluginUnavailablePayload = (payload) => {
@@ -781,6 +788,47 @@ const markPendingMessagesFailed = async (sessionId = activeSession.value?.id) =>
 
 const isTextMessage = (msg) => msg.messageType == 0 || !msg.messageType;
 const isSelf = (msg) => String(msg.sendId) === String(currentUserId.value);
+
+const getRestorableMessageText = (msg) => String(msg?.content || msg?.originalContent || msg?.translatedContent || '').trim();
+
+const removePluginUnavailableSentMessages = async (sessionId) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid) return '';
+
+  let restoredText = '';
+  const removedContexts = [];
+  const pendingMessages = messages.value.filter((msg) => msg?.sendPending && !msg.sendFailed && isSelf(msg));
+
+  if (pendingMessages.length) {
+    const pendingMsg = pendingMessages[pendingMessages.length - 1];
+    restoredText = getRestorableMessageText(pendingMsg);
+    pendingMessages.forEach((msg) => {
+      if (msg?.contextId) removedContexts.push(msg.contextId);
+    });
+    messages.value = messages.value.filter((msg) => !(msg?.sendPending && !msg.sendFailed && isSelf(msg)));
+  } else {
+    const latestSelfIndex = [...messages.value]
+      .map((msg, index) => ({ msg, index }))
+      .reverse()
+      .find(({ msg }) => isSelf(msg) && isTextMessage(msg) && !msg.sendFailed)?.index;
+
+    if (latestSelfIndex != null && latestSelfIndex !== -1) {
+      const latestSelfMsg = messages.value[latestSelfIndex];
+      restoredText = getRestorableMessageText(latestSelfMsg);
+      if (latestSelfMsg?.contextId) removedContexts.push(latestSelfMsg.contextId);
+      messages.value.splice(latestSelfIndex, 1);
+    }
+  }
+
+  removedContexts.forEach((contextId) => {
+    removePendingSentContext(contextId);
+    clearSendPendingState(contextId);
+  });
+
+  await idbReplaceSessionMessages(sid, messages.value);
+  syncSessionFailedState(sid, messages.value);
+  return restoredText;
+};
 
 const senderNameMap = ref({});
 
@@ -2148,6 +2196,23 @@ const onWSMessage = async (msgData) => {
 // 拦截服务端错误响应（如插件不可用），禁止进入聊天流，改为 Toast 提示
   if (isPluginUnavailablePayload(msgData)) {
     const activeSidForError = activeSession.value ? String(activeSession.value.id) : null;
+    if (activeSidForError) {
+      const restoredText = await removePluginUnavailableSentMessages(activeSidForError);
+      if (restoredText) {
+        messageText.value = restoredText;
+      }
+    }
+    ElMessageBox.alert(`${PLUGIN_UNAVAILABLE_TOAST_MESSAGE} ${msgData.msg},会话暂无法显示` , '提示', {
+      type: 'warning',
+      confirmButtonText: '我知道了',
+      showClose: false,
+      closeOnClickModal: false,
+      closeOnPressEscape: false
+    }).then(() => {
+      handleRefresh();
+    }).catch(() => {});
+    return;
+    /*
     
     if (activeSidForError) {
       let restoredText = '';
@@ -2181,11 +2246,12 @@ const onWSMessage = async (msgData) => {
     
     // 6. 瞬间弹出带有警告图标的轻提示（Toast），不进入聊天流
     ElMessage({
-      message: '发送失败，相关插件已被卸载或者停用',
+      message: PLUGIN_UNAVAILABLE_TOAST_MESSAGE,
       type: 'warning',
       duration: 2000 // 提示持续时间
     });
     return;
+    */
   }
 
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
