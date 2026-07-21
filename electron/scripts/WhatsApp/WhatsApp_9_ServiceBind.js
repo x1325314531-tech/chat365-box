@@ -21,6 +21,9 @@
           if (!container || container.querySelector('span[data-testid="archive-refreshed"]')) {
             return;
           }
+          if (el.parentElement?.parentElement?.parentElement?.parentElement?.tagName === 'BUTTON') {
+            return;
+          }
           total += parseInt(text, 10);
         }
       });
