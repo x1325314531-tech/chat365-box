@@ -4,6 +4,7 @@ const { app } = require('electron');
 const { Controller } = require('../lib/framework');
 const { logger: Log } = require('ee-core/log');
 const { destroyView } = require('../service/window-support/view-manager');
+const { sleepAllViewsMapSessions } = require('../service/window-support/sleep-all-sessions');
 
 function normalizeText(value) {
   return String(value || '').trim();
@@ -40,6 +41,25 @@ class CardCtrController extends Controller {
         status: false,
         message: error?.message || '会话休眠失败',
         data: { cardId },
+      };
+    }
+  }
+
+  /** 休眠 app.viewsMap 中全部会话（登录过期等场景） */
+  async sleepAllSessions() {
+    try {
+      const result = await sleepAllViewsMapSessions({ app, Log });
+      return {
+        status: result.failCount === 0,
+        message: result.cardIds.length ? '已全部休眠' : '当前无运行中会话',
+        data: result,
+      };
+    } catch (error) {
+      Log.error('[cardCtr.sleepAllSessions] failed:', error);
+      return {
+        status: false,
+        message: error?.message || '全部休眠失败',
+        data: null,
       };
     }
   }
