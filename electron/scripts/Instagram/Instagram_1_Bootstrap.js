@@ -1024,17 +1024,6 @@
       };
       const normalizeAvatarUrlForShell = async (url) => {
         const raw = String(url || '').trim();
-        if (!raw || raw.startsWith('data:image/')) return raw;
-        if (typeof ctx.invokeWithPlatform === 'function' && /^(https?:|blob:)/i.test(raw)) {
-          try {
-            const res = await ctx.invokeWithPlatform('session-image-to-data-url', { url: raw });
-            if (res?.success && String(res.dataUrl || '').startsWith('data:image/')) {
-              return String(res.dataUrl);
-            }
-          } catch (error) {
-            console.warn('[Instagram_1_Bootstrap] convert avatar to dataUrl failed:', error);
-          }
-        }
         return raw;
       };
 
