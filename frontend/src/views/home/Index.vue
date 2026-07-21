@@ -15,7 +15,7 @@
             :data-chat365-platform-selected="activeMenu === item.id ? 'true' : 'false'"
             @click="handleMenuSelect(item.id)"
         >
-          <el-badge :value="item.unreadCount" :hidden="item.unreadCount <= 0" type="danger" class="menu-badge">
+          <el-badge :is-dot="true" :hidden="!item.hasUnread" type="danger" class="menu-badge">
             <div class="platform-icon-wrap">
               <el-tooltip
                 v-if="!isPlacedTop"
@@ -109,6 +109,13 @@ import {
   loadPlatformMenuSettings,
   subscribePlatformMenuSettingsChange,
 } from '@/utils/platformMenuSettings';
+import {
+  getPlatformHasUnread,
+  initPlatformUnreadIpc,
+  loadAllPlatforms,
+  resetPlatformUnread,
+  subscribePlatformUnreadChange,
+} from '@/utils/platformUnread';
 
 const router = useRouter();
 const route = useRoute();
@@ -123,10 +130,7 @@ const ipcApiRoute = {
   getSidebarState: 'controller.window.getSidebarState',
 };
 
-// 支持的平台列表
-const platforms = ['WhatsApp', 'FaceBook', 'Zalo', 'Telegram', 'TelegramK', 'Browser', 'TikTok', 'X'];
-
-const homeMenuItem = { id: 'home', name: 'Home', icon: homeIcon, path: '/home', unreadCount: 0 };
+const homeMenuItem = { id: 'home', name: 'Home', icon: homeIcon, path: '/home', hasUnread: false };
 const platformMenuMetaMap = {
   liveChat: { icon: talkNowIcon, isPlatformTarget: false },
   whatsApp: { icon: whatsappIcon, isPlatformTarget: true },
@@ -144,9 +148,10 @@ const platformRouteIds = Object.keys(platformMenuMetaMap).filter(id => platformM
 const menuItems = ref([]);
 
 function applyPlatformMenuSettings(settings = loadPlatformMenuSettings()) {
-  const unreadCountMap = new Map(menuItems.value.map(item => [item.id, item.unreadCount || 0]));
+  const hasUnreadMap = getPlatformHasUnread();
+  const prevHasUnreadMap = new Map(menuItems.value.map(item => [item.id, !!item.hasUnread]));
   const nextMenuItems = [
-    { ...homeMenuItem, unreadCount: unreadCountMap.get('home') || 0 },
+    { ...homeMenuItem, hasUnread: false },
   ];
 
   settings
@@ -157,7 +162,7 @@ function applyPlatformMenuSettings(settings = loadPlatformMenuSettings()) {
       nextMenuItems.push({
         ...item,
         icon: meta.icon,
-        unreadCount: unreadCountMap.get(item.id) || 0,
+        hasUnread: hasUnreadMap[item.id] ?? prevHasUnreadMap.get(item.id) ?? false,
         isBeta: meta.isBeta,
         isPlatformTarget: meta.isPlatformTarget,
       });
@@ -166,33 +171,24 @@ function applyPlatformMenuSettings(settings = loadPlatformMenuSettings()) {
   menuItems.value = nextMenuItems;
 }
 
-applyPlatformMenuSettings();
-
-// 存储所有会话的未读数映射 { cardId: { platform, count } }
-const sessionCounts = ref({});
-const isPlacedTop = ref(true)
-const isLogout = ref(false)
-// 计算并更新各平台的总未读数
-function updatePlatformUnreadCounts() {
-  // 先重置所有菜单项的未读数
-  menuItems.value.forEach(item => {
-    item.unreadCount = 0;
-  });
-
-  // 累加计算
-  Object.values(sessionCounts.value).forEach(info => {
-    const platformId = info.platform === 'WhatsApp' ? 'whatsApp' : info.platform;
-    const item = menuItems.value.find(m => m.id === platformId);
-    if (item) {
-      item.unreadCount += (info.count || 0);
+function syncMenuHasUnreadFromGlobal() {
+  const hasUnreadMap = getPlatformHasUnread();
+  menuItems.value.forEach((item) => {
+    if (Object.prototype.hasOwnProperty.call(hasUnreadMap, item.id)) {
+      item.hasUnread = !!hasUnreadMap[item.id];
     }
   });
 }
 
+applyPlatformMenuSettings();
+
 const activeMenu = ref('home');
+const isPlacedTop = ref(true);
+const isLogout = ref(false);
 const logoutDialogVisible = ref(false);
 const runningSessionsCount = ref(0);
 let unsubscribePlatformMenuSettings = null;
+let unsubscribePlatformUnread = null;
 
 // 根据当前路由更新激活菜单
 const updateActiveMenu = () => {
@@ -232,47 +228,22 @@ watch(() => route.path, () => {
 });
 
 onMounted(async () => {
+  initPlatformUnreadIpc();
+
   unsubscribePlatformMenuSettings = subscribePlatformMenuSettingsChange(settings => {
     applyPlatformMenuSettings(settings);
+    syncMenuHasUnreadFromGlobal();
     updateActiveMenu();
+  });
+  unsubscribePlatformUnread = subscribePlatformUnreadChange(() => {
+    syncMenuHasUnreadFromGlobal();
   });
   updateActiveMenu();
 
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-  const accountId = userInfo.accountId;
-  for (const p of platforms) {
-    const res = await ipc.invoke('controller.window.getSessions', { platform: p, accountId: accountId });
-    if (res && res.data) {
-      res.data.forEach(card => {
-        sessionCounts.value[card.card_id] = {
-          platform: p,
-          count: card.unread_count || 0
-        };
-      });
-    }
-  }
-  // updatePlatformUnreadCounts();
+  await loadAllPlatforms(userInfo.accountId);
 
-  // 监听在线状态和未读数变化通知
-  ipc.on('notify-online', (event, args) => {
-    const { cardId, unreadCount, platform, onlineStatus } = args;
-    // 动态记录或更新，确保新添加的会话也能被汇总
-    // onlineStatus 可能是布尔值或字符串 'true'/'false'
-    const isOnline = onlineStatus === true || onlineStatus === 'true';
-    
-    sessionCounts.value[cardId] = {
-      platform: platform || 'WhatsApp',
-      count: isOnline ? (Number(unreadCount) || 0) : 0
-    };
-    // updatePlatformUnreadCounts();
-  });
-
-
-  // 监听新消息通知（兜底）
-  ipc.on('new-message-notify', (event, data) => {
-     // 新消息产生时，通常 online-notify 会在 5s 内跟进，或者手动触发一次拉取
-  });
-   // 获取侧边栏初始状态
+  // 获取侧边栏初始状态
   ipc.invoke(ipcApiRoute.getSidebarState).then(res => {
     console.log('获取侧边栏状态', res);
     if (res) {
@@ -295,7 +266,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (_dbgT) clearTimeout(_dbgT);
   if (unsubscribePlatformMenuSettings) unsubscribePlatformMenuSettings();
-  ipc.removeAllListeners('notify-online');
+  if (unsubscribePlatformUnread) unsubscribePlatformUnread();
   ipc.removeAllListeners('sidebar-state-change');
 });
 
@@ -383,11 +354,10 @@ function handleMenuSelect(id) {
 
 // 处理退出按钮点击
 async function handleLogout() {
-  // 立即重置未读计数，避免弹窗期间红点残留
+  resetPlatformUnread();
   menuItems.value.forEach(item => {
-    item.unreadCount = 0;
+    item.hasUnread = false;
   });
-  sessionCounts.value = {};
   
   // 1. 隐藏所有活跃视图，防止遮挡弹窗
   await ipc.invoke(ipcApiRoute.hideWindow, { ignoreUserIntent: true });
@@ -410,9 +380,9 @@ async function cancelLogout() {
 async function confirmLogout() {
   logoutDialogVisible.value = false;
   
-  // 重置未读计数
+  resetPlatformUnread();
   menuItems.value.forEach(item => {
-    item.unreadCount = 0;
+    item.hasUnread = false;
   });
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   const accountId = userInfo.accountId;
@@ -546,11 +516,14 @@ async function confirmLogout() {
 }
 
 :deep(.menu-badge .el-badge__content) {
-  top: 5px;
+  top: -12px;
+  left: -10px;
   right: auto;
-  left: 5px;
-  transform: translateY(-50%) translateX(-50%);
-  border: none;
+  transform: none;
+  border: 1.5px solid #fff;
+  width: 8px;
+  height: 8px;
+  padding: 0;
 }
 
 /* 自定义滚动条样式 */

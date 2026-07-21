@@ -21,6 +21,7 @@ import ContactImporter from '../components/ContactImporter.vue';
 import UserPortrait from '../components/UserPortrait.vue';
 import {post,get, del} from "@/utils/request";
 import Notification from "@/utils/notification";
+import { patchSession, syncPlatformSessions } from '@/utils/platformUnread';
 const addLoading = ref(false)
 const { t } = useI18n()
 const route = useRoute();
@@ -71,6 +72,9 @@ const sessionGeoCache = ref({})
 const GEO_FRESH_MS = 60 * 60 * 1000
 const geoFreshClock = ref(0)
 let geoFreshTimerId = null
+let onAsideCardNotifyOnline = null
+let onAsideCardNewMessageNotify = null
+let debouncedSessionRefresh = null
 
 function isSessionGeoFresh(card) {
   geoFreshClock.value
@@ -126,17 +130,17 @@ function onCardContextMenu(e, card) {
     },
 
 
-    // {
-    //   label: '会话备份',
-    //   action: 'exportSession',
-    //    icon: settingIcon,
-    // },
-    // {
-    //   label: '会话恢复',
-    //   action: 'importSession',
-    //   icon: settingIcon,
-    //   iconSize: 18,
-    // },
+    {
+      label: '会话备份',   
+      action: 'exportSession',
+       icon: settingIcon,
+    },
+    {
+      label: '会话恢复',
+      action: 'importSession',
+      icon: settingIcon,
+      iconSize: 18,
+    },
     { type: 'separator' },
     { 
       label: '删除', 
@@ -510,28 +514,32 @@ onMounted(async () => {
   // 加载一次后端数据同步（非阻塞，不影响本地展示）
   setTimeout(syncSessionIdsFromBackend, 500);
 
-  // 移除可能存在的旧监听器，避免重复添加
-  ipc.removeAllListeners('notify-online');
-  ipc.removeAllListeners('new-message-notify');
+  // 移除可能存在的旧监听器，避免重复添加（具名监听，不干扰 Index 全局未读）
+  if (onAsideCardNotifyOnline) {
+    ipc.removeListener('notify-online', onAsideCardNotifyOnline);
+  }
+  if (onAsideCardNewMessageNotify) {
+    ipc.removeListener('new-message-notify', onAsideCardNewMessageNotify);
+  }
   ipc.removeAllListeners('session-geo-update');
   ipc.removeAllListeners('chat365-session-loading');
   
   // 使用防抖处理高频事件，避免接口风暴
-  const debouncedRefresh = debounce(() => {
+  debouncedSessionRefresh = debounce(() => {
     console.log('🔄 [AsideCard] 执行防抖后的会话刷新');
     getAllSessions();
   }, 500);
 
-  // 监听进程消息
-  ipc.on('notify-online', (event, args) => {
-    const { onlineStatus, cardId, avatarUrl } = args;
+  onAsideCardNotifyOnline = (event, args) => {
     console.log('登录通知：', args);
-    debouncedRefresh();
-  });
+    debouncedSessionRefresh();
+  };
+  onAsideCardNewMessageNotify = () => {
+    debouncedSessionRefresh();
+  };
 
-  ipc.on('new-message-notify', (event, data) => {
-    debouncedRefresh();
-  });
+  ipc.on('notify-online', onAsideCardNotifyOnline);
+  ipc.on('new-message-notify', onAsideCardNewMessageNotify);
 
   const handleSessionGeoUpdate = (_event, payload) => {
     const payloadPlatform = String(payload?.platform || '');
@@ -612,7 +620,12 @@ onUnmounted(() => {
   cardPageLoadingMaxTimers.forEach((timer) => clearTimeout(timer));
   cardPageLoadingMaxTimers.clear();
   cardPageLoadingCooldownUntil.clear();
-  ipc.removeAllListeners('notify-online');
+  if (onAsideCardNotifyOnline) {
+    ipc.removeListener('notify-online', onAsideCardNotifyOnline);
+  }
+  if (onAsideCardNewMessageNotify) {
+    ipc.removeListener('new-message-notify', onAsideCardNewMessageNotify);
+  }
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
   ipc.removeAllListeners('chat365-session-loading');
@@ -820,6 +833,7 @@ async function getAllSessions(options = {}) {
      
       const mergedList = applyUserIntentToSessionList(sortSessionList(sessionList));
       conversations.splice(0, conversations.length, ...mergedList);
+      syncPlatformSessions(props.title, mergedList);
       if (!skipSetActiveStatus && !latestSelectedCardId) {
         setActiveStatus();
       }
@@ -964,6 +978,11 @@ const openAll = async () => {
 // 选择卡片
 function selectCard(index, card) {
   card.show_badge = 'false';
+  patchSession({
+    cardId: card.card_id || card.cardId,
+    platform: props.title,
+    showBadge: false,
+  });
   syncUserSessionIntent(card);
   const requestId = ++selectRequestSeq;
   return new Promise((resolve) => {
@@ -1117,6 +1136,12 @@ function resetSleepingCardVisualState(targetCard) {
   targetCard.unread_count = 0;
   targetCard.show_badge = 'false';
   targetCard.online_status = 'false';
+  patchSession({
+    cardId: targetCard.card_id || targetCard.cardId,
+    platform: props.title,
+    count: 0,
+    showBadge: false,
+  });
 }
 
 async function handleSleepSession(card) {
