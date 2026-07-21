@@ -76,6 +76,17 @@ let onAsideCardNotifyOnline = null
 let onAsideCardNewMessageNotify = null
 let debouncedSessionRefresh = null
 
+const getCardUnreadBadgeValue = (card) => {
+  const count = Number(card?.unread_count) || 0;
+  if (count <= 0 || count === 999) return '';
+  return count;
+};
+
+const isCardUnreadDot = (card) => {
+  const count = Number(card?.unread_count) || 0;
+  return count === 999 || (count <= 0 && card?.show_badge === 'true');
+};
+
 function isSessionGeoFresh(card) {
   geoFreshClock.value
   const t = Number(card?.geo_updated_at) || 0
@@ -1513,8 +1524,8 @@ const onTestTwoClick = async () => {
         >
           <el-badge
               v-if="card.unread_count > 0 || card.show_badge === 'true'"
-              :value="card.unread_count > 0 ? card.unread_count : ''"
-              :is-dot="card.unread_count <= 0 && card.show_badge === 'true'"
+              :value="getCardUnreadBadgeValue(card)"
+              :is-dot="isCardUnreadDot(card)"
               type="danger"
           >
             <div class="avatar-wrapper" @dragstart.prevent.stop>
@@ -1639,8 +1650,8 @@ const onTestTwoClick = async () => {
       >
         <el-badge
           v-if="card.unread_count > 0 || card.show_badge === 'true'"
-          :value="card.unread_count > 0 ? card.unread_count : ''"
-          :is-dot="card.unread_count <= 0 && card.show_badge === 'true'"
+          :value="getCardUnreadBadgeValue(card)"
+          :is-dot="isCardUnreadDot(card)"
           type="danger"
         >
           <div

@@ -89,6 +89,27 @@
   };
 
   /**
+   * 消息列表容器：输入框向上 closest 至 div[role="region"]（串文区），
+   * 再取其父节点的前一个同级 div（消息列表通常在串文区上方）。
+   */
+  const getElement_MsgListWrap = () => {
+    const tb = getElement_ChatInput();
+    if (!tb || tb.nodeType !== Node.ELEMENT_NODE) return null;
+    const regionDiv = tb.closest?.('div[role="region"]');
+    if (!regionDiv?.parentElement) return null;
+    const main = tb.closest?.('[role="main"]');
+    if (main && !main.contains(regionDiv)) return null;
+    const parent = regionDiv.parentElement;
+    if (main && !main.contains(parent)) return null;
+    let prev = parent.previousElementSibling;
+    while (prev) {
+      if (String(prev.tagName).toUpperCase() === 'DIV') return prev;
+      prev = prev.previousElementSibling;
+    }
+    return null;
+  };
+
+  /**
    * 当前聊天「对方用户 ID」：在 main 内取上述链接 pathname 中的数字段。
    */
   const getContent_FriendId_CurrentChat = () => {
@@ -229,13 +250,33 @@
     return radius.includes('%') || parseFloat(radius) >= Math.min(rect.width, rect.height) / 3;
   };
 
+  /** 单个好友列表项是否未读：优先使用右侧未读标记结构，失败时回退圆点特征判断。 */
+  const isUnreadByItem = (item) => {
+    if (!item || !item.querySelector) return false;
+    const unreadMarker = item.querySelector(
+      'div[role="button"][aria-hidden="true"] > span[data-visualcompletion="ignore"]'
+    );
+    if (unreadMarker) {
+      const markerText = String(unreadMarker.textContent || '').trim();
+      console.log('未读标记',markerText);
+      if (!markerText) return true;
+    }
+    return !!getElement_unreadNode_ByFriendListItem(item);
+  };
+
+  /** 页面好友列表是否存在未读会话。 */
+  const isUnread = () => getElements_FriendListItem().some((item) => isUnreadByItem(item));
+
+
+
+  
   const getElement_unreadNode_ByFriendListItem = (item) => {
     if (!item || !item.querySelectorAll) return null;
     const nodes = Array.from(item.querySelectorAll('div, span, i'));
     return nodes.find((node) => isRoundUnreadDotCandidate_FB(item, node)) || null;
   };
 
-  const hasUnread_ByFriendListItem = (item) => !!getElement_unreadNode_ByFriendListItem(item);
+  const hasUnread_ByFriendListItem = (item) => isUnreadByItem(item);
 
   const getElements_UnreadFriendListItem = () =>
     getElements_FriendListItem().filter((item) => hasUnread_ByFriendListItem(item));
@@ -269,6 +310,8 @@
   ctx.getElement_FriendListItem_ByChatId = getElement_FriendListItem_ByChatId;
   ctx.getElement_nickname_ByFriendListItem = getElement_nickname_ByFriendListItem;
   ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
+  ctx.isUnreadByItem = isUnreadByItem;
+  ctx.isUnread = isUnread;
   ctx.getElement_unreadNode_ByFriendListItem = getElement_unreadNode_ByFriendListItem;
   ctx.hasUnread_ByFriendListItem = hasUnread_ByFriendListItem;
   ctx.getElements_UnreadFriendListItem = getElements_UnreadFriendListItem;
@@ -428,6 +471,7 @@
   ctx.getContent_FriendName_CurrentChat = getContent_FriendName_CurrentChat;
   ctx.getContent_FriendAvatar_CurrentChat = getContent_FriendAvatar_CurrentChat;
   ctx.getElement_FriendProfileLink_CurrentChat = getElement_FriendProfileLink_CurrentChat;
+  ctx.getElement_MsgListWrap = getElement_MsgListWrap;
 
   //-----------------------------------------------通用：内容判断---------------------------------------------------//
   /** 通用判断：去空白后是否纯数字。 */
@@ -672,6 +716,8 @@
     return !!a.closest?.('[role="textbox"][contenteditable="true"]');
   };
   ctx.isMessengerComposerFocused = isMessengerComposerFocused;
+  const PROFILE_SYNC_INTERVAL_MS = 1000 * 10;
+  let profileSyncTimerId = null;
 
   /** 同步 FaceBook 个人在线状态/头像到主进程（用于卡片状态更新）。 */
   const syncFaceBookProfileStatus = () => {
@@ -699,7 +745,7 @@
           online: isOnline,
           avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
           myPhone: '',
-          unreadCount: 0,
+          unreadCount: isUnread() ? 999 : 0,
         })
         .catch((error) => {
           console.error('[FaceBook_1_Bootstrap] sync profile status failed:', error);
@@ -708,11 +754,19 @@
       console.error('[FaceBook_1_Bootstrap] sync profile status error:', error);
     }
   };
+  const tickFaceBookProfileSync = () => {
+    syncFaceBookProfileStatus();
+  };
+  const startFaceBookProfileSyncScheduler = () => {
+    if (profileSyncTimerId != null) return;
+    syncFaceBookProfileStatus();
+    profileSyncTimerId = window.setInterval(tickFaceBookProfileSync, PROFILE_SYNC_INTERVAL_MS);
+  };
 
-  /** 页面就绪后延迟执行一次在线状态同步。 */
+  /** 页面就绪后启动 profile 定时同步。 */
   const runProfileSyncOnPageReady = () => {
     const execute = () => {
-      setTimeout(() => syncFaceBookProfileStatus(), 2000);
+      setTimeout(() => startFaceBookProfileSyncScheduler(), 2000);
     };
     if (document.readyState === 'complete') {
       execute();

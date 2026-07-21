@@ -1098,7 +1098,7 @@
             if (shouldRun) scheduleRun();
           });
           // 关键修复：始终监听 document.body，避免“从 Messenger 切到首页再回来”时旧容器销毁导致 observer 失效。
-          observer.observe(document.body, {
+          observer.observe(  ctx.getElement_ChatMain() , {//只能精简到聊天Main，再里面的消息聊天，不会触发变化。
             childList: true,
             subtree: true,
             characterData: true,

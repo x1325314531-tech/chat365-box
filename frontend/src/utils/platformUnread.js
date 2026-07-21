@@ -85,6 +85,7 @@ const platformHasUnread = {};
 const listeners = new Set();
 let ipcInitialized = false;
 
+/** 将数据库/路由中的平台名统一转为前端菜单 id（如 WhatsApp → whatsApp） */
 export function normalizePlatformId(platform) {
   const key = String(platform || '').trim();
   if (!key) return '';
@@ -93,10 +94,12 @@ export function normalizePlatformId(platform) {
   return key.charAt(0).toLowerCase() + key.slice(1);
 }
 
+/** 判断单个会话是否有未读：未读数 > 0 或 showBadge 为 true */
 function sessionHasUnread(entry) {
   return (entry.count > 0) || entry.showBadge === true;
 }
 
+/** 通知所有订阅者平台未读状态已变化（Index.vue 据此刷新红点） */
 function emitChange() {
   const snapshot = getPlatformHasUnread();
   listeners.forEach((callback) => {
@@ -108,6 +111,7 @@ function emitChange() {
   });
 }
 
+/** 根据 sessionUnreadMap 重算指定平台是否有未读，写入 platformHasUnread */
 function recomputePlatformHasUnread(platformId) {
   if (!platformId) return;
   let hasUnread = false;
@@ -120,6 +124,7 @@ function recomputePlatformHasUnread(platformId) {
   platformHasUnread[platformId] = hasUnread;
 }
 
+/** 将 DB/列表中的一条会话记录转为内部统一格式（cardId、platformId、count、showBadge） */
 function normalizeSessionRow(card, platformDb) {
   const cardId = String(card?.card_id || card?.cardId || '').trim();
   if (!cardId) return null;
@@ -137,10 +142,15 @@ function normalizeSessionRow(card, platformDb) {
   };
 }
 
+/** 获取当前各平台是否有未读的快照（只读，返回副本，供 Index 渲染或调试） */
 export function getPlatformHasUnread() {
   return { ...platformHasUnread };
 }
 
+/**
+ * 订阅平台未读变化；注册时立即回调一次当前状态。
+ * @returns 取消订阅函数
+ */
 export function subscribePlatformUnreadChange(callback) {
   listeners.add(callback);
   callback(getPlatformHasUnread());
@@ -149,6 +159,7 @@ export function subscribePlatformUnreadChange(callback) {
 
 /**
  * 用某平台完整会话列表刷新全局未读（仅覆盖该平台，不影响其他平台）。
+ * AsideCard getAllSessions 成功后调用；silent 为 true 时不立即通知订阅者（批量加载时用）。
  */
 export function syncPlatformSessions(platformDb, sessions, options = {}) {
   const { silent = false } = options;
@@ -176,7 +187,10 @@ export function syncPlatformSessions(platformDb, sessions, options = {}) {
   if (!silent) emitChange();
 }
 
-/** 增量更新单个会话未读状态 */
+/**
+ * 增量更新单个会话的未读状态（count / showBadge 可只传其一，未传的保留原值）。
+ * notify-online、选中会话、休眠会话等场景调用。
+ */
 export function patchSession({ cardId, platform, count, showBadge }) {
   const id = String(cardId || '').trim();
   if (!id) return;
@@ -203,12 +217,14 @@ export function patchSession({ cardId, platform, count, showBadge }) {
   emitChange();
 }
 
+/** 清空全部会话与平台未读状态；退出登录时调用 */
 export function resetPlatformUnread() {
   Object.keys(sessionUnreadMap).forEach((key) => delete sessionUnreadMap[key]);
   Object.keys(platformHasUnread).forEach((key) => delete platformHasUnread[key]);
   emitChange();
 }
 
+/** 登录时并行拉取所有平台会话列表，初始化全局未读状态 */
 export async function loadAllPlatforms(accountId) {
   const tasks = PLATFORM_DB_NAMES.map(async (platformDb) => {
     try {
@@ -227,6 +243,7 @@ export async function loadAllPlatforms(accountId) {
   emitChange();
 }
 
+/** IPC 回调：脚本上报在线状态与未读数（notify-online）时，更新对应会话 count */
 function handleNotifyOnline(_event, args) {
   const { cardId, unreadCount, platform, onlineStatus } = args || {};
   const isOnline = onlineStatus === true || onlineStatus === 'true';
@@ -237,6 +254,7 @@ function handleNotifyOnline(_event, args) {
   });
 }
 
+/** IPC 回调：后台会话收到新消息（new-message-notify）时，标记 showBadge 为 true */
 function handleNewMessageNotify(_event, data) {
   const { cardId, platform } = data || {};
   patchSession({
@@ -246,7 +264,7 @@ function handleNewMessageNotify(_event, data) {
   });
 }
 
-/** 全局只注册一次 IPC，避免与 AsideCard 监听互相覆盖 */
+/** 全局只注册一次 notify-online / new-message-notify 监听，避免与 AsideCard 互相覆盖 */
 export function initPlatformUnreadIpc() {
   if (ipcInitialized) return;
   ipcInitialized = true;
