@@ -35,8 +35,8 @@
   };
 
   /**
-   * 未读：累加好友列表项徽章 span.AZv7Grjw（见 .1planning/TG有消息提醒）。
-   * class 哈希可能变更时，回退 .chat-badge-transition 内数字 span。
+   * 未读：累加好友列表项徽章数字（见 .1planning/TG有消息提醒）。
+   * 优先用较稳定结构 `.chat-badge-transition`；`AZv7Grjw` 为构建哈希，仅作兼容，变了不影响。
    */
   const getUnreadCount = () => {
     let total = 0;
@@ -47,16 +47,29 @@
         document.querySelector('#LeftColumn') ||
         document;
 
-      const badges = wrap.querySelectorAll(
-        '.ListItem.Chat span.AZv7Grjw, .chat-item-clickable span.AZv7Grjw, .ListItem.Chat .chat-badge-transition span',
+      const badgeRoots = wrap.querySelectorAll(
+        '.ListItem.Chat .chat-badge-transition, .chat-item-clickable .chat-badge-transition',
       );
       const seen = new Set();
-      badges.forEach((el) => {
+      const addFromEl = (el) => {
         if (!el || seen.has(el)) return;
-        seen.add(el);
         const n = parseUnreadFromText(el.textContent);
-        if (n != null) total += n;
+        if (n == null) return;
+        seen.add(el);
+        total += n;
+      };
+
+      badgeRoots.forEach((root) => {
+        const digitSpan =
+          Array.from(root.querySelectorAll('span')).find((span) => parseUnreadFromText(span.textContent) != null) ||
+          null;
+        addFromEl(digitSpan || root);
       });
+
+      // 兼容旧/变体：若结构选择器未命中，再试历史哈希 class
+      if (!badgeRoots.length) {//可以删除
+        wrap.querySelectorAll('.ListItem.Chat span.AZv7Grjw, .chat-item-clickable span.AZv7Grjw').forEach(addFromEl);
+      }
     } catch (_) {}
     return total;
   };
