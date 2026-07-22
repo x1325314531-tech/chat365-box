@@ -141,17 +141,17 @@ function onCardContextMenu(e, card) {
     },
 
 
-    {
-      label: '会话备份',   
-      action: 'exportSession',
-       icon: settingIcon,
-    },
-    {
-      label: '会话恢复',
-      action: 'importSession',
-      icon: settingIcon,
-      iconSize: 18,
-    },
+    // {
+    //   label: '会话备份',   
+    //   action: 'exportSession',
+    //    icon: settingIcon,
+    // },
+    // {
+    //   label: '会话恢复',
+    //   action: 'importSession',
+    //   icon: settingIcon,
+    //   iconSize: 18,
+    // },
     { type: 'separator' },
     { 
       label: '删除', 
