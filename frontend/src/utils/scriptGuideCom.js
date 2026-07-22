@@ -204,7 +204,7 @@ const delay = (ms = 0) => new Promise((resolve) => {
 
 /**
  * 解析人设自动回复应使用的会话上下文。
- * WebView 上报的 payload 优先于前端当前 UI 会话，避免跳转到 A 时仍读取 B 的配置。
+ * WebView 上报的 payload 优先于前端当前 UI 会话，避免双卡互发时读错配置/发错窗口。
  */
 export function resolveScriptGuideSessionContext({
   conversationId,
@@ -220,6 +220,11 @@ export function resolveScriptGuideSessionContext({
   return { sessionId, appUserId: resolvedAppUserId };
 }
 
+/** 发送目标卡：必须以上报来源 cardId 为准，不能用当前 UI 选中卡。 */
+export function resolveScriptGuideTargetCardId({ cardId, payload = {} } = {}) {
+  return String(payload.cardId || cardId || '').trim();
+}
+
 /**
  * 处理 WebView 上报的人设自动回复事件。
  */
@@ -233,7 +238,7 @@ export async function runScriptGuideAutoReply(ipc, post, {
   onGuideTip,
 }) {
   const normalizedPlatform = normalizePlatform(platform);
-  const targetCardId = String(cardId || payload.cardId || '').trim();
+  const targetCardId = resolveScriptGuideTargetCardId({ cardId, payload });
   const { sessionId, appUserId: resolvedAppUserId } = resolveScriptGuideSessionContext({
     conversationId,
     appUserId,
@@ -396,7 +401,8 @@ export function createScriptGuideMainPushHandler({
     const ctx = typeof getContext === 'function' ? getContext() : {};
     runScriptGuideAutoReply(ipc, post, {
       platform: normalized,
-      cardId: ctx.cardId || payload.cardId,
+      // 双卡互发时，必须用上报来源 cardId；UI 当前选中卡仅作兜底。
+      cardId: payload.cardId || ctx.cardId,
       conversationId: payload.conversationId || payload.chatId || ctx.conversationId,
       appUserId: payload.userId || ctx.appUserId,
       payload,
