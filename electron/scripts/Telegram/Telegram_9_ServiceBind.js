@@ -12,7 +12,7 @@
     if (servicesStarted) return;
     servicesStarted = true;
     ctx.runLocationMonitorOnPageReady?.();
-    ctx.syncTelegramProfileStatus?.();
+    ctx.setupTelegramProfileSync?.();
     ctx.emitTelegramUrlToShell?.();
     ctx.showTypeSelector?.();
     ctx.applyDefaultFyTypeFromPlatform?.();
@@ -35,6 +35,7 @@
       ctx.emitTelegramUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.renderHeaderTranslateHint?.(false);
+      ctx.syncTelegramProfileStatus?.();
     }, 500);
   });
   ctx.addEventListenerOnConversationChange?.(() => {
