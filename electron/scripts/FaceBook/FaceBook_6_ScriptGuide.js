@@ -48,6 +48,15 @@
         return undefined;
       }
     };
+    const canAutoReplyConversation = async (conversationId, item) => {
+      if (typeof adapter.canAutoReplyConversation !== 'function') return true;
+      try {
+        return await adapter.canAutoReplyConversation(conversationId, item) === true;
+      } catch (error) {
+        console.warn(`${logPrefix} canAutoReplyConversation failed:`, error);
+        return false;
+      }
+    };
 
     // 等待
     const waitUntil = async (predicate, { timeoutMs = 8000, intervalMs = 150 } = {}) => {
@@ -149,10 +158,21 @@
       if (unreadRunning) return true;
       pruneUnreadDedupe();
       const items = safeCall('getUnreadItems');
-      const targetInfo = (Array.isArray(items) ? items : []).map((item) => {
+      let targetInfo = null;
+      const unreadItems = (Array.isArray(items) ? items : []).map((item) => {
         const conversationId = safeString(safeCall('getConversationIdByItem', item));
         return { item, conversationId };
-      }).find(({ conversationId }) => conversationId && !processedUnreadConversationIds.has(conversationId));
+      });
+      for (const info of unreadItems) {
+        const { item, conversationId } = info;
+        if (!conversationId || processedUnreadConversationIds.has(conversationId)) continue;
+        if (!await canAutoReplyConversation(conversationId, item)) {
+          processedUnreadConversationIds.set(conversationId, Date.now());
+          continue;
+        }
+        targetInfo = info;
+        break;
+      }
       if (!targetInfo) return false;
 
       const { item: target, conversationId } = targetInfo;
@@ -262,10 +282,60 @@
 
   const ctx = window.__chat365_fb_ctx;
   if (!ctx?.ipc) return;
+  const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
+  const SCRIPT_GUIDE_PLATFORM = 'FaceBook';
   const scriptGuideFriendListLockKeys = new Set();
   let scriptGuideFriendListLockOverlay = null;
   let scriptGuideFriendListLockTimer = null;
   let scriptGuideFriendListLockAutoReleaseTimer = null;
+  const parseScriptGuidePersonaConfig = (raw) => {
+    if (!raw) return null;
+    try {
+      return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch (_) {
+      return null;
+    }
+  };
+  const readScriptGuidePersonaConfigRows = async () => {
+    if (typeof window.electronAPI?.dbGetAll === 'function') {
+      return await window.electronAPI.dbGetAll(SCRIPT_GUIDE_CONFIG_TABLE);
+    }
+    if (typeof ctx.ipc?.invoke === 'function') {
+      return await ctx.ipc.invoke('db-get-all', { tableName: SCRIPT_GUIDE_CONFIG_TABLE });
+    }
+    return [];
+  };
+  const getScriptGuideRowTime = (row) => {
+    const time = Number(row?.updated_at || row?.updateTime || row?.updatedAt || 0);
+    return Number.isFinite(time) ? time : 0;
+  };
+  const isScriptGuideAutoReplyEnabledForConversation = async (conversationId) => {
+    const normalizedConversationId = String(conversationId || '').trim();
+    if (!normalizedConversationId) return false;
+    try {
+      const rows = await readScriptGuidePersonaConfigRows();
+      const currentUserId = String(ctx.getContent_UserId?.() || '').trim();
+      const configs = (Array.isArray(rows) ? rows : [])
+        .map((row) => ({ row, cache: parseScriptGuidePersonaConfig(row?.config_json) }))
+        .filter(({ row, cache }) => (
+          cache
+          && String(row?.platform || '') === SCRIPT_GUIDE_PLATFORM
+          && String(row?.session_id || '') === normalizedConversationId
+        ));
+      const matchedUserConfigs = currentUserId
+        ? configs.filter(({ row }) => (
+          String(row?.user_id || '').trim() === currentUserId
+          || String(row?.account_id || '').trim() === currentUserId
+        ))
+        : [];
+      const latest = (matchedUserConfigs.length ? matchedUserConfigs : configs)
+        .sort((a, b) => getScriptGuideRowTime(b.row) - getScriptGuideRowTime(a.row))[0];
+      return latest?.cache?.autoReply === true;
+    } catch (error) {
+      console.warn('[FaceBook_ScriptGuide] read auto reply setting failed:', error);
+      return false;
+    }
+  };
  // 停止脚本引导好友列表事件
   const stopScriptGuideFriendListEvent = (event) => {
     event.preventDefault();
@@ -420,6 +490,7 @@
     }) || [],
     getUnreadItems: () => ctx.getElements_UnreadFriendListItem?.() || [],
     getConversationIdByItem: (item) => ctx.getContent_ChatId_ByFriendListItem?.(item),
+    canAutoReplyConversation: (conversationId) => isScriptGuideAutoReplyEnabledForConversation(conversationId),
     openConversation: (item) => {
       item?.scrollIntoView?.({ block: 'center' });
       item?.click?.();
