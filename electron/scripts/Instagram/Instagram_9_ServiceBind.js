@@ -10,7 +10,7 @@
     if (servicesStarted) return;
     servicesStarted = true;
     ctx.runLocationMonitorOnPageReady?.();//?.()存在且是可调用的，不存在跳过
-    ctx.runProfileSyncOnPageReady?.();
+    ctx.setupInstagramProfileSync?.();
     ctx.runControllerEchoTestOnce?.();
     ctx.showTypeSelector?.();//?.()存在且是可调用的，不存在跳过
     ctx.applyDefaultFyTypeFromPlatform?.();
