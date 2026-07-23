@@ -1143,7 +1143,7 @@ async function reopenSessionAfterBackup(card) {
 
 function resetSleepingCardVisualState(targetCard) {
   if (!targetCard) return;
-  targetCard.avatar_url = '';
+  // 休眠保留 avatar_url，由 CSS avatar--offline 置灰展示
   targetCard.unread_count = 0;
   targetCard.show_badge = 'false';
   targetCard.online_status = 'false';
@@ -1529,7 +1529,13 @@ const onTestTwoClick = async () => {
               type="danger"
           >
             <div class="avatar-wrapper" @dragstart.prevent.stop>
-              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" draggable="false" />
+              <el-avatar
+                v-if="card.avatar_url"
+                :src="card.avatar_url"
+                class="avatar"
+                :class="{ 'avatar--offline': card.online_status !== 'true' }"
+                draggable="false"
+              />
               <el-avatar v-else class="avatar">
                  <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
               </el-avatar>
@@ -1539,7 +1545,13 @@ const onTestTwoClick = async () => {
           <!-- 当没有未读提醒时 -->
           <template v-else>
             <div class="avatar-wrapper" @dragstart.prevent.stop>
-              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" draggable="false" />
+              <el-avatar
+                v-if="card.avatar_url"
+                :src="card.avatar_url"
+                class="avatar"
+                :class="{ 'avatar--offline': card.online_status !== 'true' }"
+                draggable="false"
+              />
               <el-avatar v-else class="avatar">
                 <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
               </el-avatar>
@@ -1663,7 +1675,14 @@ const onTestTwoClick = async () => {
             @pointercancel="onAvatarPointerUp($event, index, card)"
             @dragstart.prevent.stop
           >
-            <el-avatar v-if="card.avatar_url" :size="36" class="avatar-row" :src="card.avatar_url" draggable="false" />
+            <el-avatar
+              v-if="card.avatar_url"
+              :size="36"
+              class="avatar-row"
+              :class="{ 'avatar--offline': card.online_status !== 'true' }"
+              :src="card.avatar_url"
+              draggable="false"
+            />
             <el-avatar v-else  class="avatar-row" :size="36">
                <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
             </el-avatar>
@@ -1681,7 +1700,14 @@ const onTestTwoClick = async () => {
             @pointercancel="onAvatarPointerUp($event, index, card)"
             @dragstart.prevent.stop
           >
-            <el-avatar v-if="card.avatar_url" class="avatar-row" :size="36" :src="card.avatar_url" draggable="false" />
+            <el-avatar
+              v-if="card.avatar_url"
+              class="avatar-row"
+              :class="{ 'avatar--offline': card.online_status !== 'true' }"
+              :size="36"
+              :src="card.avatar_url"
+              draggable="false"
+            />
             <el-avatar v-else class="avatar-row" :size="36">
               <img class="avatar-img " draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
             </el-avatar>
@@ -1911,6 +1937,11 @@ const onTestTwoClick = async () => {
   position: relative;
  background-color: transparent;
   -webkit-user-drag: none;
+}
+/* 有头像 URL 且离线：保留原图，仅置灰 */
+.avatar--offline {
+  filter: grayscale(100%);
+  opacity: 0.72;
 }
 .avatar-img { 
   width: 100%;

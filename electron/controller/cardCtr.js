@@ -26,7 +26,7 @@ class CardCtrController extends Controller {
       await app.sdb.update('cards', {
         active_status: 'false',
         online_status: 'false',
-        avatar_url: '',
+        // avatar_url: '',//不清空头像
         show_badge: 'false',
         unread_count: 0,
       }, { card_id: cardId });
