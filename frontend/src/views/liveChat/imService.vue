@@ -342,7 +342,22 @@ const syncActivePluginUnreadCount = () => {
   syncPluginUnreadCount(activePluginId.value, getPluginUnreadTotal(sessions.value));
 };
 
-const moveSessionToFrontWithPatch = (sessionId, patch = {}) => {
+const getMessagePluginId = (payload) => {
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : null;
+  return String(
+    payload?.pluginId ??
+    payload?.plugin_id ??
+    data?.pluginId ??
+    data?.plugin_id ??
+    ''
+  ).trim();
+};
+
+const isCurrentPluginMessage = (pluginId) => {
+  return !pluginId || String(pluginId) === String(activePluginId.value || '');
+};
+
+const moveSessionToFrontWithPatch = (sessionId, patch = {}, pluginId = activePluginId.value) => {
   const sessionIndex = sessions.value.findIndex(s => String(s.id) === String(sessionId));
   if (sessionIndex === -1) return false;
   const cleanPatch = Object.fromEntries(
@@ -357,7 +372,7 @@ const moveSessionToFrontWithPatch = (sessionId, patch = {}) => {
   const nextSessions = sessions.value.slice();
   nextSessions.splice(sessionIndex, 1);
   sessions.value = [target, ...nextSessions];
-  adjustPluginUnreadCount(activePluginId.value, newUnread - oldUnread);
+  adjustPluginUnreadCount(pluginId, newUnread - oldUnread);
   return true;
 };
 
@@ -2335,21 +2350,30 @@ const onWSMessage = async (msgData) => {
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
       
+      const incomingPluginId = getMessagePluginId(msgData);
+      const currentPluginMessage = isCurrentPluginMessage(incomingPluginId);
+      
       const sessionPatch = {
         lastContent: realMsg.content,
         lastTime: realMsg.createTime,
         lastMessageType: realMsg.messageType
       };
-      if (!selfMessage && incomingSid !== activeSid) {
+      const shouldAddUnread = !selfMessage && incomingSid !== activeSid;
+      if (shouldAddUnread && currentPluginMessage) {
         const currentSession = sessions.value.find(s => String(s.id) === incomingSid);
         sessionPatch.user2Unread = Number(currentSession?.user2Unread || 0) + 1;
       }
-      const sessionUpdated = moveSessionToFrontWithPatch(incomingSid, sessionPatch);
-      if (!sessionUpdated) {
+      const sessionUpdated = currentPluginMessage
+        ? moveSessionToFrontWithPatch(incomingSid, sessionPatch, incomingPluginId || activePluginId.value)
+        : false;
+      if (!currentPluginMessage && shouldAddUnread) {
+        adjustPluginUnreadCount(incomingPluginId, 1);
+      }
+      if (currentPluginMessage && !sessionUpdated) {
         await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
       }
 
-      if (activeSid && incomingSid === activeSid) {
+      if (currentPluginMessage && activeSid && incomingSid === activeSid) {
         clearTypingPreview(activeSid);
 
         const incomingMessageKey = getIncomingMessageKey(realMsg, incomingSid || activeSid);
@@ -2423,7 +2447,7 @@ const onWSMessage = async (msgData) => {
         } finally {
           if (incomingMessageKey) processingIncomingMessageKeys.delete(incomingMessageKey);
         }
-      } else if (selfMessage && incomingSid) {
+      } else if (currentPluginMessage && selfMessage && incomingSid) {
         await confirmCachedMessageFromServerMessage(realMsg, incomingSid);
       }
       break;
