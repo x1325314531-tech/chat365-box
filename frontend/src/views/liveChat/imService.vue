@@ -118,6 +118,8 @@ const activeSession = ref(null);
 const messageText = ref('');
 const ws = ref(null);
 const wsStatus = ref('disconnected');
+const visitorServiceStatus = ref('unknown');
+const visitorServiceStatusByUserId = new Map();
 const heartbeatTimer = ref(null);
 let reconnectTimer = null;
 const HEARTBEAT_INTERVAL_MS = 10000;
@@ -232,6 +234,53 @@ const currentTranslateSessionKey = computed(() => {
 });
 const forcePluginListPlacedTop = computed(() => false);
 const effectivePluginListPlacedTop = computed(() => isPluginListPlacedTop.value);
+
+const getActiveVisitorUserId = () => String(activeSession.value?.user1Id || '').trim();
+const getCachedVisitorServiceStatus = (user1Id) => {
+  const key = String(user1Id || '').trim();
+  return key ? visitorServiceStatusByUserId.get(key) || 'unknown' : 'unknown';
+};
+const applyCachedVisitorOnlineStatus = (session) => {
+  const cachedStatus = getCachedVisitorServiceStatus(session?.user1Id);
+  if (cachedStatus === 'connected') return { ...session, online: true };
+  if (cachedStatus === 'disconnected') return { ...session, online: false };
+  return session;
+};
+const patchSessionOnlineByUserId = (user1Id, online) => {
+  const key = String(user1Id || '').trim();
+  if (!key) return false;
+  let changed = false;
+  sessions.value = sessions.value.map((session) => {
+    if (String(session?.user1Id || '').trim() !== key) return session;
+    changed = true;
+    return { ...session, online };
+  });
+  if (String(activeSession.value?.user1Id || '').trim() === key) {
+    activeSession.value = { ...activeSession.value, online };
+  }
+  return changed;
+};
+const getVisitorEventUserId = (msgData) => {
+  if (msgData?.action === 'VISITOR_ONLINE') {
+    const data = msgData.data && typeof msgData.data === 'object' ? msgData.data : {};
+    return String(data.user1Id || '').trim();
+  }
+  if (msgData?.action === 'VISITOR_OFFLINE') {
+    return String(msgData.data || '').trim();
+  }
+  return '';
+};
+const updateActiveVisitorServiceStatus = (msgData) => {
+  const activeVisitorUserId = getActiveVisitorUserId();
+  const eventVisitorUserId = getVisitorEventUserId(msgData);
+  if (!eventVisitorUserId) return false;
+  const nextStatus = msgData.action === 'VISITOR_ONLINE' ? 'connected' : 'disconnected';
+  visitorServiceStatusByUserId.set(eventVisitorUserId, nextStatus);
+  patchSessionOnlineByUserId(eventVisitorUserId, nextStatus === 'connected');
+  if (!activeVisitorUserId || eventVisitorUserId !== activeVisitorUserId) return false;
+  visitorServiceStatus.value = nextStatus;
+  return true;
+};
 
 const handleOpenDrawer = (id) => {
   if (id === 'translation') {
@@ -1428,7 +1477,7 @@ const loadSessions = async (params = {}) => {
   loading.value = true;
   try {
     const res = await getLatestSessionList(params);
-    const nextSessions = res.data || [];
+    const nextSessions = (res.data || []).map(applyCachedVisitorOnlineStatus);
     const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
     await enableUploadForNewSessions(pluginKey, nextSessions);
     sessions.value = nextSessions;
@@ -1553,6 +1602,7 @@ const clearActiveConversation = () => {
   sessionSelectSeq += 1;
   clearTypingPreview();
   activeSession.value = null;
+  visitorServiceStatus.value = 'unknown';
   messages.value = [];
   senderNameMap.value = {};
   messageText.value = '';
@@ -1573,6 +1623,7 @@ const handleSelectSession = async (session) => {
   const selectSeq = ++sessionSelectSeq;
   clearTypingPreview();
   activeSession.value = session;
+  visitorServiceStatus.value = getCachedVisitorServiceStatus(session.user1Id);
   messages.value = [];
   senderNameMap.value = {};
   pagination.pageNum = 1;
@@ -2320,6 +2371,14 @@ const onWSMessage = async (msgData) => {
     }
 
     case 'VISITOR_ONLINE':
+      updateActiveVisitorServiceStatus(msgData);
+      await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      break;
+
+    case 'VISITOR_OFFLINE':
+      updateActiveVisitorServiceStatus(msgData);
+      break;
+
     case 'SESSION_TAKEN':
       // 进线 与 客服接线（重新加载会话列表）
       await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
@@ -2521,6 +2580,10 @@ const closeWebSocket = () => {
 const sendTextMessage = async () => {
   if (translatingInput.value || isSendingLock.value) return; // 如果正在翻译或正在发送锁定时，直接拦截
   if (!messageText.value.trim()) return;
+  if (wsStatus.value !== 'connected') {
+    ElMessage.warning('当前网络连接异常，正在自动重连');
+    return;
+  }
 
   const fyType = normalizeFyType(translateSettingForm.fyType);
   const content = messageText.value.trim();
@@ -2797,7 +2860,7 @@ const imContext = {
     messages, pagination, userInfo, typingPreview, previewTranslatedText,
     isEditingPreview, uploadingImage, messageText, translatingInput,
     failedSessionIds,
-    wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
+    wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
     remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers,
     normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
     aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines

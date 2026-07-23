@@ -62,6 +62,7 @@
                 </span>
                 <div class="status-tag">
                   <span v-if="!item.user2Id" class="dot-wait">待接入</span>
+                  <span v-else-if="item.online === false" class="dot-offline">已离线</span>
                   <span v-else class="dot-active">服务中</span>
                 </div>
               </div>
@@ -451,6 +452,13 @@ const formatSessionTime = (item) => {
 .session-item .session-info .info-bottom .status-tag .dot-active {
   color: #67c23a;
   background: #f0f9eb;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.session-item .session-info .info-bottom .status-tag .dot-offline {
+  color: #f56c6c;
+  background: #fef0f0;
   padding: 1px 4px;
   border-radius: 4px;
 }
