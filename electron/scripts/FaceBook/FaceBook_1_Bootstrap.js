@@ -716,65 +716,9 @@
     return !!a.closest?.('[role="textbox"][contenteditable="true"]');
   };
   ctx.isMessengerComposerFocused = isMessengerComposerFocused;
-  const PROFILE_SYNC_INTERVAL_MS = 1000 * 10;
-  let profileSyncTimerId = null;
 
-  /** 同步 FaceBook 个人在线状态/头像到主进程（用于卡片状态更新）。 */
-  const syncFaceBookProfileStatus = () => {
-    try {
-      /** Messenger 侧栏「我的头像」SVG：aria-label 随界面语言变化 */
-      const MY_PROFILE_SVG_ARIA_LABELS = [
-        'Your profile',
-        '你的个人主页',
-        '自分のプロフィール',
-        'Trang cá nhân của bạn',
-      ];
-      let profileSvg = null;
-      for (const label of MY_PROFILE_SVG_ARIA_LABELS) {
-        profileSvg = document.querySelector(`svg[aria-label="${label.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`);
-        if (profileSvg) break;
-      }
-      const avatarImage = profileSvg ? profileSvg.querySelector('image') : null;
-      const avatarUrl = avatarImage?.getAttribute('xlink:href') || avatarImage?.getAttribute('href') || '';
-      const isBlobAvatar = avatarUrl.startsWith('blob:');
-      const isOnline = !!avatarUrl;
-      if (!window.electronAPI?.sendMsg) return;
-      window.electronAPI
-        .sendMsg({
-          platform: 'FaceBook',
-          online: isOnline,
-          avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
-          myPhone: '',
-          unreadCount: isUnread() ? 999 : 0,
-        })
-        .catch((error) => {
-          console.error('[FaceBook_1_Bootstrap] sync profile status failed:', error);
-        });
-    } catch (error) {
-      console.error('[FaceBook_1_Bootstrap] sync profile status error:', error);
-    }
-  };
-  const tickFaceBookProfileSync = () => {
-    syncFaceBookProfileStatus();
-  };
-  const startFaceBookProfileSyncScheduler = () => {
-    if (profileSyncTimerId != null) return;
-    syncFaceBookProfileStatus();
-    profileSyncTimerId = window.setInterval(tickFaceBookProfileSync, PROFILE_SYNC_INTERVAL_MS);
-  };
-
-  /** 页面就绪后启动 profile 定时同步。 */
-  const runProfileSyncOnPageReady = () => {
-    const execute = () => {
-      setTimeout(() => startFaceBookProfileSyncScheduler(), 2000);
-    };
-    if (document.readyState === 'complete') {
-      execute();
-      return;
-    }
-    window.addEventListener('load', execute, { once: true });
-  };
-  ctx.runProfileSyncOnPageReady = runProfileSyncOnPageReady;
+  // 头像/未读同步已统一到 FaceBook_8_SyncProfile.js（ctx.runProfileSyncOnPageReady / setupFaceBookProfileSync）
+  // 未读判定 isUnread / isUnreadByItem 仍保留在本文件，供 ScriptGuide 与 SyncProfile 共用。
 
   /** 通知外壳：Messenger URL / 会话线程变化（翻译独立配置主键 `fb_${userId}_${chatId}` 与 drawerRightTranslateSetting 一致）。 */
   const emitFbMessengerUrlToShell = () => {
