@@ -9,7 +9,7 @@
   if (window._state_instagram_?.profileSyncBound) return;
   (window._state_instagram_ = window._state_instagram_ || {}).profileSyncBound = true;
 
-  const PROFILE_SYNC_INTERVAL_MS = 1000 * 6;
+  const PROFILE_SYNC_INTERVAL_MS = 1000 * 5;
   const PROFILE_SYNC_THROTTLE_MS = 1000 * 2;
 
   let profileSyncTimerId = null;
