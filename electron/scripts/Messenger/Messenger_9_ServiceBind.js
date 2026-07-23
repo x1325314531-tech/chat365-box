@@ -9,10 +9,10 @@
   const startServices = () => {
     if (servicesStarted) return;
     servicesStarted = true;
-    ctx.runLocationMonitorOnPageReady?.();//?.()存在且是可调用的，不存在跳过
-    ctx.runProfileSyncOnPageReady?.();
+    ctx.runLocationMonitorOnPageReady?.();
+    ctx.setupMessengerProfileSync?.();
     ctx.runControllerEchoTestOnce?.();
-    ctx.showTypeSelector?.();//?.()存在且是可调用的，不存在跳过
+    ctx.showTypeSelector?.();
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
