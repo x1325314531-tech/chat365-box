@@ -52,7 +52,7 @@ function registerWorkerUserAgentPreload(ses, cardId, userAgent, locale) {
   }
   const filePath = buildWorkerUserAgentPreloadFile(cardId, userAgent, locale);
   const baseId = `chat365-ua-${String(cardId || '').replace(/[^\w-]/g, '_')}`;
-  const workerTypes = ['service-worker', 'shared-worker', 'worker'];
+  const workerTypes = ['frame', 'service-worker', 'shared-worker', 'worker'];
   for (const type of workerTypes) {
     const scriptId = `${baseId}-${type}`;
     try {
@@ -112,10 +112,13 @@ function ensureCleanAppUserAgentFallback(osHint = '') {
  *   - preferAppToken=true：Google，UA 含 Chat365/x.x
  *   - preferAppToken=false/缺省：WhatsApp 等，纯 Chrome（内核版本），勿插 Chat365
  */
-function mountMinimalSessionUserAgent(webContents, dbConfig, options = {}) {
+function mountMinimalSessionUserAgent(webContents, dbConfig, cardIdOrOptions = {}, maybeOptions = {}) {
   if (!webContents || webContents.isDestroyed()) {
     return '';
   }
+  const hasCardId = typeof cardIdOrOptions === 'string' || typeof cardIdOrOptions === 'number';
+  const cardId = hasCardId ? String(cardIdOrOptions) : '';
+  const options = hasCardId ? maybeOptions : (cardIdOrOptions || {});
   const preferAppToken = options.preferAppToken === true;
   let userAgent = String(dbConfig?.user_agent ?? '').trim();
   const locale = resolveLocaleFromDbConfig(dbConfig);
@@ -142,6 +145,9 @@ function mountMinimalSessionUserAgent(webContents, dbConfig, options = {}) {
   const ses = webContents.session;
   if (ses) {
     ses.setUserAgent(userAgent, locale.acceptLanguages);
+    if (cardId) {
+      registerWorkerUserAgentPreload(ses, cardId, userAgent, locale);
+    }
   }
   webContents.setUserAgent(userAgent);
   // 全局 fallback 保持纯 Chrome，避免污染其它会话/弹窗的默认值

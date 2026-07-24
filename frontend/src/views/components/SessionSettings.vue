@@ -27,6 +27,94 @@ const props = defineProps({
 const emit = defineEmits(['confirm', 'cancel']);
 const { t } = useI18n();
 
+const DEFAULT_LANGUAGE_CODES = ['en-US'];
+const DEFAULT_LANGUAGE_CUSTOM = `自定义：${DEFAULT_LANGUAGE_CODES.join(', ')}`;
+const LANGUAGE_DISPLAY_CODE_MAP = {
+  '简体中文': 'zh-CN',
+  '繁體中文': 'zh-TW',
+  '中文': 'zh-CN',
+  '英语': 'en',
+  '英语 (美国)': 'en-US',
+  '英文': 'en',
+};
+const LANGUAGE_CODE_DISPLAY_MAP = {
+  'zh-CN': '简体中文',
+  'zh-TW': '繁體中文',
+  zh: '中文',
+  en: '英语',
+  'en-US': 'en-US',
+  'en-GB': '英语 (英国)',
+  ar: '阿拉伯语',
+  bg: '保加利亚语',
+  cs: '捷克语',
+  da: '丹麦语',
+  de: '德语',
+  el: '希腊语',
+  es: '西班牙语',
+  fi: '芬兰语',
+  fr: '法语',
+  hi: '印地语',
+  hu: '匈牙利语',
+  id: '印尼语',
+  it: '意大利语',
+  ja: '日语',
+  ko: '韩语',
+  nl: '荷兰语',
+  no: '挪威语',
+  pl: '波兰语',
+  pt: '葡萄牙语',
+  ro: '罗马尼亚语',
+  ru: '俄语',
+  sv: '瑞典语',
+  th: '泰语',
+  tr: '土耳其语',
+  uk: '乌克兰语',
+  vi: '越南语',
+};
+const normalizeLanguageToken = (value) => String(value || '').trim();
+const parseLanguageCustomCodes = (value) => {
+  const text = normalizeLanguageToken(value);
+  if (!text) return [...DEFAULT_LANGUAGE_CODES];
+  const payload = text.includes(':') || text.includes('：')
+    ? text.split(/[:：]/).pop()
+    : text;
+  const list = payload
+    .split(/[,\uFF0C;\uFF1B\s]+/)
+    .map(normalizeLanguageToken)
+    .filter(Boolean);
+  return list.length ? list : [...DEFAULT_LANGUAGE_CODES];
+};
+const resolveLanguageCode = (value) => {
+  const text = normalizeLanguageToken(value);
+  if (!text) return '';
+  const matched = allLanguages.value.find((item) => item?.displayName === text || item?.code === text);
+  return matched?.code || LANGUAGE_DISPLAY_CODE_MAP[text] || text;
+};
+const getLanguageDisplayName = (value) => {
+  const code = resolveLanguageCode(value);
+  const matched = allLanguages.value.find((item) => item?.code === code || item?.displayName === value);
+  if (matched?.displayName) return matched.displayName;
+  if (LANGUAGE_CODE_DISPLAY_MAP[code]) return LANGUAGE_CODE_DISPLAY_MAP[code];
+  try {
+    if (typeof Intl?.DisplayNames === 'function') {
+      const displayNames = new Intl.DisplayNames(['zh-CN'], { type: 'language' });
+      return displayNames.of(code) || value;
+    }
+  } catch (_) {}
+  return value;
+};
+const buildLanguageCustomValue = (languages = []) => {
+  const list = (Array.isArray(languages) && languages.length ? languages : DEFAULT_LANGUAGE_CODES)
+    .map(resolveLanguageCode)
+    .filter(Boolean);
+  const unique = Array.from(new Set(list));
+  return `自定义：${(unique.length ? unique : DEFAULT_LANGUAGE_CODES).join(', ')}`;
+};
+const normalizeLanguageCustomForSave = (value, languages = null) => {
+  if (Array.isArray(languages)) return buildLanguageCustomValue(languages);
+  const codes = parseLanguageCustomCodes(value);
+  return buildLanguageCustomValue(codes);
+};
 
 const activeTab = ref('fingerprint');
 const configForm = reactive({
@@ -85,8 +173,8 @@ const configForm = reactive({
   batteryCustom: '',
   portScanProtection: true,
   portScanProtectionCustom: '',
-  languages: ['英语', '英语 (美国)'],
-  languageCustom: '',
+  languages: [...DEFAULT_LANGUAGE_CODES],
+  languageCustom: DEFAULT_LANGUAGE_CUSTOM,
   cookie:'',
   scanProCustom:'',
   // 代理配置
@@ -760,7 +848,8 @@ const applyCardConfigToForm = (configData = {}) => {
   configForm.geolocationAccuracy = configData.geolocation_accuracy || '1000';
 
   configForm.language = configData.language || '自定义';
-  configForm.languageCustom = configData.language_custom || '';
+  configForm.languageCustom = normalizeLanguageCustomForSave(configData.language_custom);
+  configForm.languages = parseLanguageCustomCodes(configForm.languageCustom);
 
   configForm.resolution = configData.resolution || '自定义';
   configForm.resolutionWidth = configData.resolution_width || '';
@@ -872,8 +961,8 @@ const fetchConfig = async () => {
             configForm.geolocationLongitude = moreOptions.geolocationLongitude || configForm.geolocationLongitude || '';
             configForm.geolocationAccuracy = moreOptions.geolocationAccuracy || configForm.geolocationAccuracy || '1000';
             configForm.language = moreOptions.language || configForm.language || '自定义';
-            configForm.languages = moreOptions.languages || configForm.languages || ['英语'];
-            configForm.languageCustom = moreOptions.languageCustom || configForm.languageCustom || '';
+            configForm.languageCustom = normalizeLanguageCustomForSave(moreOptions.languageCustom || configForm.languageCustom);
+            configForm.languages = moreOptions.languages || parseLanguageCustomCodes(configForm.languageCustom);
             configForm.resolution = moreOptions.resolution || configForm.resolution || '自定义';
             configForm.resolutionWidth = moreOptions.resolutionWidth || configForm.resolutionWidth || '';
             configForm.resolutionHeight = moreOptions.resolutionHeight || configForm.resolutionHeight || '';
@@ -1124,8 +1213,8 @@ watch(() => configForm.language, async (val) => {
       configForm.languages = result.list;
     }
   } else {
-    configForm.languageCustom = '';
-    configForm.languages = ['en-US']
+    configForm.languages = parseLanguageCustomCodes(configForm.languageCustom);
+    configForm.languageCustom = normalizeLanguageCustomForSave(configForm.languageCustom, configForm.languages);
   }
 }, { immediate: true });
 
@@ -1521,11 +1610,12 @@ const addLanguage = async () => {
       console.error('获取语言列表失败:', error);
     }
   }
-  selectedLanguagesInDialog.value = [...configForm.languages];
+  selectedLanguagesInDialog.value = configForm.languages.map(resolveLanguageCode).filter(Boolean);
 };
 
 const confirmAddLanguage = () => {
   configForm.languages = [...selectedLanguagesInDialog.value];
+  configForm.languageCustom = normalizeLanguageCustomForSave('', configForm.languages);
   addLanguageVisible.value = false;
 };
 
@@ -1545,6 +1635,7 @@ const handleLanguageCommand = (command, index) => {
   } else if (command === 'delete') {
     list.splice(index, 1);
   }
+  configForm.languageCustom = normalizeLanguageCustomForSave('', list);
 };
 async function confirmClick() {
   if (confirmSubmitting.value) {
@@ -1612,7 +1703,7 @@ async function confirmClick() {
         geolocation: configForm.geolocation,
         geolocation_custom: String(configForm.geolocationCustom),
         language: Array.isArray(configForm.language) ? JSON.stringify(configForm.language) : String(configForm.language || ''),
-        language_custom: configForm.languageCustom, 
+        language_custom: normalizeLanguageCustomForSave(configForm.languageCustom, configForm.languages), 
         resolution: configForm.resolution,
         resolution_width: configForm.resolutionWidth,
         resolution_height: configForm.resolutionHeight,
@@ -1997,7 +2088,7 @@ const cancelClick = () => {
                   <div v-if="configForm.language === '自定义'" class="language-custom-wrapper">
                     <div class="language-box">
                       <div v-for="(lang, index) in configForm.languages" :key="index" class="language-item">
-                        <span>{{ lang }}</span>
+                        <span>{{ getLanguageDisplayName(lang) }}</span>
                         <el-dropdown trigger="hover" @command="(cmd) => handleLanguageCommand(cmd, index)">
                           <div class="more-icon-wrapper">
                             <i class="iconfont icon-more-v"></i>
@@ -2458,8 +2549,8 @@ const cancelClick = () => {
         </el-input>
         <div class="language-scroll-area">
           <el-checkbox-group v-model="selectedLanguagesInDialog">
-            <div v-for="lang in filteredLanguages" :key="lang" class="language-selection-item">
-              <el-checkbox :label="lang.displayName">{{ lang.displayName }}</el-checkbox>
+            <div v-for="lang in filteredLanguages" :key="lang.code || lang.displayName" class="language-selection-item">
+              <el-checkbox :label="lang.code || lang.displayName">{{ lang.displayName || lang.code }}</el-checkbox>
             </div>
           </el-checkbox-group>
         </div>

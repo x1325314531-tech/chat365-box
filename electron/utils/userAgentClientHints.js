@@ -17,7 +17,7 @@
 
 const os = require('os');
 /** 默认语言 preset，改这一处即可 */
-const DEFAULT_LOCALE = 'zh-CN';//'zh-CN'、'en-US'
+const DEFAULT_LOCALE = 'en-US';//'zh-CN'、'en-US'
 /** Electron 内嵌 Chromium 版本（与 userAgentData 原生值一致） */
 function getEmbeddedChromeVersion() {
   const full = String(process.versions?.chrome || '').trim();
@@ -342,7 +342,75 @@ function resolveSessionLocale(input = {}) {
 }
 
 /** 从 card_config.language 读 preset；否则 JSON/逗号列表；再否则 DEFAULT_LOCALE */
+function normalizeLocaleCode(raw) {
+  const value = String(raw ?? '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .replace(/_/g, '-');
+  if (!value) return '';
+  const labelMap = {
+    '中文': 'zh-CN',
+    '简体中文': 'zh-CN',
+    '繁体中文': 'zh-TW',
+    '繁體中文': 'zh-TW',
+    '英语': 'en',
+    '英文': 'en',
+    '英语 (美国)': 'en-US',
+    '英语(美国)': 'en-US',
+    English: 'en',
+    Chinese: 'zh-CN',
+  };
+  if (labelMap[value]) return labelMap[value];
+  if (value.toLowerCase() === 'zh') return 'zh-CN';
+  if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(value)) return '';
+  return value
+    .split('-')
+    .map((part, index) => {
+      if (index === 0) return part.toLowerCase();
+      if (part.length === 2) return part.toUpperCase();
+      if (part.length === 4) return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+      return part;
+    })
+    .join('-');
+}
+
+function parseLanguageCustomList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(normalizeLocaleCode).filter(Boolean);
+  }
+  const text = String(raw ?? '').trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+      return parsed.map(normalizeLocaleCode).filter(Boolean);
+    }
+  } catch (_) {}
+  const payload = text.includes(':') || text.includes('：')
+    ? text.split(/[:：]/).pop()
+    : text;
+  return payload
+    .split(/[,\uFF0C;\uFF1B\s]+/)
+    .map(normalizeLocaleCode)
+    .filter(Boolean);
+}
+
+function buildLocaleFromLanguageList(list) {
+  const languages = Array.from(new Set((Array.isArray(list) ? list : []).map(normalizeLocaleCode).filter(Boolean)));
+  if (!languages.length) return null;
+  return {
+    acceptLanguages: languages.join(','),
+    languages,
+    preset: LOCALE_PRESETS[languages[0]] ? languages[0] : null,
+  };
+}
+
 function resolveLocaleFromDbConfig(dbConfig) {
+  const customLocale = buildLocaleFromLanguageList(parseLanguageCustomList(dbConfig?.language_custom));
+  if (customLocale) {
+    return customLocale;
+  }
+
   const raw = dbConfig?.language;
   const mode = String(raw ?? '').trim();
 

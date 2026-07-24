@@ -689,7 +689,7 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     3. 设置高级 ua(worker)，tiktok【登录有异常】…
   */
   const preferAppToken = isGooglePlatformUrl(platformUrl);
-  const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig, { preferAppToken });
+  const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig, cardId, { preferAppToken });
   Log.info(
     preferAppToken ? '[UA] Google 平台（含 Chat365）:' : '[UA] 纯 Chrome（内核版本）:',
     cardId,
