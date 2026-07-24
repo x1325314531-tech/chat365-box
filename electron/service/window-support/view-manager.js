@@ -28,7 +28,9 @@ const {
   buildSessionPageScript,
   bindSessionPageScripts,
   mountMinimalSessionUserAgent,
+  ensureCleanAppUserAgentFallback,
 } = require('../../utils/userAgentWorkerPreload');
+const { bindSessionWindowOpenHandler } = require('./session-window-open');
 const { enqueueSessionNetworkLog } = require('../../utils/network-error-log');
 
 // 清理旧代理认证监听，避免多次保存/刷新后 login handler 叠加。by 20260713
@@ -479,10 +481,21 @@ function createWebView(cardId, platform, platformUrl) {
   view.__chat365_cardId = safeCardId;
   view.__chat365_platform = safePlatform;
   view.__chat365_platform_url = safePlatformUrl;
+  // 创建即刻挂原生兼容 UA（去 Electron/、留 Chat365），避免首屏请求仍带 Electron/
+  try {
+    const bootUa = ensureCleanAppUserAgentFallback('');
+    if (view.webContents?.session) {
+      view.webContents.session.setUserAgent(bootUa);
+    }
+    view.webContents.setUserAgent(bootUa);
+  } catch (error) {
+    Log.warn('[UA] createWebView boot UA failed:', error?.message || error);
+  }
   // 非 destroyView 路径导致 WebContents 销毁时，同样释放该会话的 gost 子进程。by 20260715
   const sessionWebContents = view.webContents;
   sessionWebContents.once('destroyed', () => stopWebContentsGostProxy(sessionWebContents));
   bindSessionNetworkErrorPage(view, safeCardId);//处理可能导致空白页面的网络错误的核心区域
+  bindSessionWindowOpenHandler(view, { Log });
   if (safePlatform && safePlatform.toLowerCase() == 'browser') {
     bindSessionContextMenu(view);
   }
@@ -671,39 +684,18 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
   // 缓存当前已读取的代理配置，网络异常页触发“网络恢复重试”时无需销毁会话即可重新应用。by 20260715
   view.webContents.__chat365AppliedProxyConfig = config;
   /*
-    1. 不显示设置ua，whatsapp会提醒【版本太低】
-    2. 设置ua（不管有没有含worker），google会提醒【浏览器不安全】
-    3. 设置高级ua(worker)，tiktok【登录有异常】，提示：webapp-desktop.ffd98fe6.js:1 Login: account-api error: [7] 访问太频繁。
+    1. WhatsApp：UA 不能含 Chat365/x.x（会被当成浏览器版本 2.x → 提示需 Chrome 100+），用纯 Chrome + 内核版本
+    2. Google：UA 需保留 Chat365/x.x 应用标识，否则易提示「浏览器不安全」
+    3. 设置高级 ua(worker)，tiktok【登录有异常】…
   */
-  if (isGooglePlatformUrl(platformUrl)) {// google 校验非常严格，会提醒浏览器不安全，因此不设置 UA
-    Log.info('[UA] Google 平台，跳过 UA 修改:', cardId, platformUrl);
-  } else if (true) {// 常规修改 UA（不含 worker preload）
-    const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig);
-    Log.info('[UA] 最小配置（真实 Chromium）:', cardId, platformUrl, minimalUa);
-  } else {
-    const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
-      view.webContents,
-      dbConfig,
-      cardId
-    );
-    Log.info(
-      uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
-      cardId,
-      platformUrl,
-      resolvedUserAgent,
-      `[语言] ${locale.preset || locale.acceptLanguages}`
-    );
-
-    const pageScript = buildSessionPageScript(
-      resolvedUserAgent,
-      config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
-      locale
-    );
-    bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
-    if (config.fingerprintSwitch) {
-      Log.info('会话指纹保护已启用');
-    }
-  }
+  const preferAppToken = isGooglePlatformUrl(platformUrl);
+  const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig, { preferAppToken });
+  Log.info(
+    preferAppToken ? '[UA] Google 平台（含 Chat365）:' : '[UA] 纯 Chrome（内核版本）:',
+    cardId,
+    platformUrl,
+    minimalUa
+  );
   await applySessionProxyConfig(view.webContents, config, Log);
 
   if (config.cookie) {

@@ -101,12 +101,103 @@ function applyWindowsNtToUa(userAgent, ntVersion) {
 }
 
 /**
- * 将 UA 中的 Chrome 版本、Windows NT 规范化为与真实 Chromium / 目标 OS 一致。
+ * 仅去掉 Electron 标记。
+ * @param {string} userAgent
+ * @returns {string}
+ */
+function stripElectronFromUserAgent(userAgent) {
+  return String(userAgent || '')
+    .replace(/\s*Electron\/[\d.]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * 去掉 Gecko) 与 Chrome/ 之间的应用标识（如 Chat365/2.3.0）。
+ * WhatsApp 会把该 token 的版本号误判为浏览器版本，从而提示「需 Chrome 100+」。
+ * @param {string} userAgent
+ * @returns {string}
+ */
+function stripAppTokenBeforeChrome(userAgent) {
+  return String(userAgent || '')
+    .replace(
+      /(AppleWebKit\/537\.36 \(KHTML, like Gecko\))\s+[\w.-]+\/[\d.\w-]+\s+(Chrome\/)/i,
+      '$1 $2'
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * WhatsApp / 常规站点：纯 Chrome UA（无 Electron、无 Chat365），Chrome 版本对齐内嵌内核。
+ * @param {{ osHint?: string, rawUa?: string }} [options]
+ * @returns {string}
+ */
+function buildChromeCompatibleUserAgent(options = {}) {
+  const osHint = String(options.osHint || '').trim();
+  let ua = stripAppTokenBeforeChrome(stripElectronFromUserAgent(options.rawUa || ''));
+  if (!ua || !/Chrome\//i.test(ua)) {
+    ua = buildDefaultDesktopUserAgent(osHint);
+  }
+  return normalizeUserAgentForChromium(ua, { osHint });
+}
+
+/**
+ * 基于 Electron 原生 UA：去掉 Electron/，并确保 Gecko) 与 Chrome/ 之间有应用标识。
+ * 形态对齐仍可登录 Google 的客户端：
+ *   ... (KHTML, like Gecko) Chat365/2.3.0 Chrome/xxx Safari/537.36
+ * 注意：勿用于 WhatsApp，会被误判版本过低。
+ * @param {{ appName?: string, appVersion?: string, rawUa?: string }} [options]
+ * @returns {string}
+ */
+function buildNativeCompatibleUserAgent(options = {}) {
+  let raw = String(options.rawUa || '').trim();
+  if (!raw) {
+    try {
+      const { app } = require('electron');
+      raw = String(app.userAgentFallback || '').trim();
+    } catch (_) {}
+  }
+  if (!raw) {
+    try {
+      const { session } = require('electron');
+      raw = String(session.defaultSession.getUserAgent() || '').trim();
+    } catch (_) {}
+  }
+
+  let ua = stripElectronFromUserAgent(raw);
+  if (!ua) {
+    return buildDefaultDesktopUserAgent('');
+  }
+
+  const appName = String(options.appName || 'Chat365').replace(/[^\w.-]/g, '') || 'Chat365';
+  let appVersion = String(options.appVersion || '').trim();
+  if (!appVersion) {
+    try {
+      const { app } = require('electron');
+      appVersion = String(app.getVersion?.() || '').trim();
+    } catch (_) {}
+  }
+  if (!appVersion) appVersion = '2.3.0';
+
+  // 纯 Chrome 形态：在 Chrome/ 前插入应用标识（Google 需要；WhatsApp 不能用）
+  if (/AppleWebKit\/537\.36 \(KHTML, like Gecko\)\s+Chrome\//i.test(ua)) {
+    ua = ua.replace(
+      /(AppleWebKit\/537\.36 \(KHTML, like Gecko\))\s+(Chrome\/)/i,
+      `$1 ${appName}/${appVersion} $2`
+    );
+  }
+
+  return stripElectronFromUserAgent(ua);
+}
+
+/**
+ * 将 UA 中的 Chrome 版本、Windows NT 规范化为与真实 Chromium / 目标 OS 一致，并去掉 Electron 标记。
  * @param {string} userAgent
  * @param {{ osHint?: string }} [options]
  */
 function normalizeUserAgentForChromium(userAgent, options = {}) {
-  let ua = String(userAgent || '').trim();
+  let ua = stripElectronFromUserAgent(userAgent);
   if (!ua) return ua;
 
   const { full } = getEmbeddedChromeVersion();
@@ -431,6 +522,10 @@ module.exports = {
   getEmbeddedChromeVersion,
   detectHostWindowsNtVersion,
   resolveWindowsNtVersion,
+  stripElectronFromUserAgent,
+  stripAppTokenBeforeChrome,
+  buildChromeCompatibleUserAgent,
+  buildNativeCompatibleUserAgent,
   normalizeUserAgentForChromium,
   buildDefaultDesktopUserAgent,
   randomizeChromeBuildPatch,

@@ -25,9 +25,10 @@ const {
   resolveSessionLocale,
   resolveLocaleFromDbConfig,
   buildSessionPageScript,
-  buildDefaultDesktopUserAgent,
-  buildFixedDesktopUserAgent,
+  buildNativeCompatibleUserAgent,
+  buildChromeCompatibleUserAgent,
   normalizeUserAgentForChromium,
+  stripElectronFromUserAgent,
 } = require('./userAgentClientHints');
 
 /** Worker preload 脚本临时目录（按 cardId 分文件） */
@@ -80,49 +81,71 @@ function mountSessionUserAgent(webContents, ua, cardId, locale) {
     ? locale
     : resolveSessionLocale(typeof locale === 'string' ? { preset: locale } : locale || {});
 
+  const cleanUa = stripElectronFromUserAgent(ua);
   const ses = webContents.session;
   if (ses) {
-    ses.setUserAgent(ua, resolvedLocale.acceptLanguages);
+    ses.setUserAgent(cleanUa, resolvedLocale.acceptLanguages);
     if (cardId) {
-      registerWorkerUserAgentPreload(ses, cardId, ua, resolvedLocale);
+      registerWorkerUserAgentPreload(ses, cardId, cleanUa, resolvedLocale);
     }
   }
-  webContents.setUserAgent(ua);
-  const osHint = '';
-  app.userAgentFallback = buildFixedDesktopUserAgent(osHint);
-  return ua;
+  webContents.setUserAgent(cleanUa);
+  ensureCleanAppUserAgentFallback('');
+  return cleanUa;
+}
+
+/**
+ * 写入全局 fallback UA：默认纯 Chrome（无 Electron、无 Chat365），避免 WhatsApp 误判版本。
+ * Google 会话 / OAuth 弹窗会单独挂带 Chat365 的 UA。
+ */
+function ensureCleanAppUserAgentFallback(osHint = '') {
+  const clean = buildChromeCompatibleUserAgent({ osHint: String(osHint || '').trim() });
+  app.userAgentFallback = clean;
+  return clean;
 }
 
 /**
  * 最小 UA 挂载：仅 HTTP 层（session / webContents），不注入页面或 Worker 脚本。
- * Chrome 版本与内嵌 Chromium 一致，供 WhatsApp 等站点版本检测；避免完整伪装触发 Google/TikTok 拦截。
- * 注入Worker 脚本，TK有问题！！！
+ * @param {import('electron').WebContents} webContents
+ * @param {object} dbConfig
+ * @param {{ preferAppToken?: boolean }} [options]
+ *   - preferAppToken=true：Google，UA 含 Chat365/x.x
+ *   - preferAppToken=false/缺省：WhatsApp 等，纯 Chrome（内核版本），勿插 Chat365
  */
-function mountMinimalSessionUserAgent(webContents, dbConfig) {
+function mountMinimalSessionUserAgent(webContents, dbConfig, options = {}) {
   if (!webContents || webContents.isDestroyed()) {
     return '';
   }
+  const preferAppToken = options.preferAppToken === true;
   let userAgent = String(dbConfig?.user_agent ?? '').trim();
   const locale = resolveLocaleFromDbConfig(dbConfig);
-  if (!userAgent) {
-    const osHint = String(dbConfig?.os ?? '').trim();
-    const builtUa = buildDefaultDesktopUserAgent(osHint);
-    userAgent = normalizeUserAgentForChromium(builtUa, { osHint });
-    Log.info('[UA][minimal] osHint=', osHint || '(empty)');
-    Log.info('[UA][minimal] buildDefaultDesktopUserAgent(osHint)=', builtUa);
-    Log.info('[UA][minimal] normalize options=', { osHint });
-    Log.info('[UA][minimal] final ua=', userAgent);
+  const osHint = String(dbConfig?.os ?? '').trim();
+
+  if (preferAppToken) {
+    // Google：保留/补上应用标识
+    userAgent = userAgent
+      ? buildNativeCompatibleUserAgent({ rawUa: stripElectronFromUserAgent(userAgent) })
+      : buildNativeCompatibleUserAgent({});
+    userAgent = normalizeUserAgentForChromium(userAgent, { osHint });
+    Log.info('[UA][minimal][google] ua=', userAgent);
+  } else {
+    // WhatsApp 等：Chat365/2.3.0 会被当成浏览器版本 2.3 → 提示需 Chrome 100+
+    userAgent = buildChromeCompatibleUserAgent({
+      rawUa: userAgent || undefined,
+      osHint,
+    });
+    Log.info('[UA][minimal][chrome] osHint=', osHint || '(empty)', 'ua=', userAgent);
     Log.info('[UA][minimal] acceptLanguages=', locale.acceptLanguages);
   }
+
+  userAgent = stripElectronFromUserAgent(userAgent);
   const ses = webContents.session;
   if (ses) {
     ses.setUserAgent(userAgent, locale.acceptLanguages);
   }
   webContents.setUserAgent(userAgent);
-  const osHint = String(dbConfig?.os ?? '').trim();
-  // 本来是设置userAgent（UA方面，不会被指纹识别到伪装），但app.userAgentFallback会影响全局，所以这里设置固定ua.
-  app.userAgentFallback = userAgent ;
-  //  app.userAgentFallback=buildFixedDesktopUserAgent(osHint);
+  // 全局 fallback 保持纯 Chrome，避免污染其它会话/弹窗的默认值
+  ensureCleanAppUserAgentFallback(osHint);
   return userAgent;
 }
 
@@ -172,6 +195,7 @@ module.exports = {
   registerWorkerUserAgentPreload,
   mountSessionUserAgent,
   mountMinimalSessionUserAgent,
+  ensureCleanAppUserAgentFallback,
   applySessionUserAgent,
   bindSessionPageScripts,
   buildSessionPageScript,
