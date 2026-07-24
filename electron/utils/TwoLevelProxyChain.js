@@ -221,6 +221,21 @@ function gost_stopGostProxyChain(ctx) {
     }
 }
 
+/** 启动 gost 时去掉环境代理变量，避免「直通链路」实际仍经 HTTP_PROXY/系统代理拐弯。 */
+function gost_spawnCleanEnv() {
+    const env = { ...process.env };
+    for (const key of [
+        'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+        'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+    ]) {
+        delete env[key];
+    }
+    // 强制不走环境代理；上游只认 -F 参数
+    env.NO_PROXY = '*';
+    env.no_proxy = '*';
+    return env;
+}
+
 /**
  * 在 ctx（如 webContents._twoLevelProxyCtx）上确保有一条本地 gost：
  * -L 本地 http 代理；有系统代理时依次 -F 系统代理、-F 自定义代理，
@@ -256,7 +271,11 @@ async function gost_ensureGostProxyChain(ctx, systemProxyNodeUrl, customProxyNod
         for (const upstream of upstreams) {
             args.push('-F', upstream);
         }
-        const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+        const proc = spawn(exe, args, {
+            windowsHide: true,
+            stdio: ['ignore', 'ignore', 'ignore'],
+            env: gost_spawnCleanEnv(),
+        });
         ctx._gostProc = proc;
         ctx._gostProxyUrl = listenUrl;
         proc.once('exit', () => {
@@ -345,7 +364,11 @@ class GostProxyChain {
             for (const upstream of upstreams) {
                 args.push('-F', upstream);
             }
-            const proc = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+            const proc = spawn(exe, args, {
+                windowsHide: true,
+                stdio: ['ignore', 'ignore', 'ignore'],
+                env: gost_spawnCleanEnv(),
+            });
             this.proc = proc;
             this.localProxyUrl = listenUrl;
             proc.once('exit', () => {
