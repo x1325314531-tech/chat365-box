@@ -322,6 +322,8 @@
       "usernamePlaceholder": "请输入用户名",
       "password": "密码",
       "passwordPlaceholder": "请输入密码",
+      "smartFill": "智能填写",
+      "smartFillPlaceholder": "粘贴IP信息，系统会自动识别",
       "fingerprintOverview": "指纹概览",
       "generateNew": "生成新指纹",
       "core": "内核",

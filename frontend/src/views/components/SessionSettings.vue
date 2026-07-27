@@ -1,6 +1,7 @@
 <script setup>
 import { reactive, onMounted, onUnmounted, watch, ref, computed, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRoute } from 'vue-router';
 import { Refresh, Iphone } from '@element-plus/icons-vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { post, put, get } from "@/utils/request";
@@ -9,8 +10,9 @@ import { ElMessage, ElNotification } from 'element-plus';
 import Notification from '@/utils/notification';
 import moment from 'moment-timezone';
 import { BROWSER_QUICK_LINK_GROUPS } from '@/constants/browserQuickLinks';
-import ProxyNetCheckPanel from '@/views/components/ProxyNetCheckPanel.vue';
-import ProxyNetSimplePanel from '@/views/components/ProxyNetSimplePanel.vue';
+import { isSessionPlatformPagePath } from '@/utils/platformMenuSettings';
+import ProxyNetCheckDeepPanel from '@/views/components/ProxyNetCheckDeepPanel.vue';
+import ProxyNetCheckSimplePanel from '@/views/components/ProxyNetCheckSimplePanel.vue';
 const props = defineProps({
   card: {
     type: Object,
@@ -28,6 +30,25 @@ const props = defineProps({
 
 const emit = defineEmits(['confirm', 'cancel']);
 const { t } = useI18n();
+//用来获取当前前端页面的路由信息（路径、参数等），不是会话网页的 URL。
+const route = useRoute();
+
+/** 会话设置展示期间禁止会话 WebView 弹出；关闭后须恢复（仅仍在会话平台页时；路径来自菜单配置并排除 liveChat） */
+function isOnPlatformPage() {
+  return isSessionPlatformPagePath(route.path);
+}
+
+function setSessionViewDisplayAllowed(allowed) {
+  if (!ipc?.invoke) return Promise.resolve();
+  return ipc
+    .invoke('controller.window.setSessionViewDisplayAllowed', { allowed: !!allowed })
+    .catch((err) => {
+      console.warn('setSessionViewDisplayAllowed failed:', err);
+    });
+}
+
+// 设置页一出现就关门闩，避免异步 loadURL 完成后盖住设置
+setSessionViewDisplayAllowed(false);
 
 const DEFAULT_LANGUAGE_CODES = ['en-US'];
 const DEFAULT_LANGUAGE_CUSTOM = `自定义：${DEFAULT_LANGUAGE_CODES.join(', ')}`;
@@ -188,19 +209,25 @@ const configForm = reactive({
   password: '',
   platformUrl: '',
 });
+/** 代理智能填写（仅辅助输入，不入库） */
+const proxySmartFill = ref('');
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const accountId = userInfo.accountId;
 const isBrowserPlatform = computed(() => String(props.platform || '').toLowerCase() === 'browser');
 const browserQuickLinkGroups = BROWSER_QUICK_LINK_GROUPS;
 const timezoneList = ref([]);
-/** 通道检测 IPC 世代：切换会话或取消时递增，过期返回不再更新 UI */
-const probeEpoch = ref(0);
-const proxyProbeLoading = ref(null);
+/** 通道检测 IPC 世代：简易 / 深度 / 本地 各自独立，互不 stale 对方结果 */
+const proxyNetSimpleEpoch = ref(0);
+const proxyNetDeepEpoch = ref(0);
+const localNetEpoch = ref(0);
 const currentNetworkLoading = ref(false);
 const networkCheckResultText = ref('');
 const confirmSubmitting = ref(false);
 
-/** 代理网络分步检测（checkNetCtr） */
+/** 深度检测对外开关：false=隐藏入口与面板，代码保留；true=恢复 */
+const SHOW_PROXY_NET_DEEP = false;
+
+/** 代理网络深度检测（checkNetCtr.runProxyNetCheck） */
 const proxyNetCheckLoading = ref(false);
 const proxyNetCheckStarted = ref(false);
 const proxyNetCheckSteps = ref([]);
@@ -212,7 +239,7 @@ const proxyNetCheckSystemProxy = ref('');
 const proxyNetCheckProbeId = ref('');
 const CHECK_NET_PROGRESS_CHANNEL = 'check-net-progress';
 
-/** C 端简易代理网络检测（两步） */
+/** C 端简易代理网络检测（两步，独立状态） */
 const proxyNetSimpleLoading = ref(false);
 const proxyNetSimpleStarted = ref(false);
 const proxyNetSimpleResult = ref(null);
@@ -378,10 +405,18 @@ const ipcApiRoute = {
 };
 
 function invalidateProbeSession() {
-  probeEpoch.value += 1;
+  proxyNetSimpleEpoch.value += 1;
+  proxyNetDeepEpoch.value += 1;
+  localNetEpoch.value += 1;
 }
-function isProbeStale(epoch) {
-  return epoch !== probeEpoch.value;
+function isSimpleProbeStale(epoch) {
+  return epoch !== proxyNetSimpleEpoch.value;
+}
+function isDeepProbeStale(epoch) {
+  return epoch !== proxyNetDeepEpoch.value;
+}
+function isLocalNetStale(epoch) {
+  return epoch !== localNetEpoch.value;
 }
 function formatMultiLineIpGeoSuccess(res) {
   const ip = res && res.exitIp ? res.exitIp : '-';
@@ -481,7 +516,7 @@ async function runProxyNetSimpleCheck() {
 
   configForm.proxyStatus = 'true';
 
-  const epoch = probeEpoch.value;
+  const epoch = proxyNetSimpleEpoch.value;
   const probeId = `simple-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   proxyNetSimpleProbeId.value = probeId;
   proxyNetSimpleLoading.value = true;
@@ -492,11 +527,10 @@ async function runProxyNetSimpleCheck() {
     platformLabel: proxyNetSimplePlatformLabel.value,
     targetUrl: '',
   };
-  proxyProbeLoading.value = 'multiline';
 
   try {
     await nextTick();
-    if (isProbeStale(epoch)) return;
+    if (isSimpleProbeStale(epoch)) return;
 
     const res = await ipc.invoke(ipcApiRoute.runProxyNetSimpleCheck, {
       ...payload,
@@ -510,7 +544,7 @@ async function runProxyNetSimpleCheck() {
       targetRetries: 3,
     });
 
-    if (isProbeStale(epoch)) return;
+    if (isSimpleProbeStale(epoch)) return;
 
     if (res?.result) {
       proxyNetSimpleResult.value = res.result;
@@ -520,7 +554,7 @@ async function runProxyNetSimpleCheck() {
       ElMessage.warning(res.message);
     }
   } catch (e) {
-    if (isProbeStale(epoch)) return;
+    if (isSimpleProbeStale(epoch)) return;
     const reason = e && e.message ? e.message : String(e);
     proxyNetSimpleResult.value = {
       proxy: { status: 'failed', detail: `检测失败：${reason}`, exitIp: '', elapsedMs: 0 },
@@ -529,9 +563,8 @@ async function runProxyNetSimpleCheck() {
       targetUrl: '',
     };
   } finally {
-    if (!isProbeStale(epoch)) {
+    if (!isSimpleProbeStale(epoch)) {
       proxyNetSimpleLoading.value = false;
-      proxyProbeLoading.value = null;
     }
   }
 }
@@ -546,7 +579,7 @@ async function runProxyNetCheck() {
 
   configForm.proxyStatus = 'true';
 
-  const epoch = probeEpoch.value;
+  const epoch = proxyNetDeepEpoch.value;
   const probeId = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   proxyNetCheckProbeId.value = probeId;
   proxyNetCheckLoading.value = true;
@@ -559,11 +592,10 @@ async function runProxyNetCheck() {
     ? normalizeBrowserUrl(configForm.platformUrl)
     : '';
   proxyNetCheckSystemProxy.value = '';
-  proxyProbeLoading.value = 'multiline';
 
   try {
     await nextTick();
-    if (isProbeStale(epoch)) return;
+    if (isDeepProbeStale(epoch)) return;
 
     const res = await ipc.invoke(ipcApiRoute.runProxyNetCheck, {
       ...payload,
@@ -577,7 +609,7 @@ async function runProxyNetCheck() {
       targetRetries: 3,
     });
 
-    if (isProbeStale(epoch)) return;
+    if (isDeepProbeStale(epoch)) return;
 
     if (res?.steps) proxyNetCheckSteps.value = res.steps;
     if (res?.summary) proxyNetCheckSummary.value = res.summary;
@@ -589,7 +621,7 @@ async function runProxyNetCheck() {
       ElMessage.warning(res.message);
     }
   } catch (e) {
-    if (isProbeStale(epoch)) return;
+    if (isDeepProbeStale(epoch)) return;
     const reason = e && e.message ? e.message : String(e);
     proxyNetCheckSummary.value = {
       level: 'error',
@@ -597,9 +629,8 @@ async function runProxyNetCheck() {
       advice: ['请稍后重试；若持续失败，请检查本机网络与代理配置。'],
     };
   } finally {
-    if (!isProbeStale(epoch)) {
+    if (!isDeepProbeStale(epoch)) {
       proxyNetCheckLoading.value = false;
-      proxyProbeLoading.value = null;
     }
   }
 }
@@ -738,6 +769,67 @@ watch(
   }
 );
 
+/** 智能填写：主机（IPv4 / 域名） */
+const PROXY_SMART_FILL_HOST_RE =
+  /^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$|^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$|^localhost$/i;
+
+/** 智能填写：协议别名 -> 表单 proxy 值 */
+const PROXY_SMART_FILL_PROTOCOL_MAP = {
+  http: 'http',
+  https: 'https',
+  socks5: 'socks5',
+  socks: 'socks5',
+  socket5: 'socks5',
+};
+
+/** 按 : @ , 空格拆分；先提取协议，再识别主机 / 端口 / 账号 / 密码 */
+function parseProxySmartFill(text) {
+  const line = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!line) return null;
+
+  let parts = line.split(/[:：@,，\s]+/).filter(Boolean);
+  if (!parts.length) return null;
+
+  let proxy = '';
+  const protocolIdx = parts.findIndex((p) => PROXY_SMART_FILL_PROTOCOL_MAP[String(p).toLowerCase()]);
+  if (protocolIdx >= 0) {
+    proxy = PROXY_SMART_FILL_PROTOCOL_MAP[String(parts[protocolIdx]).toLowerCase()];
+    parts = parts.filter((_, i) => i !== protocolIdx);
+  }
+
+  if (parts.length < 2) return proxy ? { proxy, host: '', port: '', username: '', password: '' } : null;
+
+  const hostIdx = parts.findIndex((p) => PROXY_SMART_FILL_HOST_RE.test(p));
+  if (hostIdx < 0) return proxy ? { proxy, host: '', port: '', username: '', password: '' } : null;
+
+  const portIdx = parts.findIndex((p) => /^\d+$/.test(p));
+  const used = new Set([hostIdx]);
+  if (portIdx >= 0) used.add(portIdx);
+
+  const remaining = parts.filter((_, i) => !used.has(i));
+  return {
+    proxy,
+    host: parts[hostIdx],
+    port: portIdx >= 0 ? parts[portIdx] : '',
+    username: remaining[0] || '',
+    password: remaining[1] || '',
+  };
+}
+
+function onProxySmartFillBlur() {
+  const parsed = parseProxySmartFill(proxySmartFill.value);
+  if (!parsed) return;
+  if (parsed.proxy) configForm.proxy = parsed.proxy;
+  if (parsed.host) configForm.host = parsed.host;
+  if (parsed.port) configForm.port = parsed.port;
+  // 仅在识别到账号/密码组时覆盖（2 组格式不改动原用户名密码）
+  if (parsed.username) configForm.username = parsed.username;
+  if (parsed.password) configForm.password = parsed.password;
+}
+
 /** 「多线路(本地)」专用：强制走代理通道，参数来自本页代理区（与代理开关无关） */
 function buildMultiLineProxyPayloadFromForm() {
   const pType = String(configForm.proxy || 'noProxy').trim().toLowerCase() || 'noProxy';
@@ -775,17 +867,17 @@ async function runMultiLineIpGeo() {
   return runProxyNetCheck();
 }
 async function runCurrentNetworkInfo() {
-  const epoch = probeEpoch.value;
+  const epoch = localNetEpoch.value;
   currentNetworkLoading.value = true;
   networkCheckResultText.value =
     '⌛ 直通本地网络， 请耐心等待…';
   try {
     await nextTick();
-    if (isProbeStale(epoch)) {
+    if (isLocalNetStale(epoch)) {
       return;
     }
     const res = await ipc.invoke(ipcApiRoute.runFetchIpGeoByService, { forceDirect: true });
-    if (isProbeStale(epoch)) {
+    if (isLocalNetStale(epoch)) {
       return;
     }
     if (res && res.status === true) {
@@ -794,7 +886,7 @@ async function runCurrentNetworkInfo() {
     }
     networkCheckResultText.value = formatNetworkIpGeoFailure(res, 'direct');
   } catch (e) {
-    if (isProbeStale(epoch)) {
+    if (isLocalNetStale(epoch)) {
       return;
     }
     const reason = e && e.message ? e.message : String(e);
@@ -803,7 +895,7 @@ async function runCurrentNetworkInfo() {
       'direct',
     );
   } finally {
-    if (!isProbeStale(epoch)) {
+    if (!isLocalNetStale(epoch)) {
       currentNetworkLoading.value = false;
     }
   }
@@ -1253,6 +1345,10 @@ onUnmounted(() => {
     ipc.removeListener(CHECK_NET_PROGRESS_CHANNEL, onCheckNetProgress);
     ipc.removeListener(CHECK_NET_SIMPLE_PROGRESS_CHANNEL, onCheckNetSimpleProgress);
   }
+  // 设置关闭：平台页必须恢复可展示；若已切到 Home/设置等，保持 false（由 Index.vue 负责）
+  if (isOnPlatformPage()) {
+    setSessionViewDisplayAllowed(true);
+  }
 });
 
 const generateFingerprint = async () => {
@@ -1316,7 +1412,6 @@ const detectChineseFingerprint = async () => {
 watch(() => props.card, () => {
   invalidateProbeSession();
   networkCheckResultText.value = '';
-  proxyProbeLoading.value = null;
   currentNetworkLoading.value = false;
   resetProxyNetCheckUi();
   resetProxyNetSimpleUi();
@@ -1991,6 +2086,8 @@ async function confirmClick() {
         await new Promise((resolve) => setTimeout(resolve, 567));
       }
       
+      // 关闭前先恢复显示许可，避免父组件立刻 setActiveStatus / selectSession 时仍被门闩挡住
+      await setSessionViewDisplayAllowed(true);
       // 触发 confirm 事件，父组件（如 WhatsApp.vue）会监听到并调用 getAllSessions() 刷新列表
       emit('confirm', { cardId: configForm.cardId, isNew: !props.isEdit });
     } else {
@@ -2004,8 +2101,9 @@ async function confirmClick() {
   }
 };
 
-const cancelClick = () => {
+const cancelClick = async () => {
   invalidateProbeSession();
+  await setSessionViewDisplayAllowed(true);
   emit('cancel');
 };
 </script>
@@ -2528,11 +2626,44 @@ const cancelClick = () => {
                 <el-form-item :label="$t('session.config.password')">
                   <el-input type="password" v-model="configForm.password" :placeholder="$t('session.config.passwordPlaceholder')" show-password></el-input>
                 </el-form-item>
+                <el-form-item :label="$t('session.config.smartFill')">
+                  <el-input
+                    v-model="proxySmartFill"
+                    :placeholder="$t('session.config.smartFillPlaceholder')"
+                    @blur="onProxySmartFillBlur"
+                  ></el-input>
+                </el-form-item>
 
                 <el-form-item label="通道检测">
                   <div class="network-check-col">
-                    <ProxyNetCheckPanel
-                      :show-deep-check="false"
+                    <!-- 按钮栏独立：简易 / 深度 / 本地互不嵌套 -->
+                    <div class="network-check-actions">
+                      <el-button type="primary" :loading="proxyNetSimpleLoading" @click="runProxyNetSimpleCheck">
+                        代理网络检测
+                      </el-button>
+                      <el-button
+                        v-if="SHOW_PROXY_NET_DEEP"
+                        type="primary"
+                        :loading="proxyNetCheckLoading"
+                        @click="runProxyNetCheck"
+                      >
+                        代理网络深度检测
+                      </el-button>
+                      <el-button :loading="currentNetworkLoading" @click="runCurrentNetworkInfo">
+                        本地网络检测
+                      </el-button>
+                    </div>
+                    <ProxyNetCheckSimplePanel
+                      hide-run
+                      :loading="proxyNetSimpleLoading"
+                      :started="proxyNetSimpleStarted"
+                      :result="proxyNetSimpleResult"
+                      :platform-label="proxyNetSimpleResult?.platformLabel || proxyNetSimplePlatformLabel"
+                    />
+                    <ProxyNetCheckDeepPanel
+                      v-if="SHOW_PROXY_NET_DEEP"
+                      hide-actions
+                      :show-deep-check="true"
                       :loading="proxyNetCheckLoading"
                       :started="proxyNetCheckStarted"
                       :steps="proxyNetCheckSteps"
@@ -2542,27 +2673,7 @@ const cancelClick = () => {
                       :target-url="proxyNetCheckTargetUrl"
                       :system-proxy-url="proxyNetCheckSystemProxy"
                       @run="runProxyNetCheck"
-                    >
-                      <template #before-actions>
-                        <el-button type="primary" :loading="proxyNetSimpleLoading" @click="runProxyNetSimpleCheck">
-                          代理网络检测
-                        </el-button>
-                      </template>
-                      <template #extra-actions>
-                        <el-button :loading="currentNetworkLoading" @click="runCurrentNetworkInfo">
-                          本地网络检测
-                        </el-button>
-                      </template>
-                      <template #after-actions>
-                        <ProxyNetSimplePanel
-                          hide-run
-                          :loading="proxyNetSimpleLoading"
-                          :started="proxyNetSimpleStarted"
-                          :result="proxyNetSimpleResult"
-                          :platform-label="proxyNetSimpleResult?.platformLabel || proxyNetSimplePlatformLabel"
-                        />
-                      </template>
-                    </ProxyNetCheckPanel>
+                    />
                     <div v-if="networkCheckResultText" class="network-check-result-box network-check-result-box--local">
                       <pre class="network-check-result-pre">{{ networkCheckResultText }}</pre>
                     </div>

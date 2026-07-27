@@ -5,28 +5,61 @@ function logPlatformMenuSettings(action, payload) {
   console.log(`[platformMenuSettings] ${action}`, payload);
 }
 
+/**
+ * 侧栏平台菜单唯一数据源。
+ * - visible：用户可改（localStorage）
+ * - isPlatformTarget：是否会话 WebView 平台页（与 Index / SessionSettings 共用）
+ */
 export const defaultPlatformMenuSettings = [
-  { id: 'liveChat', name: 'TalkNow', path: '/home/livechat', visible: true },
-  { id: 'whatsApp', name: 'WhatsApp', path: '/home/whatsapp', visible: true },
-  { id: 'telegram', name: 'Telegram', path: '/home/telegram', visible: true },
-  { id: 'faceBook', name: 'Facebook', path: '/home/facebook', visible: true },
-  { id: 'x', name: 'X', path: '/home/x', visible: true },
-  { id: 'tikTok', name: 'TikTok', path: '/home/tiktok', visible: true },
-  { id: 'messenger', name: 'Messenger', path: '/home/messenger', visible: true },
-  { id: 'instagram', name: 'Instagram', path: '/home/instagram', visible: true },
-  { id: 'zalo', name: 'Zalo', path: '/home/zalo', visible: true },
-  { id: 'line', name: 'Line', path: '/home/line', visible: true },
-  { id: 'browser', name: 'Browser', path: '/home/browser', visible: true},
+  { id: 'liveChat', name: 'TalkNow', path: '/home/livechat', visible: true, isPlatformTarget: false },
+  { id: 'whatsApp', name: 'WhatsApp', path: '/home/whatsapp', visible: true, isPlatformTarget: true },
+  { id: 'telegram', name: 'Telegram', path: '/home/telegram', visible: true, isPlatformTarget: true },
+  { id: 'faceBook', name: 'Facebook', path: '/home/facebook', visible: true, isPlatformTarget: true },
+  { id: 'x', name: 'X', path: '/home/x', visible: true, isPlatformTarget: true },
+  { id: 'tikTok', name: 'TikTok', path: '/home/tiktok', visible: true, isPlatformTarget: true },
+  { id: 'messenger', name: 'Messenger', path: '/home/messenger', visible: true, isPlatformTarget: true },
+  { id: 'instagram', name: 'Instagram', path: '/home/instagram', visible: true, isPlatformTarget: true },
+  { id: 'zalo', name: 'Zalo', path: '/home/zalo', visible: true, isPlatformTarget: true },
+  { id: 'line', name: 'Line', path: '/home/line', visible: true, isPlatformTarget: true, isBeta: false },
+  { id: 'browser', name: 'Browser', path: '/home/browser', visible: true, isPlatformTarget: true, isBeta: false },
 ];
 
-const defaultMenuMap = new Map(defaultPlatformMenuSettings.map(item => [item.id, item]));
+const defaultMenuMap = new Map(defaultPlatformMenuSettings.map((item) => [item.id, item]));
+
+/** 当前路由是否落在「会话平台页」上（用于 SessionSettings 关闭后是否恢复 WebView） */
+export function isSessionPlatformPagePath(path) {
+  const raw = String(path || '').split('?')[0].split('#')[0].replace(/\/+$/, '') || '';
+  if (!raw) return false;
+  const lower = raw.toLowerCase();
+  return defaultPlatformMenuSettings.some((item) => {
+    if (!item?.isPlatformTarget || !item?.path) return false;
+    const base = String(item.path).replace(/\/+$/, '').toLowerCase();
+    return lower === base || lower.startsWith(`${base}/`);
+  });
+}
+
+/**
+ * 根据路由 path 解析侧栏菜单 id（home / 平台 id / ''）
+ * 与 defaultPlatformMenuSettings.path 对齐，避免 Index 手写 path.includes
+ */
+export function resolvePlatformMenuIdByPath(path) {
+  const raw = String(path || '').split('?')[0].split('#')[0] || '';
+  const normalized = (raw.replace(/\/+$/, '') || '').toLowerCase();
+  if (!normalized || normalized === '/home') return 'home';
+
+  const hit = defaultPlatformMenuSettings.find((item) => {
+    const base = String(item?.path || '').replace(/\/+$/, '').toLowerCase();
+    return !!base && (normalized === base || normalized.startsWith(`${base}/`));
+  });
+  return hit?.id || '';
+}
 
 export function sanitizePlatformMenuSettings(rawSettings) {
   const settingsList = Array.isArray(rawSettings) ? rawSettings : [];
   const settingsMap = new Map();
   const orderedIds = [];
 
-  settingsList.forEach(item => {
+  settingsList.forEach((item) => {
     if (!item || !item.id || !defaultMenuMap.has(item.id) || settingsMap.has(item.id)) {
       return;
     }
@@ -34,18 +67,21 @@ export function sanitizePlatformMenuSettings(rawSettings) {
     orderedIds.push(item.id);
   });
 
-  defaultPlatformMenuSettings.forEach(item => {
+  defaultPlatformMenuSettings.forEach((item) => {
     if (!settingsMap.has(item.id)) {
       orderedIds.push(item.id);
     }
   });
 
-  return orderedIds.map(id => {
+  return orderedIds.map((id) => {
     const defaultItem = defaultMenuMap.get(id);
     const savedItem = settingsMap.get(id) || {};
     return {
       ...defaultItem,
+      // 仅 visible 允许被用户配置覆盖；isPlatformTarget / path / name 以默认表为准
       visible: savedItem.visible === undefined ? defaultItem.visible : !!savedItem.visible,
+      isPlatformTarget: !!defaultItem.isPlatformTarget,
+      isBeta: defaultItem.isBeta,
     };
   });
 }
@@ -94,7 +130,7 @@ export function savePlatformMenuSettings(settings) {
 }
 
 export function subscribePlatformMenuSettingsChange(callback) {
-  const handler = event => {
+  const handler = (event) => {
     callback(event?.detail || loadPlatformMenuSettings());
   };
   window.addEventListener(PLATFORM_MENU_SETTINGS_CHANGED_EVENT, handler);

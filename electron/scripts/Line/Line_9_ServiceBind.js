@@ -64,6 +64,7 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupScriptGuideAutoReply?.();
+    ctx.setupLineProfileSync?.();
   };
 
   const startWhenReady = () => {
@@ -80,6 +81,7 @@
       ensureTranslatePanelWidthStyle();
       ctx.emitLineUrlToShell?.();
       ctx.showTypeSelector?.();
+      ctx.syncLineProfileStatus?.({ force: true });
     }, 500);
   });
 

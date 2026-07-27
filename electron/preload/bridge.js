@@ -319,6 +319,8 @@ const lineExtensionElectronAPI = {
   getSessionMeta: () => ipcRenderer.invoke('get-session-meta'),
   ipcRenderer: electronAPI.ipcRenderer,
   showNotification: electronAPI.showNotification,
+  sendMsg: electronAPI.sendMsg,
+  notifyOnline: electronAPI.notifyOnline,
   getUserInfo: electronAPI.getUserInfo,
   getTranslateConfigNew: (args) => ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', args),
 };

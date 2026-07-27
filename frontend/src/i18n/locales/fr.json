@@ -315,6 +315,8 @@
       "usernamePlaceholder": "Saisir l'utilisateur",
       "password": "Mot de passe",
       "passwordPlaceholder": "Saisir le mot de passe",
+      "smartFill": "Remplissage intelligent",
+      "smartFillPlaceholder": "Collez les infos IP pour détection auto",
       "fingerprintOverview": "Aperçu empreinte",
       "generateNew": "Générer nouvelle empreinte",
       "core": "Cœur",
