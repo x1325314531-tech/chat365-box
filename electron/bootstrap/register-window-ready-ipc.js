@@ -351,10 +351,12 @@ function registerWindowReadyIpc({
         Log.info(`[notify-online] 更新卡片 ${cardId}: online=${status}, unreadCount=${unreadCount}`);
         const updateData = {
           online_status: status,
-          avatar_url: avatarUrl,
           my_phone: myPhone || card.my_phone,
           window_id: senderId,
         };
+        if (avatarUrl) {
+          updateData.avatar_url = avatarUrl;
+        }
         if (unreadCount !== undefined) {
           updateData.unread_count = unreadCount;
         }
