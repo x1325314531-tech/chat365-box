@@ -63,7 +63,7 @@
     if (servicesStarted) return;
     servicesStarted = true;
     ctx.runLocationMonitorOnPageReady?.();
-    ctx.runProfileSyncOnPageReady?.();
+    ctx.setupZaloProfileSync?.();
     ctx.emitZaloUrlToShell?.();
     ctx.showTypeSelector?.();
     ctx.applyDefaultFyTypeFromPlatform?.();

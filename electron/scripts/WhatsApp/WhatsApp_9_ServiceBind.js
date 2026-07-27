@@ -7,8 +7,8 @@
   if (window._state_wa_?.servicesBound) return;
   (window._state_wa_ = window._state_wa_ || {}).servicesBound = true;
 
-  const PROFILE_SYNC_INTERVAL_MS = 1000 * 10;
-  const PROFILE_SYNC_THROTTLE_MS = 1000 * 3;    
+  const PROFILE_SYNC_INTERVAL_MS = 1000 * 5;
+  const PROFILE_SYNC_THROTTLE_MS = 1000 * 2;    
 
   /** 获取未读消息数量：累加 span[data-testid="icon-unread-count"] 的文本数字。 */
   const getUnreadCount = () => {
@@ -19,6 +19,9 @@
         if (/^\d+$/.test(text)) {
           const container = el.closest('div[data-testid="cell-frame-container"]');
           if (!container || container.querySelector('span[data-testid="archive-refreshed"]')) {
+            return;
+          }
+          if (el.parentElement?.parentElement?.parentElement?.parentElement?.tagName === 'BUTTON') {
             return;
           }
           total += parseInt(text, 10);
@@ -165,6 +168,7 @@
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
       ctx.setupWhatsAppFansSync?.();
+      syncProfileStatus(); 
     }, 500);
   });
 })();

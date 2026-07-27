@@ -11,6 +11,7 @@
   const startServices = () => {
     if (servicesStarted) return;
     servicesStarted = true;
+    ctx.setupTikTokProfileSync?.();
     ctx.emitTikTokUrlToShell?.();
     ctx.showTypeSelector?.();
     ctx.applyDefaultFyTypeFromPlatform?.();
@@ -30,6 +31,7 @@
   startWhenReady();
   ctx.addEventListenerOnRouteChange?.(() => {
     window.setTimeout(() => {
+      ctx.syncTikTokProfileStatus?.({ force: true });
       ctx.showTypeSelector?.();
     }, 500);
   });

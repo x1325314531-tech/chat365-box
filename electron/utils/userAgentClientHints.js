@@ -17,7 +17,7 @@
 
 const os = require('os');
 /** 默认语言 preset，改这一处即可 */
-const DEFAULT_LOCALE = 'zh-CN';//'zh-CN'、'en-US'
+const DEFAULT_LOCALE = 'en-US';//'zh-CN'、'en-US'
 /** Electron 内嵌 Chromium 版本（与 userAgentData 原生值一致） */
 function getEmbeddedChromeVersion() {
   const full = String(process.versions?.chrome || '').trim();
@@ -101,12 +101,103 @@ function applyWindowsNtToUa(userAgent, ntVersion) {
 }
 
 /**
- * 将 UA 中的 Chrome 版本、Windows NT 规范化为与真实 Chromium / 目标 OS 一致。
+ * 仅去掉 Electron 标记。
+ * @param {string} userAgent
+ * @returns {string}
+ */
+function stripElectronFromUserAgent(userAgent) {
+  return String(userAgent || '')
+    .replace(/\s*Electron\/[\d.]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * 去掉 Gecko) 与 Chrome/ 之间的应用标识（如 Chat365/2.3.0）。
+ * WhatsApp 会把该 token 的版本号误判为浏览器版本，从而提示「需 Chrome 100+」。
+ * @param {string} userAgent
+ * @returns {string}
+ */
+function stripAppTokenBeforeChrome(userAgent) {
+  return String(userAgent || '')
+    .replace(
+      /(AppleWebKit\/537\.36 \(KHTML, like Gecko\))\s+[\w.-]+\/[\d.\w-]+\s+(Chrome\/)/i,
+      '$1 $2'
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * WhatsApp / 常规站点：纯 Chrome UA（无 Electron、无 Chat365），Chrome 版本对齐内嵌内核。
+ * @param {{ osHint?: string, rawUa?: string }} [options]
+ * @returns {string}
+ */
+function buildChromeCompatibleUserAgent(options = {}) {
+  const osHint = String(options.osHint || '').trim();
+  let ua = stripAppTokenBeforeChrome(stripElectronFromUserAgent(options.rawUa || ''));
+  if (!ua || !/Chrome\//i.test(ua)) {
+    ua = buildDefaultDesktopUserAgent(osHint);
+  }
+  return normalizeUserAgentForChromium(ua, { osHint });
+}
+
+/**
+ * 基于 Electron 原生 UA：去掉 Electron/，并确保 Gecko) 与 Chrome/ 之间有应用标识。
+ * 形态对齐仍可登录 Google 的客户端：
+ *   ... (KHTML, like Gecko) Chat365/2.3.0 Chrome/xxx Safari/537.36
+ * 注意：勿用于 WhatsApp，会被误判版本过低。
+ * @param {{ appName?: string, appVersion?: string, rawUa?: string }} [options]
+ * @returns {string}
+ */
+function buildNativeCompatibleUserAgent(options = {}) {
+  let raw = String(options.rawUa || '').trim();
+  if (!raw) {
+    try {
+      const { app } = require('electron');
+      raw = String(app.userAgentFallback || '').trim();
+    } catch (_) {}
+  }
+  if (!raw) {
+    try {
+      const { session } = require('electron');
+      raw = String(session.defaultSession.getUserAgent() || '').trim();
+    } catch (_) {}
+  }
+
+  let ua = stripElectronFromUserAgent(raw);
+  if (!ua) {
+    return buildDefaultDesktopUserAgent('');
+  }
+
+  const appName = String(options.appName || 'Chat365').replace(/[^\w.-]/g, '') || 'Chat365';
+  let appVersion = String(options.appVersion || '').trim();
+  if (!appVersion) {
+    try {
+      const { app } = require('electron');
+      appVersion = String(app.getVersion?.() || '').trim();
+    } catch (_) {}
+  }
+  if (!appVersion) appVersion = '2.3.0';
+
+  // 纯 Chrome 形态：在 Chrome/ 前插入应用标识（Google 需要；WhatsApp 不能用）
+  if (/AppleWebKit\/537\.36 \(KHTML, like Gecko\)\s+Chrome\//i.test(ua)) {
+    ua = ua.replace(
+      /(AppleWebKit\/537\.36 \(KHTML, like Gecko\))\s+(Chrome\/)/i,
+      `$1 ${appName}/${appVersion} $2`
+    );
+  }
+
+  return stripElectronFromUserAgent(ua);
+}
+
+/**
+ * 将 UA 中的 Chrome 版本、Windows NT 规范化为与真实 Chromium / 目标 OS 一致，并去掉 Electron 标记。
  * @param {string} userAgent
  * @param {{ osHint?: string }} [options]
  */
 function normalizeUserAgentForChromium(userAgent, options = {}) {
-  let ua = String(userAgent || '').trim();
+  let ua = stripElectronFromUserAgent(userAgent);
   if (!ua) return ua;
 
   const { full } = getEmbeddedChromeVersion();
@@ -119,10 +210,72 @@ function normalizeUserAgentForChromium(userAgent, options = {}) {
 }
 
 /** 无 DB 配置 UA 时，按本机/会话 os 生成默认桌面 Chrome UA */
-function buildDefaultDesktopUserAgent(osHint) {
-  const { full } = getEmbeddedChromeVersion();
+function buildDefaultDesktopUserAgent(osHint, chromeFullVersion) {
+  const full = chromeFullVersion || getEmbeddedChromeVersion().full;
   const nt = resolveWindowsNtVersion('', osHint);
   return `Mozilla/5.0 (Windows NT ${nt}; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${full} Safari/537.36`;
+}
+
+/**
+ * 将内嵌 Chromium 版本末段（build/patch）在 [min, max] 内随机。
+ * 例：142.0.7444.265 → 142.0.7444.{10..299}
+ * @param {{ min?: number, max?: number, full?: string }} [options]
+ * @returns {string}
+ */
+function randomizeChromeBuildPatch(options = {}) {
+  const min = Number.isFinite(options.min) ? options.min : 10;
+  const max = Number.isFinite(options.max) ? options.max : 299;
+  const base = String(options.full || getEmbeddedChromeVersion().full).trim();
+  const parts = base.split('.');
+  if (parts.length < 4) {
+    return base;
+  }
+  const patch = Math.floor(Math.random() * (max - min + 1)) + min;
+  parts[3] = String(patch);
+  return parts.join('.');
+}
+
+/** 生成桌面 Chrome UA：结构与 buildDefaultDesktopUserAgent 一致，仅末段 patch 随机 */
+function buildRandomizedDesktopUserAgent(osHint, options = {}) {
+  const chromeFull = randomizeChromeBuildPatch(options);
+  return buildDefaultDesktopUserAgent(osHint, chromeFull);
+}
+
+/** 全局 userAgentFallback 固定 patch（默认 100），主版本仍跟内嵌 Chromium */
+const FIXED_CHROME_BUILD_PATCH = 100;
+
+/**
+ * 生成固定桌面 UA，供 app.userAgentFallback 使用（不随各会话 DB UA 变化）。
+ * @param {string} [osHint]
+ * @param {{ full?: string, patch?: number|string }} [options]
+ */
+function buildFixedDesktopUserAgent(osHint, options = {}) {
+  const base = String(options.full || getEmbeddedChromeVersion().full).trim();
+  const parts = base.split('.');
+  if (parts.length < 4) {
+    return buildDefaultDesktopUserAgent(osHint, base);
+  }
+  parts[3] = String(options.patch ?? FIXED_CHROME_BUILD_PATCH);
+  const chromeFull = parts.join('.');
+  return buildDefaultDesktopUserAgent(osHint, chromeFull);
+}
+
+/**
+ * 标准手机浏览器 UA（Android Chrome）。
+ * @param {string} [chromeFullVersion] 可选，传入后覆盖默认内嵌 Chromium 版本
+ * 供指纹设置页生成；保存后由 mountMinimalSessionUserAgent 写入 session。
+ */
+function buildMobileBrowserUserAgent(chromeFullVersion) {
+  const full = String(chromeFullVersion || getEmbeddedChromeVersion().full).trim();
+  return (
+    `Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) ` +
+    `Chrome/${full} Mobile Safari/537.36`
+  );
+}
+
+/** UA 是否像移动端 */
+function isMobileUserAgent(userAgent) {
+  return /Mobile|Android|iPhone|iPad/i.test(String(userAgent || ''));
 }
 
 
@@ -189,7 +342,75 @@ function resolveSessionLocale(input = {}) {
 }
 
 /** 从 card_config.language 读 preset；否则 JSON/逗号列表；再否则 DEFAULT_LOCALE */
+function normalizeLocaleCode(raw) {
+  const value = String(raw ?? '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .replace(/_/g, '-');
+  if (!value) return '';
+  const labelMap = {
+    '中文': 'zh-CN',
+    '简体中文': 'zh-CN',
+    '繁体中文': 'zh-TW',
+    '繁體中文': 'zh-TW',
+    '英语': 'en',
+    '英文': 'en',
+    '英语 (美国)': 'en-US',
+    '英语(美国)': 'en-US',
+    English: 'en',
+    Chinese: 'zh-CN',
+  };
+  if (labelMap[value]) return labelMap[value];
+  if (value.toLowerCase() === 'zh') return 'zh-CN';
+  if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(value)) return '';
+  return value
+    .split('-')
+    .map((part, index) => {
+      if (index === 0) return part.toLowerCase();
+      if (part.length === 2) return part.toUpperCase();
+      if (part.length === 4) return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+      return part;
+    })
+    .join('-');
+}
+
+function parseLanguageCustomList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(normalizeLocaleCode).filter(Boolean);
+  }
+  const text = String(raw ?? '').trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+      return parsed.map(normalizeLocaleCode).filter(Boolean);
+    }
+  } catch (_) {}
+  const payload = text.includes(':') || text.includes('：')
+    ? text.split(/[:：]/).pop()
+    : text;
+  return payload
+    .split(/[,\uFF0C;\uFF1B\s]+/)
+    .map(normalizeLocaleCode)
+    .filter(Boolean);
+}
+
+function buildLocaleFromLanguageList(list) {
+  const languages = Array.from(new Set((Array.isArray(list) ? list : []).map(normalizeLocaleCode).filter(Boolean)));
+  if (!languages.length) return null;
+  return {
+    acceptLanguages: languages.join(','),
+    languages,
+    preset: LOCALE_PRESETS[languages[0]] ? languages[0] : null,
+  };
+}
+
 function resolveLocaleFromDbConfig(dbConfig) {
+  const customLocale = buildLocaleFromLanguageList(parseLanguageCustomList(dbConfig?.language_custom));
+  if (customLocale) {
+    return customLocale;
+  }
+
   const raw = dbConfig?.language;
   const mode = String(raw ?? '').trim();
 
@@ -230,7 +451,7 @@ function readDbUserAgent(dbConfig) {
 }
 
 /**
- * 解析会话 UA：指纹开关开启且 DB 有 user_agent 时用原文；否则生成缺省 UA（规范化）。
+ * 解析会话 UA：指纹开关开启且 DB 有 user_agent → 用原文；否则 → 缺省桌面 UA（规范化）。
  * @param {object} dbConfig card_config 表一行
  * @returns {{ ua: string, source: 'db' | 'default' }}
  */
@@ -267,6 +488,7 @@ function parseChromeMajorVersion(userAgent) {
 /** 从 UA 推断 userAgentData.platform */
 function parseUaDataPlatform(userAgent) {
   const ua = String(userAgent || '');
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS';
   if (/Mac OS X|Macintosh/i.test(ua)) return 'macOS';
   if (/Android/i.test(ua)) return 'Android';
   if (/Linux/i.test(ua)) return 'Linux';
@@ -296,6 +518,10 @@ function generateUserAgentSpoofScript(userAgent, localeInput) {
   const uaFullVersion = getEmbeddedChromeVersion().full;
   const navLanguage = locale.languages[0] || 'en-US';
   const navLanguages = locale.languages.length ? locale.languages : ['en-US', 'en'];
+  const isMobile = isMobileUserAgent(ua);
+  const navPlatform = isMobile
+    ? (platform === 'iOS' ? 'iPhone' : 'Linux armv8l')
+    : (platform === 'macOS' ? 'MacIntel' : 'Win32');
 
   return `(function(){
   try {
@@ -306,6 +532,8 @@ function generateUserAgentSpoofScript(userAgent, localeInput) {
     const uaFullVersion = ${JSON.stringify(uaFullVersion)};
     const navLanguage = ${JSON.stringify(navLanguage)};
     const navLanguages = ${JSON.stringify(navLanguages)};
+    const isMobile = ${isMobile ? 'true' : 'false'};
+    const navPlatform = ${JSON.stringify(navPlatform)};
     const define = (obj, prop, descriptor) => {
       try {
         const existing = Object.getOwnPropertyDescriptor(obj, prop);
@@ -318,11 +546,15 @@ function generateUserAgentSpoofScript(userAgent, localeInput) {
       get: () => ua.replace(/^Mozilla\\//, ''),
       configurable: true,
     });
+    define(navigator, 'platform', { get: () => navPlatform, configurable: true });
     define(navigator, 'language', { get: () => navLanguage, configurable: true });
     define(navigator, 'languages', {
       get: () => Object.freeze(navLanguages.slice()),
       configurable: true,
     });
+    if (isMobile) {
+      define(navigator, 'maxTouchPoints', { get: () => 5, configurable: true });
+    }
     const brands = [
       { brand: 'Chromium', version: chromeVersion },
       { brand: 'Google Chrome', version: chromeVersion },
@@ -334,20 +566,20 @@ function generateUserAgentSpoofScript(userAgent, localeInput) {
     }));
     const userAgentData = {
       brands,
-      mobile: false,
+      mobile: isMobile,
       platform,
       getHighEntropyValues: async (hints) => {
-        const values = { brands, mobile: false, platform };
+        const values = { brands, mobile: isMobile, platform };
         if (!Array.isArray(hints)) return values;
         if (hints.includes('platformVersion')) values.platformVersion = platformVersion;
-        if (hints.includes('architecture')) values.architecture = 'x86';
-        if (hints.includes('bitness')) values.bitness = '64';
-        if (hints.includes('model')) values.model = '';
+        if (hints.includes('architecture')) values.architecture = isMobile ? '' : 'x86';
+        if (hints.includes('bitness')) values.bitness = isMobile ? '' : '64';
+        if (hints.includes('model')) values.model = isMobile ? 'SM-G991B' : '';
         if (hints.includes('uaFullVersion')) values.uaFullVersion = uaFullVersion;
         if (hints.includes('fullVersionList')) values.fullVersionList = fullVersionList;
         return values;
       },
-      toJSON: () => ({ brands, mobile: false, platform }),
+      toJSON: () => ({ brands, mobile: isMobile, platform }),
     };
     define(navigator, 'userAgentData', { get: () => userAgentData, configurable: true });
   } catch (_) {}
@@ -358,8 +590,18 @@ module.exports = {
   getEmbeddedChromeVersion,
   detectHostWindowsNtVersion,
   resolveWindowsNtVersion,
+  stripElectronFromUserAgent,
+  stripAppTokenBeforeChrome,
+  buildChromeCompatibleUserAgent,
+  buildNativeCompatibleUserAgent,
   normalizeUserAgentForChromium,
   buildDefaultDesktopUserAgent,
+  randomizeChromeBuildPatch,
+  buildRandomizedDesktopUserAgent,
+  buildFixedDesktopUserAgent,
+  FIXED_CHROME_BUILD_PATCH,
+  buildMobileBrowserUserAgent,
+  isMobileUserAgent,
   LOCALE_PRESETS,
   DEFAULT_LOCALE,
   toLocalePreset,

@@ -1,7 +1,7 @@
 <script setup>
-import { reactive, onMounted, watch, ref, computed, nextTick } from 'vue';
+import { reactive, onMounted, onUnmounted, watch, ref, computed, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Refresh } from '@element-plus/icons-vue';
+import { Refresh, Iphone } from '@element-plus/icons-vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { post, put, get } from "@/utils/request";
 import { nanoid } from 'nanoid';
@@ -9,6 +9,8 @@ import { ElMessage, ElNotification } from 'element-plus';
 import Notification from '@/utils/notification';
 import moment from 'moment-timezone';
 import { BROWSER_QUICK_LINK_GROUPS } from '@/constants/browserQuickLinks';
+import ProxyNetCheckPanel from '@/views/components/ProxyNetCheckPanel.vue';
+import ProxyNetSimplePanel from '@/views/components/ProxyNetSimplePanel.vue';
 const props = defineProps({
   card: {
     type: Object,
@@ -27,6 +29,94 @@ const props = defineProps({
 const emit = defineEmits(['confirm', 'cancel']);
 const { t } = useI18n();
 
+const DEFAULT_LANGUAGE_CODES = ['en-US'];
+const DEFAULT_LANGUAGE_CUSTOM = `自定义：${DEFAULT_LANGUAGE_CODES.join(', ')}`;
+const LANGUAGE_DISPLAY_CODE_MAP = {
+  '简体中文': 'zh-CN',
+  '繁體中文': 'zh-TW',
+  '中文': 'zh-CN',
+  '英语': 'en',
+  '英语 (美国)': 'en-US',
+  '英文': 'en',
+};
+const LANGUAGE_CODE_DISPLAY_MAP = {
+  'zh-CN': '简体中文',
+  'zh-TW': '繁體中文',
+  zh: '中文',
+  en: '英语',
+  'en-US': 'en-US',
+  'en-GB': '英语 (英国)',
+  ar: '阿拉伯语',
+  bg: '保加利亚语',
+  cs: '捷克语',
+  da: '丹麦语',
+  de: '德语',
+  el: '希腊语',
+  es: '西班牙语',
+  fi: '芬兰语',
+  fr: '法语',
+  hi: '印地语',
+  hu: '匈牙利语',
+  id: '印尼语',
+  it: '意大利语',
+  ja: '日语',
+  ko: '韩语',
+  nl: '荷兰语',
+  no: '挪威语',
+  pl: '波兰语',
+  pt: '葡萄牙语',
+  ro: '罗马尼亚语',
+  ru: '俄语',
+  sv: '瑞典语',
+  th: '泰语',
+  tr: '土耳其语',
+  uk: '乌克兰语',
+  vi: '越南语',
+};
+const normalizeLanguageToken = (value) => String(value || '').trim();
+const parseLanguageCustomCodes = (value) => {
+  const text = normalizeLanguageToken(value);
+  if (!text) return [...DEFAULT_LANGUAGE_CODES];
+  const payload = text.includes(':') || text.includes('：')
+    ? text.split(/[:：]/).pop()
+    : text;
+  const list = payload
+    .split(/[,\uFF0C;\uFF1B\s]+/)
+    .map(normalizeLanguageToken)
+    .filter(Boolean);
+  return list.length ? list : [...DEFAULT_LANGUAGE_CODES];
+};
+const resolveLanguageCode = (value) => {
+  const text = normalizeLanguageToken(value);
+  if (!text) return '';
+  const matched = allLanguages.value.find((item) => item?.displayName === text || item?.code === text);
+  return matched?.code || LANGUAGE_DISPLAY_CODE_MAP[text] || text;
+};
+const getLanguageDisplayName = (value) => {
+  const code = resolveLanguageCode(value);
+  const matched = allLanguages.value.find((item) => item?.code === code || item?.displayName === value);
+  if (matched?.displayName) return matched.displayName;
+  if (LANGUAGE_CODE_DISPLAY_MAP[code]) return LANGUAGE_CODE_DISPLAY_MAP[code];
+  try {
+    if (typeof Intl?.DisplayNames === 'function') {
+      const displayNames = new Intl.DisplayNames(['zh-CN'], { type: 'language' });
+      return displayNames.of(code) || value;
+    }
+  } catch (_) {}
+  return value;
+};
+const buildLanguageCustomValue = (languages = []) => {
+  const list = (Array.isArray(languages) && languages.length ? languages : DEFAULT_LANGUAGE_CODES)
+    .map(resolveLanguageCode)
+    .filter(Boolean);
+  const unique = Array.from(new Set(list));
+  return `自定义：${(unique.length ? unique : DEFAULT_LANGUAGE_CODES).join(', ')}`;
+};
+const normalizeLanguageCustomForSave = (value, languages = null) => {
+  if (Array.isArray(languages)) return buildLanguageCustomValue(languages);
+  const codes = parseLanguageCustomCodes(value);
+  return buildLanguageCustomValue(codes);
+};
 
 const activeTab = ref('fingerprint');
 const configForm = reactive({
@@ -85,8 +175,8 @@ const configForm = reactive({
   batteryCustom: '',
   portScanProtection: true,
   portScanProtectionCustom: '',
-  languages: ['英语', '英语 (美国)'],
-  languageCustom: '',
+  languages: [...DEFAULT_LANGUAGE_CODES],
+  languageCustom: DEFAULT_LANGUAGE_CUSTOM,
   cookie:'',
   scanProCustom:'',
   // 代理配置
@@ -109,6 +199,45 @@ const proxyProbeLoading = ref(null);
 const currentNetworkLoading = ref(false);
 const networkCheckResultText = ref('');
 const confirmSubmitting = ref(false);
+
+/** 代理网络分步检测（checkNetCtr） */
+const proxyNetCheckLoading = ref(false);
+const proxyNetCheckStarted = ref(false);
+const proxyNetCheckSteps = ref([]);
+const proxyNetCheckSummary = ref(null);
+const proxyNetCheckCurrentId = ref('');
+const proxyNetCheckProxyLabel = ref('');
+const proxyNetCheckTargetUrl = ref('');
+const proxyNetCheckSystemProxy = ref('');
+const proxyNetCheckProbeId = ref('');
+const CHECK_NET_PROGRESS_CHANNEL = 'check-net-progress';
+
+/** C 端简易代理网络检测（两步） */
+const proxyNetSimpleLoading = ref(false);
+const proxyNetSimpleStarted = ref(false);
+const proxyNetSimpleResult = ref(null);
+const proxyNetSimpleProbeId = ref('');
+const CHECK_NET_SIMPLE_PROGRESS_CHANNEL = 'check-net-simple-progress';
+
+const PLATFORM_LABEL_MAP = {
+  whatsapp: 'WhatsApp',
+  telegram: 'Telegram',
+  facebook: 'Facebook',
+  messenger: 'Messenger',
+  instagram: 'Instagram',
+  tiktok: 'TikTok',
+  line: 'Line',
+  x: 'X',
+  twitter: 'X',
+  zalo: 'Zalo',
+  browser: 'Browser',
+};
+const proxyNetSimplePlatformLabel = computed(() => {
+  const key = String(props.platform || '').trim().toLowerCase();
+  if (PLATFORM_LABEL_MAP[key]) return PLATFORM_LABEL_MAP[key];
+  if (!key) return '目标站点';
+  return key.charAt(0).toUpperCase() + key.slice(1);
+});
 
 const addLanguageVisible = ref(false);
 const languageSearchQuery = ref('');
@@ -240,7 +369,11 @@ const ipcApiRoute = {
   refreshSession: 'controller.window.refreshSession',
   getIPInfo: 'get-ip-info-backend',
   runFetchIpGeoByService: 'controller.window.runFetchIpGeoByService',
+  runProxyNetCheck: 'controller.checkNetCtr.runProxyNetCheck',
+  runProxyNetSimpleCheck: 'controller.checkNetCtr.runProxyNetSimpleCheck',
   detectFingerprint: 'controller.window.detectFingerprint',
+  generateRandomDesktopUA: 'controller.fingerprintCtr.generateRandomDesktopUA',
+  generateMobileBrowserUA: 'controller.fingerprintCtr.generateMobileBrowserUA',
   getBluetoothInfo: 'controller.window.getBluetoothInfo',
 };
 
@@ -294,6 +427,181 @@ function formatNetworkIpGeoFailure(res, kind) {
 1.请检查本机网络是否正常，再重试。
 2.如已开启VPN，请开启系统代理和虚拟网卡。
 3.如已开启VPN，可尝试切换VPN节点后再重试。`;
+}
+
+function resetProxyNetCheckUi() {
+  proxyNetCheckLoading.value = false;
+  proxyNetCheckStarted.value = false;
+  proxyNetCheckSteps.value = [];
+  proxyNetCheckSummary.value = null;
+  proxyNetCheckCurrentId.value = '';
+  proxyNetCheckProxyLabel.value = '';
+  proxyNetCheckTargetUrl.value = '';
+  proxyNetCheckSystemProxy.value = '';
+  proxyNetCheckProbeId.value = '';
+}
+
+function resetProxyNetSimpleUi() {
+  proxyNetSimpleLoading.value = false;
+  proxyNetSimpleStarted.value = false;
+  proxyNetSimpleResult.value = null;
+  proxyNetSimpleProbeId.value = '';
+}
+
+function onCheckNetProgress(_event, payload = {}) {
+  if (!payload || !proxyNetCheckProbeId.value) return;
+  if (payload.probeId && payload.probeId !== proxyNetCheckProbeId.value) return;
+  if (Array.isArray(payload.steps)) {
+    proxyNetCheckSteps.value = payload.steps;
+  }
+  if (payload.currentStepId) {
+    proxyNetCheckCurrentId.value = payload.currentStepId;
+  }
+  if (payload.proxyLabel) proxyNetCheckProxyLabel.value = payload.proxyLabel;
+  if (payload.targetUrl != null) proxyNetCheckTargetUrl.value = payload.targetUrl || '';
+  if (payload.systemProxyUrl != null) proxyNetCheckSystemProxy.value = payload.systemProxyUrl || '';
+  if (payload.summary) proxyNetCheckSummary.value = payload.summary;
+}
+
+function onCheckNetSimpleProgress(_event, payload = {}) {
+  if (!payload || !proxyNetSimpleProbeId.value) return;
+  if (payload.probeId && payload.probeId !== proxyNetSimpleProbeId.value) return;
+  if (payload.result) {
+    proxyNetSimpleResult.value = payload.result;
+  }
+}
+
+async function runProxyNetSimpleCheck() {
+  const payload = buildMultiLineProxyPayloadFromForm();
+  const check = validateMultiLineProxyPayload(payload);
+  if (!check.ok) {
+    ElMessage.warning(check.message);
+    return;
+  }
+
+  configForm.proxyStatus = 'true';
+
+  const epoch = probeEpoch.value;
+  const probeId = `simple-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  proxyNetSimpleProbeId.value = probeId;
+  proxyNetSimpleLoading.value = true;
+  proxyNetSimpleStarted.value = true;
+  proxyNetSimpleResult.value = {
+    proxy: { status: 'running', detail: '检测中…', exitIp: '', elapsedMs: 0 },
+    target: { status: 'pending', detail: '等待中…', advice: '', host: '', elapsedMs: 0 },
+    platformLabel: proxyNetSimplePlatformLabel.value,
+    targetUrl: '',
+  };
+  proxyProbeLoading.value = 'multiline';
+
+  try {
+    await nextTick();
+    if (isProbeStale(epoch)) return;
+
+    const res = await ipc.invoke(ipcApiRoute.runProxyNetSimpleCheck, {
+      ...payload,
+      proxyType: payload.proxy,
+      platform: props.platform,
+      cardId: configForm.cardId || props.card?.card_id || '',
+      targetUrl: isBrowserPlatform.value ? normalizeBrowserUrl(configForm.platformUrl) : '',
+      probeId,
+      timeoutMs: 15000,
+      targetTimeoutMs: 16000,
+      targetRetries: 3,
+    });
+
+    if (isProbeStale(epoch)) return;
+
+    if (res?.result) {
+      proxyNetSimpleResult.value = res.result;
+    }
+
+    if (res && res.status === false && res.message) {
+      ElMessage.warning(res.message);
+    }
+  } catch (e) {
+    if (isProbeStale(epoch)) return;
+    const reason = e && e.message ? e.message : String(e);
+    proxyNetSimpleResult.value = {
+      proxy: { status: 'failed', detail: `检测失败：${reason}`, exitIp: '', elapsedMs: 0 },
+      target: { status: 'skipped', detail: '因检测异常而跳过', advice: '', host: '', elapsedMs: 0 },
+      platformLabel: proxyNetSimplePlatformLabel.value,
+      targetUrl: '',
+    };
+  } finally {
+    if (!isProbeStale(epoch)) {
+      proxyNetSimpleLoading.value = false;
+      proxyProbeLoading.value = null;
+    }
+  }
+}
+
+async function runProxyNetCheck() {
+  const payload = buildMultiLineProxyPayloadFromForm();
+  const check = validateMultiLineProxyPayload(payload);
+  if (!check.ok) {
+    ElMessage.warning(check.message);
+    return;
+  }
+
+  configForm.proxyStatus = 'true';
+
+  const epoch = probeEpoch.value;
+  const probeId = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  proxyNetCheckProbeId.value = probeId;
+  proxyNetCheckLoading.value = true;
+  proxyNetCheckStarted.value = true;
+  proxyNetCheckSteps.value = [];
+  proxyNetCheckSummary.value = null;
+  proxyNetCheckCurrentId.value = '';
+  proxyNetCheckProxyLabel.value = `${String(payload.proxy || '').toUpperCase()} ${payload.host}:${payload.port}`;
+  proxyNetCheckTargetUrl.value = isBrowserPlatform.value
+    ? normalizeBrowserUrl(configForm.platformUrl)
+    : '';
+  proxyNetCheckSystemProxy.value = '';
+  proxyProbeLoading.value = 'multiline';
+
+  try {
+    await nextTick();
+    if (isProbeStale(epoch)) return;
+
+    const res = await ipc.invoke(ipcApiRoute.runProxyNetCheck, {
+      ...payload,
+      proxyType: payload.proxy,
+      platform: props.platform,
+      cardId: configForm.cardId || props.card?.card_id || '',
+      targetUrl: isBrowserPlatform.value ? normalizeBrowserUrl(configForm.platformUrl) : '',
+      probeId,
+      timeoutMs: 10000,
+      targetTimeoutMs: 11000,
+      targetRetries: 3,
+    });
+
+    if (isProbeStale(epoch)) return;
+
+    if (res?.steps) proxyNetCheckSteps.value = res.steps;
+    if (res?.summary) proxyNetCheckSummary.value = res.summary;
+    if (res?.targetUrl != null) proxyNetCheckTargetUrl.value = res.targetUrl || '';
+    if (res?.systemProxyUrl != null) proxyNetCheckSystemProxy.value = res.systemProxyUrl || '';
+    if (res?.proxyLabel) proxyNetCheckProxyLabel.value = res.proxyLabel;
+
+    if (res && res.status === false && res.message) {
+      ElMessage.warning(res.message);
+    }
+  } catch (e) {
+    if (isProbeStale(epoch)) return;
+    const reason = e && e.message ? e.message : String(e);
+    proxyNetCheckSummary.value = {
+      level: 'error',
+      headline: `检测失败：${reason}`,
+      advice: ['请稍后重试；若持续失败，请检查本机网络与代理配置。'],
+    };
+  } finally {
+    if (!isProbeStale(epoch)) {
+      proxyNetCheckLoading.value = false;
+      proxyProbeLoading.value = null;
+    }
+  }
 }
 
 const normalizeBrowserUrl = (rawUrl) => {
@@ -457,62 +765,14 @@ function validateMultiLineProxyPayload(payload) {
   if (!h || Number.isNaN(pt)) {
     return {
       ok: false,
-      message: '「多线路(本地)」须填写有效的主机与端口以走代理通道',
+      message: '「代理网络检测」须填写有效的主机与端口',
     };
   }
   return { ok: true };
 }
 
-function multilineProbeLoadingHint(payload) {
-  const pType = String(payload.proxy || 'noProxy').toLowerCase();
-  const host = payload.host || '';
-  const port = payload.port || '';
-  const auth = '';//payload.username ? '（已带用户名）' : '';
-  return `⌛ 代理网络：${pType.toUpperCase()} ${host}:${port}${auth} `;
-}
-
 async function runMultiLineIpGeo() {
-  const payload = buildMultiLineProxyPayloadFromForm();
-  const check = validateMultiLineProxyPayload(payload);
-  if (!check.ok) {
-    ElMessage.warning(check.message);
-    return;
-  }
-
-  // 检测参数完整且协议非 No Proxy 时，同步打开本页代理开关；保存后才会写入会话配置。by 20260715
-  configForm.proxyStatus = 'true';
-
-  const epoch = probeEpoch.value;
-  proxyProbeLoading.value = 'multiline';
-  networkCheckResultText.value = `${multilineProbeLoadingHint(payload)} 请耐心等待…`;
-  try {
-    await nextTick();
-    if (isProbeStale(epoch)) {
-      return;
-    }
-    const res = await ipc.invoke(ipcApiRoute.runFetchIpGeoByService, payload);
-    if (isProbeStale(epoch)) {
-      return;
-    }
-    if (res && res.status === true) {
-      networkCheckResultText.value = formatMultiLineIpGeoSuccess(res);
-      return;
-    }
-    networkCheckResultText.value = formatNetworkIpGeoFailure(res, 'proxy');
-  } catch (e) {
-    if (isProbeStale(epoch)) {
-      return;
-    }
-    const reason = e && e.message ? e.message : String(e);
-    networkCheckResultText.value = formatNetworkIpGeoFailure(
-      { message: reason, elapsedSec: '0.0' },
-      'proxy',
-    );
-  } finally {
-    if (!isProbeStale(epoch)) {
-      proxyProbeLoading.value = null;
-    }
-  }
+  return runProxyNetCheck();
 }
 async function runCurrentNetworkInfo() {
   const epoch = probeEpoch.value;
@@ -688,25 +948,26 @@ const getIPLanguage = async () => {
   }
 };
 
-const generateRandomUA = () => {
-  const browsers = [
-    {
-      name: 'Chrome',
-      versions: Array.from({ length: 31 }, (_, i) => 100 + i), // 100 to 130
-      template: 'Mozilla/5.0 ({os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Safari/537.36'
+const generateRandomUA = async () => {
+  try {
+    const res = await ipc.invoke(ipcApiRoute.generateRandomDesktopUA, { os: configForm.os });
+    if (res?.status && res.ua) {
+      configForm.userAgent = res.ua;
     }
-  ];
-  const oss = [
-    'Windows NT 10.0; Win64; x64',
-    'Windows NT 11.0; Win64; x64',
-    'Macintosh; Intel Mac OS X 10_15_7',
-  ];
-  
-  const browser = browsers[Math.floor(Math.random() * browsers.length)];
-  const version = browser.versions[Math.floor(Math.random() * browser.versions.length)];
-  const os = oss[Math.floor(Math.random() * oss.length)];
-  
-  configForm.userAgent = browser.template.replace('{version}', version).replace('{os}', os);
+  } catch (error) {
+    console.error('generateRandomDesktopUA IPC failed:', error);
+  }
+};
+
+const generateMobileUA = async () => {
+  try {
+    const res = await ipc.invoke(ipcApiRoute.generateMobileBrowserUA);
+    if (res?.status && res.ua) {
+      configForm.userAgent = res.ua;
+    }
+  } catch (error) {
+    console.error('generateMobileBrowserUA IPC failed:', error);
+  }
 };
 
 const toBoolean = (value, fallback = false) => {
@@ -757,7 +1018,8 @@ const applyCardConfigToForm = (configData = {}) => {
   configForm.geolocationAccuracy = configData.geolocation_accuracy || '1000';
 
   configForm.language = configData.language || '自定义';
-  configForm.languageCustom = configData.language_custom || '';
+  configForm.languageCustom = normalizeLanguageCustomForSave(configData.language_custom);
+  configForm.languages = parseLanguageCustomCodes(configForm.languageCustom);
 
   configForm.resolution = configData.resolution || '自定义';
   configForm.resolutionWidth = configData.resolution_width || '';
@@ -869,8 +1131,8 @@ const fetchConfig = async () => {
             configForm.geolocationLongitude = moreOptions.geolocationLongitude || configForm.geolocationLongitude || '';
             configForm.geolocationAccuracy = moreOptions.geolocationAccuracy || configForm.geolocationAccuracy || '1000';
             configForm.language = moreOptions.language || configForm.language || '自定义';
-            configForm.languages = moreOptions.languages || configForm.languages || ['英语'];
-            configForm.languageCustom = moreOptions.languageCustom || configForm.languageCustom || '';
+            configForm.languageCustom = normalizeLanguageCustomForSave(moreOptions.languageCustom || configForm.languageCustom);
+            configForm.languages = moreOptions.languages || parseLanguageCustomCodes(configForm.languageCustom);
             configForm.resolution = moreOptions.resolution || configForm.resolution || '自定义';
             configForm.resolutionWidth = moreOptions.resolutionWidth || configForm.resolutionWidth || '';
             configForm.resolutionHeight = moreOptions.resolutionHeight || configForm.resolutionHeight || '';
@@ -967,23 +1229,34 @@ const fetchConfig = async () => {
     selectedBrowserQuickHost.value = '';
     browserSessionNameManual.value = false;
     if (isBrowserPlatform.value) activeTab.value = 'website';
+    // 新建会话：默认填入随机桌面 UA（需在 os 等默认值设好之后）
+    await generateRandomUA();
   }
 };
 
-onMounted(() => {
+onMounted(async () => {
   detectOS();
   if (isBrowserPlatform.value) activeTab.value = 'website';
-  fetchConfig();
+  await fetchConfig();
   initTimezoneList();
-  generateRandomUA()
-  webglRenderer()
+  webglRenderer();
   console.log('timezoneList', timezoneList.value);
-  
+  if (ipc?.on) {
+    ipc.on(CHECK_NET_PROGRESS_CHANNEL, onCheckNetProgress);
+    ipc.on(CHECK_NET_SIMPLE_PROGRESS_CHANNEL, onCheckNetSimpleProgress);
+  }
 });
 
-const generateFingerprint = () => {
-    generateRandomUA();
-    // Here we could add more randomization for other fingerprint items if needed
+onUnmounted(() => {
+  invalidateProbeSession();
+  if (ipc?.removeListener) {
+    ipc.removeListener(CHECK_NET_PROGRESS_CHANNEL, onCheckNetProgress);
+    ipc.removeListener(CHECK_NET_SIMPLE_PROGRESS_CHANNEL, onCheckNetSimpleProgress);
+  }
+});
+
+const generateFingerprint = async () => {
+    await generateRandomUA();
     Notification.message({ message: t('session.messages.newFingerprint'), type: 'success' });
 };
 
@@ -1045,6 +1318,8 @@ watch(() => props.card, () => {
   networkCheckResultText.value = '';
   proxyProbeLoading.value = null;
   currentNetworkLoading.value = false;
+  resetProxyNetCheckUi();
+  resetProxyNetSimpleUi();
   fetchConfig();
 });
 
@@ -1519,11 +1794,12 @@ const addLanguage = async () => {
       console.error('获取语言列表失败:', error);
     }
   }
-  selectedLanguagesInDialog.value = [...configForm.languages];
+  selectedLanguagesInDialog.value = configForm.languages.map(resolveLanguageCode).filter(Boolean);
 };
 
 const confirmAddLanguage = () => {
   configForm.languages = [...selectedLanguagesInDialog.value];
+  configForm.languageCustom = normalizeLanguageCustomForSave('', configForm.languages);
   addLanguageVisible.value = false;
 };
 
@@ -1543,6 +1819,7 @@ const handleLanguageCommand = (command, index) => {
   } else if (command === 'delete') {
     list.splice(index, 1);
   }
+  configForm.languageCustom = normalizeLanguageCustomForSave('', list);
 };
 async function confirmClick() {
   if (confirmSubmitting.value) {
@@ -1610,7 +1887,7 @@ async function confirmClick() {
         geolocation: configForm.geolocation,
         geolocation_custom: String(configForm.geolocationCustom),
         language: Array.isArray(configForm.language) ? JSON.stringify(configForm.language) : String(configForm.language || ''),
-        language_custom: configForm.languageCustom, 
+        language_custom: normalizeLanguageCustomForSave(configForm.languageCustom, configForm.languages), 
         resolution: configForm.resolution,
         resolution_width: configForm.resolutionWidth,
         resolution_height: configForm.resolutionHeight,
@@ -1804,7 +2081,7 @@ const cancelClick = () => {
                   <el-switch v-model="configForm.fingerprintSwitch" active-color="#13ce66"></el-switch>
                 </el-form-item>
                 
-                <el-form-item :label="$t('session.config.browser')">
+                <el-form-item :label="$t('session.config.browser')"  style="display:none" >
                   <el-select v-model="configForm.browser" :placeholder="$t('session.config.browserAuto')" style="width: 100%">
                     <template #prefix>
                         <i class="iconfont icon-chrome" style="color: #409EFF; margin-right: 4px;"></i>
@@ -1818,7 +2095,7 @@ const cancelClick = () => {
                   </el-select>
                 </el-form-item>
 
-                <el-form-item :label="$t('session.config.os')">
+                <el-form-item :label="$t('session.config.os')" style="display:none">
                   <div class="flex-column">
                   <el-radio-group v-model="configForm.os">
                     <el-radio-button label="Windows" :disabled="currentOS !== 'Windows'">
@@ -1833,20 +2110,23 @@ const cancelClick = () => {
                 </el-form-item>
 
                 <el-form-item :label="$t('session.config.userAgent')">
+                  <div class="flex-column ua-form-wrap">
                   <div class="fex-row-textarea">
-                  <el-input 
-                    type="textarea" 
-                    v-model="configForm.userAgent" 
-                    :rows="4" 
-                    readonly
-                    placeholder="Mozilla/5.0..."
-                  >
-                    <template #append>
-                      <el-button :icon="Refresh" @click="generateRandomUA"> {{ $t('session.config.autoGenerate') }} </el-button>
-                    </template>
-                  </el-input>
-                  <span class="refresh-btn"  @click="generateRandomUA"><i class="iconfont icon-refresh"></i> </span>
-                 </div>
+                    <el-input
+                      class="ua-textarea-main"
+                      type="textarea"
+                      v-model="configForm.userAgent"
+                      :rows="4"
+                      readonly
+                      placeholder="Mozilla/5.0..."
+                    />
+                    <div class="ua-generate-btns">
+                      <el-button :icon="Refresh" @click="generateRandomUA">{{ $t('session.config.autoGenerate') }}</el-button>
+                      <el-button v-if="isBrowserPlatform" :icon="Iphone" @click="generateMobileUA">{{ $t('session.config.generateMobileUA') }}</el-button>
+                    </div>
+                  </div>
+                  <div class="form-sub-tip ua-tip">{{ $t('session.config.userAgentDesktopTip') }}</div>
+                  </div>
                 </el-form-item>
                 <el-form-item :label="$t('session.config.webglMetadata')">
                   <div class="flex-column">
@@ -1992,7 +2272,7 @@ const cancelClick = () => {
                   <div v-if="configForm.language === '自定义'" class="language-custom-wrapper">
                     <div class="language-box">
                       <div v-for="(lang, index) in configForm.languages" :key="index" class="language-item">
-                        <span>{{ lang }}</span>
+                        <span>{{ getLanguageDisplayName(lang) }}</span>
                         <el-dropdown trigger="hover" @command="(cmd) => handleLanguageCommand(cmd, index)">
                           <div class="more-icon-wrapper">
                             <i class="iconfont icon-more-v"></i>
@@ -2251,22 +2531,40 @@ const cancelClick = () => {
 
                 <el-form-item label="通道检测">
                   <div class="network-check-col">
-                    <div class="network-check-actions">
-                      <el-button
-                        :loading="proxyProbeLoading === 'multiline'"
-                        @click="runMultiLineIpGeo"
-                      >
-                        代理网络检测
-                      </el-button>
-                      <el-button :loading="currentNetworkLoading" @click="runCurrentNetworkInfo">
-                        本地网络检测
-                      </el-button>
-                    </div>
-                    <div class="network-check-result-box">
-                      <pre v-if="networkCheckResultText" class="network-check-result-pre">{{ networkCheckResultText }}</pre>
-                      <p v-else class="network-check-result-hint">
-                        可能会因为线路不稳或代理问题，耗时较长，请耐心等待！
-                      </p>
+                    <ProxyNetCheckPanel
+                      :show-deep-check="false"
+                      :loading="proxyNetCheckLoading"
+                      :started="proxyNetCheckStarted"
+                      :steps="proxyNetCheckSteps"
+                      :summary="proxyNetCheckSummary"
+                      :current-step-id="proxyNetCheckCurrentId"
+                      :proxy-label="proxyNetCheckProxyLabel"
+                      :target-url="proxyNetCheckTargetUrl"
+                      :system-proxy-url="proxyNetCheckSystemProxy"
+                      @run="runProxyNetCheck"
+                    >
+                      <template #before-actions>
+                        <el-button type="primary" :loading="proxyNetSimpleLoading" @click="runProxyNetSimpleCheck">
+                          代理网络检测
+                        </el-button>
+                      </template>
+                      <template #extra-actions>
+                        <el-button :loading="currentNetworkLoading" @click="runCurrentNetworkInfo">
+                          本地网络检测
+                        </el-button>
+                      </template>
+                      <template #after-actions>
+                        <ProxyNetSimplePanel
+                          hide-run
+                          :loading="proxyNetSimpleLoading"
+                          :started="proxyNetSimpleStarted"
+                          :result="proxyNetSimpleResult"
+                          :platform-label="proxyNetSimpleResult?.platformLabel || proxyNetSimplePlatformLabel"
+                        />
+                      </template>
+                    </ProxyNetCheckPanel>
+                    <div v-if="networkCheckResultText" class="network-check-result-box network-check-result-box--local">
+                      <pre class="network-check-result-pre">{{ networkCheckResultText }}</pre>
                     </div>
                   </div>
                 </el-form-item>
@@ -2453,8 +2751,8 @@ const cancelClick = () => {
         </el-input>
         <div class="language-scroll-area">
           <el-checkbox-group v-model="selectedLanguagesInDialog">
-            <div v-for="lang in filteredLanguages" :key="lang" class="language-selection-item">
-              <el-checkbox :label="lang.displayName">{{ lang.displayName }}</el-checkbox>
+            <div v-for="lang in filteredLanguages" :key="lang.code || lang.displayName" class="language-selection-item">
+              <el-checkbox :label="lang.code || lang.displayName">{{ lang.displayName || lang.code }}</el-checkbox>
             </div>
           </el-checkbox-group>
         </div>
@@ -2652,21 +2950,44 @@ const cancelClick = () => {
   background: #e5e5e5;
   border-radius: 2px;
 }
-.refresh-btn  { 
-  cursor: pointer;
-  margin-left: 20px;
-  color: #409EFF;
-}
 .flex-column { 
   display: flex;
   flex-direction: column;
   text-align: left;
 }
+.ua-form-wrap {
+  width: 100%;
+  margin-bottom: 4px;
+  text-align: left;
+}
+.ua-generate-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-left: 14px;
+  align-items: stretch;
+}
+.ua-generate-btns :deep(.el-button) {
+  width: 99px;
+  height: 32px;
+  margin: 0;
+}
 .fex-row-textarea{ 
   width: 100%;
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
+}
+.ua-textarea-main {
+  flex: 1;
+  min-width: 0;
+}
+.ua-tip {
+  margin-top: 10px;
+  line-height: 1.5;
+  text-align: left;
+  align-self: flex-start;
+  width: 100%;
 }
 .form-box { 
   border: 1px solid #d9d9d9;
@@ -3205,6 +3526,10 @@ const cancelClick = () => {
   border-radius: 8px;
   box-sizing: border-box;
   text-align: left;
+}
+.network-check-result-box--local {
+  min-height: auto;
+  margin-top: 10px;
 }
 .network-check-result-pre {
   margin: 0;

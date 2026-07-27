@@ -1,3 +1,5 @@
+const { resolveLocaleFromDbConfig } = require('./userAgentClientHints');
+
 /**
  * 指纹伪装工具类
  * 用于生成注入到 WebContents 的 JavaScript 脚本和 Electron 配置项
@@ -455,6 +457,7 @@ class FingerprintProfile {
      */
     static mapConfig(dbConfig) {
         if (!dbConfig) return null;
+        const locale = resolveLocaleFromDbConfig(dbConfig);
         return {
             cardId: dbConfig.card_id,
             userAgent: dbConfig.user_agent,
@@ -479,7 +482,7 @@ class FingerprintProfile {
             geolocation: dbConfig.geolocation,
             geolocationCustom: dbConfig.geolocation_custom === 'true',
             language: dbConfig.language,
-            languages: dbConfig.language, 
+            languages: locale.languages,
             resolution: dbConfig.resolution,
             resolutionWidth: dbConfig.resolution_width,
             resolutionHeight: dbConfig.resolution_height,

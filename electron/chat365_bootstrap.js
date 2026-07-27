@@ -45,7 +45,7 @@ class Chat365App {
     // 启用 WebGPU 支持和忽略 GPU 黑名单
     app.commandLine.appendSwitch('enable-unsafe-webgpu');
     app.commandLine.appendSwitch('ignore-gpu-blocklist');
-    /**  
+    /**   改成：electronAppReady
     这句话可用，是全局默认 UA，避免未设置时出现 Chat365/Electron（含 Worker 上下文）=>userAgentFallback 一直在给主窗口用；
     目前改成：全局默认 UA（Worker 进程启动参数）；各会话 applyUserAgent 会按 cardId 再覆盖
     app.userAgentFallback = 'Mozilla/5.0 (Windows NT 99.9; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -62,6 +62,19 @@ class Chat365App {
    */
   async electronAppReady () {
     Log.info(`Chat365 electronAppReady STARTing... user ${getInstanceUserId()}`);
+    // 必须在窗口/会话创建前：全局默认纯 Chrome（无 Electron/Chat365），WhatsApp 才不会误判版本
+    // Google 会话 / OAuth 弹窗在各自路径再挂带 Chat365 的 UA
+    try {
+      const { session } = require('electron');
+      const { buildChromeCompatibleUserAgent } = require('./utils/userAgentClientHints');
+      const nativeRaw = String(app.userAgentFallback || session.defaultSession.getUserAgent() || '');
+      const fallbackUa = buildChromeCompatibleUserAgent({ rawUa: nativeRaw });
+      app.userAgentFallback = fallbackUa;
+      session.defaultSession.setUserAgent(fallbackUa);
+      Log.info('[UA] app.userAgentFallback (chromeCompatible):', fallbackUa);
+    } catch (error) {
+      Log.warn('[UA] set clean userAgentFallback failed:', error?.message || error);
+    }
     startInstanceIpcServer(() => this.showMainWindowFromInstanceSignal());
     registerElectronAppIpc({
       Log,

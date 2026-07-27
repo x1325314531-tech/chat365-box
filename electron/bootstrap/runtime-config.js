@@ -59,7 +59,7 @@ function setupMainWindowBehavior({ app, getConfig, getMainWindow }) {
     });
   }
 
-  app.sdb.update('cards', { online_status: 'false', avatar_url: '', show_badge: 'false' }, {});
+  app.sdb.update('cards', { online_status: 'false', show_badge: 'false' }, {});
 }
 
 module.exports = {

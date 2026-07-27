@@ -62,6 +62,7 @@
     ctx.setupMessageTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupScriptGuideAutoReply?.();
+    ctx.setupXProfileSync?.();
   };
 
   const startWhenReady = () => {
@@ -78,6 +79,8 @@
       ctx.emitXUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
+      ctx.syncXProfileStatus?.();
     }, 500);
   });
 })();
+

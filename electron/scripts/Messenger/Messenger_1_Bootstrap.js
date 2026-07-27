@@ -138,8 +138,9 @@
   /** 列表容器已应用画像同步；缺失表示 DOM 已换（切 tab / 重绘）需 Messenger_4 重新拉取 */
   const MESSENGER_FRIEND_LIST_WRAP_SYNC_ATTR = 'chat_365_friend_list';
 
-  /** 好友列表外层：产品确认唯一 `tabpanel`。 */
+  /** 好友列表外层：产品确认优先 `tabpanel`。 */
   const getElement_FriendListWrap = () => document.querySelector('div[role="tabpanel"]');
+  /** 会话项：含 `/t/` 与 `/e2ee/t/`（见 .1planning/MSG有消息ITEM）。 */
   const FRIEND_LIST_ITEM_SELECTOR = 'a[href*="/t/"]';
 
   const clearFriendListWrapSynced = () => {
@@ -161,8 +162,10 @@
 
   const getElements_FriendListItem = () => {
     const wrap = getElement_FriendListWrap();
-    if (!wrap) return [];
-    return Array.from(wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR));
+    const fromWrap = wrap ? Array.from(wrap.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR)) : [];
+    if (fromWrap.length) return fromWrap;
+    // tabpanel 缺失/空时回退整页，避免未读同步永远为 0
+    return Array.from(document.querySelectorAll(FRIEND_LIST_ITEM_SELECTOR));
   };
 
   const getElement_FriendListItem_ByChatId = (chatId) => {
@@ -198,6 +201,30 @@
 
   const getElement_headImg_ByFriendListItem = (item) => (item && item.querySelector ? item.querySelector('img') : null);
 
+  /**
+   * 单个会话项是否未读（Messenger 无数字角标，仅蓝点 + 无障碍文案）。
+   * 依据 .1planning/MSG有消息ITEM：
+   * - 隐藏文案 `Unread message:`
+   * - 右侧蓝点：`div[role=button][aria-hidden=true] > span[data-visualcompletion=ignore]`（空文本）
+   */
+  const isUnreadByItem = (item) => {
+    if (!item || !item.querySelector) return false;
+    if (/Unread message\s*:|未读消息|未讀訊息|未讀消息/i.test(String(item.textContent || ''))) {
+      return true;
+    }
+    const unreadMarker = item.querySelector(
+      'div[role="button"][aria-hidden="true"] span[data-visualcompletion="ignore"]',
+    );
+    if (unreadMarker && !String(unreadMarker.textContent || '').trim()) return true;
+    return false;
+  };
+
+  /** 页面好友列表是否存在未读会话（与 FaceBook 一致，供 SyncProfile 上报 999）。 */
+  const isUnread = () => getElements_FriendListItem().some((item) => isUnreadByItem(item));
+
+  const getElements_UnreadFriendListItem = () =>
+    getElements_FriendListItem().filter((item) => isUnreadByItem(item));
+
   const getContent_AllChatId = () => {
     const wrap = getElement_FriendListWrap();
     if (!wrap) return [];
@@ -219,6 +246,9 @@
   ctx.getElement_headImg_ByFriendListItem = getElement_headImg_ByFriendListItem;
   ctx.getContent_ChatId_ByFriendListItem = getContent_ChatId_ByFriendListItem;
   ctx.getContent_AllChatId = getContent_AllChatId;
+  ctx.isUnreadByItem = isUnreadByItem;
+  ctx.isUnread = isUnread;
+  ctx.getElements_UnreadFriendListItem = getElements_UnreadFriendListItem;
   ctx.clearFriendListWrapSynced = clearFriendListWrapSynced;
   ctx.markFriendListWrapSynced = markFriendListWrapSynced;
   ctx.MESSENGER_FRIEND_LIST_WRAP_SYNC_ATTR = MESSENGER_FRIEND_LIST_WRAP_SYNC_ATTR;
@@ -617,105 +647,7 @@
   };
   ctx.isMessengerComposerFocused = isMessengerComposerFocused;
 
-  /** 同步 Messenger 个人在线状态/头像到主进程（用于卡片状态更新）。 */
-  const syncMessengerProfileStatus = () => {
-    try {
-      const readSvgImageHref = (image) =>
-        String(
-          image?.getAttribute?.('xlink:href') ||
-            image?.getAttribute?.('href') ||
-            image?.href?.baseVal ||
-            image?.href?.animVal ||
-            ''
-        ).trim();
-      const isVisibleAvatarImage = (image) => {
-        if (!image) return false;
-        const href = readSvgImageHref(image);
-        if (!href) return false;
-        const rect = image.getBoundingClientRect?.();
-        return !!rect && rect.width >= 16 && rect.height >= 16;
-      };
-      const pickVisibleLeftBottomAvatar = () => {
-        const images = Array.from(document.querySelectorAll('svg image'));
-        const candidates = images
-          .filter(isVisibleAvatarImage)
-          .map((image) => ({ image, rect: image.getBoundingClientRect() }))
-          .filter(({ rect }) => rect.left <= 120 && rect.top >= window.innerHeight * 0.45)
-          .sort((a, b) => a.rect.left - b.rect.left || b.rect.top - a.rect.top);
-        return candidates[0]?.image || null;
-      };
-
-      const profileButton =
-        document.querySelector('[aria-controls*="inbox_settings"][role="button"]') ||
-        document.querySelector('[aria-controls*="inbox_settings"]') ||
-        document.querySelector('[aria-label*="Settings" i][role="button"]') ||
-        document.querySelector('[aria-haspopup="menu"][role="button"]');
-      const profileImage =
-        profileButton?.querySelector?.('svg image') ||
-        profileButton?.querySelector?.('image') ||
-        pickVisibleLeftBottomAvatar();
-      console.log('profileButton', profileButton);
-      console.log('profileImage', profileImage);
-
-      let avatarUrl = readSvgImageHref(profileImage);
-      if (!avatarUrl) {
-        const fallbackImage = document.querySelector('div[aria-label][aria-haspopup="menu"][role="button"] svg image');
-        avatarUrl = readSvgImageHref(fallbackImage);
-      }
-      if (!avatarUrl) return false;
-      const isBlobAvatar = avatarUrl.startsWith('blob:');
-      const isOnline = !!avatarUrl;
-      const cardId = getCardId();
-      const userId= ctx.getContent_UserId()
-      const payload = {
-        platform: 'Messenger',
-        online: isOnline,
-        avatarUrl: isBlobAvatar ? avatarUrl : avatarUrl,
-        myPhone:  String(userId),
-        unreadCount: 0,
-      };
-      if (cardId) payload.cardId = cardId;
-
-      if (cardId && window.electronAPI?.notifyOnline) {
-        window.electronAPI
-          .notifyOnline(payload)
-          .catch((error) => {
-            console.error('[Messenger_1_Bootstrap] sync profile status failed:', error);
-          });
-        return true;
-      }
-
-      if (!window.electronAPI?.sendMsg) return;
-      window.electronAPI
-        .sendMsg(payload)
-        .catch((error) => {
-          console.error('[Messenger_1_Bootstrap] sync profile status failed:', error);
-        });
-      return true;
-    } catch (error) {
-      console.error('[Messenger_1_Bootstrap] sync profile status error:', error);
-    }
-    return false;
-  };
-  /** 页面就绪后短时重试同步在线状态，等待 Messenger 登录头像 DOM 渲染。 */
-  const runProfileSyncOnPageReady = () => {
-    const execute = () => {
-      let attemptsLeft = 20;
-      const retry = () => {
-        attemptsLeft -= 1;
-        const synced = syncMessengerProfileStatus();
-        if (synced || attemptsLeft <= 0) return;
-        window.setTimeout(retry, 500);
-      };
-      window.setTimeout(retry, 800);
-    };
-    if (document.readyState === 'complete') {
-      execute();
-      return;
-    }
-    window.addEventListener('load', execute, { once: true });
-  };
-  ctx.runProfileSyncOnPageReady = runProfileSyncOnPageReady;
+  // 头像/未读同步已统一到 Messenger_8_SyncProfile.js（ctx.runProfileSyncOnPageReady / setupMessengerProfileSync）
 
   /** 通知外壳：Messenger URL / 会话线程变化（翻译独立配置主键 `messenger_${userId}_${chatId}` 与 drawerRightTranslateSetting 一致）。 */
   const emitMessengerUrlToShell = () => {

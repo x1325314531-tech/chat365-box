@@ -504,69 +504,7 @@
   ctx.shouldSkipTranslateContent = shouldSkipTranslateContent;
   ctx.shouldSkipMessageText = shouldSkipMessageText;
 
-  const getZaloProfileAvatarUrl = () => {
-    const img =
-      document.querySelector('div[idelement="avatar"] img') ||
-      document.querySelector('.nav__tabs__zalo [idelement="avatar"] img') ||
-      document.querySelector('.zavatar-container[idelement="avatar"] img');
-    return String(img?.getAttribute('src') || img?.src || '').trim();
-  };
-
-  const isZaloLoggedIn = () =>
-    !!(
-      document.querySelector('#chat-box-input-container-id') ||
-      document.querySelector('#conversationListId') ||
-      document.querySelector('#messageView') ||
-      document.querySelector('#messageViewScroll')
-    );
-
-  /** 同步 Zalo 登录头像/在线状态到主进程（AsideCard 会话列表展示）。 */
-  const syncZaloProfileStatus = () => {
-    try {
-      const isLogged = isZaloLoggedIn();
-      const avatarUrl = isLogged ? getZaloProfileAvatarUrl() : '';
-      const myId = String(getContent_UserIdCached() || '').trim();
-      const payload = {
-        platform: 'Zalo',
-        online: isLogged && (!!avatarUrl || !!myPhone),
-        avatarUrl: avatarUrl || '',
-        //myPhone,
-        unreadCount: 0,
-      };
-      const cardId = String(window.electronAPI?.cardId || '').trim();
-      if (cardId) payload.cardId = cardId;
-
-      if (!window.electronAPI?.notifyOnline) return false;
-      window.electronAPI.notifyOnline(payload).catch((error) => {
-        console.error('[Zalo_0_1_Bootstrap] sync profile status failed:', error);
-      });
-      return !!(isLogged && avatarUrl);
-    } catch (error) {
-      console.error('[Zalo_0_1_Bootstrap] sync profile status error:', error);
-      return false;
-    }
-  };
-
-  /** 页面就绪后短时重试同步，等待 Zalo 头像 DOM 渲染完成。 */
-  const runProfileSyncOnPageReady = () => {
-    const execute = () => {
-      let attemptsLeft = 24;
-      const retry = () => {
-        attemptsLeft -= 1;
-        const synced = syncZaloProfileStatus();
-        if (synced || attemptsLeft <= 0) return;
-        window.setTimeout(retry, 500);
-      };
-      retry();
-    };
-    if (document.readyState === 'complete') {
-      window.setTimeout(execute, 1500);
-      return;
-    }
-    window.addEventListener('load', () => window.setTimeout(execute, 1500), { once: true });
-  };
-  ctx.syncZaloProfileStatus = syncZaloProfileStatus;
-  ctx.runProfileSyncOnPageReady = runProfileSyncOnPageReady;
+  // 头像/未读同步已统一到 Zalo_8_SyncProfile.js（ctx.setupZaloProfileSync / runProfileSyncOnPageReady）
 
   window.chat365_getSessionKey = () => {
     const sessionKey = String(ctx.buildZaloTranslateSessionKey?.() || '').trim();

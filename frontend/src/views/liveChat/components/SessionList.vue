@@ -46,10 +46,21 @@
           
             <div class="session-info">
               <div class="info-top">
-                <span class="pluginName" v-if="item.pluginName">{{ item.pluginName }}</span>
-                <span class="nickname" :title="getSessionMeta(item).displayName">{{ getSessionMeta(item).displayName }}</span>
-                <el-button link class="remark-btn" @click.stop="handleEditRemark(item)">备注</el-button>
-                <span class="time">{{ getSessionMeta(item).timeText }}</span>
+                <div class="session-title">
+                  <span class="pluginName" v-if="item.pluginName" :title="item.pluginName">{{ item.pluginName }}</span>
+                  <span class="nickname" :title="getSessionMeta(item).displayName">{{ getSessionMeta(item).displayName }}</span>
+                </div>
+                <div class="session-actions">
+                  <el-button
+                    link
+                    class="remark-btn"
+                    :icon="EditPen"
+                    title="编辑备注"
+                    aria-label="编辑备注"
+                    @click.stop="handleEditRemark(item)"
+                  />
+                  <span class="time">{{ getSessionMeta(item).timeText }}</span>
+                </div>
               </div>
               <div class="info-bottom">
                 <span v-if="getSessionMeta(item).failed" class="session-failed-indicator" title="消息发送失败">!</span>
@@ -62,6 +73,7 @@
                 </span>
                 <div class="status-tag">
                   <span v-if="!item.user2Id" class="dot-wait">待接入</span>
+                  <span v-else-if="item.online === false" class="dot-offline">已离线</span>
                   <span v-else class="dot-active">服务中</span>
                 </div>
               </div>
@@ -80,7 +92,7 @@
 
 <script setup>
 import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
-import { Search } from '@element-plus/icons-vue';
+import { EditPen, Search } from '@element-plus/icons-vue';
 import { formatChatTime } from '@/utils/formatTime.js';
 const props = defineProps({
   sessions: {
@@ -373,31 +385,81 @@ const formatSessionTime = (item) => {
 
 .session-item .session-info .info-top {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-item .session-info .info-top .session-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
   align-items: center;
   gap: 6px;
 }
 
+.session-item .session-info .pluginName { 
+  flex: 0 1 auto;
+  max-width: 72px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef5ff;
+  font-weight: 600;
+  color: #337ecc;
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .session-item .session-info .info-top .nickname {
+  flex: 1 1 56px;
+  min-width: 56px;
   font-weight: 600;
   color: #303133;
   font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
   text-align: left;
 }
 
+.session-item .session-info .info-top .session-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .session-item .session-info .info-top .remark-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
   padding: 0;
-  font-size: 12px;
-  line-height: 1;
+  color: #909399;
+  opacity: 0;
+  transition: opacity 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.session-item:hover .session-info .info-top .remark-btn,
+.session-item.is-active .session-info .info-top .remark-btn,
+.session-item .session-info .info-top .remark-btn:focus-visible {
+  opacity: 1;
+}
+
+.session-item .session-info .info-top .remark-btn:hover {
+  color: #409eff;
+  background: #ecf5ff;
 }
 
 .session-item .session-info .info-top .time {
+  flex: 0 0 auto;
   font-size: 11px;
   color: #c0c4cc;
+  white-space: nowrap;
 }
 
 .session-item .session-info .info-bottom {
@@ -444,6 +506,13 @@ const formatSessionTime = (item) => {
 .session-item .session-info .info-bottom .status-tag .dot-active {
   color: #67c23a;
   background: #f0f9eb;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.session-item .session-info .info-bottom .status-tag .dot-offline {
+  color: #f56c6c;
+  background: #fef0f0;
   padding: 1px 4px;
   border-radius: 4px;
 }

@@ -462,25 +462,7 @@
     }
   };
 
-  const syncTelegramProfileStatus = () => {
-    try {
-      const avatarImg =
-        document.querySelector('.LeftMainHeader .Avatar img.Avatar__media') ||
-        document.querySelector('.DropdownMenu.main-menu ~ .Avatar img') ||
-        document.querySelector('div[class*="account-avatar"] img');
-      const avatarUrl = String(avatarImg?.getAttribute('src') || avatarImg?.src || '').trim();
-      const isOnline = !!avatarUrl;
-      if (!window.electronAPI?.sendMsg) return;
-      window.electronAPI.sendMsg({
-        platform: 'Telegram',
-        online: isOnline,
-        avatarUrl,
-        myPhone: '',
-        unreadCount: 0,
-      }).catch(() => {});
-    } catch (_) {}
-  };
-  ctx.syncTelegramProfileStatus = syncTelegramProfileStatus;
+  // 头像/未读同步已统一到 Telegram_8_SyncProfile.js（ctx.setupTelegramProfileSync）
 
   const emitTelegramUrlToShell = () => {
     try {

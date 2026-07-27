@@ -23,6 +23,7 @@ import ContactImporter from '../components/ContactImporter.vue';
 import UserPortrait from '../components/UserPortrait.vue';
 import {post,get, put, del} from "@/utils/request";
 import Notification from "@/utils/notification";
+import { patchSession, syncPlatformSessions } from '@/utils/platformUnread';
 const addLoading = ref(false)
 const { t } = useI18n()
 const route = useRoute();
@@ -73,6 +74,20 @@ const sessionGeoCache = ref({})
 const GEO_FRESH_MS = 60 * 60 * 1000
 const geoFreshClock = ref(0)
 let geoFreshTimerId = null
+let onAsideCardNotifyOnline = null
+let onAsideCardNewMessageNotify = null
+let debouncedSessionRefresh = null
+
+const getCardUnreadBadgeValue = (card) => {
+  const count = Number(card?.unread_count) || 0;
+  if (count <= 0 || count === 999) return '';
+  return count;
+};
+
+const isCardUnreadDot = (card) => {
+  const count = Number(card?.unread_count) || 0;
+  return count === 999 || (count <= 0 && card?.show_badge === 'true');
+};
 
 function isSessionGeoFresh(card) {
   geoFreshClock.value
@@ -1025,31 +1040,34 @@ onMounted(async () => {
   await getAllSessions();
   // 加载一次后端数据同步（非阻塞，不影响本地展示）
 
-  // 移除可能存在的旧监听器，避免重复添加
-  ipc.removeAllListeners('notify-online');
-  ipc.removeAllListeners('new-message-notify');
+  // 移除可能存在的旧监听器，避免重复添加（具名监听，不干扰 Index 全局未读）
+  if (onAsideCardNotifyOnline) {
+    ipc.removeListener('notify-online', onAsideCardNotifyOnline);
+  }
+  if (onAsideCardNewMessageNotify) {
+    ipc.removeListener('new-message-notify', onAsideCardNewMessageNotify);
+  }
   ipc.removeAllListeners('session-geo-update');
   ipc.removeAllListeners('chat365-session-loading');
   ipc.removeAllListeners(SESSION_BACKUP_UPLOAD_PROGRESS_CHANNEL);
   ipc.removeAllListeners(SESSION_BACKUP_RESTORE_PROGRESS_CHANNEL);
   
   // 使用防抖处理高频事件，避免接口风暴
-  const debouncedRefresh = debounce(() => {
+  debouncedSessionRefresh = debounce(() => {
     console.log('🔄 [AsideCard] 执行防抖后的会话刷新');
     getAllSessions();
   }, 500);
 
-  // 监听进程消息
-  ipc.on('notify-online', (event, args) => {
-    const { onlineStatus, cardId, avatarUrl } = args;
+  onAsideCardNotifyOnline = (event, args) => {
     console.log('登录通知：', args);
-    debouncedRefresh();
-  });
+    debouncedSessionRefresh();
+  };
+  onAsideCardNewMessageNotify = () => {
+    debouncedSessionRefresh();
+  };
 
-  ipc.on('new-message-notify', (event, data) => {
-    debouncedRefresh();
-  });
-  // 会话地理位置更新通知
+  ipc.on('notify-online', onAsideCardNotifyOnline);
+  ipc.on('new-message-notify', onAsideCardNewMessageNotify);
   const handleSessionGeoUpdate = (_event, payload) => {
     const payloadPlatform = String(payload?.platform || '');
     if (payloadPlatform && payloadPlatform !== props.title) return;
@@ -1132,7 +1150,12 @@ onUnmounted(() => {
   cardPageLoadingMaxTimers.forEach((timer) => clearTimeout(timer));
   cardPageLoadingMaxTimers.clear();
   cardPageLoadingCooldownUntil.clear();
-  ipc.removeAllListeners('notify-online');
+  if (onAsideCardNotifyOnline) {
+    ipc.removeListener('notify-online', onAsideCardNotifyOnline);
+  }
+  if (onAsideCardNewMessageNotify) {
+    ipc.removeListener('new-message-notify', onAsideCardNewMessageNotify);
+  }
   ipc.removeAllListeners('sidebar-state-change');
   ipc.removeAllListeners('session-geo-update');
   ipc.removeAllListeners('chat365-session-loading');
@@ -1370,6 +1393,7 @@ async function getAllSessions(options = {}) {
      
       const mergedList = applyUserIntentToSessionList(sortSessionList(sessionList));
       conversations.splice(0, conversations.length, ...mergedList);
+      syncPlatformSessions(props.title, mergedList);
       if (!skipSetActiveStatus && !latestSelectedCardId) {
         setActiveStatus();
       }
@@ -1581,6 +1605,11 @@ const openAll = async () => {
 // 选择卡片
 function selectCard(index, card) {
   card.show_badge = 'false';
+  patchSession({
+    cardId: card.card_id || card.cardId,
+    platform: props.title,
+    showBadge: false,
+  });
   syncUserSessionIntent(card);
   const requestId = ++selectRequestSeq;
   return new Promise((resolve) => {
@@ -1730,10 +1759,16 @@ async function reopenSessionAfterBackup(card) {
 
 function resetSleepingCardVisualState(targetCard) {
   if (!targetCard) return;
-  targetCard.avatar_url = '';
+  // 休眠保留 avatar_url，由 CSS avatar--offline 置灰展示
   targetCard.unread_count = 0;
   targetCard.show_badge = 'false';
   targetCard.online_status = 'false';
+  patchSession({
+    cardId: targetCard.card_id || targetCard.cardId,
+    platform: props.title,
+    count: 0,
+    showBadge: false,
+  });
 }
 
 async function handleSleepSession(card) {
@@ -2243,12 +2278,18 @@ const onTestTwoClick = async () => {
         >
           <el-badge
               v-if="card.unread_count > 0 || card.show_badge === 'true'"
-              :value="card.unread_count > 0 ? card.unread_count : ''"
-              :is-dot="card.unread_count <= 0 && card.show_badge === 'true'"
+              :value="getCardUnreadBadgeValue(card)"
+              :is-dot="isCardUnreadDot(card)"
               type="danger"
           >
             <div class="avatar-wrapper" @dragstart.prevent.stop>
-              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" draggable="false" />
+              <el-avatar
+                v-if="card.avatar_url"
+                :src="card.avatar_url"
+                class="avatar"
+                :class="{ 'avatar--offline': card.online_status !== 'true' }"
+                draggable="false"
+              />
               <el-avatar v-else class="avatar">
                  <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
               </el-avatar>
@@ -2258,7 +2299,13 @@ const onTestTwoClick = async () => {
           <!-- 当没有未读提醒时 -->
           <template v-else>
             <div class="avatar-wrapper" @dragstart.prevent.stop>
-              <el-avatar v-if="card.avatar_url" :src="card.avatar_url" class="avatar" draggable="false" />
+              <el-avatar
+                v-if="card.avatar_url"
+                :src="card.avatar_url"
+                class="avatar"
+                :class="{ 'avatar--offline': card.online_status !== 'true' }"
+                draggable="false"
+              />
               <el-avatar v-else class="avatar">
                 <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
               </el-avatar>
@@ -2369,8 +2416,8 @@ const onTestTwoClick = async () => {
       >
         <el-badge
           v-if="card.unread_count > 0 || card.show_badge === 'true'"
-          :value="card.unread_count > 0 ? card.unread_count : ''"
-          :is-dot="card.unread_count <= 0 && card.show_badge === 'true'"
+          :value="getCardUnreadBadgeValue(card)"
+          :is-dot="isCardUnreadDot(card)"
           type="danger"
         >
           <div
@@ -2382,7 +2429,14 @@ const onTestTwoClick = async () => {
             @pointercancel="onAvatarPointerUp($event, index, card)"
             @dragstart.prevent.stop
           >
-            <el-avatar v-if="card.avatar_url" :size="36" class="avatar-row" :src="card.avatar_url" draggable="false" />
+            <el-avatar
+              v-if="card.avatar_url"
+              :size="36"
+              class="avatar-row"
+              :class="{ 'avatar--offline': card.online_status !== 'true' }"
+              :src="card.avatar_url"
+              draggable="false"
+            />
             <el-avatar v-else  class="avatar-row" :size="36">
                <img class="avatar-img" draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
             </el-avatar>
@@ -2400,7 +2454,14 @@ const onTestTwoClick = async () => {
             @pointercancel="onAvatarPointerUp($event, index, card)"
             @dragstart.prevent.stop
           >
-            <el-avatar v-if="card.avatar_url" class="avatar-row" :size="36" :src="card.avatar_url" draggable="false" />
+            <el-avatar
+              v-if="card.avatar_url"
+              class="avatar-row"
+              :class="{ 'avatar--offline': card.online_status !== 'true' }"
+              :size="36"
+              :src="card.avatar_url"
+              draggable="false"
+            />
             <el-avatar v-else class="avatar-row" :size="36">
               <img class="avatar-img " draggable="false" :src="card.online_status === 'true' ? getplatformDefaultIcon(props.title) : defaultAvatar" />
             </el-avatar>
@@ -2696,6 +2757,11 @@ const onTestTwoClick = async () => {
   position: relative;
  background-color: transparent;
   -webkit-user-drag: none;
+}
+/* 有头像 URL 且离线：保留原图，仅置灰 */
+.avatar--offline {
+  filter: grayscale(100%);
+  opacity: 0.72;
 }
 .avatar-img { 
   width: 100%;

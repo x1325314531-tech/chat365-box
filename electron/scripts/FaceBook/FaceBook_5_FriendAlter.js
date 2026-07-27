@@ -48,23 +48,27 @@
   })();
 
   // 浏览器路由或 SPA 派发自定义事件时触发调度，间接检测 URL 线程切换。
-  const onRouteMaybe = () => scheduleEmit();
+  const onRouteMaybe = () => {
+    scheduleEmit();
+    // window.setTimeout(scheduleEmit, 300);
+    window.setTimeout(scheduleEmit, 800);
+  };
   ctx.addEventListenerOnRouteChange?.(onRouteMaybe);
 
   // 监听 href/class 等变化；同 URL 下切换会话或列表补全时，线程 ID 可能晚于路由出现，用 DOM 兜底触发同步。
-  try {
-    // 子树变更时走同一套防抖，与路由监听共用 scheduleEmit。
-    const mo = new MutationObserver(() => scheduleEmit());
-    const root = document.documentElement || document.body;
-    if (root) {
-      mo.observe(root, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['href', 'class'],
-      });
-    }
-  } catch (_) {}
+  // try {
+  //   // 子树变更时走同一套防抖，与路由监听共用 scheduleEmit。
+  //   const mo = new MutationObserver(() => scheduleEmit());
+  //   const root = document.documentElement || document.body;
+  //   if (root) {
+  //     mo.observe(root, {
+  //       childList: true,
+  //       subtree: true,
+  //       attributes: true,
+  //       attributeFilter: ['href', 'class'],
+  //     });
+  //   }
+  // } catch (_) {}
 
   // 用户画像保存后：与 FaceBook_4 列表规则一致——「备注（系统昵称）」+ 列表项属性；当前会话则同步标题。
   try {

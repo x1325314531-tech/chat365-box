@@ -1,5 +1,8 @@
 'use strict';
 
+const { enqueueClientLog } = require('../../utils/client-log-uploader');
+const { collectSessionNetworkLogContext, normalizeLogUrl, normalizeLogContent } = require('../../utils/network-error-log');
+
 // 生成会话内网络错误提示页，避免 chrome-error://chromewebdata/ 空白 新增by 20260611
 // 自动重连最大组数；每组依次执行「普通重试 → 网络恢复重试」。by 20260715
 const DEFAULT_AUTO_RETRY_MAX = 4;
@@ -174,7 +177,31 @@ function loadNetworkErrorPage(webContents, { retryUrl, backUrl, message, maxRetr
     autoRetry,
     autoRetryDelayMs,
     autoRetryNeedsRecovery,
-  }));
+  })).catch(async (error) => {
+    // const context = await collectSessionNetworkLogContext({
+    //   webContents,
+    //   errorDescription: error && error.message ? error.message : String(error),
+    //   failedUrl: retryUrl,
+    //   event: 'load_network_error_page_failed',
+    // }).catch(() => ({}));
+    // enqueueClientLog({
+    //   type: 'NETWORK_ERROR_PAGE',
+    //   code: 'LOAD_ERROR_PAGE_FAILED',
+    //   content: normalizeLogContent(error && error.message ? error.message : String(error)),
+    //   dedupeKey: `network-error-page:load-failed:${normalizeLogUrl(retryUrl) || 'none'}`,
+    //   dedupeMs: 60 * 1000,
+    //   extra: {
+    //     retryUrl: normalizeLogUrl(retryUrl),
+    //     backUrl: normalizeLogUrl(backUrl),
+    //     message: String(message || ''),
+    //     autoRetry: Boolean(autoRetry),
+    //     autoRetryNeedsRecovery: Boolean(autoRetryNeedsRecovery),
+    //     retryAttempts: Number(webContents.__chat365NetworkAutoRetryAttempts || 0),
+    //     ...context,
+    //   },
+    // });
+    throw error;
+  });
 }
 
 // 页面成功加载后重置次数，下一次独立网络故障可按配置再次自动重连。by 20260714

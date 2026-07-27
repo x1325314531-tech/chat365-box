@@ -3,7 +3,7 @@ require('./lib/instance-profile').bootstrap();
 const { app: electronApp } = require('electron');
 const { applyChromiumFeatureFlags } = require('./bootstrap/chromium-feature-flags');
 // 必须在 app ready / ElectronEgg 启动前设置，否则 disable-features 不生效
-applyChromiumFeatureFlags(electronApp);
+// applyChromiumFeatureFlags(electronApp);//屏幕安全窗口
 
 const { ElectronEgg } = require('ee-core');
 const { Lifecycle } = require('./lifecycle');

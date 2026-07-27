@@ -118,6 +118,8 @@ const activeSession = ref(null);
 const messageText = ref('');
 const ws = ref(null);
 const wsStatus = ref('disconnected');
+const visitorServiceStatus = ref('unknown');
+const visitorServiceStatusByUserId = new Map();
 const heartbeatTimer = ref(null);
 let reconnectTimer = null;
 const HEARTBEAT_INTERVAL_MS = 10000;
@@ -128,6 +130,7 @@ const fromId = ref('');
 let isExpectedClose = false; // 标识是否为主动关闭，防止退出账号后 WS 死循环重连
 const pendingSentContextIds = []; // 已发送消息的 contextId FIFO 队列，用于匹配服务端回包
 const SEND_PENDING_TIMEOUT_MS = 15000; 
+const PLUGIN_UNAVAILABLE_TOAST_MESSAGE = '发送失败，相关插件';
 const sendPendingTimers = new Map();
 const MAX_PENDING_CONFIRM_ATTEMPTS = 2;
 const MAX_RENDERED_MESSAGES = 300;
@@ -216,12 +219,14 @@ const isPluginListPlacedTop = ref(false);
 const translateConfigNew = ref(null);
 const normalPreviewVisible = ref(false);
 const normalPreviewText = ref('');
+const normalPreviewSourceText = ref('');
 const aiPolishVisible = ref(false);
 const aiPolishOptions = ref([]);
 const aiPolishSelectedIndex = ref(0);
 const aiPolishShowZh = ref(false);
 const aiPolishZhLines = ref([]);
-
+ //状态变量区域定义一个全局锁
+const isSendingLock = ref(false); 
 const currentTranslateCardId = computed(() => String(activePluginId.value || ''));
 const currentTranslateSessionKey = computed(() => {
   if (!activeSession.value?.id || !activePluginId.value) return '';
@@ -229,6 +234,53 @@ const currentTranslateSessionKey = computed(() => {
 });
 const forcePluginListPlacedTop = computed(() => false);
 const effectivePluginListPlacedTop = computed(() => isPluginListPlacedTop.value);
+
+const getActiveVisitorUserId = () => String(activeSession.value?.user1Id || '').trim();
+const getCachedVisitorServiceStatus = (user1Id) => {
+  const key = String(user1Id || '').trim();
+  return key ? visitorServiceStatusByUserId.get(key) || 'unknown' : 'unknown';
+};
+const applyCachedVisitorOnlineStatus = (session) => {
+  const cachedStatus = getCachedVisitorServiceStatus(session?.user1Id);
+  if (cachedStatus === 'connected') return { ...session, online: true };
+  if (cachedStatus === 'disconnected') return { ...session, online: false };
+  return session;
+};
+const patchSessionOnlineByUserId = (user1Id, online) => {
+  const key = String(user1Id || '').trim();
+  if (!key) return false;
+  let changed = false;
+  sessions.value = sessions.value.map((session) => {
+    if (String(session?.user1Id || '').trim() !== key) return session;
+    changed = true;
+    return { ...session, online };
+  });
+  if (String(activeSession.value?.user1Id || '').trim() === key) {
+    activeSession.value = { ...activeSession.value, online };
+  }
+  return changed;
+};
+const getVisitorEventUserId = (msgData) => {
+  if (msgData?.action === 'VISITOR_ONLINE') {
+    const data = msgData.data && typeof msgData.data === 'object' ? msgData.data : {};
+    return String(data.user1Id || '').trim();
+  }
+  if (msgData?.action === 'VISITOR_OFFLINE') {
+    return String(msgData.data || '').trim();
+  }
+  return '';
+};
+const updateActiveVisitorServiceStatus = (msgData) => {
+  const activeVisitorUserId = getActiveVisitorUserId();
+  const eventVisitorUserId = getVisitorEventUserId(msgData);
+  if (!eventVisitorUserId) return false;
+  const nextStatus = msgData.action === 'VISITOR_ONLINE' ? 'connected' : 'disconnected';
+  visitorServiceStatusByUserId.set(eventVisitorUserId, nextStatus);
+  patchSessionOnlineByUserId(eventVisitorUserId, nextStatus === 'connected');
+  if (!activeVisitorUserId || eventVisitorUserId !== activeVisitorUserId) return false;
+  visitorServiceStatus.value = nextStatus;
+  return true;
+};
 
 const handleOpenDrawer = (id) => {
   if (id === 'translation') {
@@ -339,7 +391,22 @@ const syncActivePluginUnreadCount = () => {
   syncPluginUnreadCount(activePluginId.value, getPluginUnreadTotal(sessions.value));
 };
 
-const moveSessionToFrontWithPatch = (sessionId, patch = {}) => {
+const getMessagePluginId = (payload) => {
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : null;
+  return String(
+    payload?.pluginId ??
+    payload?.plugin_id ??
+    data?.pluginId ??
+    data?.plugin_id ??
+    ''
+  ).trim();
+};
+
+const isCurrentPluginMessage = (pluginId) => {
+  return !pluginId || String(pluginId) === String(activePluginId.value || '');
+};
+
+const moveSessionToFrontWithPatch = (sessionId, patch = {}, pluginId = activePluginId.value) => {
   const sessionIndex = sessions.value.findIndex(s => String(s.id) === String(sessionId));
   if (sessionIndex === -1) return false;
   const cleanPatch = Object.fromEntries(
@@ -354,7 +421,7 @@ const moveSessionToFrontWithPatch = (sessionId, patch = {}) => {
   const nextSessions = sessions.value.slice();
   nextSessions.splice(sessionIndex, 1);
   sessions.value = [target, ...nextSessions];
-  adjustPluginUnreadCount(activePluginId.value, newUnread - oldUnread);
+  adjustPluginUnreadCount(pluginId, newUnread - oldUnread);
   return true;
 };
 
@@ -577,6 +644,26 @@ const clearSendPendingState = (contextId) => {
   sendPendingConfirmAttempts.delete(contextId);
 };
 
+const isPluginUnavailablePayload = (payload) => {
+  if (!payload || typeof payload !== 'object') return false;
+  const msg = String(payload.msg || payload.message || '').trim();
+  if (Number(payload.code) !== 500) return false;
+  const isMissingPluginConfig = msg === '不存在的插件配置' || (msg.includes('插件配置') && msg.includes('不存在'));
+  if (isMissingPluginConfig) return true;
+  const isUnavailableMsg = msg === '会话对应插件不可用' || msg.includes('插件不可用');
+  if (!isUnavailableMsg) return false;
+  if (payload.data == null || payload.data === '') return true;
+  return String(activePluginId.value || '') === String(payload.data);
+};
+
+const getPluginUnavailablePayload = (payload) => {
+  if (isPluginUnavailablePayload(payload)) return payload;
+  if (payload?.data && typeof payload.data === 'object' && isPluginUnavailablePayload(payload.data)) {
+    return payload.data;
+  }
+  return null;
+};
+
 const markMessageSendFailedByContext = async (contextId, sessionId = activeSession.value?.id) => {
   const sid = normalizeSessionId(sessionId);
   if (!sid || !contextId) return;
@@ -765,6 +852,47 @@ const markPendingMessagesFailed = async (sessionId = activeSession.value?.id) =>
 
 const isTextMessage = (msg) => msg.messageType == 0 || !msg.messageType;
 const isSelf = (msg) => String(msg.sendId) === String(currentUserId.value);
+
+const getRestorableMessageText = (msg) => String(msg?.content || msg?.originalContent || msg?.translatedContent || '').trim();
+
+const removePluginUnavailableSentMessages = async (sessionId) => {
+  const sid = normalizeSessionId(sessionId);
+  if (!sid) return '';
+
+  let restoredText = '';
+  const removedContexts = [];
+  const pendingMessages = messages.value.filter((msg) => msg?.sendPending && !msg.sendFailed && isSelf(msg));
+
+  if (pendingMessages.length) {
+    const pendingMsg = pendingMessages[pendingMessages.length - 1];
+    restoredText = getRestorableMessageText(pendingMsg);
+    pendingMessages.forEach((msg) => {
+      if (msg?.contextId) removedContexts.push(msg.contextId);
+    });
+    messages.value = messages.value.filter((msg) => !(msg?.sendPending && !msg.sendFailed && isSelf(msg)));
+  } else {
+    const latestSelfIndex = [...messages.value]
+      .map((msg, index) => ({ msg, index }))
+      .reverse()
+      .find(({ msg }) => isSelf(msg) && isTextMessage(msg) && !msg.sendFailed)?.index;
+
+    if (latestSelfIndex != null && latestSelfIndex !== -1) {
+      const latestSelfMsg = messages.value[latestSelfIndex];
+      restoredText = getRestorableMessageText(latestSelfMsg);
+      if (latestSelfMsg?.contextId) removedContexts.push(latestSelfMsg.contextId);
+      messages.value.splice(latestSelfIndex, 1);
+    }
+  }
+
+  removedContexts.forEach((contextId) => {
+    removePendingSentContext(contextId);
+    clearSendPendingState(contextId);
+  });
+
+  await idbReplaceSessionMessages(sid, messages.value);
+  syncSessionFailedState(sid, messages.value);
+  return restoredText;
+};
 
 const senderNameMap = ref({});
 
@@ -1040,6 +1168,7 @@ const deriveFyTypeFromLegacySettings = (settings = {}) => {
 const resetTranslatePanels = () => {
   normalPreviewVisible.value = false;
   normalPreviewText.value = '';
+  normalPreviewSourceText.value = '';
   previewTranslatedText.value = '';
   aiPolishVisible.value = false;
   aiPolishOptions.value = [];
@@ -1189,6 +1318,7 @@ const refreshTranslatePanelsForInput = async () => {
           fyType,
         });
       normalPreviewText.value = translated;
+      normalPreviewSourceText.value = content;
       previewTranslatedText.value = translated;
       normalPreviewVisible.value = !!translated;
     } catch (error) {
@@ -1260,6 +1390,7 @@ const handleAiPolishShowZhChange = async (next) => {
 const closeNormalPreviewPanel = () => {
   normalPreviewVisible.value = false;
   normalPreviewText.value = '';
+  normalPreviewSourceText.value = '';
 };
 
 const closeAiPolishPanel = () => {
@@ -1346,7 +1477,7 @@ const loadSessions = async (params = {}) => {
   loading.value = true;
   try {
     const res = await getLatestSessionList(params);
-    const nextSessions = res.data || [];
+    const nextSessions = (res.data || []).map(applyCachedVisitorOnlineStatus);
     const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
     await enableUploadForNewSessions(pluginKey, nextSessions);
     sessions.value = nextSessions;
@@ -1471,6 +1602,7 @@ const clearActiveConversation = () => {
   sessionSelectSeq += 1;
   clearTypingPreview();
   activeSession.value = null;
+  visitorServiceStatus.value = 'unknown';
   messages.value = [];
   senderNameMap.value = {};
   messageText.value = '';
@@ -1491,6 +1623,7 @@ const handleSelectSession = async (session) => {
   const selectSeq = ++sessionSelectSeq;
   clearTypingPreview();
   activeSession.value = session;
+  visitorServiceStatus.value = getCachedVisitorServiceStatus(session.user1Id);
   messages.value = [];
   senderNameMap.value = {};
   pagination.pageNum = 1;
@@ -1816,6 +1949,13 @@ const decorateMessagesForDisplay = async (list) => {
 };
 
 let previewTimer = null;
+const clearPreviewTranslateTimer = () => {
+  if (previewTimer) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+};
+
 const handleMessageInputChange = () => {
   const current = (messageText.value || '').trim();
   if (pendingTranslatedText.value && current !== pendingTranslatedText.value.trim()) {
@@ -1829,7 +1969,10 @@ const handleMessageInputChange = () => {
   }
 
   if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
-    if (previewTimer) clearTimeout(previewTimer);
+    if (normalPreviewSourceText.value && current !== normalPreviewSourceText.value.trim()) {
+      resetTranslatePanels();
+    }
+    clearPreviewTranslateTimer();
     previewTimer = setTimeout(() => {
       void refreshTranslatePanelsForInput();
     }, 800);
@@ -1837,10 +1980,7 @@ const handleMessageInputChange = () => {
   }
 
   if (fyType === Chat365FyType.AI_POLISH) {
-    if (previewTimer) {
-      clearTimeout(previewTimer);
-      previewTimer = null;
-    }
+    clearPreviewTranslateTimer();
     closeNormalPreviewPanel();
     closeAiPolishPanel();
     return;
@@ -2119,6 +2259,66 @@ const handleNetworkOnline = () => {
 const onWSMessage = async (msgData) => {
   // 1. 过滤空值与心跳等非对象类型（如格式 1 'pong'），严防误入普通消息渲染分支
   if (!msgData || typeof msgData !== 'object' || msgData.messageType == '-1') return;
+// 拦截服务端错误响应（如插件不可用），禁止进入聊天流，改为 Toast 提示
+  if (isPluginUnavailablePayload(msgData)) {
+    const activeSidForError = activeSession.value ? String(activeSession.value.id) : null;
+    if (activeSidForError) {
+      const restoredText = await removePluginUnavailableSentMessages(activeSidForError);
+      if (restoredText) {
+        messageText.value = restoredText;
+      }
+    }
+    ElMessageBox.alert(`${PLUGIN_UNAVAILABLE_TOAST_MESSAGE} ${msgData.msg},会话暂无法显示` , '提示', {
+      type: 'warning',
+      confirmButtonText: '我知道了',
+      showClose: false,
+      closeOnClickModal: false,
+      closeOnPressEscape: false
+    }).then(() => {
+      handleRefresh();
+    }).catch(() => {});
+    return;
+    /*
+    
+    if (activeSidForError) {
+      let restoredText = '';
+      
+      // 1. 找出当前处于 pending 发送状态的消息原文并准备恢复
+      const pendingMessages = messages.value.filter(m => m.sendPending && !m.sendFailed);
+      const pendingMsg = pendingMessages[pendingMessages.length - 1];
+      if (pendingMsg) {
+        restoredText = String(pendingMsg.content || pendingMsg.originalContent || '');
+      }
+
+      // 2. 彻底从渲染的聊天流中将该发送中的临时消息过滤掉（彻底不进入/不留在聊天流）
+      messages.value = messages.value.filter(m => !m.sendPending);
+
+      // 3. 恢复输入框内的文字，保留用户刚才发送的内容
+      if (restoredText) {
+        messageText.value = restoredText;
+      }
+      
+      // 4. 同步更新本地缓存 IndexedDB，把发送中的废弃消息清除
+      await idbReplaceSessionMessages(activeSidForError, messages.value);
+      syncSessionFailedState(activeSidForError, messages.value);
+      
+      // 5. 清理对应的超时定时器与 FIFO 队列，防止后续匹配错乱
+      pendingMessages.forEach((msg) => {
+        if (!msg?.contextId) return;
+        removePendingSentContext(msg.contextId);
+        clearSendPendingState(msg.contextId);
+      });
+    }
+    
+    // 6. 瞬间弹出带有警告图标的轻提示（Toast），不进入聊天流
+    ElMessage({
+      message: PLUGIN_UNAVAILABLE_TOAST_MESSAGE,
+      type: 'warning',
+      duration: 2000 // 提示持续时间
+    });
+    return;
+    */
+  }
 
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
   const action = msgData.action;
@@ -2171,6 +2371,14 @@ const onWSMessage = async (msgData) => {
     }
 
     case 'VISITOR_ONLINE':
+      updateActiveVisitorServiceStatus(msgData);
+      await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      break;
+
+    case 'VISITOR_OFFLINE':
+      updateActiveVisitorServiceStatus(msgData);
+      break;
+
     case 'SESSION_TAKEN':
       // 进线 与 客服接线（重新加载会话列表）
       await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
@@ -2201,21 +2409,30 @@ const onWSMessage = async (msgData) => {
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
       
+      const incomingPluginId = getMessagePluginId(msgData);
+      const currentPluginMessage = isCurrentPluginMessage(incomingPluginId);
+      
       const sessionPatch = {
         lastContent: realMsg.content,
         lastTime: realMsg.createTime,
         lastMessageType: realMsg.messageType
       };
-      if (!selfMessage && incomingSid !== activeSid) {
+      const shouldAddUnread = !selfMessage && incomingSid !== activeSid;
+      if (shouldAddUnread && currentPluginMessage) {
         const currentSession = sessions.value.find(s => String(s.id) === incomingSid);
         sessionPatch.user2Unread = Number(currentSession?.user2Unread || 0) + 1;
       }
-      const sessionUpdated = moveSessionToFrontWithPatch(incomingSid, sessionPatch);
-      if (!sessionUpdated) {
+      const sessionUpdated = currentPluginMessage
+        ? moveSessionToFrontWithPatch(incomingSid, sessionPatch, incomingPluginId || activePluginId.value)
+        : false;
+      if (!currentPluginMessage && shouldAddUnread) {
+        adjustPluginUnreadCount(incomingPluginId, 1);
+      }
+      if (currentPluginMessage && !sessionUpdated) {
         await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
       }
 
-      if (activeSid && incomingSid === activeSid) {
+      if (currentPluginMessage && activeSid && incomingSid === activeSid) {
         clearTypingPreview(activeSid);
 
         const incomingMessageKey = getIncomingMessageKey(realMsg, incomingSid || activeSid);
@@ -2289,7 +2506,7 @@ const onWSMessage = async (msgData) => {
         } finally {
           if (incomingMessageKey) processingIncomingMessageKeys.delete(incomingMessageKey);
         }
-      } else if (selfMessage && incomingSid) {
+      } else if (currentPluginMessage && selfMessage && incomingSid) {
         await confirmCachedMessageFromServerMessage(realMsg, incomingSid);
       }
       break;
@@ -2325,9 +2542,21 @@ const initWebSocket = () => {
   }
   ws.value.onmessage = (e) => {
     if (ws.value !== socket) return;
-    const fullRes = JSON.parse(e.data);
+    let fullRes;
+    try {
+      fullRes = JSON.parse(e.data);
+    } catch (error) {
+      console.warn('parse websocket message failed:', error);
+      return;
+    }
     if (isHeartbeatMessage(fullRes) || isHeartbeatMessage(fullRes.data)) {
       markHeartbeatAlive();
+      return;
+    }
+    const pluginUnavailablePayload = getPluginUnavailablePayload(fullRes);
+    if (pluginUnavailablePayload) {
+      markHeartbeatAlive();
+      void onWSMessage(pluginUnavailablePayload);
       return;
     }
     markHeartbeatAlive();
@@ -2349,88 +2578,106 @@ const closeWebSocket = () => {
 };
 
 const sendTextMessage = async () => {
-  if (translatingInput.value) return;
+  if (translatingInput.value || isSendingLock.value) return; // 如果正在翻译或正在发送锁定时，直接拦截
   if (!messageText.value.trim()) return;
+  if (wsStatus.value !== 'connected') {
+    ElMessage.warning('当前网络连接异常，正在自动重连');
+    return;
+  }
 
   const fyType = normalizeFyType(translateSettingForm.fyType);
   const content = messageText.value.trim();
   const sessionKey = currentTranslateSessionKey.value;
 
-  if (isTranslateSkippableText(content)) {
-    sendMsg(content, '0');
-    messageText.value = '';
-    resetPendingTranslation();
-    resetTranslatePanels();
-    return;
-  }
+  // 开启发送锁，防止多次回车并发进入
+  isSendingLock.value = true;
 
-  if (fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
-    if (fyType === Chat365FyType.NONE_CHECK_CN && getSendBlockChinese() && hasChinese(content)) {
-      ElMessage.warning('禁止发送中文，请到翻译设置调整');
-      return;
-    }
-    sendMsg(content, '0');
-    messageText.value = '';
-    resetTranslatePanels();
-    return;
-  }
-
-  if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
-    if (normalPreviewText.value.trim()) {
-      sendFromNormalPreviewPanel();
-      return;
-    }
-    await refreshTranslatePanelsForInput();
-    if (normalPreviewText.value.trim()) {
-      sendFromNormalPreviewPanel();
-    }
-    return;
-  }
-
-  if (fyType === Chat365FyType.AI_POLISH) {
-    if (aiPolishVisible.value && aiPolishOptions.value.length) {
-      sendFromAiPolishPanel(aiPolishSelectedIndex.value);
-      return;
-    }
-    await refreshTranslatePanelsForInput();
-    return;
-  }
-
-  if (!sessionKey) {
-    ElMessage.warning('请先选择会话');
-    return;
-  }
-
-  translatingInput.value = true;
   try {
-    const originalText = content;
-    let translatedText = '';
-    if (fyType === Chat365FyType.AI_DIRECT || fyType === Chat365FyType.AI_PREVIEW) {
-      translatedText = await invokeAiTranslateSimple({
-        sessionKey,
-        content: originalText,
-        history: buildTalknowHistory(3),
-      });
-    } else {
-      translatedText = await invokeNormalTranslate({
-        sessionKey,
-        content: originalText,
-        fyType,
-      });
+    if (isTranslateSkippableText(content)) {
+      sendMsg(content, '0');
+      messageText.value = '';
+      resetPendingTranslation();
+      resetTranslatePanels();
+      return;
     }
-    if (!translatedText) return;
-    if (!validateTranslatedBeforeSend(translatedText)) return;
-    sendMsg(translatedText, '0', {
-      originalContent: originalText,
-      translatedContent: translatedText,
-    });
-    messageText.value = '';
-    resetPendingTranslation();
-    resetTranslatePanels();
-  } catch (error) {
-    ElMessage.warning(error?.message || '翻译失败');
+
+    if (fyType === Chat365FyType.NONE || fyType === Chat365FyType.NONE_CHECK_CN) {
+      if (fyType === Chat365FyType.NONE_CHECK_CN && getSendBlockChinese() && hasChinese(content)) {
+        ElMessage.warning('禁止发送中文，请到翻译设置调整');
+        return;
+      }
+      sendMsg(content, '0');
+      messageText.value = '';
+      resetTranslatePanels();
+      return;
+    }
+
+    if (fyType === Chat365FyType.NORMAL_PREVIEW || fyType === Chat365FyType.AI_PREVIEW) {
+      clearPreviewTranslateTimer();
+      const previewSource = normalPreviewSourceText.value.trim();
+      if (
+        normalPreviewVisible.value &&
+        normalPreviewText.value.trim() &&
+        previewSource &&
+        content === previewSource
+      ) {
+        sendFromNormalPreviewPanel();
+        return;
+      }
+      await refreshTranslatePanelsForInput();
+      return;
+    }
+
+    if (fyType === Chat365FyType.AI_POLISH) {
+      if (aiPolishVisible.value && aiPolishOptions.value.length) {
+        sendFromAiPolishPanel(aiPolishSelectedIndex.value);
+        return;
+      }
+      await refreshTranslatePanelsForInput();
+      return;
+    }
+
+    if (!sessionKey) {
+      ElMessage.warning('请先选择会话');
+      return;
+    }
+
+    translatingInput.value = true;
+    try {
+      const originalText = content;
+      let translatedText = '';
+      if (fyType === Chat365FyType.AI_DIRECT || fyType === Chat365FyType.AI_PREVIEW) {
+        translatedText = await invokeAiTranslateSimple({
+          sessionKey,
+          content: originalText,
+          history: buildTalknowHistory(3),
+        });
+      } else {
+        translatedText = await invokeNormalTranslate({
+          sessionKey,
+          content: originalText,
+          fyType,
+        });
+      }
+      if (!translatedText) return;
+      if (!validateTranslatedBeforeSend(translatedText)) return;
+      sendMsg(translatedText, '0', {
+        originalContent: originalText,
+        translatedContent: translatedText,
+      });
+      messageText.value = '';
+      resetPendingTranslation();
+      resetTranslatePanels();
+    } catch (error) {
+      ElMessage.warning(error?.message || '翻译失败');
+    } finally {
+      translatingInput.value = false;
+    }
   } finally {
-    translatingInput.value = false;
+    // 解锁延迟一点点（比如200毫秒），彻底过滤掉震荡回车
+    setTimeout(() => {
+      isSendingLock.value = false;
+    }, 200);
   }
 };
 
@@ -2613,7 +2860,7 @@ const imContext = {
     messages, pagination, userInfo, typingPreview, previewTranslatedText,
     isEditingPreview, uploadingImage, messageText, translatingInput,
     failedSessionIds,
-    wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
+    wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
     remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers,
     normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
     aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines

@@ -28,7 +28,10 @@ const {
   buildSessionPageScript,
   bindSessionPageScripts,
   mountMinimalSessionUserAgent,
+  ensureCleanAppUserAgentFallback,
 } = require('../../utils/userAgentWorkerPreload');
+const { bindSessionWindowOpenHandler } = require('./session-window-open');
+const { enqueueSessionNetworkLog } = require('../../utils/network-error-log');
 
 // 清理旧代理认证监听，避免多次保存/刷新后 login handler 叠加。by 20260713
 function clearProxyAuthHandler(webContents) {
@@ -102,6 +105,13 @@ async function applyProxySettings(webContents, config, Log) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
     await setSessionProxy(webContents, { proxyRules: '', mode: 'system' }, Log, '代理设置已删除');
+    webContents.__chat365AppliedProxyRuntime = {
+      routeMode: 'system',
+      systemProxyNodeUrl: '',
+      gostLocalUrl: '',
+      appliedProxyRules: 'system',
+      appliedAt: new Date().toISOString(),
+    };
     return;
   }
 
@@ -115,6 +125,13 @@ async function applyProxySettings(webContents, config, Log) {
       gost_stopGostProxyChain(webContents._twoLevelProxyCtx);
     }
     Log.info('配置代理：direct://');
+    webContents.__chat365AppliedProxyRuntime = {
+      routeMode: 'direct',
+      systemProxyNodeUrl: '',
+      gostLocalUrl: '',
+      appliedProxyRules: 'direct://',
+      appliedAt: new Date().toISOString(),
+    };
     await setSessionProxy(webContents, { proxyRules: 'direct://' }, Log, '代理设置为: direct://');
     return;
   }
@@ -172,6 +189,13 @@ async function applyProxySettings(webContents, config, Log) {
         ? `会话代理已启用 gost 二级链路: 系统代理 -> 会话代理 (${appliedProxyRules})`
         : `会话代理已启用 gost 链路: 会话代理 (${appliedProxyRules})`
     );
+    webContents.__chat365AppliedProxyRuntime = {
+      routeMode: systemProxyNodeUrl ? 'gost:system->session' : 'gost:session',
+      systemProxyNodeUrl: String(systemProxyNodeUrl || ''),
+      gostLocalUrl: String(localProxyUrl || ''),
+      appliedProxyRules,
+      appliedAt: new Date().toISOString(),
+    };
     await setSessionProxy(webContents, { proxyRules: appliedProxyRules }, Log, `代理设置为 gost: ${appliedProxyRules}`);
   } catch (error) {
     // 启用会话代理时不允许回退为 Electron 直连/一级代理，确保流量始终遵循会话代理设置。by 20260715
@@ -313,8 +337,20 @@ function bindSessionNetworkErrorPage(view, cardId) {
   wc.__chat365HasStablePage = false; // 标记当前是否有稳定可用页面，避免“重试失败”时误判保留旧页
   wc.__chat365MainFrameLoadFailed = false; // 主导航失败时不能把自动重连计数误清零。by 20260714
   wc.__chat365ManualRetryInProgress = false; // 手动重试失败后禁止再次自动重连。by 20260714
-  const showNetworkErrorPage = (failedUrl = '') => {//当发生网络错误或 webContents 导航到 chrome-error:// 页面时，此函数会被调用，以加载一个自定义的错误页面
+  const showNetworkErrorPage = (failedUrl = '', logOptions = {}) => {//当发生网络错误或 webContents 导航到 chrome-error:// 页面时，此函数会被调用，以加载一个自定义的错误页面
     if (wc.isDestroyed()) return;
+    enqueueSessionNetworkLog({
+      code: 'SHOW_NETWORK_ERROR_PAGE',
+      content: '会话进入网络异常页',
+      webContents: wc,
+      view,
+      cardId,
+      failedUrl,
+      event: 'show_network_error_page',
+      errorCode: logOptions.errorCode,
+      errorDescription: logOptions.errorDescription,
+      extra: logOptions.extra,
+    });
     // 统一加载自定义网络异常页，避免停在 chrome-error://chromewebdata/ 空白页
     loadNetworkErrorPage(wc, {
       retryUrl: failedUrl || view.__chat365_platform_url || wc.__chat365LastGoodUrl,
@@ -341,6 +377,15 @@ function bindSessionNetworkErrorPage(view, cardId) {
       })
       .catch((error) => {
         Log.warn(`[网络恢复重试] cardId=${cardId} 失败: ${error.message}`);
+        enqueueSessionNetworkLog({
+          code: 'NETWORK_RECOVERY_RETRY_FAILED',
+          content: error && error.message ? error.message : String(error),
+          webContents: wc,
+          view,
+          cardId,
+          failedUrl: targetUrl,
+          event: 'network_recovery_retry_failed',
+        });
         if (!wc.isDestroyed()) showNetworkErrorPage(targetUrl);
       })
       .finally(() => {
@@ -377,6 +422,17 @@ function bindSessionNetworkErrorPage(view, cardId) {
   wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {//它根据错误码、URL 等条件判断是否显示自定义网络错误页面，并尝试避免覆盖已有的可用页面。
     if (isMainFrame === false || errorCode === -3 || wc.isDestroyed()) return;
     wc.__chat365MainFrameLoadFailed = true;
+    enqueueSessionNetworkLog({
+      code: `MAIN_FRAME_FAIL_${String(errorCode)}`,
+      content: String(errorDescription || 'did-fail-load'),
+      webContents: wc,
+      view,
+      cardId,
+      errorCode,
+      errorDescription,
+      failedUrl: validatedURL,
+      event: 'did-fail-load',
+    });
     const validated = String(validatedURL || '');
     if (validated.startsWith('data:text/html')) return;
     // 已在正常 http(s) 页面上（含加载到一半仍停留该 URL）：勿用错误页覆盖
@@ -385,7 +441,7 @@ function bindSessionNetworkErrorPage(view, cardId) {
     const hasRetainedUsablePage = isUsableSessionPageUrl(currentUrl) && currentUrl !== validated && wc.__chat365HasStablePage;
     if (hasRetainedUsablePage) return;
     const failedUrl = validated.startsWith('chrome-error://') ? '' : validatedURL;
-    showNetworkErrorPage(failedUrl);
+    showNetworkErrorPage(failedUrl, { errorCode, errorDescription });
   });
 }
 
@@ -425,10 +481,21 @@ function createWebView(cardId, platform, platformUrl) {
   view.__chat365_cardId = safeCardId;
   view.__chat365_platform = safePlatform;
   view.__chat365_platform_url = safePlatformUrl;
+  // 创建即刻挂原生兼容 UA（去 Electron/、留 Chat365），避免首屏请求仍带 Electron/
+  try {
+    const bootUa = ensureCleanAppUserAgentFallback('');
+    if (view.webContents?.session) {
+      view.webContents.session.setUserAgent(bootUa);
+    }
+    view.webContents.setUserAgent(bootUa);
+  } catch (error) {
+    Log.warn('[UA] createWebView boot UA failed:', error?.message || error);
+  }
   // 非 destroyView 路径导致 WebContents 销毁时，同样释放该会话的 gost 子进程。by 20260715
   const sessionWebContents = view.webContents;
   sessionWebContents.once('destroyed', () => stopWebContentsGostProxy(sessionWebContents));
   bindSessionNetworkErrorPage(view, safeCardId);//处理可能导致空白页面的网络错误的核心区域
+  bindSessionWindowOpenHandler(view, { Log });
   if (safePlatform && safePlatform.toLowerCase() == 'browser') {
     bindSessionContextMenu(view);
   }
@@ -617,39 +684,18 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
   // 缓存当前已读取的代理配置，网络异常页触发“网络恢复重试”时无需销毁会话即可重新应用。by 20260715
   view.webContents.__chat365AppliedProxyConfig = config;
   /*
-    1. 不显示设置ua，whatsapp会提醒【版本太低】
-    2. 设置ua（不管有没有含worker），google会提醒【浏览器不安全】
-    3. 设置高级ua(worker)，tiktok【登录有异常】，提示：webapp-desktop.ffd98fe6.js:1 Login: account-api error: [7] 访问太频繁。
+    1. WhatsApp：UA 不能含 Chat365/x.x（会被当成浏览器版本 2.x → 提示需 Chrome 100+），用纯 Chrome + 内核版本
+    2. Google：UA 需保留 Chat365/x.x 应用标识，否则易提示「浏览器不安全」
+    3. 设置高级 ua(worker)，tiktok【登录有异常】…
   */
-  if (isGooglePlatformUrl(platformUrl)) {// google 校验非常严格，会提醒浏览器不安全，因此不设置 UA
-    Log.info('[UA] Google 平台，跳过 UA 修改:', cardId, platformUrl);
-  } else if (true) {// 常规修改 UA（不含 worker preload）
-    const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig);
-    Log.info('[UA] 最小配置（真实 Chromium）:', cardId, platformUrl, minimalUa);
-  } else {
-    const { ua: resolvedUserAgent, source: uaSource, locale } = applySessionUserAgent(
-      view.webContents,
-      dbConfig,
-      cardId
-    );
-    Log.info(
-      uaSource === 'db' ? '[UA] 使用 DB 配置:' : '[UA] 使用缺省配置:',
-      cardId,
-      platformUrl,
-      resolvedUserAgent,
-      `[语言] ${locale.preset || locale.acceptLanguages}`
-    );
-
-    const pageScript = buildSessionPageScript(
-      resolvedUserAgent,
-      config.fingerprintSwitch ? FingerprintProfile.generateInjectionScript(config) : '',
-      locale
-    );
-    bindSessionPageScripts(view, pageScript, Log, config.fingerprintSwitch ? 'UA/指纹' : 'UA');
-    if (config.fingerprintSwitch) {
-      Log.info('会话指纹保护已启用');
-    }
-  }
+  const preferAppToken = isGooglePlatformUrl(platformUrl);
+  const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig, cardId, { preferAppToken });
+  Log.info(
+    preferAppToken ? '[UA] Google 平台（含 Chat365）:' : '[UA] 纯 Chrome（内核版本）:',
+    cardId,
+    platformUrl,
+    minimalUa
+  );
   await applySessionProxyConfig(view.webContents, config, Log);
 
   if (config.cookie) {

@@ -4,7 +4,8 @@
       <div class="chat-header">
         <div class="header-user">
           <span class="title">正在与 {{activeSession.remark ? activeSession.remark:activeSession.user1Id }} 对话</span>
-          <span v-if="activeSession.user2Id" class="sub-title">已接线</span>
+          <span v-if="visitorServiceStatus === 'disconnected' || !activeSession.online" class="sub-title offline">已离线</span>
+          <span v-else-if="activeSession.user2Id" class="sub-title">已接线</span>
           <span v-else class="sub-title wait">等待接线...</span>
         </div>
         <div class="header-ops">
@@ -417,10 +418,10 @@
           </div>
         </div>
         <div class="footer-bottom">
-          <span class="status-indicator" :class="wsStatus">{{
-              wsStatus === 'connected' ? '服务已连接' : '重连中...'
+          <span class="status-indicator" :class="serviceConnectionStatus" :title="serviceConnectionTooltip">{{
+              serviceConnectionText
             }}</span>
-          <el-button type="primary" size="large" :disabled="translatingInput || !messageText.trim()" @click="sendTextMessage">发送
+          <el-button type="primary" size="large" :disabled="sendButtonDisabled" :title="sendButtonTitle" @click="sendTextMessage">发送
             (Enter)
           </el-button>
         </div>
@@ -505,9 +506,29 @@ const {
   isEditingPreview, uploadingImage, messageText, translatingInput,
   normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
   aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines,
-  wsStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
+  wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
   remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers
 } = toRefs(ctx.state);
+const isSystemReconnecting = computed(() => wsStatus.value !== 'connected');
+const serviceConnectionStatus = computed(() => {
+  if (isSystemReconnecting.value) return 'reconnecting';
+  if (visitorServiceStatus.value === 'disconnected' || activeSession.value?.online === false) return 'visitor-offline';
+  return 'visitor-online';
+});
+const serviceConnectionText = computed(() => {
+  if (serviceConnectionStatus.value === 'reconnecting') return '系统重连中';
+  if (serviceConnectionStatus.value === 'visitor-offline') return '访客已离线';
+  return '访客在线';
+});
+const serviceConnectionTooltip = computed(() => {
+  if (serviceConnectionStatus.value === 'reconnecting') return '当前网络连接异常，正在自动重连';
+  if (serviceConnectionStatus.value === 'visitor-offline') return '插件端已断开连接，等待重新上线后可继续发送';
+  return '访客当前在线';
+});
+const sendButtonDisabled = computed(() => translatingInput.value || !messageText.value.trim() || isSystemReconnecting.value);
+const sendButtonTitle = computed(() => (
+  isSystemReconnecting.value ? '当前网络连接异常，正在自动重连' : ''
+));
 
 // Extract methods directly
 const {
@@ -1126,6 +1147,10 @@ onBeforeUnmount(() => {
 
 .im-main .chat-header .header-user .sub-title.wait {
   color: #e6a23c;
+}
+
+.im-main .chat-header .header-user .sub-title.offline {
+  color: #f56c6c;
 }
 
 .im-main .chat-header .header-ops {
@@ -2020,18 +2045,63 @@ onBeforeUnmount(() => {
 }
 
 .im-main .chat-footer .footer-bottom .status-indicator {
-  font-size: 11px;
-  color: #909399;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: #606266;
+  background: #f4f6f8;
+  border: 1px solid #e8ebef;
 }
 
-.im-main .chat-footer .footer-bottom .status-indicator.connected::before {
-  content: '● ';
-  color: #67c23a;
+.im-main .chat-footer .footer-bottom .status-indicator.visitor-online::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.14);
 }
 
-.im-main .chat-footer .footer-bottom .status-indicator.disconnected::before {
-  content: '○ ';
-  color: #f56c6c;
+.im-main .chat-footer .footer-bottom .status-indicator.visitor-offline::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f56c6c;
+  box-shadow: 0 0 0 3px rgba(245, 108, 108, 0.14);
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator.reconnecting::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e6a23c;
+  box-shadow: 0 0 0 3px rgba(230, 162, 60, 0.16);
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator.visitor-online {
+  color: #248a4f;
+  background: #f0f9eb;
+  border-color: #d8f0ce;
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator.visitor-offline {
+  color: #c45656;
+  background: #fef0f0;
+  border-color: #f8d8d8;
+}
+
+.im-main .chat-footer .footer-bottom .status-indicator.reconnecting {
+  color: #9a6700;
+  background: #fff7e8;
+  border-color: #f3dfb8;
 }
 
 .im-main .chat-empty {
