@@ -2,7 +2,6 @@
 
 const http = require('http');
 const https = require('https');
-const net = require('net');
 const { classifyProbeError } = require('./errorClassify');
 
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -36,49 +35,6 @@ async function withEnvProxyDisabled(fn) {
     if (prevNoProxyL == null) delete process.env.no_proxy;
     else process.env.no_proxy = prevNoProxyL;
   }
-}
-
-/** TCP 探测主机端口是否可达（不经 HTTP 系统代理） */
-function tcpConnectProbe(host, port, timeoutMs = DEFAULT_TIMEOUT_MS) {
-  const h = String(host || '').trim();
-  const p = parseInt(String(port || '').trim(), 10);
-  const startedAt = Date.now();
-  if (!h || Number.isNaN(p)) {
-    return Promise.resolve({
-      ok: false,
-      elapsedMs: 0,
-      error: '主机或端口无效',
-      errorKind: 'connect',
-    });
-  }
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: h, port: p });
-    let settled = false;
-    const done = (result) => {
-      if (settled) return;
-      settled = true;
-      try { socket.destroy(); } catch (_) {}
-      resolve({ ...result, elapsedMs: Date.now() - startedAt, host: h, port: p });
-    };
-    socket.setTimeout(Math.max(500, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-    socket.once('connect', () => done({ ok: true }));
-    socket.once('timeout', () => {
-      const err = new Error('timeout');
-      err.code = 'ETIMEDOUT';
-      const d = classifyProbeError(err);
-      done({ ok: false, error: 'TCP 连接超时', errorKind: d.kind, errorTitle: d.title, errorHint: d.hint });
-    });
-    socket.once('error', (error) => {
-      const d = classifyProbeError(error);
-      done({
-        ok: false,
-        error: error.message || String(error),
-        errorKind: d.kind,
-        errorTitle: d.title,
-        errorHint: d.hint,
-      });
-    });
-  });
 }
 
 /**
@@ -250,7 +206,6 @@ function requestWithAgent(url, method, timeoutMs, agent, extraOpts = {}) {
 module.exports = {
   probeUrl,
   probeOnce,
-  tcpConnectProbe,
   withEnvProxyDisabled,
   DEFAULT_TIMEOUT_MS,
 };

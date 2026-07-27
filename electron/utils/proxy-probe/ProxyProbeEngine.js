@@ -9,14 +9,14 @@ const {
   gost_toElectronProxyRulesFromUrl,
 } = require('../TwoLevelProxyChain');
 const { getPlatformUrl, DEFAULT_PLATFORMS } = require('../../service/window-support/platforms');
-const { tcpConnectProbe, DEFAULT_TIMEOUT_MS } = require('./probeHttp');
+const { classifyProbeError } = require('./errorClassify');
+const { DEFAULT_TIMEOUT_MS } = require('./probeHttp');
 const {
   probePublicAnyElectron,
   probeTargetWithRetriesElectron,
   toProxyRulesFromNodeUrl,
   sleep,
 } = require('./probeElectron');
-const { classifyProbeError } = require('./errorClassify');
 
 const PUBLIC_PROBE_URLS = [
   'https://www.baidu.com',
@@ -145,7 +145,7 @@ async function runProxyNetCheck(args = {}, onProgress) {
     : '';
 
   const steps = [
-    createStep('env.system', '检测系统代理环境', 'env'),
+    createStep('env.system', '', 'env'),
     createStep('local.direct', '本地直连公网', 'local'),
     createStep('proxy.auth', 'TCP直连代理IP:端口', 'lineA'),
     createStep('A.public', '直通代理 · 公网（gost）', 'lineA'),

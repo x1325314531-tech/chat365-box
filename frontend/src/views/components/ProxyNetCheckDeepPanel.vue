@@ -19,9 +19,9 @@
     <div v-if="showDeepCheck && hasContent" class="proxy-net-check__panel">
       <!-- 标题 + 基本信息 -->
       <div class="probe-head">
-        <div class="probe-head__title">检测系统代理环境</div>
+        <div class="probe-head__title"> 代理网络深度检测 </div>
         <div class="probe-head__desc">
-          左列 = 直通代理（gost 只走配置代理）；右列 = 系统代理再转配置代理。两列同时检测、互不干扰。
+ 
         </div>
         <div class="probe-head__info">
           <div class="info-row" v-if="proxyLabel">
@@ -36,12 +36,6 @@
             <span class="info-k">系统代理</span>
             <span class="info-v" :title="systemProxyUrl || ''">
               {{ systemProxyUrl || (started ? '未检测到' : '—') }}
-            </span>
-          </div>
-          <div class="info-row" v-if="authStep && authStep.status !== 'pending'">
-            <span class="info-k">TCP直连</span>
-            <span class="info-v" :class="`tone-${authStep.status}`">
-              {{ authBrief }}
             </span>
           </div>
         </div>
@@ -142,18 +136,6 @@ const stepMap = computed(() => {
   return map;
 });
 
-const authStep = computed(() => stepMap.value['proxy.auth'] || null);
-
-const authBrief = computed(() => {
-  const s = authStep.value;
-  if (!s) return '—';
-  if (s.status === 'success') return '代理IP:端口 TCP 可达（可能含TUN路由）';
-  if (s.status === 'running') return '检测中…';
-  if (s.status === 'skipped') return '已跳过';
-  if (s.status === 'failed') return shorten(s.detail || 'TCP 不可达', 44);
-  return '—';
-});
-
 const leftCells = computed(() => [
   toCell('L1', 'local.direct', '1', '公网检测（无配置代理）'),
   toCell('L2', 'A.public', '2', 'gost→配置代理 + 公网'),
@@ -161,7 +143,7 @@ const leftCells = computed(() => [
 ]);
 
 const rightCells = computed(() => [
-  toCell('R1', 'B.system', '1', '公网检测（仅系统代理）'),
+  toCell('R1', 'B.system', '1', '公网检测（仅系统代理,无配置代理）'),
   toCell('R2', 'B.public', '2', 'gost→系统代理→配置代理 + 公网'),
   toCell('R3', 'B.target', '3', 'gost→系统代理→配置代理 + 平台网址'),
 ]);
@@ -296,12 +278,8 @@ function shortUrl(url, max = 42) {
 .info-v {
   color: #243b2e;
   word-break: break-all;
+  text-align: left;
 }
-
-.info-v.tone-success { color: #2d6a4f; }
-.info-v.tone-failed { color: #b91c1c; }
-.info-v.tone-running { color: #1d4ed8; }
-.info-v.tone-skipped { color: #8a93a0; }
 
 .probe-matrix {
   display: flex;
