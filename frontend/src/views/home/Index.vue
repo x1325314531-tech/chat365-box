@@ -95,7 +95,6 @@ import facebookIcon from '@/assets/svgs/facebook.svg';
 import zaloIcon from '@/assets/svgs/zalo.svg';
 import telegramIcon from '@/assets/svgs/telegram.svg';
 import xIcon from '@/assets/svgs/x.svg';
-import telegramKIcon from '@/assets/svgs/telegramK.svg';
 import tiktokIcon from '@/assets/svgs/tiktok.svg';
 import browserIcon from '@/assets/svgs/platform.svg';
 import talkNowIcon from  '@/assets/svgs/talknow.svg';
@@ -108,6 +107,8 @@ import { ElMessageBox } from 'element-plus';
 import {
   loadPlatformMenuSettings,
   subscribePlatformMenuSettingsChange,
+  resolvePlatformMenuIdByPath,
+  isSessionPlatformPagePath,
 } from '@/utils/platformMenuSettings';
 import {
   getPlatformHasUnread,
@@ -131,20 +132,20 @@ const ipcApiRoute = {
 };
 
 const homeMenuItem = { id: 'home', name: 'Home', icon: homeIcon, path: '/home', hasUnread: false };
-const platformMenuMetaMap = {
-  liveChat: { icon: talkNowIcon, isPlatformTarget: false },
-  whatsApp: { icon: whatsappIcon, isPlatformTarget: true },
-  telegram: { icon: telegramIcon, isPlatformTarget: true },
-  faceBook: { icon: facebookIcon, isPlatformTarget: true },
-  x: { icon: xIcon, isPlatformTarget: true },
-  tikTok: { icon: tiktokIcon, isPlatformTarget: true },
-  messenger: { icon: messengerIcon, isPlatformTarget: true },
-  instagram: { icon: instagram, isPlatformTarget: true },
-  zalo: { icon: zaloIcon, isPlatformTarget: true },
-  line: { icon: lineIcon, isPlatformTarget: true, isBeta: false },
-  browser: { icon: browserIcon, isPlatformTarget: true, isBeta: false },
+/** 仅放图标；平台列表 / isPlatformTarget 以 platformMenuSettings 为准 */
+const platformMenuIconMap = {
+  liveChat: talkNowIcon,
+  whatsApp: whatsappIcon,
+  telegram: telegramIcon,
+  faceBook: facebookIcon,
+  x: xIcon,
+  tikTok: tiktokIcon,
+  messenger: messengerIcon,
+  instagram: instagram,
+  zalo: zaloIcon,
+  line: lineIcon,
+  browser: browserIcon,
 };
-const platformRouteIds = Object.keys(platformMenuMetaMap).filter(id => platformMenuMetaMap[id].isPlatformTarget);
 const menuItems = ref([]);
 
 function applyPlatformMenuSettings(settings = loadPlatformMenuSettings()) {
@@ -157,14 +158,14 @@ function applyPlatformMenuSettings(settings = loadPlatformMenuSettings()) {
   settings
     .filter(item => item.visible)
     .forEach(item => {
-      const meta = platformMenuMetaMap[item.id];
-      if (!meta) return;
+      const icon = platformMenuIconMap[item.id];
+      if (!icon) return;
       nextMenuItems.push({
         ...item,
-        icon: meta.icon,
+        icon,
         hasUnread: hasUnreadMap[item.id] ?? prevHasUnreadMap.get(item.id) ?? false,
-        isBeta: meta.isBeta,
-        isPlatformTarget: meta.isPlatformTarget,
+        isBeta: !!item.isBeta,
+        isPlatformTarget: !!item.isPlatformTarget,
       });
     });
 
@@ -190,31 +191,17 @@ const runningSessionsCount = ref(0);
 let unsubscribePlatformMenuSettings = null;
 let unsubscribePlatformUnread = null;
 
-// 根据当前路由更新激活菜单
+// 根据当前路由更新激活菜单（path → id 与菜单配置对齐）
 const updateActiveMenu = () => {
-  const path = route.path;
-  if (path === '/home' || path === '/home/') activeMenu.value = 'home'; 
-  else if (path.includes('livechat')) activeMenu.value = 'liveChat';
-  else if (path.includes('whatsapp')) activeMenu.value = 'whatsApp';
-  else if (path.includes('facebook')) activeMenu.value = 'faceBook';
-  else if (path.match(/\/home\/x(\/|$)/)) activeMenu.value = 'x';
-  else if(path.includes('zalo')) activeMenu.value = 'zalo';
-  else if (path.includes('telegramK')) activeMenu.value = 'telegramK';
-  else if (path.includes('telegram')) activeMenu.value = 'telegram';
-  else if (path.includes('tiktok')) activeMenu.value = 'tikTok';
-  else if (path.includes('messenger')) activeMenu.value = 'messenger';
-  else if (path.includes('instagram')) activeMenu.value = 'instagram';
-  else if (path.includes('line')) activeMenu.value = 'line';
-  else if (path.includes('browser')) activeMenu.value = 'browser';
-  else activeMenu.value = '';
+  activeMenu.value = resolvePlatformMenuIdByPath(route.path) || '';
 };
 
 // 监听路由变化
 watch(() => route.path, () => {
   updateActiveMenu();
-  
-  // 如果当前不是平台页面（是 Home、Settings 或 FansList 等），则隐藏 Web 视图
-  const isPlatformPage = platformRouteIds.includes(activeMenu.value);
+
+  // 是否会话平台页：与 SessionSettings 同一判断，不再经 activeMenu 间接推断
+  const isPlatformPage = isSessionPlatformPagePath(route.path);
   if (!isPlatformPage) {
     // 2026041315: 明确通知主进程“当前页不允许展示会话视图”，配合主进程门闩修复 Home 被 WebView 遮挡问题。
     ipc.invoke('controller.window.clearUserSessionIntent', { reason: 'leave-platform-page' });

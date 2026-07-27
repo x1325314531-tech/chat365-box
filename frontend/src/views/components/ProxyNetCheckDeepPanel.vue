@@ -1,6 +1,6 @@
 <template>
   <div class="proxy-net-check">
-    <div class="proxy-net-check__actions">
+    <div v-if="!hideActions" class="proxy-net-check__actions">
       <slot name="before-actions" />
       <!-- 深度检测暂不对外：showDeepCheck=false 时隐藏按钮与结果面板，代码保留 -->
       <el-button
@@ -117,6 +117,8 @@ const props = defineProps({
   started: { type: Boolean, default: false },
   /** 为 false 时隐藏「代理网络深度检测」按钮与结果面板（代码保留） */
   showDeepCheck: { type: Boolean, default: true },
+  /** 为 true 时不渲染本组件按钮栏（由外层独立排布按钮，避免与简易检测嵌套互相影响） */
+  hideActions: { type: Boolean, default: false },
 });
 
 defineEmits(['run']);

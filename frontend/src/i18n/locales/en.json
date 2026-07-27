@@ -315,6 +315,8 @@
       "usernamePlaceholder": "Enter username",
       "password": "Password",
       "passwordPlaceholder": "Enter password",
+      "smartFill": "Smart Fill",
+      "smartFillPlaceholder": "Paste IP info for auto detection",
       "fingerprintOverview": "Fingerprint Overview",
       "generateNew": "Generate New Fingerprint",
       "core": "Core",
