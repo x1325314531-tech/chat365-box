@@ -314,24 +314,28 @@ const handleHome = async () => {
 const handleGoBack = async () => {
   const activeCard = await getActiveCard();
   if (!activeCard) {
-    ElMessage.warning('请先在左侧选择一个浏览器会话');
+    ipc.invoke('controller.window.showDialogTip', { text: '请先在左侧选择一个浏览器会话', time: 2000 }).catch(() => {});
     return;
   }
   const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
   const res = await ipc.invoke('controller.browserCtr.goBack', { cardId });
-  if (!res?.success) ElMessage.warning(res?.msg || '无法后退');
+  if (!res?.success) {
+    ipc.invoke('controller.window.showDialogTip', { text: res?.msg || '无法后退', time: 2000 }).catch(() => {});
+  }
   setTimeout(updateNavigationState, 450);
 };
 
 const handleGoForward = async () => {
   const activeCard = await getActiveCard();
   if (!activeCard) {
-    ElMessage.warning('请先在左侧选择一个浏览器会话');
+    ipc.invoke('controller.window.showDialogTip', { text: '请先在左侧选择一个浏览器会话', time: 2000 }).catch(() => {});
     return;
   }
   const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
   const res = await ipc.invoke('controller.browserCtr.goForward', { cardId });
-  if (!res?.success) ElMessage.warning(res?.msg || '无法前进');
+  if (!res?.success) {
+    ipc.invoke('controller.window.showDialogTip', { text: res?.msg || '无法前进', time: 2000 }).catch(() => {});
+  }
   setTimeout(updateNavigationState, 450);
 };
 
