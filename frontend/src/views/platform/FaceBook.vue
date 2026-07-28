@@ -39,6 +39,8 @@
         :session-key="sessionKeyFromWebview"
         @open-drawer="handleOpenDrawer"
         @open-messenger-inbox="handleOpenMessengerInbox"
+        @go-back="handleGoBack"
+        @go-forward="handleGoForward"
       />
 
 
@@ -729,6 +731,30 @@ const handleOpenMessengerInbox = async () => {
   //await openUrlByWebContent('https://www.facebook.com/messages/t/');
   //await openUrlByJs('https://www.facebook.com/messages/t/');
   await openUrlByMerge('https://www.facebook.com/messages/t/');
+};
+
+/** 当前激活 FaceBook 会话：webContents 原生后退 */
+const handleGoBack = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning('请先在左侧选择一个 FaceBook 会话');
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  const res = await ipc.invoke('controller.browserCtr.goBack', { cardId });
+  if (!res?.success) ElMessage.warning(res?.msg || '无法后退');
+};
+
+/** 当前激活 FaceBook 会话：webContents 原生前进 */
+const handleGoForward = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ElMessage.warning('请先在左侧选择一个 FaceBook 会话');
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  const res = await ipc.invoke('controller.browserCtr.goForward', { cardId });
+  if (!res?.success) ElMessage.warning(res?.msg || '无法前进');
 };
 const openUrlByWebContent = async (url) => {
   await runOpenUrlByWebContent({
