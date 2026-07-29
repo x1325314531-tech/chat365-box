@@ -195,22 +195,13 @@ const getActiveCard = async () => {
 
 const updateNavigationState = async () => {
   if (!currentCardId.value) return;
-  const res = await jsOnActiveCard(`(() => {
-    try {
-      return {
-        status: true,
-        url: window.location.href,
-        canGoBack: window.history.length > 1,
-        canGoForward: true
-      };
-    } catch (e) {
-      return { status: false, message: e?.message || String(e) };
-    }
-  })()`, { silent: true });
-  if (!res?.status) return;
-  navState.canGoBack = !!res.canGoBack;
-  navState.canGoForward = !!res.canGoForward;
-  navState.url = String(res.url || '');
+  const res = await ipc.invoke('controller.browserCtr.navigationState', {
+    cardId: currentCardId.value,
+  });
+  if (!res?.success) return;
+  navState.canGoBack = !!res.data?.canGoBack;
+  navState.canGoForward = !!res.data?.canGoForward;
+  navState.url = String(res.data?.url || '');
 };
 
 const handleLayoutChange = (val) => {
@@ -321,28 +312,30 @@ const handleHome = async () => {
 };
 
 const handleGoBack = async () => {
-  const res = await jsOnActiveCard(`(() => {
-    try {
-      window.history.back();
-      return { status: true };
-    } catch (e) {
-      return { status: false, message: e?.message || String(e) };
-    }
-  })()`);
-  if (!res?.status) ElMessage.warning(res?.message || '无法后退');
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ipc.invoke('controller.window.showDialogTip', { text: '请先在左侧选择一个浏览器会话', time: 2000 }).catch(() => {});
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  const res = await ipc.invoke('controller.browserCtr.goBack', { cardId });
+  if (!res?.success) {
+    ipc.invoke('controller.window.showDialogTip', { text: res?.msg || '无法后退', time: 2000 }).catch(() => {});
+  }
   setTimeout(updateNavigationState, 450);
 };
 
 const handleGoForward = async () => {
-  const res = await jsOnActiveCard(`(() => {
-    try {
-      window.history.forward();
-      return { status: true };
-    } catch (e) {
-      return { status: false, message: e?.message || String(e) };
-    }
-  })()`);
-  if (!res?.status) ElMessage.warning(res?.message || '无法前进');
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ipc.invoke('controller.window.showDialogTip', { text: '请先在左侧选择一个浏览器会话', time: 2000 }).catch(() => {});
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  const res = await ipc.invoke('controller.browserCtr.goForward', { cardId });
+  if (!res?.success) {
+    ipc.invoke('controller.window.showDialogTip', { text: res?.msg || '无法前进', time: 2000 }).catch(() => {});
+  }
   setTimeout(updateNavigationState, 450);
 };
 
