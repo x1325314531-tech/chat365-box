@@ -167,7 +167,7 @@ function buildNativeCompatibleUserAgent(options = {}) {
 
   let ua = stripElectronFromUserAgent(raw);
   if (!ua) {
-    return buildDefaultDesktopUserAgent('');
+    ua = buildDefaultDesktopUserAgent('');
   }
 
   const appName = String(options.appName || 'Chat365').replace(/[^\w.-]/g, '') || 'Chat365';
@@ -180,12 +180,17 @@ function buildNativeCompatibleUserAgent(options = {}) {
   }
   if (!appVersion) appVersion = '2.3.0';
 
-  // 纯 Chrome 形态：在 Chrome/ 前插入应用标识（Google 需要；WhatsApp 不能用）
+  // 已有应用标识则先剥掉，再统一插入，避免重复/残留
+  ua = stripAppTokenBeforeChrome(ua);
+
+  // 纯 Chrome 形态：在 Chrome/ 前插入应用标识（Google Electron 弹窗需要）
   if (/AppleWebKit\/537\.36 \(KHTML, like Gecko\)\s+Chrome\//i.test(ua)) {
     ua = ua.replace(
       /(AppleWebKit\/537\.36 \(KHTML, like Gecko\))\s+(Chrome\/)/i,
       `$1 ${appName}/${appVersion} $2`
     );
+  } else if (/Chrome\//i.test(ua) && !new RegExp(`${appName}/`, 'i').test(ua)) {
+    ua = ua.replace(/Chrome\//i, `${appName}/${appVersion} Chrome/`);
   }
 
   return stripElectronFromUserAgent(ua);

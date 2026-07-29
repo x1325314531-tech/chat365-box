@@ -52,7 +52,11 @@ function registerWorkerUserAgentPreload(ses, cardId, userAgent, locale) {
   }
   const filePath = buildWorkerUserAgentPreloadFile(cardId, userAgent, locale);
   const baseId = `chat365-ua-${String(cardId || '').replace(/[^\w-]/g, '_')}`;
+  // 不要注册 type:'frame'：会覆盖主世界 navigator，与 webContents.setUserAgent
+  // / Google OAuth 弹窗冲突，易触发「This browser or app may not be secure」。
+  // 仍要 unregister 旧的 frame，避免历史会话残留。
   const workerTypes = ['frame', 'service-worker', 'shared-worker', 'worker'];
+  const enableTypes = new Set(['service-worker', 'shared-worker', 'worker']);
   for (const type of workerTypes) {
     const scriptId = `${baseId}-${type}`;
     try {
@@ -60,6 +64,7 @@ function registerWorkerUserAgentPreload(ses, cardId, userAgent, locale) {
         ses.unregisterPreloadScript(scriptId);
       }
     } catch (_) {}
+    if (!enableTypes.has(type)) continue;
     try {
       ses.registerPreloadScript({ type, id: scriptId, filePath });
     } catch (_) {}
