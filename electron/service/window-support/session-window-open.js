@@ -14,7 +14,7 @@
  */
 
 const { app } = require('electron');
-const { logger: Log } = require('ee-core/log');
+const { logger: Log } = require('ee-core/log'); 
 const {
   stripElectronFromUserAgent,
   buildChromeCompatibleUserAgent,
@@ -63,7 +63,12 @@ function isXLikeParent(view, parentWebContents) {
 }
 
 function needsGoogleUa(view, parentWebContents, url) {
-  return isGoogleAuthUrl(url) || isXLikeParent(view, parentWebContents) || isBlankUrl(url);
+  // 1) 明确 Google OAuth 域名 → 任何平台都用 Chat365
+  if (isGoogleAuthUrl(url)) return true;
+  // 2) 仅 X：about:blank 常为 Google 登录前置窗，需提前锁 UA
+  //    注意：不能对「所有平台的 blank 弹窗」锁 Chat365，否则会污染 WhatsApp 等
+  if (isXLikeParent(view, parentWebContents) && isBlankUrl(url)) return true;
+  return false;
 }
 
 function getGoogleCompatibleUa(hintUa) {
@@ -313,6 +318,9 @@ function bindSessionWindowOpenHandler(view, helpers = {}) {
 
     const childWc = childWindow?.webContents;
     if (!childWc || childWc.isDestroyed()) return;
+    // closed/destroyed 回调触发时 webContents.session 会抛出 “Object has been destroyed”，
+    // 因此在窗口仍存活时保存引用供 release 使用。
+    const childSession = childWc.session;
 
     bindGoogleUaOnWebContents(childWc);
     bindGoogleInsecureAutoRetry(childWc, LogRef);
@@ -355,7 +363,7 @@ function bindSessionWindowOpenHandler(view, helpers = {}) {
         childWc.removeListener('did-navigate', reapply);
       } catch (_) {}
       if (ownsRelease) {
-        consumePendingRelease(view, childWc.session, wc);
+        consumePendingRelease(view, childSession, wc);
         ownsRelease = false;
       }
     };
