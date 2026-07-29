@@ -131,6 +131,7 @@
            platform — 平台标识，对应 translateConfigV3_facebook
            :card-id — 左侧会话卡片 ID（非 Messenger 线程 ID），子组件 IPC 定位 WebView
            :session-key — 独立翻译配置主键（如 fb_${userId}_${chatId}）；:key 含 sessionKeyFromWebview，变化时重建子组件
+           @update:sessionKey — 子组件 props 为空时从 WebView 兜底解析成功后回写 sessionKeyFromWebview
            :target — 翻译设置顶栏 send/receive；`open-ai-polish-drawer` 载荷为 WebView 传入的 `target`
            @close — 子组件点「关闭」时 isVisibleForTranslateSetting=false -->
       <drawerRightTranslateSetting
@@ -140,6 +141,7 @@
         :card-id="currentCardId"
         :session-key="sessionKeyFromWebview"
         :target="drawerTranslateSettingTarget"
+        @update:sessionKey="onUpdateSessionKeyFromTranslateSetting"
         @close="isVisibleForTranslateSetting = false"
       />
     </div>
@@ -185,6 +187,13 @@ const aiDrawerNavNonce = ref(0);
 const sessionChatIdFromUrl = ref('');
 /** WebView Bootstrap 下发的 `fb_${userId}_${chatId}`，与 DB / 配置一致 */
 const sessionKeyFromWebview = ref('');
+/** 翻译设置抽屉兜底解析到 sessionKey 后回写（与 props 相同则忽略，避免 :key 无意义重建） */
+const onUpdateSessionKeyFromTranslateSetting = (sk) => {
+  const next = String(sk || '').trim();
+  if (!next || next === sessionKeyFromWebview.value) return;
+  console.log(LOG_PREFIX, 'update:sessionKey from translateSetting:', next);
+  sessionKeyFromWebview.value = next;
+};
 /** WebView 解析的 FaceBook USER_ID（字符串），随 webview-url-changed 可选携带 */
 const messengerUserIdFromWebview = ref('');
 

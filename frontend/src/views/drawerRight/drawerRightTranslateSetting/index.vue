@@ -289,6 +289,8 @@ const props = defineProps({
   /**
    * WebView Bootstrap 随 webview-url-changed 下发的独立配置主键（如facebook:`fb_${userId}_${chatId}`），
    * 有值时优先使用，避免再 invoke 页内 JS 解析。
+   * sessionKey是外部传进来的，父组件的 sessionKeyFromWebview → 传到子组件 → 就是这里的 props.sessionKey。没传时默认是 ''。
+   * 不能直接改 props.sessionKey，prop 是只读的，子组件改不了父组件传进来的值。
    */
   sessionKey: {
     type: String,
@@ -359,37 +361,29 @@ const getIndependentSessionKey = async () => {
       sessionKeyHintError.value = '请选择一个会话';
       sessionKeyHintErrorDetail.value = 'sendToWebViewAndRunJS failed';
       return '';
-    }
-    const raw = res.data;
-    let sk = '';
+    } 
+    let webSessionKey = '';
     let webPlatform = '';
-    if (raw != null && raw !== '') {
-      if (typeof raw === 'object' && !Array.isArray(raw)) {
-        sk =
-          raw.sessionKey != null && raw.sessionKey !== ''
-            ? String(raw.sessionKey).trim()
-            : '';
-        webPlatform = String(raw.platform ?? '')
-          .trim()
-          .toLowerCase();
-      } else if (typeof raw === 'string') {
-        sk = raw.trim();
-      } else {
-        sk = String(raw).trim();
-      }
-      const localP = normalizedPlatform.value;
-      console.log(LOG_PREFIX, '收到sendToWebViewAndRunJS消息（sk, webPlatform, localP）：',sk, webPlatform, localP);
-      if (webPlatform && localP && webPlatform !== localP) {
+    if (res.data != null && res.data !== '' && typeof res.data === 'object') {  //res.data固定格式：{"sessionKey": "","platform": "facebook"}
+      webSessionKey = String(res.data.sessionKey ?? '').trim();
+      webPlatform = String(res.data.platform ?? '').trim().toLowerCase();
+      // 抽屉所属平台（props.platform），与 WebView 返回的 webPlatform 比对
+      const drawerPlatform = normalizedPlatform.value;
+      console.log(LOG_PREFIX, '收到sendToWebViewAndRunJS消息（sk, webPlatform, drawerPlatform）：', webSessionKey, webPlatform, drawerPlatform);
+      //判断平台是否一致
+      if (webPlatform && drawerPlatform && webPlatform !== drawerPlatform) {
         lastResolvedSessionKey.value = '';
         sessionKeyHintError.value = '请重新选择一个会话';
-        sessionKeyHintErrorDetail.value = `「${webPlatform}」-「${localP}」 is not consistent`;
+        sessionKeyHintErrorDetail.value = `「${webPlatform}」-「${drawerPlatform}」 is not consistent`;
         return '';
       }
-      if (sk) {
-        lastResolvedSessionKey.value = sk;
+       //判断cardId是否一致(待完成)
+      if (webSessionKey) {
+        lastResolvedSessionKey.value = webSessionKey;
         sessionKeyHintError.value = '';
         sessionKeyHintErrorDetail.value = '';
-        return sk;
+        emit('update:sessionKey', webSessionKey);
+        return webSessionKey;
       }
     }
   } catch (_) {}
@@ -399,7 +393,7 @@ const getIndependentSessionKey = async () => {
   return '';
 };
 
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'update:sessionKey']);
 
 const translateCfgInvokeOpts = (extra = {}) => {
   const platform = normalizedPlatform.value;
