@@ -87,6 +87,7 @@
         :card-id="currentCardId"
         :session-key="currentConversationId"
         :target="drawerTranslateSettingTarget"
+        @update:sessionKey="onUpdateSessionKeyFromTranslateSetting"
         @close="translationDrawerVisible = false"
       />
     </div>
@@ -118,6 +119,13 @@ const translationDrawerVisible = ref(false);
 const currentCardId = ref('');
 /** 当前会话 sessionKey，与 WebView 内 window.chat365_getSessionKey().sessionKey 一致 */
 const currentConversationId = ref('');
+/** 翻译设置抽屉兜底解析到 sessionKey 后回写（与 props 相同则忽略，避免 :key 无意义重建） */
+const onUpdateSessionKeyFromTranslateSetting = (sk) => {
+  const next = String(sk || '').trim();
+  if (!next || next === currentConversationId.value) return;
+  console.log('[WhatsApp.vue]', 'update:sessionKey from translateSetting:', next);
+  currentConversationId.value = next;
+};
 /** 当前 card 对应 WhatsApp 网页是否已登录（与 AsideCard 中 online_status 一致） */
 const activeCardOnline = ref(false);
 const polishText = ref('');

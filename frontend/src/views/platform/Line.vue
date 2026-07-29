@@ -117,6 +117,7 @@
         :card-id="currentCardId"
         :session-key="sessionKeyFromWebview"
         :target="drawerTranslateSettingTarget"
+        @update:sessionKey="onUpdateSessionKeyFromTranslateSetting"
         @close="isVisibleForTranslateSetting = false"
       />
     </div>
@@ -155,6 +156,13 @@ const drawerTranslateSettingTarget = ref('send');
 const aiDrawerNavNonce = ref(0);
 const sessionChatIdFromUrl = ref('');
 const sessionKeyFromWebview = ref('');
+/** 翻译设置抽屉兜底解析到 sessionKey 后回写（与 props 相同则忽略，避免 :key 无意义重建） */
+const onUpdateSessionKeyFromTranslateSetting = (sk) => {
+  const next = String(sk || '').trim();
+  if (!next || next === sessionKeyFromWebview.value) return;
+  console.log(LOG_PREFIX, 'update:sessionKey from translateSetting:', next);
+  sessionKeyFromWebview.value = next;
+};
 const lineUserIdFromWebview = ref('');
 
 const sidebarDebugVisible = ref(false);
