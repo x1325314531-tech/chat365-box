@@ -399,7 +399,9 @@ export const usePersonaAutoReply = ({
       accountId || payloadAccountId || currentAccountId || localAccountId,
       conversationId
     ].join(':');
-    if (!conversationId || pendingPersonaAutoReplyChatIds.has(pendingKey)) return;
+    if (!conversationId || pendingPersonaAutoReplyChatIds.has(pendingKey)) {
+      return { status: false, reason: 'pending_or_empty_conversation' };
+    }
 
     if (!cache || cache.autoReply !== true) {
       console.log('[personaAutoReply] cache miss:', {
@@ -410,15 +412,18 @@ export const usePersonaAutoReply = ({
         currentAccountId,
         localAccountId
       });
-      return;
+      return { status: false, reason: 'config_disabled_or_missing' };
     }
 
     const personaId = normalizeText(cache.selectedPersonaId);
     const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
-    if (!personaId || !isValidScriptGuidePhone(whatsappNum)) return;
+    if (!personaId || !isValidScriptGuidePhone(whatsappNum)) {
+      return { status: false, reason: 'invalid_persona_or_whatsapp' };
+    }
 
     pendingPersonaAutoReplyChatIds.add(pendingKey);
     let autoReplyLockActive = false;
+    let sentCount = 0;
     try {
       if (typeof onAutoReplyStart === 'function') {
         const lockResult = await onAutoReplyStart({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {
@@ -439,10 +444,12 @@ export const usePersonaAutoReply = ({
 
       console.log('[personaAutoReply] request:', { params, cacheKey, pendingKey });
       const res = await post('/app/agentChat/personaGuide', params, { showError: false });
-      if (!res || res.code !== 200) return;
-      if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) return;
+      if (!res || res.code !== 200) return { status: false, reason: 'request_failed' };
+      if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) {
+        return { status: false, reason: 'model_non_reply' };
+      }
       const replyQueue = extractPersonaGuideReplyQueue(res.data);
-      if (!replyQueue.length || !cardId) return;
+      if (!replyQueue.length || !cardId) return { status: false, reason: 'empty_reply_or_card' };
 
       for (const reply of replyQueue) {
         await delay(reply.delayMs);
@@ -450,16 +457,21 @@ export const usePersonaAutoReply = ({
           [payloadAccountId, currentAccountId, localAccountId],
           conversationId
         );
-        if (latestConfig?.cache?.autoReply !== true) return;
+        if (latestConfig?.cache?.autoReply !== true) {
+          return { status: false, reason: 'config_disabled_before_send', sentCount };
+        }
         await sendReply({
           cardId,
           text: reply.content,
           typingMs: reply.typingMs,
           totalDuration: reply.totalDuration
         });
+        sentCount += 1;
       }
+      return { status: sentCount > 0, sentCount };
     } catch (error) {
       console.error('[personaAutoReply] auto reply failed:', error);
+      return { status: false, reason: 'error', error };
     } finally {
       if (autoReplyLockActive && typeof onAutoReplyEnd === 'function') {
         await onAutoReplyEnd({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {

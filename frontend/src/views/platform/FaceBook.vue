@@ -159,6 +159,7 @@ import UserPersonaFaceBook from "@/views/drawerRight/UserPersona/UserPersonaFace
 import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
+import { useFacebookFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
 import { post } from '@/utils/request';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
@@ -243,7 +244,27 @@ const setFacebookScriptGuideContactLock = async (locked, cardId = currentCardId.
   }
   return ok;
 };
-const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
+const getLatestFacebookScriptGuideHistory = async (payload = {}, count = 10) => {
+  const cardId = String(payload.cardId || currentCardId.value || '').trim();
+  if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
+  const limit = Math.max(1, Math.min(20, Number(count) || 10));
+  const code = `
+    (() => {
+      const ctx = window.__chat365_fb_ctx;
+      if (!ctx || typeof ctx.getLatestConversationMessageTexts !== 'function') return [];
+      return ctx.getLatestConversationMessageTexts(${limit}, {
+        filterPureEmoji: true,
+        filterPureNumber: false
+      });
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', { chatId: cardId, code });
+  return Array.isArray(result?.data) ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+};
+const {
+  handlePersonaAutoReplyPush,
+  resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig
+} = usePersonaAutoReply({
   platform: 'FaceBook',
   ctxName: '__chat365_fb_ctx',
   guideTipTitleByConversation,
@@ -253,6 +274,13 @@ const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   onAutoReplyStart: ({ cardId, pendingKey }) => setFacebookScriptGuideContactLock(true, cardId, pendingKey),
   onAutoReplyEnd: ({ cardId, pendingKey }) => setFacebookScriptGuideContactLock(false, cardId, pendingKey),
   fallbackSenders: ['sendFacebookPlainTextMessage', 'sendFacebookNativeComposerText']
+});
+const facebookFollowUpScheduler = useFacebookFollowUpScheduler({
+  handlePersonaAutoReplyPush,
+  resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentAppUserId: () => messengerUserIdFromWebview.value,
+  getLatestHistory: getLatestFacebookScriptGuideHistory
 });
 const delay = (ms = 0) => new Promise((resolve) => {
   window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
@@ -633,7 +661,9 @@ const handleScriptGuideMainPush = (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'facebook') return;
   console.log('[FaceBook.vue] script-guide-main-push:', payload);
   if (payload?.action === 'persona-auto-reply-unread') {
-    handlePersonaAutoReplyPush(payload);
+    facebookFollowUpScheduler.handleCustomerMessage(payload);
+  } else if (payload?.action === 'persona-auto-reply-agent-message') {
+    facebookFollowUpScheduler.handleAgentMessage(payload);
   }
 };
 
@@ -723,17 +753,43 @@ const parseFbMessengerThreadIdFromUrl = (href) => {
 const syncMessengerThreadFromActiveWebviewForPersona = async () => {
   const jsRes = await jsOnActiveCard(`(() => {
     try {
-      return { ok: true, href: String(window.location && window.location.href || '') };
+      const ctx = window.__chat365_fb_ctx || {};
+      const skInfo = typeof window.chat365_getSessionKey === 'function'
+        ? window.chat365_getSessionKey()
+        : null;
+      const sessionKey = skInfo && typeof skInfo === 'object'
+        ? String(skInfo.sessionKey || '')
+        : String(skInfo || '');
+      const userId = typeof ctx.getContent_UserId === 'function'
+        ? String(ctx.getContent_UserId() || '')
+        : '';
+      return {
+        ok: true,
+        href: String(window.location && window.location.href || ''),
+        userId,
+        sessionKey,
+      };
     } catch (e) {
-      return { ok: false, href: '' };
+      return { ok: false, href: '', userId: '', sessionKey: '' };
     }
   })()`);
   if (!jsRes?.status) return;
   const d = jsRes.data;
   const href = d && typeof d === 'object' && d.href != null ? String(d.href) : '';
+  const sessionKey = d && typeof d === 'object' ? String(d.sessionKey || '').trim() : '';
   const tid = parseFbMessengerThreadIdFromUrl(href);
-  if (!tid) return;
-  sessionChatIdFromUrl.value = tid;
+  const userIdFromSessionKey = sessionKey.startsWith('fb_') && tid && sessionKey.endsWith(`_${tid}`)
+    ? sessionKey.slice(3, -(tid.length + 1))
+    : '';
+  const userId = d && typeof d === 'object'
+    ? String(d.userId || userIdFromSessionKey || '').trim()
+    : '';
+  if (tid) {
+    sessionChatIdFromUrl.value = tid;
+  }
+  if (userId) {
+    messengerUserIdFromWebview.value = userId;
+  }
 }; 
 /** 当前激活会话 WebView 跳转到 Messenger 线程列表（先站内 location，失败再 loadURL+写库） */
 const handleOpenMessengerInbox = async () => {
@@ -1227,6 +1283,7 @@ const handleOpenDrawer = async (id) => {
     const nextVisible = !scriptGuideVisible.value;
     if (nextVisible) {
       await syncActiveChatId();
+      await syncMessengerThreadFromActiveWebviewForPersona();
       isVisibleForTranslateSetting.value = false;
       personaDrawerVisible.value = false;
     }
@@ -1346,6 +1403,7 @@ watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], 
 }, { immediate: true });
 
 onBeforeUnmount(() => {
+  facebookFollowUpScheduler.stop();
   ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
   ipc.removeAllListeners('open-ai-polish-drawer');
   ipc.removeAllListeners('chat-id-change');

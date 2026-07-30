@@ -26,6 +26,8 @@
     if (sig === lastSig) return;
     lastSig = sig;
     const conversationId = threadId || '';
+    console.log('conversationId', conversationId);
+    
     try {
       ipc.send('chat-id-change', {
         chatId: conversationId,

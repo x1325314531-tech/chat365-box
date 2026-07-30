@@ -29,7 +29,7 @@
                       <h3>{{ IsIndependentConfig ? '翻译设置(独立)' : '翻译设置(全局)' }}</h3>
                       <div v-if="debug" style="color:red; text-align:left;">
                         {{ platform }}<br/>
-                        {{ sessionKey }}
+                        {{ effectiveSessionKey }}<br/>
                       </div>
                   </div>
 
@@ -335,6 +335,9 @@ const sessionKeyHintError = ref('');
 const sessionKeyHintErrorDetail = ref('');
 /** 最近一次成功解析到的会话主键（props 或页内 JS）；为空表示当前无可用 SessionKey */
 const lastResolvedSessionKey = ref('');
+const effectiveSessionKey = computed(() => {
+  return String(props.sessionKey || lastResolvedSessionKey.value || '').trim();
+});
 
 const getIndependentSessionKey = async () => {
   sessionKeyHintError.value = '';
@@ -772,9 +775,9 @@ onBeforeUnmount(() => {
 });
 
 watch(
-  () => props.sessionKey,
-  async (nextSk, prevSk) => {
-    if (nextSk === prevSk) return;
+  () => [props.cardId, props.sessionKey],
+  async ([nextCardId, nextSk], [prevCardId, prevSk]) => {
+    if (nextCardId === prevCardId && nextSk === prevSk) return;
     if (!props.cardId && !String(props.sessionKey || '').trim()) return;
     await reloadTranslateSettingsUi();
   },
