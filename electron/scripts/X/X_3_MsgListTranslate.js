@@ -14,6 +14,8 @@
   const TRANS_CLASS = '__chat365_x_msg_translate__';
   const TRANS_IN_CLASS = '__chat365_x_msg_translate_in__';
   const TRANS_OUT_CLASS = '__chat365_x_msg_translate_out__';
+  const TRANS_TIME_RESERVED_CLASS = '__chat365_x_msg_translate_time_reserved__';
+  const TRANS_TEXT_CLASS = '__chat365_x_msg_translate_text__';
   const RETRY_CLASS = '__chat365_x_msg_translate_retry__';
   const RETRY_BTN_CLASS = '__chat365_x_msg_translate_retry_btn__';
   const MEDIA_WRAP_ATTR = 'data-chat365-x-media-trans-wrap';
@@ -119,13 +121,16 @@
   };
 
   const ensureMessageTranslationStyle = () => {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement('style');
+    const style = document.getElementById(STYLE_ID) || document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      .${TRANS_CLASS} { margin-top: 6px; padding-top: 6px; font-size: 12px; line-height: 1.42; word-break: break-word; opacity: .96; pointer-events: none; }
-      .${TRANS_CLASS}.${TRANS_OUT_CLASS} { border-top: 1px dashed rgba(255,255,255,.72); color: #fff; text-align: right; }
-      .${TRANS_CLASS}.${TRANS_IN_CLASS} { border-top: 1px dashed rgba(0,0,0,.45); color: rgb(15,20,25); text-align: left; }
+      .${TRANS_CLASS} { display: flex; width: 100%; margin-top: 6px; padding-top: 6px; font-size: 12px; line-height: 1.42; word-break: break-word; opacity: .96; pointer-events: none; box-sizing: border-box; }
+      .${TRANS_CLASS}.${TRANS_OUT_CLASS} { justify-content: flex-end; border-top: 1px dashed rgba(255,255,255,.72); color: #fff; text-align: right !important; }
+      .${TRANS_CLASS}.${TRANS_IN_CLASS} { justify-content: flex-start; border-top: 1px dashed rgba(0,0,0,.45); color: rgb(15,20,25); text-align: left !important; }
+      .${TRANS_TEXT_CLASS} { display: block; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; box-sizing: border-box; }
+      .${TRANS_OUT_CLASS} .${TRANS_TEXT_CLASS} { margin-left: auto; text-align: right !important; }
+      .${TRANS_IN_CLASS} .${TRANS_TEXT_CLASS} { margin-right: auto; text-align: left !important; }
+      .${TRANS_CLASS}.${TRANS_TIME_RESERVED_CLASS} { width: 100%; }
       .${TRANS_CLASS}.${RETRY_CLASS} { pointer-events: auto; display: flex; justify-content: flex-end; }
       .${RETRY_BTN_CLASS} { border: 0; cursor: pointer; border-radius: 999px; padding: 5px 9px; font-size: 12px; background: #000; color: #fff; }
       .${X_IMAGE_WRAP_CLASS} { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; max-width: 100%; pointer-events: auto; box-sizing: border-box; }
@@ -138,7 +143,9 @@
       .${X_IMAGE_WRAP_CLASS}.--out .${X_IMAGE_RESULT_CLASS},
       .${X_IMAGE_WRAP_CLASS}.--in .${X_IMAGE_RESULT_CLASS} { background: rgb(239, 243, 244); border: 1px solid rgba(0,0,0,.06); }
     `;
-    (document.head || document.documentElement).appendChild(style);
+    if (!style.parentNode) {
+      (document.head || document.documentElement).appendChild(style);
+    }
   };
 
   const getConversationMessageItems = () => {
@@ -189,11 +196,13 @@
     const contentWrap = textNode?.querySelector?.('.relative.inline-flex') || textNode?.firstElementChild || textNode;
     if (contentWrap && messageItem.contains(contentWrap)) {
       const timeStatusEl =
-        Array.from(contentWrap.children || []).find((child) => {
+        Array.from(contentWrap.querySelectorAll?.('*') || []).find((child) => {
           const className = String(child.className || '');
-          return /\babsolute\b/.test(className) && /\bbottom-0\b/.test(className) && /\bend-0\b/.test(className);
+          return /\babsolute\b/.test(className) && /\bbottom-0\b/.test(className) && (/\bend-0\b/.test(className) || /\bright-0\b/.test(className));
         }) || null;
       if (timeStatusEl) {
+        wrapper.classList.add(TRANS_TIME_RESERVED_CLASS);
+        wrapper.querySelector?.(`.${TRANS_CLASS}`)?.classList?.add(TRANS_TIME_RESERVED_CLASS);
         wrapper.style.marginBottom = '20px';
         contentWrap.insertBefore(wrapper, timeStatusEl);
         return;
@@ -366,7 +375,15 @@
 
     const line = document.createElement('div');
     line.className = `${TRANS_CLASS} ${direction === 'outgoing' ? TRANS_OUT_CLASS : TRANS_IN_CLASS}`;
-    line.textContent = realText;
+    if (direction === 'outgoing') {
+      wrapper.classList.add(TRANS_TIME_RESERVED_CLASS);
+      line.classList.add(TRANS_TIME_RESERVED_CLASS);
+      wrapper.style.marginBottom = '20px';
+    }
+    const textEl = document.createElement('span');
+    textEl.className = TRANS_TEXT_CLASS;
+    textEl.textContent = realText;
+    line.appendChild(textEl);
 
     wrapper.appendChild(line);
     mountTranslationBlock(messageItem, host, wrapper);
