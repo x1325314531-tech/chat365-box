@@ -1041,24 +1041,26 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="stage-time-row">
                   <span>触发时间</span>
-                  <el-input-number
-                    v-model="stage.delay"
-                    :min="1"
-                    :max="999"
-                    :step="1"
-                    size="small"
-                    controls-position="right"
-                    :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
-                  />
-                  <el-select
-                    v-model="stage.unit"
-                    size="small"
-                    class="stage-unit-select"
-                    :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
-                  >
-                    <el-option label="分钟" value="minute" />
-                    <el-option label="小时" value="hour" />
-                  </el-select>
+                  <div class="time-control-group">
+                    <el-input-number
+                      v-model="stage.delay"
+                      :min="1"
+                      :max="999"
+                      :step="1"
+                      size="small"
+                      controls-position="right"
+                      :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
+                    />
+                    <el-select
+                      v-model="stage.unit"
+                      size="small"
+                      class="stage-unit-select"
+                      :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
+                    >
+                      <el-option label="分钟" value="minute" />
+                      <el-option label="小时" value="hour" />
+                    </el-select>
+                  </div>
                 </div>
                 <div
                   class="stage-runtime"
@@ -1082,7 +1084,7 @@ onBeforeUnmount(() => {
             <div class="away-follow-up-top">
               <div>
                 <div class="stage-title">中途离开跟进</div>
-                <div class="stage-desc">座席主动发送消息后，客户长时间未回复时自动发送一条预设消息。</div>
+               
               </div>
               <el-switch
                 v-model="followUpRules.awayFollowUp.enabled"
@@ -1091,26 +1093,29 @@ onBeforeUnmount(() => {
                 :disabled="followUpRulesDisabled"
               />
             </div>
+             <div class="stage-desc">座席主动发送消息后，客户长时间未回复时自动发送一条预设消息。</div>
             <div class="stage-time-row">
               <span>离开时间</span>
-              <el-input-number
-                v-model="followUpRules.awayFollowUp.delay"
-                :min="1"
-                :max="999"
-                :step="1"
-                size="small"
-                controls-position="right"
-                :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
-              />
-              <el-select
-                v-model="followUpRules.awayFollowUp.unit"
-                size="small"
-                class="stage-unit-select"
-                :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
-              >
-                <el-option label="分钟" value="minute" />
-                <el-option label="小时" value="hour" />
-              </el-select>
+              <div class="time-control-group">
+                <el-input-number
+                  v-model="followUpRules.awayFollowUp.delay"
+                  :min="1"
+                  :max="999"
+                  :step="1"
+                  size="small"
+                  controls-position="right"
+                  :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
+                />
+                <el-select
+                  v-model="followUpRules.awayFollowUp.unit"
+                  size="small"
+                  class="stage-unit-select"
+                  :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
+                >
+                  <el-option label="分钟" value="minute" />
+                  <el-option label="小时" value="hour" />
+                </el-select>
+              </div>
             </div>
             <div
               class="stage-runtime"
@@ -1514,7 +1519,7 @@ onBeforeUnmount(() => {
 }
 .away-follow-up-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
@@ -1536,15 +1541,98 @@ onBeforeUnmount(() => {
 }
 .stage-time-row {
   display: grid;
-  grid-template-columns: auto minmax(96px, 1fr) 82px;
+  grid-template-columns: 48px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   margin-top: 10px;
   font-size: 12px;
   color: #475569;
 }
+.stage-time-row > span {
+  line-height: 16px;
+  text-align: left;
+}
+.time-control-group {
+  --time-control-height: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: stretch;
+  width: 100%;
+  height: var(--time-control-height);
+  min-width: 0;
+}
+.time-control-group :deep(.el-input-number--small) {
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  box-sizing: border-box;
+}
+.time-control-group :deep(.el-input-number .el-input) {
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+}
+.time-control-group :deep(.el-input-number .el-input__wrapper) {
+  min-height: var(--time-control-height) !important;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: 4px 0 0 4px;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px #dcdfe6 inset;
+}
+.time-control-group :deep(.el-input-number .el-input__inner) {
+  height: calc(var(--time-control-height) - 2px) !important;
+  line-height: calc(var(--time-control-height) - 2px) !important;
+}
+.time-control-group :deep(.el-input-number__increase),
+.time-control-group :deep(.el-input-number__decrease) {
+  height: calc((var(--time-control-height) - 2px) / 2) !important;
+  line-height: calc((var(--time-control-height) - 2px) / 2) !important;
+  box-sizing: border-box;
+}
+.time-control-group :deep(.el-input-number .el-input__wrapper:hover),
+.time-control-group :deep(.el-input-number .el-input__wrapper.is-focus) {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 1px #409eff inset;
+}
 .stage-unit-select {
-  width: 82px;
+  align-self: stretch;
+  width: 100%;
+  margin-left: -1px;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  box-sizing: border-box;
+}
+.stage-unit-select :deep(.el-input) {
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+}
+.stage-unit-select :deep(.el-input__wrapper),
+.stage-unit-select :deep(.el-select__wrapper) {
+  min-height: var(--time-control-height) !important;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: 0 4px 4px 0;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px #dcdfe6 inset;
+}
+.stage-unit-select :deep(.el-input__inner) {
+  height: calc(var(--time-control-height) - 2px) !important;
+  line-height: calc(var(--time-control-height) - 2px) !important;
+}
+.stage-unit-select :deep(.el-input__wrapper:hover),
+.stage-unit-select :deep(.el-input__wrapper.is-focus),
+.stage-unit-select :deep(.el-select__wrapper:hover),
+.stage-unit-select :deep(.el-select__wrapper.is-focused) {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 1px #409eff inset;
 }
 .stage-runtime {
   display: flex;
@@ -1920,8 +2008,5 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   height: 100%;
-}
-:deep(.el-input-number--small) {
-  width: 109px;
 }
 </style>
