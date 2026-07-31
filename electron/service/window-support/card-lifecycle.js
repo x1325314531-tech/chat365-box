@@ -9,11 +9,141 @@ const {
 } = require('./user-session-intent');
 const { loadingWave_setSessionLoadingWave } = require('./ui-overlay-loading-wave');
 const { resolveMainWindow } = require('../../lib/main-window');
+const {
+  isSystemChromeLoginEnabled,
+  ensureSystemChromeLogin,
+} = require('./system-chrome-login');
 
 const LINE_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
 const LINE_EXTENSION_HOME_URL = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc/index.html';
 const LINE_MANAGER_HOME_URL = 'https://manager.line.biz/';
 const chromeExtensionService = new ChromeExtensionService({});
+
+// =============================================================================
+// 系统 Chrome 登录桥接（默认仅 X，见 config.systemChromeLogin.platforms）
+// 其它平台不进入以下逻辑；业务细节在 system-chrome-login.js。
+// =============================================================================
+
+function isSystemChromeWaitingPage(url) {
+  return String(url || '').startsWith('data:text/html');
+}
+
+/**
+ * 统一入口：平台未启用 / 视图无效时直接 skip。
+ */
+async function ensureSystemChromeLoginForView(view, {
+  cardId,
+  platform,
+  platformUrl,
+  Log,
+  forceRestart = false,
+} = {}) {
+  const platformKey = String(platform || view?.__chat365_platform || '').trim();
+  if (!isSystemChromeLoginEnabled(platformKey)) {
+    return { ok: true, skipped: true, reason: 'platform-disabled' };
+  }
+  if (!view || view.webContents.isDestroyed()) {
+    return { ok: false, message: '无效的会话视图' };
+  }
+  return ensureSystemChromeLogin(view, {
+    cardId: cardId || view.__chat365_cardId,
+    platform: platformKey,
+    platformUrl,
+    Log,
+    forceRestart: !!forceRestart,
+  });
+}
+
+/**
+ * safeLoadSessionUrl 前置门闩：无登录态则弹系统 Chrome 并回写 Cookie。
+ * @returns {{ ok: true } | { ok: false, message: string, errorPageShown: false, chromeClosed?: boolean, cancelled?: boolean }}
+ */
+async function gateSystemChromeLoginBeforeLoad(view, url, {
+  cardId,
+  Log,
+  forceChromeLoginRestart = false,
+} = {}) {
+  const result = await ensureSystemChromeLoginForView(view, {
+    cardId,
+    platform: view?.__chat365_platform,
+    platformUrl: url,
+    Log,
+    forceRestart: forceChromeLoginRestart,
+  });
+  if (result.ok) return { ok: true, skipped: !!result.skipped };
+  return {
+    ok: false,
+    message: result.message || '系统 Chrome 登录失败',
+    errorPageShown: false,
+    chromeClosed: !!result.chromeClosed,
+    cancelled: !!result.cancelled,
+  };
+}
+
+/**
+ * selectCard 已有视图：先展示，再按需补登；决定是否需要随后 loadURL。
+ * @returns {{ needReload: boolean, earlyReturn?: object }}
+ */
+async function prepareExistingViewSystemChromeLogin({
+  app,
+  currentView,
+  cardId,
+  platformKey,
+  platformUrl,
+  currentToken,
+  canDisplaySessionView,
+  needReload,
+  Log,
+}) {
+  if (!isSystemChromeLoginEnabled(platformKey)) {
+    return { needReload };
+  }
+
+  // 先展示会话区，避免登录等待期间界面空白
+  if (canDisplaySessionView) {
+    syncSessionViewDisplay(app, cardId);
+  }
+
+  const chromeLogin = await ensureSystemChromeLoginForView(currentView, {
+    cardId,
+    platform: platformKey,
+    platformUrl,
+    Log,
+  });
+
+  if (isStaleSessionToken(app, currentToken)) {
+    return {
+      needReload,
+      earlyReturn: staleResult(app, Log, '忽略过期切换请求（系统 Chrome 登录后）', currentToken),
+    };
+  }
+
+  if (!chromeLogin.ok) {
+    if (canDisplaySessionView) syncSessionViewDisplay(app, cardId);
+    if (chromeLogin.cancelled) {
+      return {
+        needReload,
+        earlyReturn: { status: true, message: chromeLogin.message || '已切换会话' },
+      };
+    }
+    return {
+      needReload,
+      earlyReturn: { status: false, message: chromeLogin.message || '系统 Chrome 登录失败' },
+    };
+  }
+
+  return {
+    needReload: !chromeLogin.skipped ? true : needReload,
+  };
+}
+
+function buildRefreshLoadHelpers({ cardId, destroyView, Log }) {
+  // 刷新：强制重启系统 Chrome 登录（用户关掉登录窗后应能再次弹出）
+  return { cardId, destroyView, Log, forceChromeLoginRestart: true };
+}
+
+// =============================================================================
+
 // allowSessionViewDisplay：解决会话页面会挡住设置页面的问题。
 // selectSessionToken：解决会话新旧交叉叠加。
 function bumpSessionToken(app) {
@@ -183,7 +313,7 @@ async function tryRecoverLoadAfterAbort(view, { Log, requestedUrl }) {
 }
 
 // 安全加载会话 URL：失败时销毁坏视图并返回可读错误信息 新增by 20260610
-async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl }) {
+async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl, forceChromeLoginRestart }) {
   const previousUrl = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
   const hadUsablePageBefore = isNavigableHttpUrl(previousUrl);
   const failMessageFrom = (error) => formatLoadUrlErrorMessage(error);
@@ -192,6 +322,17 @@ async function safeLoadSessionUrl(view, url, { cardId, destroyView, Log, homeUrl
     view.__chat365_platform_url = sessionHomeUrl;
     view.webContents.__chat365HasStablePage = false; // 每次 loadURL 前清理稳定标记，避免复用旧状态影响错误页判断
   }
+
+  // 配置启用的平台（默认仅 X）：无登录态时先走系统 Chrome 登录门闩
+  const chromeGate = await gateSystemChromeLoginBeforeLoad(view, url, {
+    cardId: cardId || view?.__chat365_cardId,
+    Log,
+    forceChromeLoginRestart,
+  });
+  if (!chromeGate.ok) {
+    return chromeGate;
+  }
+
   try {
     await loadUrlAfterExtensionsReady(view, url);
   } catch (error) {
@@ -344,7 +485,16 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
     return { status: false, message: '创建失败，已存在该窗口' };
   }
 
-  const userAgent = generateRandomDesktopUA();
+  const userAgent = /^x$/i.test(String(platform || '').trim())
+    ? (() => {
+        try {
+          const { buildChromeCompatibleUserAgent } = require('../../utils/userAgentClientHints');
+          return buildChromeCompatibleUserAgent({ osHint: 'Windows' });
+        } catch (_) {
+          return generateRandomDesktopUA();
+        }
+      })()
+    : generateRandomDesktopUA();
   const existingCards = await app.sdb.select('cards', { platform, account_id: accountId });
   const maxSortOrder = existingCards.reduce((max, card) => {   
     const n = Number(card.sort_order) || 0;
@@ -365,7 +515,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
   await app.sdb.insert('card_config', {
     card_id: cardId,
     user_agent: userAgent,
-    browser: 'Chrome随机版本',
+    browser: /^x$/i.test(String(platform || '').trim()) ? 'Chrome' : 'Chrome随机版本',
     os: 'Windows'
   });
   Log.info('新窗口创建成功');
@@ -374,7 +524,7 @@ async function addCard(args, { app, getPlatformUrl, defaultPlatforms, generateRa
 
 async function refreshCard(args, helpers) {
   const { app, createWebView, destroyView, loadConfig, Log } = helpers;
-  const loadHelpers = { cardId: args.cardId, destroyView, Log };
+  const loadHelpers = buildRefreshLoadHelpers({ cardId: args.cardId, destroyView, Log });
   const { cardId } = args;
   const cardInfo = await findCardWithPlatformFallback(app, args);
 
@@ -401,7 +551,7 @@ async function refreshCard(args, helpers) {
     // 刷新较慢时用户可能已切到其他菜单：不能用开头的 cardInfo.active_status，必须用当前库里的激活状态，否则会 syncSessionViewDisplay(旧卡) 盖住新会话。
     const latest = await findCardWithPlatformFallback(app, args);
     if (!loadResult.ok) {
-      if (loadResult.errorPageShown && wasInitiallyActive && canDisplaySessionView) syncSessionViewDisplay(app, cardId);
+      if (wasInitiallyActive && canDisplaySessionView) syncSessionViewDisplay(app, cardId);
       return { status: false, message: loadResult.message };
     }
     if (latest && latest.active_status === 'true') {
@@ -469,13 +619,33 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
 
   if (currentView && !currentView.webContents.isDestroyed()) {//会话已存在
       const loadHelpers = { cardId, destroyView, Log };
-      if (isBrokenPageUrl(currentView.webContents.getURL())) {
+      const currentUrl = currentView.webContents.getURL();
+      let needReload = isBrokenPageUrl(currentUrl) || isSystemChromeWaitingPage(currentUrl);
+
+      const chromePrep = await prepareExistingViewSystemChromeLogin({
+        app,
+        currentView,
+        cardId,
+        platformKey,
+        platformUrl: cardInfo.platform_url,
+        currentToken,
+        canDisplaySessionView,
+        needReload,
+        Log,
+      });
+      if (chromePrep.earlyReturn) {
+        return chromePrep.earlyReturn;
+      }
+      needReload = chromePrep.needReload;
+
+      if (needReload) {
         await loadConfig(cardId);
         if (isStaleSessionToken(app, currentToken)) {
           return staleResult(app, Log, '忽略过期切换请求（错误页重载 loadConfig 后）', currentToken);
         }
         const loadResult = await safeLoadSessionUrl(currentView, cardInfo.platform_url, loadHelpers);
         if (!loadResult.ok) {
+          if (canDisplaySessionView) syncSessionViewDisplay(app, cardId);
           return { status: false, message: loadResult.message };
         }
         if (isStaleSessionToken(app, currentToken)) {
@@ -519,7 +689,8 @@ async function selectCard(args, { app, createWebView, destroyView, loadConfig, L
       }
       const loadResult = await safeLoadSessionUrl(view, cardInfo.platform_url, { cardId, destroyView, Log });
       if (!loadResult.ok) {
-        if (loadResult.errorPageShown && canDisplaySessionView && app.allowSessionViewDisplay !== false) {
+        // 系统 Chrome 登录等待页也要保持可见
+        if (canDisplaySessionView && app.allowSessionViewDisplay !== false) {
           syncSessionViewDisplay(app, cardId);
         }
         return { status: false, message: loadResult.message };

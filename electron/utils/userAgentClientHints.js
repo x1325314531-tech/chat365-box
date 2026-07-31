@@ -22,7 +22,9 @@ const DEFAULT_LOCALE = 'en-US';//'zh-CN'、'en-US'
 function getEmbeddedChromeVersion() {
   const full = String(process.versions?.chrome || '').trim();
   const major = full.split('.')[0] || '130';
-  return { major, full: full || `${major}.0.0.0` };
+  // 真实 Chrome UA 已冻结为 MAJOR.0.0.0；完整版本只走 Client Hints
+  const reduced = `${major}.0.0.0`;
+  return { major, full: full || reduced, reduced };
 }
 
 /** 会话配置 os 字段 → UA 里的 Windows NT 版本 */
@@ -205,8 +207,9 @@ function normalizeUserAgentForChromium(userAgent, options = {}) {
   let ua = stripElectronFromUserAgent(userAgent);
   if (!ua) return ua;
 
-  const { full } = getEmbeddedChromeVersion();
-  ua = ua.replace(/Chrome\/[\d.]+/i, `Chrome/${full}`);
+  const { reduced } = getEmbeddedChromeVersion();
+  // UA 字符串用冻结版本 MAJOR.0.0.0（与系统 Chrome 一致）
+  ua = ua.replace(/Chrome\/[\d.]+/i, `Chrome/${reduced}`);
 
   const ntVersion = resolveWindowsNtVersion(ua, options.osHint);
   ua = applyWindowsNtToUa(ua, ntVersion);
@@ -216,9 +219,10 @@ function normalizeUserAgentForChromium(userAgent, options = {}) {
 
 /** 无 DB 配置 UA 时，按本机/会话 os 生成默认桌面 Chrome UA */
 function buildDefaultDesktopUserAgent(osHint, chromeFullVersion) {
-  const full = chromeFullVersion || getEmbeddedChromeVersion().full;
+  const { reduced } = getEmbeddedChromeVersion();
+  const chromeVer = chromeFullVersion || reduced;
   const nt = resolveWindowsNtVersion('', osHint);
-  return `Mozilla/5.0 (Windows NT ${nt}; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${full} Safari/537.36`;
+  return `Mozilla/5.0 (Windows NT ${nt}; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
 }
 
 /**
@@ -561,14 +565,15 @@ function generateUserAgentSpoofScript(userAgent, localeInput) {
       define(navigator, 'maxTouchPoints', { get: () => 5, configurable: true });
     }
     const brands = [
-      { brand: 'Chromium', version: chromeVersion },
       { brand: 'Google Chrome', version: chromeVersion },
-      { brand: 'Not-A.Brand', version: '99' },
+      { brand: 'Chromium', version: chromeVersion },
+      { brand: 'Not_A Brand', version: '99' },
     ];
-    const fullVersionList = brands.map((item) => ({
-      brand: item.brand,
-      version: uaFullVersion,
-    }));
+    const fullVersionList = [
+      { brand: 'Google Chrome', version: uaFullVersion },
+      { brand: 'Chromium', version: uaFullVersion },
+      { brand: 'Not_A Brand', version: '99.0.0.0' },
+    ];
     const userAgentData = {
       brands,
       mobile: isMobile,

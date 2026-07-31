@@ -163,6 +163,89 @@ const LINE_CHROME_EXTENSION_ID = 'ophjlpahpchlmihnnnihgmmeilfjmjjc';
 const IS_LINE_CHROME_EXTENSION_PAGE =
   IS_CHROME_EXTENSION_PAGE && window.location.hostname === LINE_CHROME_EXTENSION_ID;
 
+// =============================================================================
+// X 平台桥接门闩：登录完成前不暴露 electronAPI、不请求业务脚本注入
+// （主进程 execute-js-operation 仍有二次门闩；其它平台不受影响）
+// =============================================================================
+const IS_X_PLATFORM = /^x$/i.test(String(CHAT365_PLATFORM || '').trim());
+let xBridgeExposed = false;
+
+/** X 登录态 DOM 探测（auth_token 多为 HttpOnly，不能依赖 document.cookie） */
+function isXLoggedInDom() {
+  try {
+    return !!(
+      document.querySelector('button[data-testid="SideNav_AccountSwitcher_Button"]') ||
+      document.querySelector('a[data-testid="AppTabBar_Home_Link"]') ||
+      document.querySelector('a[data-testid="AppTabBar_Profile_Link"]') ||
+      document.querySelector('a[data-testid="AppTabBar_DirectMessage_Link"]')
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+function shouldDeferXBridgeAndScripts() {
+  return IS_X_PLATFORM && !xBridgeExposed && !isXLoggedInDom();
+}
+
+/**
+ * X 已登录：暴露 electronAPI 并触发脚本注入。
+ * @returns {boolean} true 表示已暴露（或非 X / 已暴露过）
+ */
+function tryExposeXBridgeAfterLogin(requestScriptInjectionFn) {
+  if (!IS_X_PLATFORM || xBridgeExposed) return true;
+  if (!isXLoggedInDom()) return false;
+  try {
+    contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+    xBridgeExposed = true;
+    if (typeof requestScriptInjectionFn === 'function') {
+      requestScriptInjectionFn({ force: true });
+    }
+    console.log('[Chat365][X] logged-in: electronAPI exposed + scripts requested');
+    return true;
+  } catch (err) {
+    console.error('[Chat365][X] expose electronAPI failed:', err);
+    return false;
+  }
+}
+
+/** 轮询 + 轻量 DOM 观察，直到登录态出现 */
+function startXDeferredBridgeWatchers(tryArm) {
+  let xLoginObserver = null;
+  let xLoginPollId = null;
+  const onArmed = () => {
+    if (!tryArm()) return;
+    if (xLoginPollId != null) clearInterval(xLoginPollId);
+    try {
+      xLoginObserver?.disconnect?.();
+    } catch (_) {}
+  };
+
+  xLoginPollId = setInterval(onArmed, 2000);
+  window.addEventListener(
+    'DOMContentLoaded',
+    () => {
+      onArmed();
+      // 不要 subtree 观察整页：X SPA 重绘极频繁，全树 MutationObserver 很重
+      try {
+        xLoginObserver = new MutationObserver(onArmed);
+        const root = document.getElementById('react-root') || document.body;
+        if (root) {
+          xLoginObserver.observe(root, { childList: true, subtree: false });
+        }
+      } catch (_) {}
+    },
+    { once: true }
+  );
+  window.addEventListener('load', onArmed, { once: true });
+  // 约 30 分钟后停止轮询，避免长期空转
+  setTimeout(() => {
+    if (xLoginPollId != null) clearInterval(xLoginPollId);
+  }, 30 * 60 * 1000);
+}
+
+// =============================================================================
+
 // ========== contextBridge：暴露 API 给渲染进程 ==========
 /*
 （1）脚本可以通过直接获取（静态值），不需要通过 IPC 调用，也不用await：
@@ -325,18 +408,25 @@ const lineExtensionElectronAPI = {
   getTranslateConfigNew: (args) => ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', args),
 };
 
+const exposeElectronAPINow = (api) => {
+  contextBridge.exposeInMainWorld('electronAPI', api);
+};
+
 if (IS_LINE_CHROME_EXTENSION_PAGE) {
-  contextBridge.exposeInMainWorld('electronAPI', lineExtensionElectronAPI);
-} else if (!IS_CHROME_EXTENSION_PAGE) {
-  contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+  exposeElectronAPINow(lineExtensionElectronAPI);
+} else if (!IS_CHROME_EXTENSION_PAGE && !IS_X_PLATFORM) {
+  // 非 X：立即暴露；X 等登录后再暴露（见下方 startXDeferredBridgeWatchers）
+  exposeElectronAPINow(electronAPI);
 }
 
-//requestScriptInjection 在同文件被调用了 3 次（其中 2 次是兜底监听），目的是尽快调用execute-js-operation，且保证只运行一次！
+// requestScriptInjection 在同文件被调用多次（含兜底监听），尽快触发 execute-js-operation，且保证只真正发送一次！
 let hasRequestedScriptInjection = false;
 let lastScriptInjectionUrl = '';
 let lastScriptInjectionAt = 0;
 const requestScriptInjection = (opts = {}) => {
   if (IS_CHROME_EXTENSION_PAGE && !IS_LINE_CHROME_EXTENSION_PAGE) return;
+  // X：未登录时禁止请求注入（主进程侧还有二次门闩）
+  if (shouldDeferXBridgeAndScripts()) return;
   const currentURL = window.location.href;
   if (!currentURL || currentURL === 'about:blank') return;
   const force = !!opts.force;
@@ -349,12 +439,22 @@ const requestScriptInjection = (opts = {}) => {
   ipcRenderer.send('execute-js-operation', currentURL);
 };
 
-// preload 阶段尽早触发一次，保证首次加载可注入到页面生命周期内。
-requestScriptInjection();
-// 兜底：DOMContentLoaded / load 阶段再次尝试，避免初始化时 URL 为空。
-const requestScriptInjectionForce = () => requestScriptInjection({ force: true });
-window.addEventListener('DOMContentLoaded', requestScriptInjectionForce, { once: true });
-window.addEventListener('load', requestScriptInjectionForce, { once: true });
+if (IS_X_PLATFORM && !IS_CHROME_EXTENSION_PAGE) {
+  // 已登录会话（persist cookie）：尽快挂桥；未登录则保持页面干净
+  startXDeferredBridgeWatchers(() =>
+    tryExposeXBridgeAfterLogin(() => {
+      hasRequestedScriptInjection = false;
+      requestScriptInjection({ force: true });
+    })
+  );
+} else {
+  // preload 阶段尽早触发一次，保证首次加载可注入到页面生命周期内。
+  requestScriptInjection();
+  // 兜底：DOMContentLoaded / load 阶段再次尝试，避免初始化时 URL 为空。
+  const requestScriptInjectionForce = () => requestScriptInjection({ force: true });
+  window.addEventListener('DOMContentLoaded', requestScriptInjectionForce, { once: true });
+  window.addEventListener('load', requestScriptInjectionForce, { once: true });
+}
 
 // ========== 全局渲染进程错误上报 ==========
 // 捕获未处理的同步错误（JS 运行时错误）

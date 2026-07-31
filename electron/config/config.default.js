@@ -186,6 +186,24 @@ module.exports = (appInfo) => {
    * 生产环境由 config.prod.js 覆盖为线上 API
    */
   config.apiBaseUrl = 'https://chat365.cc/api/box';
+
+  /**
+   * 系统 Chrome 登录桥接（密码登录在 Electron 内被风控时使用）
+   * - platforms: 允许启用的平台 key（小写），默认仅 x；其它平台不要加入除非确认需要
+   * - singleInstance: 同时只允许一个登录窗，避免连点会话反复弹窗
+   * - enableForceChromeOpenUrl: 是否强制打开 forceChromeOpenUrl（测代理用；正式环境保持 false）
+   */
+  config.systemChromeLogin = {
+    enable: true,
+    platforms: ['x'],
+    singleInstance: true,
+    timeoutMs: 5 * 60 * 1000,
+    windowTitlePrefix: 'Chat365 登录',
+    enableForceChromeOpenUrl: false,
+    forceChromeOpenUrl:
+      'https://qifu.baidu.com/?activeKey=SEARCH_IP&trace=apistore_ip_aladdin&activeId=SEARCH_IP_ADDRESS&ip=',
+  };
+
   return {
     ...config
   };
