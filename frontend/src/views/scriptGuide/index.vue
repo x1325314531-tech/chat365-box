@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ipc } from "@/utils/ipcRenderer";
 import Notification from "@/utils/notification";
-import { ElMessageBox } from 'element-plus';
 import { post, get } from "@/utils/request";
 import { useI18n } from 'vue-i18n';
 import { ChatLineRound, CopyDocument, Promotion, Edit, InfoFilled } from '@element-plus/icons-vue';
@@ -440,17 +439,15 @@ const hasFollowUpRulesChanged = () =>
 const confirmRestartWaitingFollowUp = async () => {
   if (!hasWaitingFollowUp() || !hasFollowUpRulesChanged()) return true;
   try {
-    await ElMessageBox.confirm(
-      '当前有跟进任务正在等待触发，修改跟进配置后将按新配置从保存时间重新计时，是否继续？',
-      '确认重新计时',
-      {
-        confirmButtonText: '确认保存',
-        cancelButtonText: '取消',
-        type: 'warning',
-        closeOnClickModal: false,
-        closeOnPressEscape: false
-      }
-    );
+    await Notification.alert({
+      message: '当前有跟进任务正在等待触发，修改跟进配置后将按新配置从保存时间重新计时。',
+      title: '确认重新计时',
+      type: 'warning',
+      confirmButtonText: '确认保存',
+      closeOnClickModal: false,
+      closeOnPressEscape: false,
+      showClose: false
+    });
     return true;
   } catch (_) {
     return false;

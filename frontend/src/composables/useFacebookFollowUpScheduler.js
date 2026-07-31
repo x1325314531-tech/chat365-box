@@ -477,7 +477,9 @@ export const useFacebookFollowUpScheduler = ({
     const rules = normalizeFollowUpRules(cache.followUpRules);
     if (rules.enabled !== true) return null;
 
-    if (rules.awayFollowUp?.enabled !== true) return null;
+    const stages = getContiguousEnabledStages(rules);
+    const shouldStartAway = rules.awayFollowUp?.enabled === true;
+    if (!shouldStartAway && !stages.length) return null;
 
     const sessionKey = buildSessionKey(payload, config.accountId);
     if (Date.now() < (assistantIgnoreUntil.get(sessionKey) || 0)) return null;
@@ -496,11 +498,11 @@ export const useFacebookFollowUpScheduler = ({
         cardId: normalizeText(payload.cardId || getCurrentCardId?.())
       },
       rules,
-      followUpMode: 'away',
+      followUpMode: shouldStartAway ? 'away' : 'stages',
       status: 'running',
       accountId: normalizeText(config.accountId),
       startedAt: now,
-      currentStageIndex: getContiguousEnabledStages(rules).length,
+      currentStageIndex: shouldStartAway ? stages.length : 0,
       lastAnchorAt: now,
       lastSentStageIndex: -1,
       timer: null,
@@ -511,8 +513,13 @@ export const useFacebookFollowUpScheduler = ({
       awayRuntime: createAwayRuntime(rules)
     };
     sessions.set(sessionKey, state);
-    publishRuntime(state, 'away_follow_up_started');
-    scheduleAwayFollowUp(sessionKey);
+    if (shouldStartAway) {
+      publishRuntime(state, 'away_follow_up_started');
+      scheduleAwayFollowUp(sessionKey);
+    } else {
+      publishRuntime(state, 'agent_manual_message_started');
+      scheduleNext(sessionKey);
+    }
     return state;
   };
   const executeAwayFollowUp = async (sessionKey) => {
@@ -568,9 +575,20 @@ export const useFacebookFollowUpScheduler = ({
         state.awayRuntime.triggeredAt = Date.now();
         state.awayRuntime.error = '';
       }
+      const latestStages = getContiguousEnabledStages(latestRules);
       state.sending = false;
-      publishRuntime(state, 'away_follow_up_sent');
-      terminateSession(sessionKey, 'away_follow_up_completed');
+      if (latestStages.length) {
+        state.followUpMode = 'stages';
+        state.currentStageIndex = 0;
+        state.lastSentStageIndex = -1;
+        state.lastAnchorAt = Date.now();
+        state.runtimeStages = createRuntimeStages(latestRules);
+        publishRuntime(state, 'away_follow_up_sent_start_stages');
+        scheduleNext(sessionKey);
+      } else {
+        publishRuntime(state, 'away_follow_up_sent');
+        terminateSession(sessionKey, 'away_follow_up_completed');
+      }
     } finally {
       state.sending = false;
       assistantIgnoreUntil.set(sessionKey, Date.now() + 8000);
