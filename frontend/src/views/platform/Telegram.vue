@@ -65,6 +65,7 @@
         :card-id="currentCardId"
         :session-key="telegramSessionKeyFromWebview"
         :target="drawerTranslateSettingTarget"
+        @update:sessionKey="onUpdateSessionKeyFromTranslateSetting"
         @close="isVisibleForTranslateSetting = false"
       />
     </div>
@@ -93,6 +94,13 @@ const drawerTranslateSettingTarget = ref('send');
 const aiDrawerNavNonce = ref(0);
 const telegramChatIdFromUrl = ref('');
 const telegramSessionKeyFromWebview = ref('');
+/** 翻译设置抽屉兜底解析到 sessionKey 后回写（与 props 相同则忽略，避免 :key 无意义重建） */
+const onUpdateSessionKeyFromTranslateSetting = (sk) => {
+  const next = String(sk || '').trim();
+  if (!next || next === telegramSessionKeyFromWebview.value) return;
+  console.log('[Telegram.vue]', 'update:sessionKey from translateSetting:', next);
+  telegramSessionKeyFromWebview.value = next;
+};
 
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
