@@ -597,6 +597,15 @@ function registerWindowReadyIpc({
         Log.warn('[execute-js-operation] 没有找到该地址对应的js代码：', url);
         return;
       }
+      // X：未登录前不注入 common_ui / 业务脚本，降低风控误判（仅 X）
+      if (/^x$/i.test(fileName)) {
+        const { isXLoggedIn } = require('../utils/xSessionHardening');
+        const loggedIn = await isXLoggedIn(senderWebContents);
+        if (!loggedIn) {
+          Log.info('[execute-js-operation][X] 未登录，跳过脚本注入:', url);
+          return;
+        }
+      }
       // 通用脚本平台，注入 common_ui.js(优先级比较高)
       const use_common_script_platforms = new Set(['FaceBook', 'Telegram', 'Browser', 'X', 'WhatsApp']);
       if ( true ) {//if (use_common_script_platforms.has(fileName)) {

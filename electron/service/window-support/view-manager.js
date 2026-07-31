@@ -31,7 +31,10 @@ const {
   ensureCleanAppUserAgentFallback,
 } = require('../../utils/userAgentWorkerPreload');
 const { bindSessionWindowOpenHandler } = require('./session-window-open');
+const { bindSessionWindowOpenHandlerX } = require('./session-window-open-x');
 const { enqueueSessionNetworkLog } = require('../../utils/network-error-log');
+const { isXPlatform, isXLoggedIn, bindXSessionHardening, refreshXSessionUserAgent } = require('../../utils/xSessionHardening');
+const { buildChromeCompatibleUserAgent } = require('../../utils/userAgentClientHints');
 
 // 清理旧代理认证监听，避免多次保存/刷新后 login handler 叠加。by 20260713
 function clearProxyAuthHandler(webContents) {
@@ -291,7 +294,9 @@ function addListener(view, app, cardId) {
   mainWin.on('resize', doResize);
   doResize();
   view.setVisible(true);
-  if (!isPackaged) {
+  // X：开发态也不自动开 DevTools（CDP 附着是强自动化信号，易触发登录限流）
+  const platformName = String(view.__chat365_platform || '').trim();
+  if (!isPackaged && !isXPlatform(platformName)) {
     view.webContents.openDevTools();
   }
   loadingWave_onActiveSessionChanged(resolvedCardId, view, waveHelpers);
@@ -470,7 +475,8 @@ function createWebView(cardId, platform, platformUrl) {
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
-      devTools: true,
+      // X：关闭 DevTools，避免 CDP 附着被 Castle.io 识别为自动化环境
+      devTools: !isXPlatform(safePlatform),
       partition: `persist:${safeCardId}`,
       additionalArguments: buildChat365AdditionalArguments(safeCardId, safePlatform, safePlatformUrl),
       nodeIntegration: false,
@@ -495,7 +501,12 @@ function createWebView(cardId, platform, platformUrl) {
   const sessionWebContents = view.webContents;
   sessionWebContents.once('destroyed', () => stopWebContentsGostProxy(sessionWebContents));
   bindSessionNetworkErrorPage(view, safeCardId);//处理可能导致空白页面的网络错误的核心区域
-  bindSessionWindowOpenHandler(view, { Log });
+  if (isXPlatform(safePlatform)) {
+    bindSessionWindowOpenHandlerX(view, { Log });
+    bindXSessionHardening(view.webContents, { Log });
+  } else {
+    bindSessionWindowOpenHandler(view, { Log });
+  }
   if (safePlatform && safePlatform.toLowerCase() == 'browser') {
     bindSessionContextMenu(view);
   }
@@ -689,14 +700,51 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
     3. 设置高级 ua(worker)，tiktok【登录有异常】…
   */
   const preferAppToken = isGooglePlatformUrl(platformUrl);
-  const minimalUa = mountMinimalSessionUserAgent(view.webContents, dbConfig, cardId, { preferAppToken });
+  // X：强制用内嵌 Chromium 版本的纯 Chrome UA，避免 DB 里旧版 Chrome/100–130 与 Client Hints 不一致
+  const platformName = String(view.__chat365_platform || '').trim();
+  const xSession = isXPlatform(platformName);
+  const uaDbConfig = xSession
+    ? {
+        ...dbConfig,
+        user_agent: buildChromeCompatibleUserAgent({
+          rawUa: String(dbConfig.user_agent || '').trim() || undefined,
+          osHint: String(dbConfig.os || '').trim(),
+        }),
+      }
+    : dbConfig;
+  const minimalUa = mountMinimalSessionUserAgent(view.webContents, uaDbConfig, cardId, { preferAppToken });
   Log.info(
     preferAppToken ? '[UA] Google 平台（含 Chat365）:' : '[UA] 纯 Chrome（内核版本）:',
     cardId,
     platformUrl,
     minimalUa
   );
-  await applySessionProxyConfig(view.webContents, config, Log);
+  if (xSession) {
+    bindXSessionHardening(view.webContents, { Log, userAgent: minimalUa });
+    refreshXSessionUserAgent(view.webContents, minimalUa, Log);
+  }
+  const proxyApplied = await applySessionProxyConfig(view.webContents, config, Log);
+  // X 且未配置会话代理：不要跟系统 HTTP 代理(如 127.0.0.1:7890)。
+  // Clash「虚拟网卡/TUN」下系统 Chrome 是直连被 TUN 接管；Electron 若走 system 代理会变成
+  // App→7890→Clash，TLS/链路指纹与 Chrome 不同，易被 Cloudflare/X 限流。
+  if (xSession && !proxyApplied) {
+    clearProxyAuthHandler(view.webContents);
+    stopWebContentsGostProxy(view.webContents);
+    await setSessionProxy(
+      view.webContents,
+      { mode: 'direct' },
+      Log,
+      '[X] 代理=direct（对齐系统 Chrome + TUN/虚拟网卡）'
+    );
+    view.webContents.__chat365AppliedProxyRuntime = {
+      routeMode: 'direct',
+      systemProxyNodeUrl: '',
+      gostLocalUrl: '',
+      appliedProxyRules: 'direct://',
+      appliedAt: new Date().toISOString(),
+      reason: 'x-tun-align',
+    };
+  }
 
   if (config.cookie) {
     let platformUrl = '';
@@ -719,7 +767,12 @@ async function loadConfig(cardId, { app, Log, getPlatformUrl }) {
   if (config.portScanProtection) {
     const PortScanProtection = require('../../utils/PortScanProtection');
     const protectionScript = PortScanProtection.generatePortScanProtectionScript(true, []);
-    const portScanHandler = () => {
+    const portScanHandler = async () => {
+      // X：登录前不注入端口扫描脚本，避免登录页出现额外自动化痕迹
+      if (xSession) {
+        const loggedIn = await isXLoggedIn(view.webContents);
+        if (!loggedIn) return;
+      }
       view.webContents.executeJavaScript(protectionScript)
         .then(() => Log.info('端口扫描保护脚本已注入'))
         .catch((err) => Log.error('注入端口扫描保护脚本失败:', err));
