@@ -160,7 +160,6 @@ import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
 import { useFacebookFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
-import { post } from '@/utils/request';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
   openUrlByJs as runOpenUrlByJs,
@@ -211,15 +210,9 @@ const onSidebarDebugUnlockClick = () => {
 
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
-const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
-const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
-const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
-const pendingPersonaAutoReplyChatIds = new Set();
-const personaGuideNonReplyTipAt = new Map();
-const PERSONA_GUIDE_NON_REPLY_TIPS = {
-  age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
-};
 const guideTipTitleByConversation = ref({});
+const latestHistoryCache = new Map();
+const LATEST_HISTORY_CACHE_TTL_MS = 3000;
 const setFacebookScriptGuideContactLock = async (locked, cardId = currentCardId.value, lockKey = 'default') => {
   const targetCardId = String(cardId || '').trim();
   if (!targetCardId) return false;
@@ -249,6 +242,18 @@ const getLatestFacebookScriptGuideHistory = async (payload = {}, count = 10) => 
   const cardId = String(payload.cardId || currentCardId.value || '').trim();
   if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
   const limit = Math.max(1, Math.min(20, Number(count) || 10));
+  const conversationId = String(payload.conversationId || payload.chatId || sessionChatIdFromUrl.value || '').trim();
+  const cacheKey = [cardId, conversationId, limit].join(':');
+  const now = Date.now();
+  for (const [key, item] of latestHistoryCache) {
+    if (now - Number(item?.cachedAt || 0) > LATEST_HISTORY_CACHE_TTL_MS) {
+      latestHistoryCache.delete(key);
+    }
+  }
+  const cached = latestHistoryCache.get(cacheKey);
+  if (cached && now - Number(cached.cachedAt || 0) <= LATEST_HISTORY_CACHE_TTL_MS) {
+    return Array.isArray(cached.history) ? cached.history.map((item) => ({ ...item })) : [];
+  }
   const code = `
     (() => {
       const ctx = window.__chat365_fb_ctx;
@@ -260,11 +265,22 @@ const getLatestFacebookScriptGuideHistory = async (payload = {}, count = 10) => 
     })();
   `;
   const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', { chatId: cardId, code });
-  return Array.isArray(result?.data) ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+  const history = Array.isArray(result?.data) ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+  latestHistoryCache.set(cacheKey, {
+    cachedAt: Date.now(),
+    history: history.map((item) => ({ ...item }))
+  });
+  while (latestHistoryCache.size > 20) {
+    const oldestKey = latestHistoryCache.keys().next().value;
+    if (!oldestKey) break;
+    latestHistoryCache.delete(oldestKey);
+  }
+  return history;
 };
 const {
   handlePersonaAutoReplyPush,
-  resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig
+  resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig,
+  stop: stopPersonaAutoReply
 } = usePersonaAutoReply({
   platform: 'FaceBook',
   ctxName: '__chat365_fb_ctx',
@@ -283,414 +299,6 @@ const facebookFollowUpScheduler = useFacebookFollowUpScheduler({
   getCurrentAppUserId: () => messengerUserIdFromWebview.value,
   getLatestHistory: getLatestFacebookScriptGuideHistory
 });
-const delay = (ms = 0) => new Promise((resolve) => {
-  window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
-});
-
-const normalizeScriptGuidePhone = (value) => {
-  const text = String(value || '').trim();
-  const digits = text.replace(/\D/g, '');
-  return text.startsWith('+') && digits ? `+${digits}` : digits;
-};
-
-const isValidScriptGuidePhone = (value) => /^\+[1-9]\d{6,14}$/.test(normalizeScriptGuidePhone(value));
-
-const getLocalAccountCacheId = () => {
-  try {
-    const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
-    return String(userInfo.accountId || userInfo.id || userInfo.userId || '').trim() || 'default_account';
-  } catch (_) {
-    return 'default_account';
-  }
-};
-
-const buildScriptGuideCacheKey = (accountId, conversationId, userId = '') => {
-  const parts = [
-    SCRIPT_GUIDE_CACHE_PREFIX,
-    'FaceBook',
-    String(accountId || '').trim() || getLocalAccountCacheId()
-  ];
-  const normalizedUserId = String(userId || '').trim();
-  if (normalizedUserId) parts.push(normalizedUserId);
-  parts.push(String(conversationId || '').trim() || 'default_session');
-  return parts.join(':');
-};
-
-const buildScriptGuideCacheIndexKey = (conversationId) => [
-  SCRIPT_GUIDE_CACHE_INDEX_PREFIX,
-  'FaceBook',
-  String(conversationId || '').trim() || 'default_session'
-].join(':');
-
-const readScriptGuidePersonaConfigByKey = (cacheKey) => {
-  try {
-    const raw = localStorage.getItem(cacheKey);
-    return raw ? JSON.parse(raw) : null;
-  } catch (_) {
-    return null;
-  }
-};
-
-const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
-  return readScriptGuidePersonaConfigByKey(buildScriptGuideCacheKey(accountId, conversationId, userId));
-};
-
-const readScriptGuidePersonaConfigFromLocalIndex = (conversationId) => {
-  const normalizedConversationId = String(conversationId || '').trim();
-  const indexKey = buildScriptGuideCacheIndexKey(normalizedConversationId);
-  const keySuffix = `:${normalizedConversationId}`;
-  const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:FaceBook:`;
-  try {
-    const parsed = JSON.parse(localStorage.getItem(indexKey) || '[]');
-    const cacheKeys = Array.isArray(parsed) ? parsed : [];
-    for (const cacheKey of cacheKeys) {
-      const normalizedCacheKey = String(cacheKey || '').trim();
-      if (!normalizedCacheKey.startsWith(keyPrefix) || !normalizedCacheKey.endsWith(keySuffix)) continue;
-      const cache = readScriptGuidePersonaConfigByKey(normalizedCacheKey);
-      if (!cache) continue;
-      const accountId = normalizedCacheKey.slice(keyPrefix.length, -keySuffix.length);
-      return { cache, accountId, cacheKey: normalizedCacheKey };
-    }
-  } catch (_) {}
-  return null;
-};
-
-const parseScriptGuidePersonaConfig = (raw) => {
-  if (!raw) return null;
-  try {
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch (_) {
-    return null;
-  }
-};
-
-const readScriptGuidePersonaConfigFromDb = async (accountId, conversationId, userId = '') => {
-  const legacyCacheKey = buildScriptGuideCacheKey(userId || accountId, conversationId);
-  const cacheKeys = [
-    buildScriptGuideCacheKey(accountId, conversationId, userId),
-    legacyCacheKey
-  ].filter((key, index, list) => key && list.indexOf(key) === index);
-  try {
-    for (const cacheKey of cacheKeys) {
-      const row = await ipc.invoke('db-get', {
-        tableName: SCRIPT_GUIDE_CONFIG_TABLE,
-        conditions: { config_key: cacheKey }
-      });
-      const cache = parseScriptGuidePersonaConfig(row?.config_json);
-      if (cache) {
-        return {
-          cache,
-          accountId: String(row?.user_id || userId || accountId || '').trim(),
-          cacheKey
-        };
-      }
-    }
-    return null;
-  } catch (error) {
-    console.warn('[FaceBook.vue] read script guide cache from session.db failed:', error);
-    return null;
-  }
-};
-
-const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversationId) => {
-  const normalizedConversationId = String(conversationId || '').trim();
-  if (!normalizedConversationId) return { cache: null, accountId: '', cacheKey: '' };
-
-  const seen = new Set();
-  const accounts = accountCandidates
-    .concat([messengerUserIdFromWebview.value, getLocalAccountCacheId()])
-    .map((item) => String(item || '').trim())
-    .filter((item) => item && !seen.has(item) && seen.add(item));
-  const localAccountId = getLocalAccountCacheId();
-
-  for (const userId of accounts) {
-    const result = await readScriptGuidePersonaConfigFromDb(localAccountId, normalizedConversationId, userId);
-    // 当前账号、当前会话只要已经保存过配置，无论 autoReply 是 true 还是 false，
-    // 都必须作为最终结果，不能在 false 时继续回退命中其他账号的旧 true 配置。
-    if (result?.cache) return result;
-  }
-
-  for (const accountId of accounts) {
-    const result = await readScriptGuidePersonaConfigFromDb(accountId, normalizedConversationId);
-    if (result?.cache) return result;
-  }
-
-  try {
-    const rows = await ipc.invoke('db-get-all', {
-      tableName: SCRIPT_GUIDE_CONFIG_TABLE
-    });
-    const row = Array.isArray(rows)
-      ? rows
-        .filter((item) => (
-          String(item?.platform || '') === 'FaceBook'
-          && String(item?.session_id || '') === normalizedConversationId
-          && parseScriptGuidePersonaConfig(item?.config_json)
-        ))
-        .sort((a, b) => Number(b?.updated_at || 0) - Number(a?.updated_at || 0))[0]
-      : null;
-    if (row) {
-      const cache = parseScriptGuidePersonaConfig(row.config_json);
-      return {
-        cache,
-        accountId: String(row.user_id || row.account_id || '').trim(),
-        cacheKey: String(row.config_key || '').trim()
-      };
-    }
-  } catch (error) {
-    console.warn('[FaceBook.vue] scan script guide cache from session.db failed:', error);
-  }
-
-  for (const userId of accounts) {
-    const cache = readScriptGuidePersonaConfig(localAccountId, normalizedConversationId, userId);
-    if (cache) {
-      return {
-        cache,
-        accountId: userId,
-        cacheKey: buildScriptGuideCacheKey(localAccountId, normalizedConversationId, userId)
-      };
-    }
-  }
-
-  for (const accountId of accounts) {
-    const cache = readScriptGuidePersonaConfig(accountId, normalizedConversationId);
-    if (cache) {
-      return {
-        cache,
-        accountId,
-        cacheKey: buildScriptGuideCacheKey(accountId, normalizedConversationId)
-      };
-    }
-  }
-
-  const indexedLocalConfig = readScriptGuidePersonaConfigFromLocalIndex(normalizedConversationId);
-  if (indexedLocalConfig?.cache) return indexedLocalConfig;
-
-  const keySuffix = `:${normalizedConversationId}`;
-  const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:FaceBook:`;
-  for (let i = 0; i < localStorage.length; i += 1) {
-    const cacheKey = String(localStorage.key(i) || '');
-    if (!cacheKey.startsWith(keyPrefix) || !cacheKey.endsWith(keySuffix)) continue;
-    try {
-      const raw = localStorage.getItem(cacheKey);
-      const cache = raw ? JSON.parse(raw) : null;
-      if (!cache) continue;
-      const accountId = cacheKey.slice(keyPrefix.length, -keySuffix.length);
-      return { cache, accountId, cacheKey };
-    } catch (_) {}
-  }
-
-  return { cache: null, accountId: accounts[0] || getLocalAccountCacheId(), cacheKey: '' };
-};
-
-const formatPersonaHistory = (list) => {
-  if (!Array.isArray(list)) return [];
-  return list
-    .map(item => ({
-      type: item?.type === 'assistant' ? 'assistant' : 'user',
-      content: String(item?.content || '').trim()
-    }))
-    .filter(item => item.content);
-};
-
-const extractPersonaGuideSuggestions = (data) => {
-  if (!data) return [];
-  if (typeof data === 'string') return data.trim() ? [data.trim()] : [];
-  if (Array.isArray(data)) {
-    return data
-      .map((item) => (typeof item === 'string' ? item : item?.content))
-      .map((text) => String(text || '').trim())
-      .filter(Boolean);
-  }
-  if (Array.isArray(data.replies) && data.replies.length > 0) {
-    return data.replies
-      .slice()
-      .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
-      .map((item) => String(item?.content || '').trim())
-      .filter(Boolean);
-  }
-  if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
-    return data.suggestions
-      .map((item) => (typeof item === 'string' ? item : item?.content))
-      .map((text) => String(text || '').trim())
-      .filter(Boolean);
-  }
-  const content = String(data.content || '').trim();
-  return content ? [content] : [];
-};
-
-const extractPersonaGuideReplyQueue = (data) => {
-  if (!data || data.shouldReply === false) return [];
-  if (Array.isArray(data.replies) && data.replies.length > 0) {
-    return data.replies
-      .slice()
-      .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0))
-      .map((item) => ({
-        content: String(item?.content || '').trim(),
-        delayMs: Math.max(0, Number(item?.delayMs) || 0),
-        typingMs: Math.max(0, Number(item?.typingMs) || 0),
-      }))
-      .filter((item) => item.content);
-  }
-  return extractPersonaGuideSuggestions(data).map((content) =>{
-     const delay = Math.max(0, Number(data?.delayMs) || 0)
-     const typing  =  Math.max(0, Number(data?.typingMs) || 0)
-     return {
-           content,
-           delayMs: delay,
-           typingMs: typing,
-           totalDuration: delay + typing  // 专门用于遮罩层展示的时长
-     }
-
-  });
-};
-
-const getPersonaGuideNonReplyTip = (data) => {
-  const reason = String(data?.nonReplyReason || '').trim();
-  return PERSONA_GUIDE_NON_REPLY_TIPS[reason] || '';
-};
-
-const clearPersonaGuideTipTitle = (conversationId = '') => {
-  const normalizedConversationId = String(conversationId || '').trim();
-  if (!normalizedConversationId || !guideTipTitleByConversation.value[normalizedConversationId]) return;
-  const next = { ...guideTipTitleByConversation.value };
-  delete next[normalizedConversationId];
-  guideTipTitleByConversation.value = next;
-};
-
-const showPersonaGuideNonReplyTip = (data, conversationId = '', key = '') => {
-  const reason = String(data?.nonReplyReason || '').trim();
-  if (!reason) {
-    clearPersonaGuideTipTitle(conversationId);
-    return false;
-  }
-
-  const tip = getPersonaGuideNonReplyTip(data);
-  if (!tip) return false;
-
-  const normalizedConversationId = String(conversationId || '').trim();
-  const dedupeKey = [reason, key].filter(Boolean).join(':') || reason || tip;
-  const now = Date.now();
-  if (now - (personaGuideNonReplyTipAt.get(dedupeKey) || 0) < 10000) return true;
-
-  personaGuideNonReplyTipAt.set(dedupeKey, now);
-  if (personaGuideNonReplyTipAt.size > 20) {
-    for (const [itemKey, itemTime] of personaGuideNonReplyTipAt) {
-      if (now - itemTime > 60000) personaGuideNonReplyTipAt.delete(itemKey);
-    }
-  }
-  if (normalizedConversationId) {
-    guideTipTitleByConversation.value = {
-      ...guideTipTitleByConversation.value,
-      [normalizedConversationId]: tip
-    };
-  }
-  // Notification.message({
-  //   message: tip,
-  //   type: 'warning',
-  //   duration: 3000
-  // });
-  return true;
-};
-
-const sendPersonaGuideReplyToFacebook = async (cardId, text, typingMs, totalDuration) => {
-  const content = String(text || '').trim();
-  const targetCardId = String(cardId || '').trim();
-  if (!targetCardId || !content) return { status: false, message: 'empty cardId or content' };
-  const code = `
-    (() => Promise.resolve().then(async () => {
-      const ctx = window.__chat365_fb_ctx;
-      if (!ctx) return { ok: false, message: 'facebook ctx missing' };
-      const send = ctx.sendFacebookPlainTextMessage || ctx.sendFacebookNativeComposerText;
-      if (typeof send !== 'function') return { ok: false, message: 'facebook sender missing' };
-      const ok = await send(${ JSON.stringify(content) }, ${typingMs}, ${totalDuration});
-      return { ok: !!ok };
-    }).catch((error) => ({
-      ok: false,
-      message: error?.message || String(error)
-    })))();
-  `;
-  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', {
-    chatId: targetCardId,
-    code
-  });
-  if (!result?.status || result?.data?.ok === false) {
-    console.warn(`${LOG_PREFIX} send persona guide reply failed:`, result);
-  }
-  return result;
-};
-
-const handleFacebookUnreadPersonaAutoReply = async (payload = {}) => {
-  const conversationId = String(payload.conversationId || payload.chatId || sessionChatIdFromUrl.value || '').trim();
-  const cardId = String(payload.cardId || currentCardId.value || '').trim();
-  const payloadAccountId = String(payload.userId || '').trim();
-  const currentAccountId = String(messengerUserIdFromWebview.value || '').trim();
-  const localAccountId = getLocalAccountCacheId();
-  const { cache, accountId, cacheKey } = await resolveScriptGuidePersonaConfig(
-    [payloadAccountId, currentAccountId, localAccountId],
-    conversationId
-  );
-  const pendingKey = [cardId || 'no_card', accountId || payloadAccountId || currentAccountId || localAccountId, conversationId].join(':');
-  if (!conversationId || pendingPersonaAutoReplyChatIds.has(pendingKey)) return;
-
-  if (!cache || cache.autoReply !== true) {
-    console.log('[FaceBook.vue] persona auto reply cache miss:', {
-      conversationId,
-      cardId,
-      payloadAccountId,
-      currentAccountId,
-      localAccountId
-    });
-    return;
-  }
-
-  const personaId = String(cache.selectedPersonaId || '').trim();
-  const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
-  if (!personaId || !isValidScriptGuidePhone(whatsappNum)) return;
-
-  pendingPersonaAutoReplyChatIds.add(pendingKey);
-  try {
-    const params = {
-      appId: 'FaceBook',
-      appUserId: accountId || 'default_user',
-      appSessionId: conversationId,
-      whatsappNum,
-      personaId,
-      targetLanguage: String(cache.targetLanguage || 'en'),
-      history: formatPersonaHistory(payload.history)
-    };
-
-    console.log('handleFacebookUnreadPersonaAutoReply', { params, cacheKey, pendingKey });
-    const res = await post('/app/agentChat/personaGuide', params, { showError: false });
-    if (!res || res.code !== 200) return;
-    if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) return;
-    const replyQueue = extractPersonaGuideReplyQueue(res.data);
-    if (!replyQueue.length) return;
-
-    console.log('facebookcardId', cardId)
-    console.log('personaGuide replyQueue', replyQueue);
-    
-    if (!cardId) return;
-    for (const reply of replyQueue) {
-      // 接口返回多条回复时，每条都按自己的 delayMs 等待后再发送。
-      console.log('延迟', reply.delayMs);
-      await delay(reply.delayMs);
-      console.log("2秒后执行：计时结束！");
-      // 接口请求期间用户可能已经关闭自动回复；发送前重新读取当前会话配置，
-      // 避免在途请求继续把旧回复发出去。
-      const latestConfig = await resolveScriptGuidePersonaConfig(
-        [payloadAccountId, currentAccountId, localAccountId],
-        conversationId
-      );
-      if (latestConfig?.cache?.autoReply !== true) return;
-      await sendPersonaGuideReplyToFacebook(cardId, reply.content, reply.typingMs, reply.totalDuration );
-    }
-  } catch (error) {
-    console.error(`${LOG_PREFIX} persona auto reply failed:`, error);
-  } finally {
-    window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
-  }
-};
-
 const handleScriptGuideMainPush = (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'facebook') return;
   console.log('[FaceBook.vue] script-guide-main-push:', payload);
@@ -1437,6 +1045,8 @@ watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], 
 }, { immediate: true });
 
 onBeforeUnmount(() => {
+  latestHistoryCache.clear();
+  stopPersonaAutoReply?.();
   facebookFollowUpScheduler.stop();
   ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
   ipc.removeAllListeners('open-ai-polish-drawer');

@@ -4,10 +4,11 @@ import { post } from '@/utils/request';
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
+const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
 const PERSONA_GUIDE_NON_REPLY_TIPS = {
   age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
 };
-
+ //
 Object.assign(PERSONA_GUIDE_NON_REPLY_TIPS, {
   normal: '模型主动选择不回复',
   probe: '探针防御不回复',
@@ -186,8 +187,75 @@ export const usePersonaAutoReply = ({
   const pendingPersonaAutoReplyChatIds = new Map();
   const personaGuideNonReplyTipAt = new Map();
   const PENDING_AUTO_REPLY_TTL_MS = 2 * 60 * 1000;
+  const CONFIG_CACHE_TTL_MS = 30 * 1000;
+  const DB_SCAN_CACHE_TTL_MS = 60 * 1000;
+  const MAX_CONFIG_CACHE_SIZE = 80;
+  const configCache = new Map();
+  const dbScanCache = new Map();
+
+  const cloneConfigResult = (result) => ({
+    cache: result?.cache ? JSON.parse(JSON.stringify(result.cache)) : null,
+    accountId: normalizeText(result?.accountId),
+    cacheKey: normalizeText(result?.cacheKey)
+  });
+
+  const cleanupExpiredPendingAutoReplies = (now = Date.now()) => {
+    for (const [key, startedAt] of pendingPersonaAutoReplyChatIds) {
+      if (now - Number(startedAt || 0) > PENDING_AUTO_REPLY_TTL_MS) {
+        pendingPersonaAutoReplyChatIds.delete(key);
+      }
+    }
+  };
+
+  const cleanupConfigCache = (now = Date.now(), force = false) => {
+    if (force) {
+      configCache.clear();
+      dbScanCache.clear();
+      return;
+    }
+    for (const [key, item] of configCache) {
+      if (now - Number(item?.cachedAt || 0) > CONFIG_CACHE_TTL_MS) {
+        configCache.delete(key);
+      }
+    }
+    while (configCache.size > MAX_CONFIG_CACHE_SIZE) {
+      const oldestKey = configCache.keys().next().value;
+      if (!oldestKey) break;
+      configCache.delete(oldestKey);
+    }
+  };
+
+  const getDbScanCache = async () => {
+    const now = Date.now();
+    const cacheKey = platformName || 'default_platform';
+    const cached = dbScanCache.get(cacheKey);
+    if (cached && now - Number(cached.cachedAt || 0) <= DB_SCAN_CACHE_TTL_MS) {
+      return Array.isArray(cached.rows) ? cached.rows : [];
+    }
+    try {
+      const rows = await ipc.invoke('db-get-all', {
+        tableName: SCRIPT_GUIDE_CONFIG_TABLE
+      });
+      const filteredRows = Array.isArray(rows)
+        ? rows.filter((item) => normalizeText(item?.platform) === platformName)
+        : [];
+      dbScanCache.set(cacheKey, {
+        cachedAt: Date.now(),
+        rows: filteredRows
+      });
+      return filteredRows;
+    } catch (error) {
+      console.warn('[personaAutoReply] scan script guide cache from session.db failed:', error);
+      dbScanCache.set(cacheKey, {
+        cachedAt: Date.now(),
+        rows: []
+      });
+      return [];
+    }
+  };
 
   const isPersonaAutoReplyPending = (pendingKey) => {
+    cleanupExpiredPendingAutoReplies();
     const startedAt = Number(pendingPersonaAutoReplyChatIds.get(pendingKey) || 0);
     if (!startedAt) return false;
     if (Date.now() - startedAt > PENDING_AUTO_REPLY_TTL_MS) {
@@ -287,66 +355,78 @@ export const usePersonaAutoReply = ({
       .map((item) => normalizeText(item))
       .filter((item) => item && !seen.has(item) && seen.add(item));
     const localAccountId = getLocalAccountCacheId();
+    const cacheLookupKey = [
+      platformName,
+      normalizedConversationId,
+      accounts.join(',')
+    ].join(':');
+    const now = Date.now();
+    cleanupConfigCache(now);
+    const cachedConfig = configCache.get(cacheLookupKey);
+    if (cachedConfig && now - Number(cachedConfig.cachedAt || 0) <= CONFIG_CACHE_TTL_MS) {
+      return cloneConfigResult(cachedConfig.result);
+    }
+
+    const rememberConfig = (result) => {
+      const normalizedResult = cloneConfigResult(result);
+      configCache.set(cacheLookupKey, {
+        cachedAt: Date.now(),
+        result: normalizedResult
+      });
+      cleanupConfigCache(Date.now());
+      return cloneConfigResult(normalizedResult);
+    };
 
     for (const userId of accounts) {
       const result = await readScriptGuidePersonaConfigFromDb(localAccountId, normalizedConversationId, userId);
-      if (result?.cache) return result;
+      if (result?.cache) return rememberConfig(result);
     }
 
     for (const accountId of accounts) {
       const result = await readScriptGuidePersonaConfigFromDb(accountId, normalizedConversationId);
-      if (result?.cache) return result;
+      if (result?.cache) return rememberConfig(result);
     }
 
-    try {
-      const rows = await ipc.invoke('db-get-all', {
-        tableName: SCRIPT_GUIDE_CONFIG_TABLE
+    const scannedRows = await getDbScanCache();
+    const row = scannedRows
+      .filter((item) => (
+        normalizeText(item?.session_id) === normalizedConversationId
+        && parseScriptGuidePersonaConfig(item?.config_json)
+      ))
+      .sort((a, b) => Number(b?.updated_at || 0) - Number(a?.updated_at || 0))[0];
+    if (row) {
+      const cache = parseScriptGuidePersonaConfig(row.config_json);
+      return rememberConfig({
+        cache,
+        accountId: normalizeText(row.user_id || row.account_id),
+        cacheKey: normalizeText(row.config_key)
       });
-      const row = Array.isArray(rows)
-        ? rows
-          .filter((item) => (
-            normalizeText(item?.platform) === platformName
-            && normalizeText(item?.session_id) === normalizedConversationId
-            && parseScriptGuidePersonaConfig(item?.config_json)
-          ))
-          .sort((a, b) => Number(b?.updated_at || 0) - Number(a?.updated_at || 0))[0]
-        : null;
-      if (row) {
-        const cache = parseScriptGuidePersonaConfig(row.config_json);
-        return {
-          cache,
-          accountId: normalizeText(row.user_id || row.account_id),
-          cacheKey: normalizeText(row.config_key)
-        };
-      }
-    } catch (error) {
-      console.warn('[personaAutoReply] scan script guide cache from session.db failed:', error);
     }
 
     for (const userId of accounts) {
       const cache = readScriptGuidePersonaConfig(localAccountId, normalizedConversationId, userId);
       if (cache) {
-        return {
+        return rememberConfig({
           cache,
           accountId: userId,
           cacheKey: buildScriptGuideCacheKey(localAccountId, normalizedConversationId, userId)
-        };
+        });
       }
     }
 
     for (const accountId of accounts) {
       const cache = readScriptGuidePersonaConfig(accountId, normalizedConversationId);
       if (cache) {
-        return {
+        return rememberConfig({
           cache,
           accountId,
           cacheKey: buildScriptGuideCacheKey(accountId, normalizedConversationId)
-        };
+        });
       }
     }
 
     const indexedLocalConfig = readScriptGuidePersonaConfigFromLocalIndex(normalizedConversationId);
-    if (indexedLocalConfig?.cache) return indexedLocalConfig;
+    if (indexedLocalConfig?.cache) return rememberConfig(indexedLocalConfig);
 
     const keySuffix = `:${normalizedConversationId}`;
     const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
@@ -358,11 +438,11 @@ export const usePersonaAutoReply = ({
         const cache = raw ? JSON.parse(raw) : null;
         if (!cache) continue;
         const accountId = cacheKey.slice(keyPrefix.length, -keySuffix.length);
-        return { cache, accountId, cacheKey };
+        return rememberConfig({ cache, accountId, cacheKey });
       } catch (_) {}
     }
 
-    return { cache: null, accountId: accounts[0] || getLocalAccountCacheId(), cacheKey: '' };
+    return rememberConfig({ cache: null, accountId: accounts[0] || getLocalAccountCacheId(), cacheKey: '' });
   };
 
   const getPersonaGuideNonReplyTip = (data) => {
@@ -424,6 +504,8 @@ export const usePersonaAutoReply = ({
   };
 
   const handlePersonaAutoReplyPush = async (payload = {}) => {
+    cleanupExpiredPendingAutoReplies();
+    cleanupConfigCache();
     const payloadPlatform = normalizeText(payload.platform);
     if (payloadPlatform && payloadPlatform.toLowerCase() !== platformName.toLowerCase()) return;
 
@@ -470,6 +552,7 @@ export const usePersonaAutoReply = ({
     }
 
     pendingPersonaAutoReplyChatIds.set(pendingKey, Date.now());
+    cleanupExpiredPendingAutoReplies();
     let autoReplyLockActive = false;
     let sentCount = 0;
     try {
@@ -530,9 +613,29 @@ export const usePersonaAutoReply = ({
     }
   };
 
+  const handleConfigCacheInvalidate = () => {
+    cleanupConfigCache(Date.now(), true);
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener(FOLLOW_UP_RULES_RESTART_EVENT, handleConfigCacheInvalidate);
+  }
+
+  const stop = () => {
+    pendingPersonaAutoReplyChatIds.clear();
+    personaGuideNonReplyTipAt.clear();
+    configCache.clear();
+    dbScanCache.clear();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(FOLLOW_UP_RULES_RESTART_EVENT, handleConfigCacheInvalidate);
+    }
+  };
+
   return {
     handlePersonaAutoReplyPush,
     resolveScriptGuidePersonaConfig,
-    clearPersonaGuideTipTitle
+    clearPersonaGuideTipTitle,
+    clearConfigCache: handleConfigCacheInvalidate,
+    stop
   };
 };

@@ -250,6 +250,8 @@ const awayFollowUpRuntimeText = () => {
   if (runtime.status === 'sent') return `${formatFollowUpTime(runtime.triggeredAt)} 自动发送`;
   if (runtime.status === 'waiting') {
     const remaining = formatFollowUpRemaining(runtime.scheduledAt);
+    if (runtime.error === 'pending_auto_reply_waiting') return '自动回复发送中，稍后自动重试';
+    if (runtime.error === 'pending_retry') return '上一条发送状态同步中，稍后自动重试';
     if (runtime.error === 'offline_waiting') {
       return remaining
         ? `离线等待中，预计 ${formatFollowUpTime(runtime.scheduledAt)} 触发，剩余 ${remaining}`
@@ -501,10 +503,10 @@ const confirmRestartWaitingFollowUp = async () => {
   }
 };
 const restartWaitingFollowUpAfterSave = (shouldRestart = false) => {
-  if (!shouldRestart) return;
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(FOLLOW_UP_RULES_RESTART_EVENT, {
     detail: {
+      restart: shouldRestart === true,
       sessionKey: followUpRuntime.value?.sessionKey || '',
       cardId: props.chatId,
       conversationId: props.conversationId || props.chatId,

@@ -4,6 +4,8 @@ const FOLLOW_UP_RUNTIME_EVENT = 'facebook-follow-up-runtime-change';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
 const CUSTOMER_MESSAGE_DEDUPE_MS = 60 * 1000;
 const AGENT_MESSAGE_DEDUPE_MS = 60 * 1000;
+const ASSISTANT_IGNORE_TTL_MS = 30 * 1000;
+const MAX_PENDING_AUTO_REPLY_WAIT_MS = 2 * 60 * 1000;
 // 
 const normalizeText = (value) => String(value == null ? '' : value).trim();
  // 获取本地账户缓存ID
@@ -33,7 +35,7 @@ const createDefaultFollowUpRules = () => ({
   },
   terminationConditions: VALID_TERMINATION_CONDITIONS
 });
-//  
+// 规则标准化
 const normalizeFollowUpRules = (value = {}) => {
   const defaults = createDefaultFollowUpRules();
   const sourceStages = Array.isArray(value?.stages) ? value.stages : [];
@@ -117,6 +119,27 @@ export const useFacebookFollowUpScheduler = ({
     window.__chat365FacebookFollowUpRuntimes = window.__chat365FacebookFollowUpRuntimes || {};
     return window.__chat365FacebookFollowUpRuntimes;
   })();
+  const cleanupExpiredMapEntries = (map, ttlMs, now = Date.now()) => {
+    if (!map || typeof map.forEach !== 'function') return;
+    map.forEach((time, key) => {
+      if (now - Number(time || 0) > ttlMs) map.delete(key);
+    });
+  };
+  const getPendingWaitStartedAt = (state, key) => {
+    state.pendingWaitStartedAt = state.pendingWaitStartedAt || {};
+    const startedAt = Number(state.pendingWaitStartedAt[key] || 0);
+    if (startedAt) return startedAt;
+    const now = Date.now();
+    state.pendingWaitStartedAt[key] = now;
+    return now;
+  };
+  const clearPendingWaitStartedAt = (state, key) => {
+    if (state?.pendingWaitStartedAt) delete state.pendingWaitStartedAt[key];
+  };
+  const isPendingWaitTimeout = (state, key) => {
+    const startedAt = getPendingWaitStartedAt(state, key);
+    return Date.now() - startedAt > MAX_PENDING_AUTO_REPLY_WAIT_MS;
+  };
   const hasRecoveryWork = () => sessions.size > 0 || pendingInitialReplies.size > 0;
   const stopRecoveryTimer = () => {
     if (!recoveryTimer || typeof window === 'undefined') return;
@@ -166,9 +189,7 @@ export const useFacebookFollowUpScheduler = ({
     const key = buildCustomerMessageDedupeKey(payload);
     if (!key || key.endsWith(':')) return false;
     const now = Date.now();
-    recentCustomerMessages.forEach((time, itemKey) => {
-      if (now - time > CUSTOMER_MESSAGE_DEDUPE_MS) recentCustomerMessages.delete(itemKey);
-    });
+    cleanupExpiredMapEntries(recentCustomerMessages, CUSTOMER_MESSAGE_DEDUPE_MS, now);
     const lastAt = Number(recentCustomerMessages.get(key) || 0);
     if (lastAt && now - lastAt <= CUSTOMER_MESSAGE_DEDUPE_MS) return true;
     recentCustomerMessages.set(key, now);
@@ -195,9 +216,7 @@ export const useFacebookFollowUpScheduler = ({
     const key = buildAgentMessageDedupeKey(payload);
     if (!key || key.endsWith(':')) return false;
     const now = Date.now();
-    recentAgentMessages.forEach((time, itemKey) => {
-      if (now - time > AGENT_MESSAGE_DEDUPE_MS) recentAgentMessages.delete(itemKey);
-    });
+    cleanupExpiredMapEntries(recentAgentMessages, AGENT_MESSAGE_DEDUPE_MS, now);
     const lastAt = Number(recentAgentMessages.get(key) || 0);
     if (lastAt && now - lastAt <= AGENT_MESSAGE_DEDUPE_MS) return true;
     recentAgentMessages.set(key, now);
@@ -274,6 +293,7 @@ export const useFacebookFollowUpScheduler = ({
   };
   const isAssistantGeneratedMessage = (conversationId) => {
     const now = Date.now();
+    cleanupExpiredMapEntries(assistantIgnoreUntil, ASSISTANT_IGNORE_TTL_MS, now);
     for (const [sessionKey, state] of sessions) {
       if (normalizeText(state.payload?.conversationId) !== conversationId) continue;
       if (now < (assistantIgnoreUntil.get(sessionKey) || 0)) return true;
@@ -359,11 +379,14 @@ export const useFacebookFollowUpScheduler = ({
       const result = await handlePersonaAutoReplyPush(stagePayload);
       if (!sessions.has(sessionKey) || state.status !== 'running') return;
       if (!isSendSuccessResult(result)) {
-        const reason = normalizeText(result?.reason || 'send_failed');
+        let reason = normalizeText(result?.reason || 'send_failed');
         if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation') {
           state.stageRetryCounts = state.stageRetryCounts || {};
           const retryCount = Number(state.stageRetryCounts[stageIndex] || 0);
-          if (reason === 'pending_auto_reply' || retryCount < 3) {
+          if (reason === 'pending_auto_reply' && isPendingWaitTimeout(state, `stage:${stageIndex}`)) {
+            state.stageRetryCounts[stageIndex] = 0;
+            reason = 'pending_auto_reply_timeout';
+          } else if (reason === 'pending_auto_reply' || retryCount < 3) {
             state.stageRetryCounts[stageIndex] = retryCount + 1;
             clearTimer(state);
             if (state.runtimeStages?.[stageIndex]) {
@@ -397,6 +420,7 @@ export const useFacebookFollowUpScheduler = ({
       if (state.stageRetryCounts) {
         delete state.stageRetryCounts[stageIndex];
       }
+      clearPendingWaitStartedAt(state, `stage:${stageIndex}`);
       state.lastSentStageIndex = stageIndex;
       state.currentStageIndex = stageIndex + 1;
       state.lastAnchorAt = Date.now();
@@ -602,7 +626,30 @@ export const useFacebookFollowUpScheduler = ({
       });
       if (!sessions.has(sessionKey) || state.status !== 'running') return;
       if (!isSendSuccessResult(result)) {
-        const reason = normalizeText(result?.reason || 'send_failed');
+        let reason = normalizeText(result?.reason || 'send_failed');
+        if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation') {
+          state.awayRetryCount = Number(state.awayRetryCount || 0);
+          if (reason === 'pending_auto_reply' && isPendingWaitTimeout(state, 'away')) {
+            state.awayRetryCount = 0;
+            reason = 'pending_auto_reply_timeout';
+          } else if (reason === 'pending_auto_reply' || state.awayRetryCount < 3) {
+            state.awayRetryCount += 1;
+            clearTimer(state);
+            if (state.awayRuntime) {
+              state.awayRuntime.status = 'waiting';
+              state.awayRuntime.scheduledAt = Date.now() + 5000;
+              state.awayRuntime.error = reason === 'pending_auto_reply'
+                ? 'pending_auto_reply_waiting'
+                : 'pending_retry';
+            }
+            publishRuntime(state, 'away_follow_up_pending_retry');
+            state.timer = window.setTimeout(() => {
+              state.timer = null;
+              executeAwayFollowUp(sessionKey);
+            }, 5000);
+            return;
+          }
+        }
         if (state.awayRuntime) {
           state.awayRuntime.status = 'failed';
           state.awayRuntime.error = reason;
@@ -616,6 +663,8 @@ export const useFacebookFollowUpScheduler = ({
         state.awayRuntime.triggeredAt = Date.now();
         state.awayRuntime.error = '';
       }
+      state.awayRetryCount = 0;
+      clearPendingWaitStartedAt(state, 'away');
       const latestStages = getContiguousEnabledStages(latestRules);
       state.sending = false;
       if (latestStages.length) {
@@ -719,6 +768,7 @@ export const useFacebookFollowUpScheduler = ({
     return true;
   };
   const handleRulesRestart = (event) => {
+    if (event?.detail?.restart !== true) return;
     restartWaitingSessionWithLatestRules(event?.detail || {});
   };
   const handleCustomerMessage = async (payload = {}) => {
@@ -740,6 +790,7 @@ export const useFacebookFollowUpScheduler = ({
       state.lastAnchorAt = Date.now();
       scheduleNext(state.sessionKey);
     } else if (state.rules?.offlineResend === true && shouldRetryOfflineReply(result)) {
+      const reason = normalizeText(result?.reason);
       clearTimer(state);
       if (state.runtimeStages?.[0]) {
         state.runtimeStages[0].status = 'waiting';
@@ -750,7 +801,8 @@ export const useFacebookFollowUpScheduler = ({
         payload: state.payload,
         state,
         createdAt: Date.now(),
-        retryAfter: Date.now() + 1000
+        retryAfter: Date.now() + 1000,
+        pendingAutoReplyStartedAt: reason === 'pending_auto_reply' ? Date.now() : 0
       });
       syncRecoveryTimer();
     } else {
@@ -815,6 +867,20 @@ export const useFacebookFollowUpScheduler = ({
           state.currentStageIndex = 0;
           scheduleNext(sessionKey);
         } else if (shouldRetryOfflineReply(result)) {
+          const reason = normalizeText(result?.reason);
+          if (reason === 'pending_auto_reply') {
+            item.pendingAutoReplyStartedAt = Number(item.pendingAutoReplyStartedAt || 0) || Date.now();
+            if (Date.now() - item.pendingAutoReplyStartedAt > MAX_PENDING_AUTO_REPLY_WAIT_MS) {
+              pendingInitialReplies.delete(sessionKey);
+              syncRecoveryTimer();
+              markRemainingStages(state, 'failed', 'pending_auto_reply_timeout');
+              publishRuntime(state, 'pending_auto_reply_timeout');
+              terminateSession(sessionKey, 'pending_auto_reply_timeout');
+              continue;
+            }
+          } else {
+            item.pendingAutoReplyStartedAt = 0;
+          }
           item.retryAfter = Date.now() + 5000;
         } else {
           pendingInitialReplies.delete(sessionKey);
