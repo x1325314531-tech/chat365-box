@@ -1,5 +1,6 @@
 import { ipc } from '@/utils/ipcRenderer';
 import { post } from '@/utils/request';
+import { debugError, debugLog, debugWarn } from '@/utils/scriptGuideDebug';
 
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
@@ -166,7 +167,7 @@ export const sendPersonaTextToPlatform = async ({
     code
   });
   if (!result?.status || result?.data?.ok === false) {
-    console.warn('[personaAutoReply] send persona guide reply failed:', result);
+    debugWarn('[personaAutoReply] send persona guide reply failed:', result);
   }
   return result;
 };
@@ -189,9 +190,11 @@ export const usePersonaAutoReply = ({
   const PENDING_AUTO_REPLY_TTL_MS = 2 * 60 * 1000;
   const CONFIG_CACHE_TTL_MS = 30 * 1000;
   const DB_SCAN_CACHE_TTL_MS = 60 * 1000;
+  const AUTO_REPLY_REQUEST_COOLDOWN_MS = 10 * 1000;
   const MAX_CONFIG_CACHE_SIZE = 80;
   const configCache = new Map();
   const dbScanCache = new Map();
+  const autoReplyRequestAt = new Map();
 
   const cloneConfigResult = (result) => ({
     cache: result?.cache ? JSON.parse(JSON.stringify(result.cache)) : null,
@@ -211,6 +214,7 @@ export const usePersonaAutoReply = ({
     if (force) {
       configCache.clear();
       dbScanCache.clear();
+      autoReplyRequestAt.clear();
       return;
     }
     for (const [key, item] of configCache) {
@@ -222,6 +226,11 @@ export const usePersonaAutoReply = ({
       const oldestKey = configCache.keys().next().value;
       if (!oldestKey) break;
       configCache.delete(oldestKey);
+    }
+    for (const [key, time] of autoReplyRequestAt) {
+      if (now - Number(time || 0) > AUTO_REPLY_REQUEST_COOLDOWN_MS * 3) {
+        autoReplyRequestAt.delete(key);
+      }
     }
   };
 
@@ -245,7 +254,7 @@ export const usePersonaAutoReply = ({
       });
       return filteredRows;
     } catch (error) {
-      console.warn('[personaAutoReply] scan script guide cache from session.db failed:', error);
+      debugWarn('[personaAutoReply] scan script guide cache from session.db failed:', error);
       dbScanCache.set(cacheKey, {
         cachedAt: Date.now(),
         rows: []
@@ -339,7 +348,7 @@ export const usePersonaAutoReply = ({
       }
       return null;
     } catch (error) {
-      console.warn('[personaAutoReply] read script guide cache from session.db failed:', error);
+      debugWarn('[personaAutoReply] read script guide cache from session.db failed:', error);
       return null;
     }
   };
@@ -427,20 +436,6 @@ export const usePersonaAutoReply = ({
 
     const indexedLocalConfig = readScriptGuidePersonaConfigFromLocalIndex(normalizedConversationId);
     if (indexedLocalConfig?.cache) return rememberConfig(indexedLocalConfig);
-
-    const keySuffix = `:${normalizedConversationId}`;
-    const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const cacheKey = normalizeText(localStorage.key(i));
-      if (!cacheKey.startsWith(keyPrefix) || !cacheKey.endsWith(keySuffix)) continue;
-      try {
-        const raw = localStorage.getItem(cacheKey);
-        const cache = raw ? JSON.parse(raw) : null;
-        if (!cache) continue;
-        const accountId = cacheKey.slice(keyPrefix.length, -keySuffix.length);
-        return rememberConfig({ cache, accountId, cacheKey });
-      } catch (_) {}
-    }
 
     return rememberConfig({ cache: null, accountId: accounts[0] || getLocalAccountCacheId(), cacheKey: '' });
   };
@@ -534,7 +529,7 @@ export const usePersonaAutoReply = ({
     }
 
     if (!cache || cache.autoReply !== true) {
-      console.log('[personaAutoReply] cache miss:', {
+      debugLog('[personaAutoReply] cache miss:', {
         platform: platformName,
         conversationId,
         cardId,
@@ -545,12 +540,20 @@ export const usePersonaAutoReply = ({
       return { status: false, reason: 'config_disabled_or_missing' };
     }
 
+    const now = Date.now();
+    const lastRequestAt = Number(autoReplyRequestAt.get(pendingKey) || 0);
+    if (now - lastRequestAt < AUTO_REPLY_REQUEST_COOLDOWN_MS) {
+      debugLog('[personaAutoReply] request cooldown:', { pendingKey, cooldownMs: AUTO_REPLY_REQUEST_COOLDOWN_MS });
+      return { status: false, reason: 'pending_auto_reply' };
+    }
+
     const personaId = normalizeText(cache.selectedPersonaId);
     const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
     if (!personaId || !isValidScriptGuidePhone(whatsappNum)) {
       return { status: false, reason: 'invalid_persona_or_whatsapp' };
     }
 
+    autoReplyRequestAt.set(pendingKey, now);
     pendingPersonaAutoReplyChatIds.set(pendingKey, Date.now());
     cleanupExpiredPendingAutoReplies();
     let autoReplyLockActive = false;
@@ -558,7 +561,7 @@ export const usePersonaAutoReply = ({
     try {
       if (typeof onAutoReplyStart === 'function') {
         const lockResult = await onAutoReplyStart({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {
-          console.warn('[personaAutoReply] start hook failed:', error);
+          debugWarn('[personaAutoReply] start hook failed:', error);
           return false;
         });
         autoReplyLockActive = lockResult !== false;
@@ -573,7 +576,7 @@ export const usePersonaAutoReply = ({
         history: formatPersonaHistory(payload.history)
       };
 
-      console.log('[personaAutoReply] request:', { params, cacheKey, pendingKey });
+      debugLog('[personaAutoReply] request:', { params, cacheKey, pendingKey });
       const res = await post('/app/agentChat/personaGuide', params, { showError: false });
       if (!res || res.code !== 200) return { status: false, reason: 'request_failed' };
       if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) {
@@ -601,12 +604,12 @@ export const usePersonaAutoReply = ({
       }
       return { status: sentCount > 0, sentCount };
     } catch (error) {
-      console.error('[personaAutoReply] auto reply failed:', error);
+      debugError('[personaAutoReply] auto reply failed:', error);
       return { status: false, reason: 'error', error };
     } finally {
       if (autoReplyLockActive && typeof onAutoReplyEnd === 'function') {
         await onAutoReplyEnd({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {
-          console.warn('[personaAutoReply] end hook failed:', error);
+          debugWarn('[personaAutoReply] end hook failed:', error);
         });
       }
       window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
@@ -626,6 +629,7 @@ export const usePersonaAutoReply = ({
     personaGuideNonReplyTipAt.clear();
     configCache.clear();
     dbScanCache.clear();
+    autoReplyRequestAt.clear();
     if (typeof window !== 'undefined') {
       window.removeEventListener(FOLLOW_UP_RULES_RESTART_EVENT, handleConfigCacheInvalidate);
     }

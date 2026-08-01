@@ -9,6 +9,7 @@ import { VueTelInput } from 'vue-tel-input';
 import 'vue-tel-input/vue-tel-input.css';
 import MessageTip from '@/views/components/MessageTip.vue';
 import { hydrateReferenceDataFromMainCache, loadTranslationLanguageList } from '@/utils/referenceDataRemote'
+import { debugError, debugLog, debugWarn } from '@/utils/scriptGuideDebug';
 const messageTipRef = ref(null);
 const { t } = useI18n();
 const props = defineProps({
@@ -420,7 +421,7 @@ const handleWhatsappInput = (value) => {
 };
 
 const handleWhatsappValidate = (payload) => {
-  console.log('payload', payload);
+  debugLog('payload', payload);
   whatsappTelMeta.value = payload || null;
   const nextCountryCode = getWhatsappCountryCodeFromPayload(payload);
   if (nextCountryCode) {
@@ -537,7 +538,7 @@ const saveScriptGuideCache = async (cachePayload = buildScriptGuideCachePayload(
       }
     }))
     .catch((error) => {
-      console.warn('[scriptGuide] 保存人设话术缓存到 session.db 失败:', error);
+      debugWarn('[scriptGuide] 保存人设话术缓存到 session.db 失败:', error);
     });
   return saveQueue;
 };
@@ -568,7 +569,7 @@ const readScriptGuideCacheFromSessionDb = async () => {
       if (cache) return cache;
     }
   } catch (error) {
-    console.warn('[scriptGuide] 读取 session.db 人设话术缓存失败:', error);
+    debugWarn('[scriptGuide] 读取 session.db 人设话术缓存失败:', error);
   }
 
   const legacyCache = readScriptGuideCache();
@@ -615,10 +616,10 @@ const returnToCurrentChatWindow = async () => {
       accountId
     });
     if (!result?.status) {
-      console.warn('[scriptGuide] 返回当前会话失败:', result?.message || result);
+      debugWarn('[scriptGuide] 返回当前会话失败:', result?.message || result);
     }
   } catch (error) {
-    console.warn('[scriptGuide] 返回当前会话异常:', error);
+    debugWarn('[scriptGuide] 返回当前会话异常:', error);
   }
 };
 
@@ -751,7 +752,7 @@ const fetchPersonaList = async () => {
       }
     }
   } catch (err) {
-    console.error('获取人设列表失败:', err);
+    debugError('获取人设列表失败:', err);
     if (messageTipRef.value) {
       messageTipRef.value.show('获取人设列表失败', 'error');
     }
@@ -776,7 +777,7 @@ const getAppUserId = async () => {
       return activeCard?.phone_number || activeCard?.cardId || '';
     }
   } catch (err) {
-    console.error('获取 activeCard 账号失败:', err);
+    debugError('获取 activeCard 账号失败:', err);
   }
   return '';
 };
@@ -821,7 +822,7 @@ const handleGetPersonaGuide = async () => {
       targetLanguage: targetLanguage.value,
       history: formattedHistory
     };
-    console.log('scriptGuide 参数', params);
+    debugLog('scriptGuide 参数', params);
     // 4. 发送话术生成请求
     const res = await post('/app/agentChat/personaGuide', params, { showError: false });
     if (res && res.code === 200) {
@@ -842,7 +843,7 @@ const handleGetPersonaGuide = async () => {
       }
     }
   } catch (err) {
-    console.error('获取人设话术指引失败:', err);
+    debugError('获取人设话术指引失败:', err);
     if (messageTipRef.value) {
       messageTipRef.value.show(`获取指引失败: ${err.message || String(err)}`, 'error');
     }
@@ -857,7 +858,7 @@ const handleCopy = (text) => {
     navigator.clipboard.writeText(text).then(() => {
       Notification.message({ message: '已复制到剪贴板', type: 'success' });
     }).catch(err => {
-      console.error('Failed to copy text: ', err);
+      debugError('Failed to copy text: ', err);
       Notification.message({ message: '复制失败，请手动选择复制', type: 'error' });
     });
   } else {

@@ -1,3 +1,5 @@
+import { debugError } from '@/utils/scriptGuideDebug';
+
 const PLATFORM = 'FaceBook';
 const VALID_TERMINATION_CONDITIONS = ['customerMessage', 'agentManualMessage'];
 const FOLLOW_UP_RUNTIME_EVENT = 'facebook-follow-up-runtime-change';
@@ -437,7 +439,7 @@ export const useFacebookFollowUpScheduler = ({
     recoveryRunning = true;
     Promise.resolve(handleOnlineRecovery())
       .catch((error) => {
-        console.error('[facebookFollowUpScheduler] online recovery failed:', error);
+        debugError('[facebookFollowUpScheduler] online recovery failed:', error);
       })
       .finally(() => {
         recoveryRunning = false;

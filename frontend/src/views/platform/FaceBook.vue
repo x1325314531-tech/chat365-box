@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="container" :class="{ 'is-placed-top': isPlacedTop }">
     <div class="main-content" :class="{ 'is-placed-top': isPlacedTop }">
       <div class="left-div">
@@ -71,7 +71,7 @@
      
         <el-button size="small"   @click="test_handleAutoHandle">重新翻译</el-button>
 
-        <el-button size="small" @click="test_deleteScripts">删除脚本</el-button> 
+        <el-button size="small" @click="test_deleteScripts">删除脚本</el-button>
 
         <el-button size="small" @click="test_scriptRefresh">重置脚本</el-button>
         <el-button size="small"  > 远程注入 </el-button>
@@ -160,6 +160,7 @@ import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
 import { useFacebookFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
+import { debugError, debugLog, debugWarn } from '@/utils/scriptGuideDebug';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
   openUrlByJs as runOpenUrlByJs,
@@ -191,7 +192,7 @@ const sessionKeyFromWebview = ref('');
 const onUpdateSessionKeyFromTranslateSetting = (sk) => {
   const next = String(sk || '').trim();
   if (!next || next === sessionKeyFromWebview.value) return;
-  console.log(LOG_PREFIX, 'update:sessionKey from translateSetting:', next);
+  debugLog(LOG_PREFIX, 'update:sessionKey from translateSetting:', next);
   sessionKeyFromWebview.value = next;
 };
 /** WebView 解析的 FaceBook USER_ID（字符串），随 webview-url-changed 可选携带 */
@@ -229,12 +230,12 @@ const setFacebookScriptGuideContactLock = async (locked, cardId = currentCardId.
     chatId: targetCardId,
     code
   }).catch((error) => {
-    console.warn(`${LOG_PREFIX} script guide contact lock failed:`, error);
+    debugWarn(`${LOG_PREFIX} script guide contact lock failed:`, error);
     return null;
   });
   const ok = !!(result?.status && result?.data?.ok !== false);
   if (!ok) {
-    console.warn(`${LOG_PREFIX} script guide contact lock not applied:`, { locked, targetCardId, result });
+    debugWarn(`${LOG_PREFIX} script guide contact lock not applied:`, { locked, targetCardId, result });
   }
   return ok;
 };
@@ -301,7 +302,7 @@ const facebookFollowUpScheduler = useFacebookFollowUpScheduler({
 });
 const handleScriptGuideMainPush = (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'facebook') return;
-  console.log('[FaceBook.vue] script-guide-main-push:', payload);
+  debugLog('[FaceBook.vue] script-guide-main-push:', payload);
   if (payload?.action === 'persona-auto-reply-unread') {
     facebookFollowUpScheduler.handleCustomerMessage(payload);
   } else if (payload?.action === 'persona-auto-reply-agent-message') {
@@ -339,7 +340,7 @@ const getActiveCard = async () => {
  * 无 webContentsId（旧载荷）或库中尚无 window_id 时不做强校验，避免误拦。
  */
 const handleWebUrlChanged = async (_event, payload) => {
-  console.log(LOG_PREFIX,'监听sessionKey变化:',payload?.sessionKey  );
+  debugLog(LOG_PREFIX, '监听 sessionKey 变化:', payload?.sessionKey);
   //ipc.invoke('controller.window.showDialogTip', { text: 'webview-url-changed:'+payload?.sessionKey , time: 2000 }).catch(() => {});
   if (payload?.platform != null && payload.platform.toLowerCase() !== 'facebook') return;
   const cid = String(payload?.chatId || '').trim();
@@ -831,6 +832,7 @@ const test_setUserNickname = async () => {
   }
 };
 
+
 /** 打开主进程脚本调试窗（ee-core：sysDialogCtr.js → controller.sysDialogCtr.showDialogDebug） */
 const test_openScriptDebug = async () => {
   const activeCard = await getActiveCard();
@@ -868,7 +870,7 @@ const syncActiveChatId = async () => {
     const activeId = active?.card_id || active?.cardId || '';
     currentCardId.value = activeId ? String(activeId) : '';
   } catch (error) {
-    console.error('sync active chat id failed:', error);
+    debugError('sync active chat id failed:', error);
   }
 };
 
@@ -977,14 +979,42 @@ const ipcApiRoute = {
 }
 const receiveCardId = (card)=> {
   const args = {cardId:card.cardId,title:card.title,online:card.online,platform:'FaceBook',activeStatus:true}
-  //初始化机器码
+  // 初始化机器码。
   ipc.invoke(ipcApiRoute.addSession, args).then(res => {
-    // console.log('收到数据�?,res)
+    // console.log('收到数据', res)
   })
 }
 
 const runFacebookControllerExample = async () => {
  
+};
+
+const handleWindowMaximizeChange = (event, data) => {
+  isMaximized.value = !!data?.isMaximized;
+};
+
+const handleOpenAiPolishDrawer = (event, data) => {
+  const nextCardId = data?.cardId || currentCardId.value;
+  const nextSessionChatId = data?.conversationId || sessionChatIdFromUrl.value;
+  currentCardId.value = String(nextCardId || '');
+  sessionChatIdFromUrl.value = String(nextSessionChatId || '');
+
+  if (data?.text || data?.originalText) {
+    personaDrawerVisible.value = false;
+    scriptGuideVisible.value = false;
+  }
+
+  drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
+  aiDrawerNavNonce.value += 1;
+  isVisibleForTranslateSetting.value = true;
+};
+
+const handleChatIdChange = (event, data) => {
+  if (String(data?.platform || '').trim() !== 'FaceBook') return;
+  const nextCardId = data?.cardId || currentCardId.value;
+  const nextSessionChatId = data?.conversationId || '';
+  currentCardId.value = String(nextCardId || '');
+  sessionChatIdFromUrl.value = String(nextSessionChatId || '');
 };
 
 onMounted(() => {
@@ -993,37 +1023,14 @@ onMounted(() => {
       isMaximized.value = !!status?.isMaximized;
     })
     .catch((e) => {
-      console.warn('failed to get initial window status:', e);
+      debugWarn('failed to get initial window status:', e);
     });
 
-  ipc.on('window-maximize-change', (event, data) => {
-    isMaximized.value = !!data?.isMaximized;
-  });
+  ipc.on('window-maximize-change', handleWindowMaximizeChange);
 
-  ipc.on('open-ai-polish-drawer', (event, data) => {
-    const nextCardId = data?.cardId || currentCardId.value;
-    const nextSessionChatId = data?.conversationId || sessionChatIdFromUrl.value;
-    currentCardId.value = String(nextCardId || '');
-    sessionChatIdFromUrl.value = String(nextSessionChatId || '');
+  ipc.on('open-ai-polish-drawer', handleOpenAiPolishDrawer);
 
-    // 互斥逻辑：打开翻译设置抽屉时关闭画像抽屉
-    if (data?.text || data?.originalText) {
-      personaDrawerVisible.value = false;
-      scriptGuideVisible.value = false;
-    }
-
-    drawerTranslateSettingTarget.value = data?.target === 'receive' ? 'receive' : 'send';
-    aiDrawerNavNonce.value += 1;
-    isVisibleForTranslateSetting.value = true;
-  });
-
-  ipc.on('chat-id-change', (event, data) => {
-    if (String(data?.platform || '').trim() !== 'FaceBook') return;
-    const nextCardId = data?.cardId || currentCardId.value;
-    const nextSessionChatId = data?.conversationId || '';
-    currentCardId.value = String(nextCardId || '');
-    sessionChatIdFromUrl.value = String(nextSessionChatId || '');
-  });
+  ipc.on('chat-id-change', handleChatIdChange);
 
   ipc.on('script-guide-main-push', handleScriptGuideMainPush);
 
@@ -1040,7 +1047,7 @@ watch([isVisibleForTranslateSetting, personaDrawerVisible, scriptGuideVisible], 
     ipc.invoke('controller.window.setRightOverlayWidth', {
       width: reservedWidth
     }).catch((error) => {
-      console.error('sync right overlay width failed:', error);
+      debugError('sync right overlay width failed:', error);
     });
 }, { immediate: true });
 
@@ -1049,9 +1056,9 @@ onBeforeUnmount(() => {
   stopPersonaAutoReply?.();
   facebookFollowUpScheduler.stop();
   ipc.invoke('controller.window.setRightOverlayWidth', { width: 0 }).catch(() => {});
-  ipc.removeAllListeners('open-ai-polish-drawer');
-  ipc.removeAllListeners('chat-id-change');
-  ipc.removeAllListeners('window-maximize-change');
+  ipc.removeListener('open-ai-polish-drawer', handleOpenAiPolishDrawer);
+  ipc.removeListener('chat-id-change', handleChatIdChange);
+  ipc.removeListener('window-maximize-change', handleWindowMaximizeChange);
   ipc.removeListener('script-guide-main-push', handleScriptGuideMainPush);
   ipc.removeListener('webview-url-changed', handleWebUrlChanged);
 });
