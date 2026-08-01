@@ -8,9 +8,10 @@ const CUSTOMER_MESSAGE_DEDUPE_MS = 60 * 1000;
 const AGENT_MESSAGE_DEDUPE_MS = 60 * 1000;
 const ASSISTANT_IGNORE_TTL_MS = 30 * 1000;
 const MAX_PENDING_AUTO_REPLY_WAIT_MS = 2 * 60 * 1000;
-// 
+
 const normalizeText = (value) => String(value == null ? '' : value).trim();
- // 获取本地账户缓存ID
+
+// 获取本地账户缓存ID
 const getLocalAccountCacheId = () => {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -322,7 +323,7 @@ export const useFacebookFollowUpScheduler = ({
   // 判断是否需要重试离线回复
   const shouldRetryOfflineReply = (result) => (
     result?.status !== true
-    && ['request_failed', 'error', 'pending_auto_reply'].includes(normalizeText(result?.reason))
+    && ['request_failed', 'request_timeout', 'error', 'pending_auto_reply'].includes(normalizeText(result?.reason))
   );
   // 读取配置
   const readConfig = async (payload = {}) => {
@@ -382,7 +383,7 @@ export const useFacebookFollowUpScheduler = ({
       if (!sessions.has(sessionKey) || state.status !== 'running') return;
       if (!isSendSuccessResult(result)) {
         let reason = normalizeText(result?.reason || 'send_failed');
-        if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation') {
+        if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation' || reason === 'request_timeout') {
           state.stageRetryCounts = state.stageRetryCounts || {};
           const retryCount = Number(state.stageRetryCounts[stageIndex] || 0);
           if (reason === 'pending_auto_reply' && isPendingWaitTimeout(state, `stage:${stageIndex}`)) {
@@ -394,9 +395,13 @@ export const useFacebookFollowUpScheduler = ({
             if (state.runtimeStages?.[stageIndex]) {
               state.runtimeStages[stageIndex].status = 'waiting';
               state.runtimeStages[stageIndex].scheduledAt = Date.now() + 5000;
-              state.runtimeStages[stageIndex].error = reason === 'pending_auto_reply'
-                ? 'pending_auto_reply_waiting'
-                : 'pending_retry';
+              if (reason === 'pending_auto_reply') {
+                state.runtimeStages[stageIndex].error = 'pending_auto_reply_waiting';
+              } else if (reason === 'request_timeout') {
+                state.runtimeStages[stageIndex].error = 'request_timeout';
+              } else {
+                state.runtimeStages[stageIndex].error = 'pending_retry';
+              }
             }
             publishRuntime(state, 'pending_retry');
             state.timer = window.setTimeout(() => {
@@ -629,7 +634,7 @@ export const useFacebookFollowUpScheduler = ({
       if (!sessions.has(sessionKey) || state.status !== 'running') return;
       if (!isSendSuccessResult(result)) {
         let reason = normalizeText(result?.reason || 'send_failed');
-        if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation') {
+        if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation' || reason === 'request_timeout') {
           state.awayRetryCount = Number(state.awayRetryCount || 0);
           if (reason === 'pending_auto_reply' && isPendingWaitTimeout(state, 'away')) {
             state.awayRetryCount = 0;
@@ -640,9 +645,13 @@ export const useFacebookFollowUpScheduler = ({
             if (state.awayRuntime) {
               state.awayRuntime.status = 'waiting';
               state.awayRuntime.scheduledAt = Date.now() + 5000;
-              state.awayRuntime.error = reason === 'pending_auto_reply'
-                ? 'pending_auto_reply_waiting'
-                : 'pending_retry';
+              if (reason === 'pending_auto_reply') {
+                state.awayRuntime.error = 'pending_auto_reply_waiting';
+              } else if (reason === 'request_timeout') {
+                state.awayRuntime.error = 'request_timeout';
+              } else {
+                state.awayRuntime.error = 'pending_retry';
+              }
             }
             publishRuntime(state, 'away_follow_up_pending_retry');
             state.timer = window.setTimeout(() => {

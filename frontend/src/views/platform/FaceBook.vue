@@ -981,7 +981,6 @@ const receiveCardId = (card)=> {
   const args = {cardId:card.cardId,title:card.title,online:card.online,platform:'FaceBook',activeStatus:true}
   // 初始化机器码。
   ipc.invoke(ipcApiRoute.addSession, args).then(res => {
-    // console.log('收到数据', res)
   })
 }
 

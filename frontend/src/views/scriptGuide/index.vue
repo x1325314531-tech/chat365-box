@@ -54,6 +54,7 @@ const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const FOLLOW_UP_RUNTIME_EVENT = 'facebook-follow-up-runtime-change';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
+const PERSONA_GUIDE_REQUEST_TIMEOUT_MS = 20 * 1000;
 const SESSION_KEY_JS =
   `(function(){try{if(typeof window.chat365_getSessionKey==='function'){var sk=window.chat365_getSessionKey();if(sk==null||sk==='')return null;return sk;}return null;}catch(e){return null;}})()`;
 const currentAccountCacheId = ref('');
@@ -237,6 +238,7 @@ const followUpStageRuntimeText = (index) => {
   if (stage.status === 'waiting') {
     if (stage.error === 'pending_auto_reply_waiting') return '自动回复发送中，稍后自动重试';
     if (stage.error === 'pending_retry') return '上一条发送状态同步中，稍后自动重试';
+    if (stage.error === 'request_timeout') return '请求超时，稍后自动重试';
     const remaining = formatFollowUpRemaining(stage.scheduledAt);
     return remaining ? `预计 ${formatFollowUpTime(stage.scheduledAt)} 触发，剩余 ${remaining}` : '等待触发';
   }
@@ -253,6 +255,7 @@ const awayFollowUpRuntimeText = () => {
     const remaining = formatFollowUpRemaining(runtime.scheduledAt);
     if (runtime.error === 'pending_auto_reply_waiting') return '自动回复发送中，稍后自动重试';
     if (runtime.error === 'pending_retry') return '上一条发送状态同步中，稍后自动重试';
+    if (runtime.error === 'request_timeout') return '请求超时，稍后自动重试';
     if (runtime.error === 'offline_waiting') {
       return remaining
         ? `离线等待中，预计 ${formatFollowUpTime(runtime.scheduledAt)} 触发，剩余 ${remaining}`
@@ -824,7 +827,10 @@ const handleGetPersonaGuide = async () => {
     };
     debugLog('scriptGuide 参数', params);
     // 4. 发送话术生成请求
-    const res = await post('/app/agentChat/personaGuide', params, { showError: false });
+    const res = await post('/app/agentChat/personaGuide', params, {
+      showError: false,
+      timeout: PERSONA_GUIDE_REQUEST_TIMEOUT_MS
+    });
     if (res && res.code === 200) {
       if (res.data) {
         const nextSuggestions = extractPersonaGuideSuggestions(res.data);
@@ -1050,7 +1056,7 @@ onBeforeUnmount(() => {
           <el-icon class="guide-tip-icon"><InfoFilled /></el-icon>
           <span>{{ guideTipText }}</span>
         </div>
-        <div class="follow-up-panel" :class="{ 'is-disabled': autoReply !== true }">
+        <div v-if="props.platform==='FaceBook'" class="follow-up-panel" :class="{ 'is-disabled': autoReply !== true }">
           <div class="follow-up-header">
             <div class="follow-up-row">
               <div class="follow-up-title">跟进规则设置</div>

@@ -6,10 +6,10 @@ const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
+const PERSONA_GUIDE_REQUEST_TIMEOUT_MS = 20 * 1000;
 const PERSONA_GUIDE_NON_REPLY_TIPS = {
   age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
 };
- //
 Object.assign(PERSONA_GUIDE_NON_REPLY_TIPS, {
   normal: '模型主动选择不回复',
   probe: '探针防御不回复',
@@ -18,8 +18,12 @@ Object.assign(PERSONA_GUIDE_NON_REPLY_TIPS, {
   error: '其他系统异常',
   no_pending: '无新增待回复消息——history 末尾全为 assistant，多由前端轮询/重发把 AI 自身回复回灌历史导致，不应再回复'
 });
- // 规划文本
+// 规划文本
 const normalizeText = (value) => String(value || '').trim();
+const isRequestTimeoutError = (error) => (
+  error?.code === 'ECONNABORTED'
+  || error?.message?.toLowerCase?.().includes('timeout')
+);
 // 延迟
 const delay = (ms = 0) => new Promise((resolve) => {
   window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
@@ -33,7 +37,7 @@ const normalizeScriptGuidePhone = (value) => {
 // 验证脚本引导电话
 const isValidScriptGuidePhone = (value) =>
   /^\+[1-9]\d{6,14}$/.test(normalizeScriptGuidePhone(value));
- // 获取本地账号缓存ID
+// 获取本地账号缓存ID
 const getLocalAccountCacheId = () => {
   try {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -611,7 +615,10 @@ export const usePersonaAutoReply = ({
       };
 
       debugLog('[personaAutoReply] request:', { params, cacheKey, pendingKey });
-      const res = await post('/app/agentChat/personaGuide', params, { showError: false });
+      const res = await post('/app/agentChat/personaGuide', params, {
+        showError: false,
+        timeout: PERSONA_GUIDE_REQUEST_TIMEOUT_MS
+      });
       if (!res || res.code !== 200) return { status: false, reason: 'request_failed' };
       if (showPersonaGuideNonReplyTip(res.data, conversationId, pendingKey)) {
         return { status: false, reason: 'model_non_reply' };
@@ -639,6 +646,9 @@ export const usePersonaAutoReply = ({
       return { status: sentCount > 0, sentCount };
     } catch (error) {
       debugError('[personaAutoReply] auto reply failed:', error);
+      if (isRequestTimeoutError(error)) {
+        return { status: false, reason: 'request_timeout', error };
+      }
       return { status: false, reason: 'error', error };
     } finally {
       if (autoReplyLockActive && typeof onAutoReplyEnd === 'function') {

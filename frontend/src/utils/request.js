@@ -125,8 +125,8 @@ export function get(url, config = {}) {
     return service.get(url, config);
 }
 
-export function post(url, data = {}) {
-    return service.post(url, data);
+export function post(url, data = {}, config = {}) {
+    return service.post(url, data, config);
 }
 
 export function put(url, data = {}) {
