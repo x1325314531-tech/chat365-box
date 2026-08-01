@@ -186,14 +186,15 @@ export const usePersonaAutoReply = ({
 }) => {
   const platformName = normalizeText(platform);
   const pendingPersonaAutoReplyChatIds = new Map();
+  const activeAutoReplySessionKeys = new Map();
   const personaGuideNonReplyTipAt = new Map();
   const PENDING_AUTO_REPLY_TTL_MS = 2 * 60 * 1000;
   const CONFIG_CACHE_TTL_MS = 30 * 1000;
-  const DB_SCAN_CACHE_TTL_MS = 60 * 1000;
+  const CONFIG_INDEX_CACHE_TTL_MS = 60 * 1000;
   const AUTO_REPLY_REQUEST_COOLDOWN_MS = 10 * 1000;
   const MAX_CONFIG_CACHE_SIZE = 80;
   const configCache = new Map();
-  const dbScanCache = new Map();
+  const configKeyIndexCache = new Map();
   const autoReplyRequestAt = new Map();
 
   const cloneConfigResult = (result) => ({
@@ -208,12 +209,17 @@ export const usePersonaAutoReply = ({
         pendingPersonaAutoReplyChatIds.delete(key);
       }
     }
+    for (const [key, startedAt] of activeAutoReplySessionKeys) {
+      if (now - Number(startedAt || 0) > PENDING_AUTO_REPLY_TTL_MS) {
+        activeAutoReplySessionKeys.delete(key);
+      }
+    }
   };
 
   const cleanupConfigCache = (now = Date.now(), force = false) => {
     if (force) {
       configCache.clear();
-      dbScanCache.clear();
+      configKeyIndexCache.clear();
       autoReplyRequestAt.clear();
       return;
     }
@@ -232,34 +238,10 @@ export const usePersonaAutoReply = ({
         autoReplyRequestAt.delete(key);
       }
     }
-  };
-
-  const getDbScanCache = async () => {
-    const now = Date.now();
-    const cacheKey = platformName || 'default_platform';
-    const cached = dbScanCache.get(cacheKey);
-    if (cached && now - Number(cached.cachedAt || 0) <= DB_SCAN_CACHE_TTL_MS) {
-      return Array.isArray(cached.rows) ? cached.rows : [];
-    }
-    try {
-      const rows = await ipc.invoke('db-get-all', {
-        tableName: SCRIPT_GUIDE_CONFIG_TABLE
-      });
-      const filteredRows = Array.isArray(rows)
-        ? rows.filter((item) => normalizeText(item?.platform) === platformName)
-        : [];
-      dbScanCache.set(cacheKey, {
-        cachedAt: Date.now(),
-        rows: filteredRows
-      });
-      return filteredRows;
-    } catch (error) {
-      debugWarn('[personaAutoReply] scan script guide cache from session.db failed:', error);
-      dbScanCache.set(cacheKey, {
-        cachedAt: Date.now(),
-        rows: []
-      });
-      return [];
+    for (const [key, item] of configKeyIndexCache) {
+      if (now - Number(item?.cachedAt || 0) > CONFIG_INDEX_CACHE_TTL_MS) {
+        configKeyIndexCache.delete(key);
+      }
     }
   };
 
@@ -292,6 +274,41 @@ export const usePersonaAutoReply = ({
     normalizeText(conversationId) || 'default_session'
   ].join(':');
 
+  const readScriptGuideCacheIndexKeys = (conversationId) => {
+    const normalizedConversationId = normalizeText(conversationId);
+    const indexKey = buildScriptGuideCacheIndexKey(normalizedConversationId);
+    const now = Date.now();
+    const cached = configKeyIndexCache.get(indexKey);
+    if (cached && now - Number(cached.cachedAt || 0) <= CONFIG_INDEX_CACHE_TTL_MS) {
+      return Array.isArray(cached.keys) ? cached.keys : [];
+    }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(indexKey) || '[]');
+      const keySuffix = `:${normalizedConversationId}`;
+      const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
+      const keys = (Array.isArray(parsed) ? parsed : [])
+        .map((item) => normalizeText(item))
+        .filter((item, index, list) => (
+          item
+          && item.startsWith(keyPrefix)
+          && item.endsWith(keySuffix)
+          && list.indexOf(item) === index
+        ))
+        .slice(0, 20);
+      configKeyIndexCache.set(indexKey, {
+        cachedAt: now,
+        keys
+      });
+      return keys;
+    } catch (_) {
+      configKeyIndexCache.set(indexKey, {
+        cachedAt: now,
+        keys: []
+      });
+      return [];
+    }
+  };
+
   const readScriptGuideCacheByKey = (cacheKey) => {
     try {
       const raw = localStorage.getItem(cacheKey);
@@ -307,21 +324,40 @@ export const usePersonaAutoReply = ({
 
   const readScriptGuidePersonaConfigFromLocalIndex = (conversationId) => {
     const normalizedConversationId = normalizeText(conversationId);
-    const indexKey = buildScriptGuideCacheIndexKey(normalizedConversationId);
     const keySuffix = `:${normalizedConversationId}`;
     const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
-    try {
-      const parsed = JSON.parse(localStorage.getItem(indexKey) || '[]');
-      const cacheKeys = Array.isArray(parsed) ? parsed : [];
-      for (const cacheKey of cacheKeys) {
-        const normalizedCacheKey = normalizeText(cacheKey);
-        if (!normalizedCacheKey.startsWith(keyPrefix) || !normalizedCacheKey.endsWith(keySuffix)) continue;
-        const cache = readScriptGuideCacheByKey(normalizedCacheKey);
-        if (!cache) continue;
-        const accountId = normalizedCacheKey.slice(keyPrefix.length, -keySuffix.length);
-        return { cache, accountId, cacheKey: normalizedCacheKey };
+    const cacheKeys = readScriptGuideCacheIndexKeys(normalizedConversationId);
+    for (const cacheKey of cacheKeys) {
+      const normalizedCacheKey = normalizeText(cacheKey);
+      const cache = readScriptGuideCacheByKey(normalizedCacheKey);
+      if (!cache) continue;
+      const accountId = normalizedCacheKey.slice(keyPrefix.length, -keySuffix.length);
+      return { cache, accountId, cacheKey: normalizedCacheKey };
+    }
+    return null;
+  };
+
+  const readScriptGuidePersonaConfigFromIndexedDb = async (conversationId) => {
+    const cacheKeys = readScriptGuideCacheIndexKeys(conversationId);
+    for (const cacheKey of cacheKeys) {
+      try {
+        const row = await ipc.invoke('db-get', {
+          tableName: SCRIPT_GUIDE_CONFIG_TABLE,
+          conditions: { config_key: cacheKey }
+        });
+        const cache = parseScriptGuidePersonaConfig(row?.config_json);
+        if (cache) {
+          return {
+            cache,
+            accountId: normalizeText(row?.user_id || row?.account_id),
+            cacheKey
+          };
+        }
+      } catch (error) {
+        debugWarn('[personaAutoReply] read indexed script guide cache from session.db failed:', error);
+        return null;
       }
-    } catch (_) {}
+    }
     return null;
   };
 
@@ -396,21 +432,8 @@ export const usePersonaAutoReply = ({
       if (result?.cache) return rememberConfig(result);
     }
 
-    const scannedRows = await getDbScanCache();
-    const row = scannedRows
-      .filter((item) => (
-        normalizeText(item?.session_id) === normalizedConversationId
-        && parseScriptGuidePersonaConfig(item?.config_json)
-      ))
-      .sort((a, b) => Number(b?.updated_at || 0) - Number(a?.updated_at || 0))[0];
-    if (row) {
-      const cache = parseScriptGuidePersonaConfig(row.config_json);
-      return rememberConfig({
-        cache,
-        accountId: normalizeText(row.user_id || row.account_id),
-        cacheKey: normalizeText(row.config_key)
-      });
-    }
+    const indexedDbConfig = await readScriptGuidePersonaConfigFromIndexedDb(normalizedConversationId);
+    if (indexedDbConfig?.cache) return rememberConfig(indexedDbConfig);
 
     for (const userId of accounts) {
       const cache = readScriptGuidePersonaConfig(localAccountId, normalizedConversationId, userId);
@@ -508,57 +531,68 @@ export const usePersonaAutoReply = ({
       payload.conversationId || payload.chatId || getCurrentConversationId?.()
     );
     const cardId = normalizeText(payload.cardId || getCurrentCardId?.());
-    const payloadAccountId = normalizeText(payload.userId);
-    const currentAccountId = normalizeText(getCurrentAppUserId?.());
-    const localAccountId = getLocalAccountCacheId();
-    const { cache, accountId, cacheKey } = await resolveScriptGuidePersonaConfig(
-      [payloadAccountId, currentAccountId, localAccountId],
-      conversationId
-    );
-    const pendingKey = [
-      platformName,
-      cardId || 'no_card',
-      accountId || payloadAccountId || currentAccountId || localAccountId,
-      conversationId
-    ].join(':');
     if (!conversationId) {
       return { status: false, reason: 'empty_conversation' };
     }
-    if (isPersonaAutoReplyPending(pendingKey)) {
+    const activeSessionKey = [
+      platformName,
+      cardId || 'no_card',
+      conversationId
+    ].join(':');
+    if (activeAutoReplySessionKeys.has(activeSessionKey)) {
       return { status: false, reason: 'pending_auto_reply' };
     }
+    activeAutoReplySessionKeys.set(activeSessionKey, Date.now());
 
-    if (!cache || cache.autoReply !== true) {
-      debugLog('[personaAutoReply] cache miss:', {
-        platform: platformName,
-        conversationId,
-        cardId,
-        payloadAccountId,
-        currentAccountId,
-        localAccountId
-      });
-      return { status: false, reason: 'config_disabled_or_missing' };
-    }
-
-    const now = Date.now();
-    const lastRequestAt = Number(autoReplyRequestAt.get(pendingKey) || 0);
-    if (now - lastRequestAt < AUTO_REPLY_REQUEST_COOLDOWN_MS) {
-      debugLog('[personaAutoReply] request cooldown:', { pendingKey, cooldownMs: AUTO_REPLY_REQUEST_COOLDOWN_MS });
-      return { status: false, reason: 'pending_auto_reply' };
-    }
-
-    const personaId = normalizeText(cache.selectedPersonaId);
-    const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
-    if (!personaId || !isValidScriptGuidePhone(whatsappNum)) {
-      return { status: false, reason: 'invalid_persona_or_whatsapp' };
-    }
-
-    autoReplyRequestAt.set(pendingKey, now);
-    pendingPersonaAutoReplyChatIds.set(pendingKey, Date.now());
-    cleanupExpiredPendingAutoReplies();
+    const payloadAccountId = normalizeText(payload.userId);
+    const currentAccountId = normalizeText(getCurrentAppUserId?.());
+    const localAccountId = getLocalAccountCacheId();
     let autoReplyLockActive = false;
     let sentCount = 0;
+    let pendingKey = activeSessionKey;
     try {
+      const { cache, accountId, cacheKey } = await resolveScriptGuidePersonaConfig(
+        [payloadAccountId, currentAccountId, localAccountId],
+        conversationId
+      );
+      pendingKey = [
+        platformName,
+        cardId || 'no_card',
+        accountId || payloadAccountId || currentAccountId || localAccountId,
+        conversationId
+      ].join(':');
+      if (isPersonaAutoReplyPending(pendingKey)) {
+        return { status: false, reason: 'pending_auto_reply' };
+      }
+
+      if (!cache || cache.autoReply !== true) {
+        debugLog('[personaAutoReply] cache miss:', {
+          platform: platformName,
+          conversationId,
+          cardId,
+          payloadAccountId,
+          currentAccountId,
+          localAccountId
+        });
+        return { status: false, reason: 'config_disabled_or_missing' };
+      }
+
+      const now = Date.now();
+      const lastRequestAt = Number(autoReplyRequestAt.get(pendingKey) || 0);
+      if (now - lastRequestAt < AUTO_REPLY_REQUEST_COOLDOWN_MS) {
+        debugLog('[personaAutoReply] request cooldown:', { pendingKey, cooldownMs: AUTO_REPLY_REQUEST_COOLDOWN_MS });
+        return { status: false, reason: 'pending_auto_reply' };
+      }
+
+      const personaId = normalizeText(cache.selectedPersonaId);
+      const whatsappNum = normalizeScriptGuidePhone(cache.whatsappAccount);
+      if (!personaId || !isValidScriptGuidePhone(whatsappNum)) {
+        return { status: false, reason: 'invalid_persona_or_whatsapp' };
+      }
+
+      autoReplyRequestAt.set(pendingKey, now);
+      pendingPersonaAutoReplyChatIds.set(pendingKey, Date.now());
+      cleanupExpiredPendingAutoReplies();
       if (typeof onAutoReplyStart === 'function') {
         const lockResult = await onAutoReplyStart({ platform: platformName, cardId, conversationId, pendingKey }).catch((error) => {
           debugWarn('[personaAutoReply] start hook failed:', error);
@@ -613,6 +647,7 @@ export const usePersonaAutoReply = ({
         });
       }
       window.setTimeout(() => pendingPersonaAutoReplyChatIds.delete(pendingKey), 3000);
+      window.setTimeout(() => activeAutoReplySessionKeys.delete(activeSessionKey), 3000);
     }
   };
 
@@ -626,9 +661,10 @@ export const usePersonaAutoReply = ({
 
   const stop = () => {
     pendingPersonaAutoReplyChatIds.clear();
+    activeAutoReplySessionKeys.clear();
     personaGuideNonReplyTipAt.clear();
     configCache.clear();
-    dbScanCache.clear();
+    configKeyIndexCache.clear();
     autoReplyRequestAt.clear();
     if (typeof window !== 'undefined') {
       window.removeEventListener(FOLLOW_UP_RULES_RESTART_EVENT, handleConfigCacheInvalidate);
