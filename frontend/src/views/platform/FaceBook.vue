@@ -212,6 +212,7 @@ const onSidebarDebugUnlockClick = () => {
 const RIGHT_SIDEBAR_WIDTH = 70;
 const DRAWER_WIDTH = 330;
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const pendingPersonaAutoReplyChatIds = new Set();
 const personaGuideNonReplyTipAt = new Map();
@@ -315,13 +316,43 @@ const buildScriptGuideCacheKey = (accountId, conversationId, userId = '') => {
   return parts.join(':');
 };
 
-const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
+const buildScriptGuideCacheIndexKey = (conversationId) => [
+  SCRIPT_GUIDE_CACHE_INDEX_PREFIX,
+  'FaceBook',
+  String(conversationId || '').trim() || 'default_session'
+].join(':');
+
+const readScriptGuidePersonaConfigByKey = (cacheKey) => {
   try {
-    const raw = localStorage.getItem(buildScriptGuideCacheKey(accountId, conversationId, userId));
+    const raw = localStorage.getItem(cacheKey);
     return raw ? JSON.parse(raw) : null;
   } catch (_) {
     return null;
   }
+};
+
+const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
+  return readScriptGuidePersonaConfigByKey(buildScriptGuideCacheKey(accountId, conversationId, userId));
+};
+
+const readScriptGuidePersonaConfigFromLocalIndex = (conversationId) => {
+  const normalizedConversationId = String(conversationId || '').trim();
+  const indexKey = buildScriptGuideCacheIndexKey(normalizedConversationId);
+  const keySuffix = `:${normalizedConversationId}`;
+  const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:FaceBook:`;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(indexKey) || '[]');
+    const cacheKeys = Array.isArray(parsed) ? parsed : [];
+    for (const cacheKey of cacheKeys) {
+      const normalizedCacheKey = String(cacheKey || '').trim();
+      if (!normalizedCacheKey.startsWith(keyPrefix) || !normalizedCacheKey.endsWith(keySuffix)) continue;
+      const cache = readScriptGuidePersonaConfigByKey(normalizedCacheKey);
+      if (!cache) continue;
+      const accountId = normalizedCacheKey.slice(keyPrefix.length, -keySuffix.length);
+      return { cache, accountId, cacheKey: normalizedCacheKey };
+    }
+  } catch (_) {}
+  return null;
 };
 
 const parseScriptGuidePersonaConfig = (raw) => {
@@ -430,6 +461,9 @@ const resolveScriptGuidePersonaConfig = async (accountCandidates = [], conversat
       };
     }
   }
+
+  const indexedLocalConfig = readScriptGuidePersonaConfigFromLocalIndex(normalizedConversationId);
+  if (indexedLocalConfig?.cache) return indexedLocalConfig;
 
   const keySuffix = `:${normalizedConversationId}`;
   const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:FaceBook:`;

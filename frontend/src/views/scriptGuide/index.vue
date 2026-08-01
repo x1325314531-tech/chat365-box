@@ -49,6 +49,7 @@ const whatsappTelInputKey = ref(0);
 const lastValidWhatsappAccount = ref('');
 const lastValidWhatsappCountryCode = ref('');
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const FOLLOW_UP_RUNTIME_EVENT = 'facebook-follow-up-runtime-change';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
@@ -110,6 +111,28 @@ const savedFollowUpRulesSignature = ref('');
 let runtimeTicker = null;
 const followUpRulesDisabled = computed(() => autoReply.value !== true || followUpRules.value.enabled !== true);
 const controlsDisabled = computed(() => false);
+const hasWaitingFollowUpRuntime = computed(() => {
+  const stages = Array.isArray(followUpRuntime.value?.stages) ? followUpRuntime.value.stages : [];
+  const hasWaitingStage = stages.some((stage) => stage?.status === 'waiting');
+  return hasWaitingStage || followUpRuntime.value?.awayFollowUp?.status === 'waiting';
+});
+const stopRuntimeTicker = () => {
+  if (!runtimeTicker || typeof window === 'undefined') return;
+  window.clearInterval(runtimeTicker);
+  runtimeTicker = null;
+};
+const syncRuntimeTicker = () => {
+  if (typeof window === 'undefined') return;
+  if (!hasWaitingFollowUpRuntime.value) {
+    stopRuntimeTicker();
+    return;
+  }
+  if (runtimeTicker) return;
+  runtimeNow.value = Date.now();
+  runtimeTicker = window.setInterval(() => {
+    runtimeNow.value = Date.now();
+  }, 1000);
+};
 const isFollowUpStageAvailable = (index) => {
   if (autoReply.value !== true || followUpRules.value.enabled !== true) return false;
   if (index <= 0) return true;
@@ -149,11 +172,13 @@ const findCurrentFollowUpRuntime = () => {
 };
 const syncCurrentFollowUpRuntime = () => {
   followUpRuntime.value = findCurrentFollowUpRuntime();
+  syncRuntimeTicker();
 };
 const handleFollowUpRuntimeChange = (event) => {
   const runtime = event?.detail || null;
   if (runtime && isRuntimeForCurrentSession(runtime)) {
     followUpRuntime.value = runtime;
+    syncRuntimeTicker();
   }
 };
 const getFollowUpStageRuntime = (index) => {
@@ -209,6 +234,7 @@ const followUpStageRuntimeText = (index) => {
   if (!stage) return '暂无触发记录';
   if (stage.status === 'sent') return `${formatFollowUpTime(stage.triggeredAt)} 自动发送`;
   if (stage.status === 'waiting') {
+    if (stage.error === 'pending_auto_reply_waiting') return '自动回复发送中，稍后自动重试';
     if (stage.error === 'pending_retry') return '上一条发送状态同步中，稍后自动重试';
     const remaining = formatFollowUpRemaining(stage.scheduledAt);
     return remaining ? `预计 ${formatFollowUpTime(stage.scheduledAt)} 触发，剩余 ${remaining}` : '等待触发';
@@ -290,6 +316,27 @@ const buildScriptGuideDbConfigKey = (platform, accountId, sessionId, userId = ''
   if (normalizedUserId) parts.push(normalizedUserId);
   parts.push(String(sessionId || 'default_session').trim() || 'default_session');
   return parts.join(':');
+};
+
+const buildScriptGuideCacheIndexKey = (platform, sessionId) => [
+  SCRIPT_GUIDE_CACHE_INDEX_PREFIX,
+  String(platform || 'default_platform').trim() || 'default_platform',
+  String(sessionId || 'default_session').trim() || 'default_session'
+].join(':');
+
+const updateScriptGuideCacheIndex = (identity) => {
+  try {
+    const indexKey = buildScriptGuideCacheIndexKey(identity.platform, identity.sessionId);
+    const raw = localStorage.getItem(indexKey);
+    const parsed = JSON.parse(raw || '[]');
+    const current = Array.isArray(parsed) ? parsed : [];
+    const next = [identity.configKey, identity.legacyConfigKey]
+      .concat(current)
+      .map((item) => String(item || '').trim())
+      .filter((item, index, list) => item && list.indexOf(item) === index)
+      .slice(0, 20);
+    localStorage.setItem(indexKey, JSON.stringify(next));
+  } catch (_) {}
 };
 
 const getScriptGuideDbIdentity = () => {
@@ -472,6 +519,7 @@ const saveScriptGuideCache = async (cachePayload = buildScriptGuideCachePayload(
   }
   const identity = getScriptGuideDbIdentity();
   const payloadSnapshot = JSON.parse(JSON.stringify(cachePayload));
+  updateScriptGuideCacheIndex(identity);
   saveQueue = saveQueue
     .catch(() => {})
     .then(() => ipc.invoke('db-put', {
@@ -856,9 +904,6 @@ const handleSendImmediate = async (text) => {
 };
 onMounted(async () => {
   window.addEventListener(FOLLOW_UP_RUNTIME_EVENT, handleFollowUpRuntimeChange);
-  runtimeTicker = window.setInterval(() => {
-    runtimeNow.value = Date.now();
-  }, 1000);
   await refreshCurrentAccountCacheId();
   const cached = await hydrateReferenceDataFromMainCache();
   if (cached.langs?.length) languageList.value = cached.langs;
@@ -888,15 +933,15 @@ watch(followUpRules, () => {
     }
   });
 }, { deep: true });
+watch(hasWaitingFollowUpRuntime, () => {
+  syncRuntimeTicker();
+});
 onBeforeUnmount(() => {
   if (autoSaveTimer) {
     window.clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
   }
-  if (runtimeTicker) {
-    window.clearInterval(runtimeTicker);
-    runtimeTicker = null;
-  }
+  stopRuntimeTicker();
   window.removeEventListener(FOLLOW_UP_RUNTIME_EVENT, handleFollowUpRuntimeChange);
 });
 </script>

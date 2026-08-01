@@ -111,11 +111,33 @@ export const useFacebookFollowUpScheduler = ({
   const recentCustomerMessages = new Map();
   const recentAgentMessages = new Map();
   let recoveryTimer = null;
+  let recoveryRunning = false;
   const runtimeStore = (() => {
     if (typeof window === 'undefined') return {};
     window.__chat365FacebookFollowUpRuntimes = window.__chat365FacebookFollowUpRuntimes || {};
     return window.__chat365FacebookFollowUpRuntimes;
   })();
+  const hasRecoveryWork = () => sessions.size > 0 || pendingInitialReplies.size > 0;
+  const stopRecoveryTimer = () => {
+    if (!recoveryTimer || typeof window === 'undefined') return;
+    window.clearInterval(recoveryTimer);
+    recoveryTimer = null;
+  };
+  const syncRecoveryTimer = () => {
+    if (typeof window === 'undefined') return;
+    if (!hasRecoveryWork()) {
+      stopRecoveryTimer();
+      return;
+    }
+    if (recoveryTimer) return;
+    recoveryTimer = window.setInterval(() => {
+      runOnlineRecovery();
+    }, 5000);
+  };
+  const cleanupRuntimeStore = (sessionKey) => {
+    if (!sessionKey || typeof window === 'undefined') return;
+    delete runtimeStore[sessionKey];
+  };
    // 构建会话 key
   const buildSessionKey = (payload = {}, accountId = '') => [
     PLATFORM,
@@ -246,6 +268,8 @@ export const useFacebookFollowUpScheduler = ({
     publishRuntime(state, reason);
     sessions.delete(sessionKey);
     pendingInitialReplies.delete(sessionKey);
+    cleanupRuntimeStore(sessionKey);
+    syncRecoveryTimer();
     return true;
   };
   const isAssistantGeneratedMessage = (conversationId) => {
@@ -276,7 +300,7 @@ export const useFacebookFollowUpScheduler = ({
   // 判断是否需要重试离线回复
   const shouldRetryOfflineReply = (result) => (
     result?.status !== true
-    && ['request_failed', 'error', 'pending_or_empty_conversation'].includes(normalizeText(result?.reason))
+    && ['request_failed', 'error', 'pending_auto_reply'].includes(normalizeText(result?.reason))
   );
   // 读取配置
   const readConfig = async (payload = {}) => {
@@ -336,22 +360,24 @@ export const useFacebookFollowUpScheduler = ({
       if (!sessions.has(sessionKey) || state.status !== 'running') return;
       if (!isSendSuccessResult(result)) {
         const reason = normalizeText(result?.reason || 'send_failed');
-        if (reason === 'pending_or_empty_conversation') {
+        if (reason === 'pending_auto_reply' || reason === 'pending_or_empty_conversation') {
           state.stageRetryCounts = state.stageRetryCounts || {};
           const retryCount = Number(state.stageRetryCounts[stageIndex] || 0);
-          if (retryCount < 3) {
+          if (reason === 'pending_auto_reply' || retryCount < 3) {
             state.stageRetryCounts[stageIndex] = retryCount + 1;
             clearTimer(state);
             if (state.runtimeStages?.[stageIndex]) {
               state.runtimeStages[stageIndex].status = 'waiting';
-              state.runtimeStages[stageIndex].scheduledAt = Date.now() + 3500;
-              state.runtimeStages[stageIndex].error = 'pending_retry';
+              state.runtimeStages[stageIndex].scheduledAt = Date.now() + 5000;
+              state.runtimeStages[stageIndex].error = reason === 'pending_auto_reply'
+                ? 'pending_auto_reply_waiting'
+                : 'pending_retry';
             }
             publishRuntime(state, 'pending_retry');
             state.timer = window.setTimeout(() => {
               state.timer = null;
               executeStage(sessionKey, stageIndex);
-            }, 3500);
+            }, 5000);
             return;
           }
         }
@@ -380,6 +406,19 @@ export const useFacebookFollowUpScheduler = ({
       state.sending = false;
       assistantIgnoreUntil.set(sessionKey, Date.now() + 8000);
     }
+    syncRecoveryTimer();
+  };
+  const runOnlineRecovery = () => {
+    if (recoveryRunning) return;
+    recoveryRunning = true;
+    Promise.resolve(handleOnlineRecovery())
+      .catch((error) => {
+        console.error('[facebookFollowUpScheduler] online recovery failed:', error);
+      })
+      .finally(() => {
+        recoveryRunning = false;
+        syncRecoveryTimer();
+      });
   };
   //  调度下一个
   const scheduleNext = (sessionKey) => {
@@ -460,6 +499,7 @@ export const useFacebookFollowUpScheduler = ({
       runtimeStages: createRuntimeStages(rules)
     };
     sessions.set(sessionKey, state);
+    syncRecoveryTimer();
     publishRuntime(state, 'started');
     return state;
   };
@@ -513,6 +553,7 @@ export const useFacebookFollowUpScheduler = ({
       awayRuntime: createAwayRuntime(rules)
     };
     sessions.set(sessionKey, state);
+    syncRecoveryTimer();
     if (shouldStartAway) {
       publishRuntime(state, 'away_follow_up_started');
       scheduleAwayFollowUp(sessionKey);
@@ -711,8 +752,10 @@ export const useFacebookFollowUpScheduler = ({
         createdAt: Date.now(),
         retryAfter: Date.now() + 1000
       });
+      syncRecoveryTimer();
     } else {
       pendingInitialReplies.delete(state.sessionKey);
+      syncRecoveryTimer();
       markRemainingStages(state, 'failed', result?.reason || 'initial_reply_failed');
       publishRuntime(state, result?.reason || 'initial_reply_failed');
       terminateSession(state.sessionKey, result?.reason || 'initial_reply_failed');
@@ -743,6 +786,7 @@ export const useFacebookFollowUpScheduler = ({
       const state = sessions.get(sessionKey) || item.state;
       if (!state || state.status !== 'running' || state.rules.offlineResend !== true) {
         pendingInitialReplies.delete(sessionKey);
+        syncRecoveryTimer();
         continue;
       }
       if (state.sending === true) continue;
@@ -750,6 +794,7 @@ export const useFacebookFollowUpScheduler = ({
       const config = await readConfig(state.payload);
       if (config?.cache?.autoReply !== true || config?.cache?.followUpRules?.enabled === false) {
         pendingInitialReplies.delete(sessionKey);
+        syncRecoveryTimer();
         terminateSession(sessionKey, 'config_disabled');
         continue;
       }
@@ -765,6 +810,7 @@ export const useFacebookFollowUpScheduler = ({
         });
         if (isSendSuccessResult(result)) {
           pendingInitialReplies.delete(sessionKey);
+          syncRecoveryTimer();
           state.lastAnchorAt = Date.now();
           state.currentStageIndex = 0;
           scheduleNext(sessionKey);
@@ -772,6 +818,7 @@ export const useFacebookFollowUpScheduler = ({
           item.retryAfter = Date.now() + 5000;
         } else {
           pendingInitialReplies.delete(sessionKey);
+          syncRecoveryTimer();
         }
       } finally {
         assistantIgnoreUntil.set(sessionKey, Date.now() + 8000);
@@ -780,6 +827,10 @@ export const useFacebookFollowUpScheduler = ({
   };
   // 处理在线恢复
   const handleOnlineRecovery = async () => {
+    if (!hasRecoveryWork()) {
+      syncRecoveryTimer();
+      return;
+    }
     if (navigator.onLine === false) return;
     await retryPendingInitialReplies();
     const now = Date.now();
@@ -818,26 +869,27 @@ export const useFacebookFollowUpScheduler = ({
         scheduleNext(sessionKey);
       }
     }
+    syncRecoveryTimer();
   };
   // 停止
   const stop = () => {
-    for (const state of sessions.values()) clearTimer(state);
+    for (const [sessionKey, state] of sessions) {
+      clearTimer(state);
+      cleanupRuntimeStore(sessionKey);
+    }
     sessions.clear();
     pendingInitialReplies.clear();
     assistantIgnoreUntil.clear();
     recentCustomerMessages.clear();
     recentAgentMessages.clear();
-    if (recoveryTimer) window.clearInterval(recoveryTimer);
-    recoveryTimer = null;
-    window.removeEventListener('online', handleOnlineRecovery);
+    stopRecoveryTimer();
+    recoveryRunning = false;
+    window.removeEventListener('online', runOnlineRecovery);
     window.removeEventListener(FOLLOW_UP_RULES_RESTART_EVENT, handleRulesRestart);
   };
 
-  window.addEventListener('online', handleOnlineRecovery);
+  window.addEventListener('online', runOnlineRecovery);
   window.addEventListener(FOLLOW_UP_RULES_RESTART_EVENT, handleRulesRestart);
-  recoveryTimer = window.setInterval(() => {
-    handleOnlineRecovery();
-  }, 5000);
 
   return {
     handleCustomerMessage,

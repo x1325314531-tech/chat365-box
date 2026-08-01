@@ -2,6 +2,7 @@ import { ipc } from '@/utils/ipcRenderer';
 import { post } from '@/utils/request';
 
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
+const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const PERSONA_GUIDE_NON_REPLY_TIPS = {
   age: '抱歉，由于目前系统设置，我们无法为您提供自动回复服务（系统限制：年龄需满25岁）'
@@ -182,8 +183,19 @@ export const usePersonaAutoReply = ({
   fallbackSenders = []
 }) => {
   const platformName = normalizeText(platform);
-  const pendingPersonaAutoReplyChatIds = new Set();
+  const pendingPersonaAutoReplyChatIds = new Map();
   const personaGuideNonReplyTipAt = new Map();
+  const PENDING_AUTO_REPLY_TTL_MS = 2 * 60 * 1000;
+
+  const isPersonaAutoReplyPending = (pendingKey) => {
+    const startedAt = Number(pendingPersonaAutoReplyChatIds.get(pendingKey) || 0);
+    if (!startedAt) return false;
+    if (Date.now() - startedAt > PENDING_AUTO_REPLY_TTL_MS) {
+      pendingPersonaAutoReplyChatIds.delete(pendingKey);
+      return false;
+    }
+    return true;
+  };
 
   const buildScriptGuideCacheKey = (accountId, conversationId, userId = '') => {
     const parts = [
@@ -197,13 +209,43 @@ export const usePersonaAutoReply = ({
     return parts.join(':');
   };
 
-  const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
+  const buildScriptGuideCacheIndexKey = (conversationId) => [
+    SCRIPT_GUIDE_CACHE_INDEX_PREFIX,
+    platformName || 'default_platform',
+    normalizeText(conversationId) || 'default_session'
+  ].join(':');
+
+  const readScriptGuideCacheByKey = (cacheKey) => {
     try {
-      const raw = localStorage.getItem(buildScriptGuideCacheKey(accountId, conversationId, userId));
+      const raw = localStorage.getItem(cacheKey);
       return raw ? JSON.parse(raw) : null;
     } catch (_) {
       return null;
     }
+  };
+
+  const readScriptGuidePersonaConfig = (accountId, conversationId, userId = '') => {
+    return readScriptGuideCacheByKey(buildScriptGuideCacheKey(accountId, conversationId, userId));
+  };
+
+  const readScriptGuidePersonaConfigFromLocalIndex = (conversationId) => {
+    const normalizedConversationId = normalizeText(conversationId);
+    const indexKey = buildScriptGuideCacheIndexKey(normalizedConversationId);
+    const keySuffix = `:${normalizedConversationId}`;
+    const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(indexKey) || '[]');
+      const cacheKeys = Array.isArray(parsed) ? parsed : [];
+      for (const cacheKey of cacheKeys) {
+        const normalizedCacheKey = normalizeText(cacheKey);
+        if (!normalizedCacheKey.startsWith(keyPrefix) || !normalizedCacheKey.endsWith(keySuffix)) continue;
+        const cache = readScriptGuideCacheByKey(normalizedCacheKey);
+        if (!cache) continue;
+        const accountId = normalizedCacheKey.slice(keyPrefix.length, -keySuffix.length);
+        return { cache, accountId, cacheKey: normalizedCacheKey };
+      }
+    } catch (_) {}
+    return null;
   };
 
   const readScriptGuidePersonaConfigFromDb = async (accountId, conversationId, userId = '') => {
@@ -303,6 +345,9 @@ export const usePersonaAutoReply = ({
       }
     }
 
+    const indexedLocalConfig = readScriptGuidePersonaConfigFromLocalIndex(normalizedConversationId);
+    if (indexedLocalConfig?.cache) return indexedLocalConfig;
+
     const keySuffix = `:${normalizedConversationId}`;
     const keyPrefix = `${SCRIPT_GUIDE_CACHE_PREFIX}:${platformName}:`;
     for (let i = 0; i < localStorage.length; i += 1) {
@@ -399,8 +444,11 @@ export const usePersonaAutoReply = ({
       accountId || payloadAccountId || currentAccountId || localAccountId,
       conversationId
     ].join(':');
-    if (!conversationId || pendingPersonaAutoReplyChatIds.has(pendingKey)) {
-      return { status: false, reason: 'pending_or_empty_conversation' };
+    if (!conversationId) {
+      return { status: false, reason: 'empty_conversation' };
+    }
+    if (isPersonaAutoReplyPending(pendingKey)) {
+      return { status: false, reason: 'pending_auto_reply' };
     }
 
     if (!cache || cache.autoReply !== true) {
@@ -421,7 +469,7 @@ export const usePersonaAutoReply = ({
       return { status: false, reason: 'invalid_persona_or_whatsapp' };
     }
 
-    pendingPersonaAutoReplyChatIds.add(pendingKey);
+    pendingPersonaAutoReplyChatIds.set(pendingKey, Date.now());
     let autoReplyLockActive = false;
     let sentCount = 0;
     try {
