@@ -6,12 +6,13 @@ const FormData = require('form-data');
 const request = require('../utils/request');
 const { logger: Log } = require('ee-core/log');
 
-async function translateText(text, localLanguage, targetLanguage) {
+async function translateText(text, localLanguage, targetLanguage, platform) {
   const requestBody = {
     fromLang: localLanguage,
     targetLang: targetLanguage,
     text,
   };
+  if (platform) requestBody.platform = platform;
 
   Log.info('requestBody', requestBody);
   try {

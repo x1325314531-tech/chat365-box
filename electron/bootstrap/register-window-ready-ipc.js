@@ -75,8 +75,8 @@ function registerWindowReadyIpc({
   const platformInstagramCtr = new PlatformInstagramCtrController();
 
   ipcMain.handle('translate-text', async (event, args) => {
-    const { text, local, target } = args;
-    return translateText(text, local, target);
+    const { text, local, target, platform } = args;
+    return translateText(text, local, target, platform);
   });
 
   ipcMain.handle('check-sensitive-content', async (event, args) => {

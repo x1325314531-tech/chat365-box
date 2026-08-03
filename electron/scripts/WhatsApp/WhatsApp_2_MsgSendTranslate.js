@@ -488,6 +488,37 @@
       res?.data?.content || res?.data?.translatedContent || res?.data?.translation || res?.data?.text || '',
     ).trim();
 
+  const extractTranslateText = (res) =>
+    String(
+      (typeof res?.data === 'string' ? res.data : '') ||
+        res?.data?.data ||
+        res?.data?.translatedContent ||
+        res?.data?.translation ||
+        res?.data?.text ||
+        '',
+    ).trim();
+
+  const fetchDeepLCompareText = async (sourceText) => {
+    const text = String(sourceText || '').trim();
+    if (!text || typeof window.electronAPI?.translateText !== 'function') return '';
+    try {
+      const cfg = await fetchTranslateConfigNew();
+      const receive = cfg?.receiveSettings || {};
+      const fromLang = String(receive.rec_LanguageSource || 'en').trim() || 'en';
+      const targetLang = String(receive.rec_LanguageTarget || 'zh').trim() || 'zh';
+      const res = await window.electronAPI.translateText({
+        text,
+        local: fromLang,
+        target: targetLang,
+        platform: 'Deepl',
+      });
+      if (res?.success === false || (res?.code && Number(res.code) !== 200)) return '';
+      return extractTranslateText(res);
+    } catch (_) {
+      return '';
+    }
+  };
+
   const aiTranslatePolishAndSuggest = (content) =>
     ctx.invokeWithPlatform('controller.translateWorkCtr.aiTranslatePolishAndSuggest', {
       content,
@@ -802,7 +833,9 @@
         return;
       }
       translateUi.setNormalTranslateState(sourceText, translated, translated);
-      translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.());
+      translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.(), {
+        compareText: await fetchDeepLCompareText(translated),
+      });
     });
   };
 
@@ -912,9 +945,12 @@
         mode === FT.NORMAL_PREVIEW
           ? String(res?.data?.translatedContent || '').trim()
           : extractAiTranslateText(res);
+      console.log('译文',  translated);      
       if (!res?.success || !translated) return { ok: false, waiting: false };
       translateUi.setNormalTranslateState(sourceText, translated, translated);
-      translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.());
+      translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.(), {
+        compareText: mode === FT.NORMAL_PREVIEW ? await fetchDeepLCompareText(translated) : '',
+      });
       return { ok: true, waiting: true };
     }
 
