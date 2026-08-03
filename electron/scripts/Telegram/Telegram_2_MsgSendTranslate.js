@@ -485,6 +485,39 @@
   const extractAiText = (res) =>
     String(res?.data?.content || res?.data?.translatedContent || res?.data?.translation || res?.data?.text || '').trim();
 
+  const extractTranslateText = (res) =>
+    String(
+      (typeof res?.data === 'string' ? res.data : '') ||
+        res?.data?.data ||
+        res?.data?.translatedContent ||
+        res?.data?.translation ||
+        res?.data?.text ||
+        '',
+    ).trim();
+
+  const fetchDeepLCompareText = async (sourceText) => {
+    const text = String(sourceText || '').trim();
+    if (!text || typeof window.electronAPI?.translateText !== 'function') return '';
+    try {
+      const cfg = await fetchTranslateConfigNew();
+      const receive = cfg?.receiveSettings || {};
+      const fromLang = String(receive.rec_LanguageSource || 'en').trim() || 'en';
+      const targetLang = String(receive.rec_LanguageTarget || 'zh').trim() || 'zh';
+      const res = await window.electronAPI.translateText({
+        text,
+        targetLang,
+        fromLang,
+        local: fromLang,
+        target: targetLang,
+        platform: 'Deepl',
+      });
+      if (res?.success === false || (res?.code && Number(res.code) !== 200)) return '';
+      return extractTranslateText(res);
+    } catch (_) {
+      return '';
+    }
+  };
+
   const clearNativeSendBypass = () => {
     allowNativeSendOnce = false;
     pendingNativeSendText = '';
@@ -631,7 +664,10 @@
         if (!res?.success || !translated) { notify(res?.msg || '翻译失败', 'is-danger'); return; }
         translateUi.setNormalTranslateState(sourceText, translated, translated);
         rememberPendingComposerTranslation(sourceText, translated);
-        translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.());
+        translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.(), {
+          compareLabel: 'DeepL回译',
+          compareText: await fetchDeepLCompareText(translated),
+        });
         focusActiveComposer();
       } else if (mode === FT.AI_DIRECT) {
         const res = await aiTranslateSimple(sourceText);
@@ -763,15 +799,23 @@
       return;
     }
     window.requestAnimationFrame(() => {
+      void (async () => {
       const composer = ctx.getTelegramComposerElement?.();
       if (!composer) return;
       const state = translateUi.getNormalTranslateState();
       const previewText = String(state.normalTranslateCurrentText || state.normalTranslateTranslation || '').trim();
-      if (previewText) translateUi.showNormalTranslateDialog(previewText, composer);
+      if (previewText) {
+        const source = String(state.normalTranslateSource || '').trim();
+        translateUi.showNormalTranslateDialog(previewText, composer, {
+          compareLabel: 'DeepL回译',
+          compareText: getCurrentFyType() === FT.NORMAL_PREVIEW ? await fetchDeepLCompareText(translated) : '',
+        });
+      }
       if (translateUi.hasActiveAiPolishTranslateDialog?.()) {
         const { options } = translateUi.getAiPolishTranslateState();
         if (options?.length) translateUi.showAiPolishTranslateDialog(options, composer);
       }
+      })();
     });
   };
   const watchAttachmentModal = () => {
