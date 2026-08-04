@@ -531,6 +531,17 @@
     event.stopImmediatePropagation();
   };
 
+  /** 所有模式统一兜底：最终待发送文本只要仍含中文，就绝不放行。 */
+  const validateFinalSendText = async (text, messageKey = 'translatedChineseBlocked') => {
+    const cfg = await fetchTranslateConfigNew();
+    if (!!cfg?.sendSettings?.send_blockChinese && containsChineseText(text)) {
+      showBlockedSendNotification(messageKey);
+      clearNativeSendBypass();
+      return false;
+    }
+    return true;
+  };
+
   /** 发送前读取配置 + 输入框实况，避免卡顿/竞态下仍发出中文原文 */
   const assertComposerSafeBeforeNativeSend = async (sendBtnEl, expectedText) => {
     const cfg = await fetchTranslateConfigNew();
@@ -553,11 +564,7 @@
         clearNativeSendBypass();
         return false;
       }
-      if (containsChineseText(expected)) {
-        showBlockedSendNotification('translatedChineseBlocked');
-        clearNativeSendBypass();
-        return false;
-      }
+      if (!(await validateFinalSendText(expected, 'translatedChineseBlocked'))) return false;
     }
     return true;
   };
@@ -566,12 +573,20 @@
     if (!allowNativeComposerSendOnce) return false;
     const expected = normalizeComposerText(pendingNativeSendText);
     allowNativeComposerSendOnce = false;
+    const sendBtn = getElement_ChatSendBtn();
+    const current = normalizeComposerText(getFacebookComposerText(sendBtn));
     if (!expected) {
+      if (isBlockChineseEnabled() && containsChineseText(current)) {
+        clearNativeSendBypass();
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        event?.stopImmediatePropagation?.();
+        showBlockedSendNotification('sourceChineseBlocked');
+        return false;
+      }
       pendingNativeSendText = '';
       return true;
     }
-    const sendBtn = getElement_ChatSendBtn();
-    const current = normalizeComposerText(getFacebookComposerText(sendBtn));
     if (composerTextEquals(current, expected)) {
       if (isBlockChineseEnabled() && containsChineseText(current)) {
         clearNativeSendBypass();
@@ -882,9 +897,7 @@
       translateUi.setAiPolishSending(false);
       return;
     }
-    const aiBlockChinese = !!translateConfigNewCache?.sendSettings?.send_blockChinese;
-    if (aiBlockChinese && containsChineseText(selected)) {
-      showBlockedSendNotification('translatedChineseBlocked');
+    if (!(await validateFinalSendText(selected, 'translatedChineseBlocked'))) {
       translateUi.setAiPolishSending(false);
       return;
     }
@@ -1022,17 +1035,41 @@
     showAiPolishTranslateDialog,
     hideAiPolishTranslateDialog,
   } = translateUi;
+  const isComposerTarget = (target) => {
+    if (target?.getAttribute?.('role') === 'textbox' && target?.isContentEditable) return true;
+    return !!target?.closest?.('[role="textbox"][contenteditable="true"]');
+  };
+
+  const isComposerEnterSendKey = (event) =>
+    event.key === 'Enter' &&
+    !event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.isComposing;
+
+  /** 与 WhatsApp 一致：预览确认时优先取用户编辑后的 currentText */
+  const getPreviewConfirmState = () => {
+    const state = translateUi.getNormalTranslateState();
+    const previewSource = String(state.normalTranslateSource || '').trim();
+    const previewText = String(state.normalTranslateCurrentText || state.normalTranslateTranslation || '').trim();
+    return { previewSource, previewText };
+  };
+
+  const shouldConfirmPreviewSend = (fyType, currentInput, previewSource, previewText) =>
+    (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
+    !!previewText &&
+    !!previewSource &&
+    !!currentInput &&
+    currentInput === previewSource;
+
   // 普通翻译预览确认发送：校验后写入并发送。
   const confirmPreviewAndSend = async (sendBtnEl) => {
-    const { normalTranslateSource, normalTranslateCurrentText } = translateUi.getNormalTranslateState();
+    const { previewSource: normalTranslateSource, previewText: normalTranslateCurrentText } = getPreviewConfirmState();
     if (_isConfirmingPreview || !normalTranslateSource || !normalTranslateCurrentText) return;
     _isConfirmingPreview = true;
     try {
-      const normalBlockChinese = !!translateConfigNewCache?.sendSettings?.send_blockChinese;
-      if (normalBlockChinese && containsChineseText(normalTranslateCurrentText)) {
-        showBlockedSendNotification('translatedChineseBlocked');
-        return;
-      }
+      if (!(await validateFinalSendText(normalTranslateCurrentText, 'translatedChineseBlocked'))) return;
       suppressComposerTextVisible();
       const composer = getFacebookComposerElement(sendBtnEl);
       const ready = await ensureTranslatedTextReadyToSend(sendBtnEl, composer, normalTranslateCurrentText);
@@ -1090,6 +1127,14 @@
       if (rejectChineseSourceIfBlocked(source, translateConfigNew)) return;
       await nativeComposerSend(sendBtnEl, source, { sourceText: source });
       return;
+    }
+    // 预览模式二次确认：与 WhatsApp handleNormalPreview 一致，避免走重复翻译且漏拦原生发送。
+    if (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) {
+      const { previewSource, previewText } = getPreviewConfirmState();
+      if (shouldConfirmPreviewSend(fyType, source, previewSource, previewText)) {
+        await confirmPreviewAndSend(sendBtnEl);
+        return;
+      }
     }
     if (fyType === FT.NONE_CHECK_CN) {
       const blockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
@@ -1324,8 +1369,6 @@
       });
   };
 
-  const isComposerSendEnterKey = (event) => event.key === 'Enter' && !event.shiftKey && !event.isComposing;
-
   const isSendButtonTarget = (target) => {
     const sendRoot = getElement_ChatSendBtn();
     return !!sendRoot && sendRoot.contains(target);
@@ -1359,14 +1402,8 @@
       }
       const fyType = getCurrentFyType();
       const currentInput = (getFacebookComposerText(el) || '').trim();
-      const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
-      if (
-        (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
-        normalTranslateTranslation &&
-        normalTranslateSource &&
-        currentInput &&
-        currentInput === normalTranslateSource
-      ) {
+      const { previewSource, previewText } = getPreviewConfirmState();
+      if (shouldConfirmPreviewSend(fyType, currentInput, previewSource, previewText)) {
         e.stopImmediatePropagation();
         e.preventDefault();
         isBlock = true;
@@ -1388,54 +1425,44 @@
     true
   );
 
-  document.addEventListener(
-    'keydown',
-    function (e) {
-      if (tryConsumeNativeSendBypass(e)) return;
-      if (translateUi.isAiPolishSending()) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        return;
-      }
-      if (!isComposerSendEnterKey(e)) return;
-      const sendBtn = getElement_ChatSendBtn();
-      if (!sendBtn || !isMessengerComposerFocused()) return;
-      if (isSendInteractionBlocked()) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        return;
-      }
-      const fyType = getCurrentFyType();
-      console.log('------keydown------',fyType);
-      const currentInput = (getFacebookComposerText(sendBtn) || '').trim();
-      const { normalTranslateSource: previewSrc, normalTranslateTranslation: previewTrans } = translateUi.getNormalTranslateState();
-      if (
-        (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
-        previewTrans &&
-        previewSrc &&
-        currentInput &&
-        currentInput === previewSrc
-      ) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        isBlock = true;
-        confirmPreviewAndSend(sendBtn).finally(() => (isBlock = false));
-        return;
-      }
-      if (fyType === FT.AI_POLISH && hasActiveAiPolishTranslateDialog()) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        isBlock = true;
-        sendAiPolishTranslateSelection(sendBtn).finally(() => (isBlock = false));
-        return;
-      }
+  const onComposerKeyDown = (e) => {
+    if (!isComposerTarget(e.target) && !isMessengerComposerFocused()) return;
+    if (!isComposerEnterSendKey(e)) return;
+    if (tryConsumeNativeSendBypass(e)) return;
+    if (translateUi.isAiPolishSending()) {
       e.stopImmediatePropagation();
       e.preventDefault();
+      return;
+    }
+    const sendBtn = getElement_ChatSendBtn();
+    const currentInput = (getFacebookComposerText(sendBtn) || '').trim();
+    if (!currentInput && !hasPendingFileUploadInComposer()) return;
+    // 翻译模式下必须先拦截原生 Enter 发送，避免网络慢时中文抢先发出（对齐 WhatsApp onComposerKeyDown）。
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (isSendInteractionBlocked()) return;
+    if (!sendBtn) {
+      window.electronAPI?.showNotification?.({ message: '未找到发送按钮，已拦截发送', type: 'is-warning' });
+      return;
+    }
+    const fyType = getCurrentFyType();
+    const { previewSource, previewText } = getPreviewConfirmState();
+    if (shouldConfirmPreviewSend(fyType, currentInput, previewSource, previewText)) {
       isBlock = true;
-      runTranslateThenSendFromUserAction(sendBtn).finally(() => (isBlock = false));
-    },
-    true
-  );
+      confirmPreviewAndSend(sendBtn).finally(() => (isBlock = false));
+      return;
+    }
+    if (fyType === FT.AI_POLISH && hasActiveAiPolishTranslateDialog()) {
+      isBlock = true;
+      sendAiPolishTranslateSelection(sendBtn).finally(() => (isBlock = false));
+      return;
+    }
+    isBlock = true;
+    runTranslateThenSendFromUserAction(sendBtn).finally(() => (isBlock = false));
+  };
+
+  document.addEventListener('keydown', onComposerKeyDown, true);
 
   document.addEventListener(
     'input',
@@ -1452,11 +1479,13 @@
     true
   );
  //人设话术自动回复：发送文本
+  ctx.validateFacebookFinalSendText = validateFinalSendText;
   ctx.sendFacebookNativeComposerText = async (text, typingMs = 80, totalDuration) => {
     console.log( '---sendFacebookNativeComposerText', typingMs);
     
     const content = String(text || '').trim();
     if (!content) return false;
+    if (!(await validateFinalSendText(content, 'sourceChineseBlocked'))) return false;
     const composer = getFacebookComposerElement() || ctx.getElement_ChatInput?.();
     if (!composer) return false;
     beginSendTranslateLoadingSession('AI 正在为您输入话术...', { suppressText: false });
