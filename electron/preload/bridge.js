@@ -406,6 +406,7 @@ const lineExtensionElectronAPI = {
   notifyOnline: electronAPI.notifyOnline,
   getUserInfo: electronAPI.getUserInfo,
   getTranslateConfigNew: (args) => ipcRenderer.invoke('controller.translateConfigCtr.getTranslateConfigNew', args),
+  translateText: (args) => ipcRenderer.invoke('translate-text', args),
 };
 
 const exposeElectronAPINow = (api) => {

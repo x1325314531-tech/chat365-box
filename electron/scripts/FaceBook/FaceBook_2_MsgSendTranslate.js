@@ -1242,7 +1242,12 @@
       to: sendSettings.send_languageTarget,
     });
     const tTranslate0 = performance.now();
-    const res = await translate({ content: source, fyType, ...optionalSessionKeyPayload() });
+    const res = await translate({
+      content: source,
+      fyType,
+      translatePlatform: 'Google',
+      ...optionalSessionKeyPayload(),
+    });
     const translateMs = Math.round(performance.now() - tTranslate0);
     if (!res?.success || !res.data?.translatedContent) {
       logTranslateTiming(translateMs);

@@ -230,7 +230,7 @@ class TranslateWorkCtrController {
     const overrideTo = args.toLang;
     const fromLang = overrideFrom != null && String(overrideFrom).trim() !== '' ? this._normalizeLangCode(overrideFrom, 'auto') : this._normalizeLangCode(send.send_languageSource, 'auto');
     const toLang = overrideTo != null && String(overrideTo).trim() !== '' ? this._normalizeLangCode(overrideTo, 'en') : this._normalizeLangCode(send.send_languageTarget, 'en');
-    const result = await translateText(content.trim(), fromLang, toLang);
+    const result = await translateText(content.trim(), fromLang, toLang, args.translatePlatform);
     if (!result?.success) return result;
     const rawTranslated = typeof result.data === 'string' ? result.data : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
     const translated = String(rawTranslated || '').trim();

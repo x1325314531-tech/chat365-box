@@ -790,6 +790,7 @@
     ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
       content,
       fyType: getCurrentFyType(),
+      translatePlatform: 'Google',
       ...optionalSessionKeyPayload(),
       ...extra,
     });
@@ -811,6 +812,44 @@
           : [],
       ...optionalSessionKeyPayload(),
     });
+
+  const extractTranslateText = (res) =>
+    String(
+      (typeof res?.data === 'string' ? res.data : '') ||
+        res?.data?.data ||
+        res?.data?.translatedContent ||
+        res?.data?.translation ||
+        res?.data?.text ||
+        '',
+    ).trim();
+
+  const fetchDeepLCompareText = async (sourceText) => {
+    const text = String(sourceText || '').trim();
+    if (!text) return '';
+    const translateText =
+      typeof window.electronAPI?.translateText === 'function'
+        ? (args) => window.electronAPI.translateText(args)
+        : typeof window.electronAPI?.ipcRenderer?.invoke === 'function'
+          ? (args) => window.electronAPI.ipcRenderer.invoke('translate-text', args)
+          : null;
+    if (!translateText) return '';
+    try {
+      const cfg = await fetchTranslateConfigNew();
+      const receive = cfg?.receiveSettings || {};
+      const fromLang = String(receive.rec_LanguageSource || 'en').trim() || 'en';
+      const targetLang = String(receive.rec_LanguageTarget || 'zh').trim() || 'zh';
+      const res = await translateText({
+        text,
+        local: fromLang,
+        target: targetLang,
+        platform: 'Deepl',
+      });
+      if (res?.success === false || (res?.code && Number(res.code) !== 200)) return '';
+      return extractTranslateText(res);
+    } catch (_) {
+      return '';
+    }
+  };
 
   const replaceComposerText = async (text) => {
     const input = ctx.getTikTokComposerElement?.();
@@ -869,7 +908,17 @@
       return;
     }
     translateUi.setNormalTranslateState(sourceText, translated, translated);
-    translateUi.showNormalTranslateDialog(translated, ctx.getTikTokComposerElement?.());
+    const composer = ctx.getTikTokComposerElement?.();
+    const compareOptions = {
+      compareLabel: 'DeepL回译',
+      compareText: 'DeepL回译中...',
+    };
+    translateUi.showNormalTranslateDialog(translated, composer, compareOptions);
+    const deepLCompareText = await fetchDeepLCompareText(translated);
+    translateUi.showNormalTranslateDialog(translated, composer, {
+      ...compareOptions,
+      compareText: deepLCompareText || 'DeepL回译获取失败',
+    });
   };
 
   const handleAiDirect = async (sourceText) => {

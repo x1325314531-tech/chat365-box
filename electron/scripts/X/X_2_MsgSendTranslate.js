@@ -231,6 +231,7 @@
     ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
       content,
       fyType: getCurrentFyType(),
+      translatePlatform: 'Google',
       ...optionalSessionKeyPayload(),
       ...extra,
     });
@@ -252,6 +253,37 @@
           : [],
       ...optionalSessionKeyPayload(),
     });
+
+  const extractTranslateText = (res) =>
+    String(
+      (typeof res?.data === 'string' ? res.data : '') ||
+        res?.data?.data ||
+        res?.data?.translatedContent ||
+        res?.data?.translation ||
+        res?.data?.text ||
+        '',
+    ).trim();
+
+  const fetchDeepLCompareText = async (sourceText) => {
+    const text = String(sourceText || '').trim();
+    if (!text || typeof window.electronAPI?.translateText !== 'function') return '';
+    try {
+      const cfg = await fetchTranslateConfigNew();
+      const receive = cfg?.receiveSettings || {};
+      const fromLang = String(receive.rec_LanguageSource || 'en').trim() || 'en';
+      const targetLang = String(receive.rec_LanguageTarget || 'zh').trim() || 'zh';
+      const res = await window.electronAPI.translateText({
+        text,
+        local: fromLang,
+        target: targetLang,
+        platform: 'Deepl',
+      });
+      if (res?.success === false || (res?.code && Number(res.code) !== 200)) return '';
+      return extractTranslateText(res);
+    } catch (_) {
+      return '';
+    }
+  };
 
   const notify = (message, type = 'is-warning') => {
     try {
@@ -335,7 +367,10 @@
       return;
     }
     translateUi.setNormalTranslateState(sourceText, translated, translated);
-    translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.());
+    translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.(), {
+      compareLabel: 'DeepL回译',
+      compareText: await fetchDeepLCompareText(translated),
+    });
   };
 
   const handleAiDirect = async (sourceText) => {
