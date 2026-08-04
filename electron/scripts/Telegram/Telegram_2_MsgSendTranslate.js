@@ -467,6 +467,7 @@
     ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
       content,
       fyType: getCurrentFyType(),
+      translatePlatform: 'Google',
       ...optionalSessionKeyPayload(),
     });
 

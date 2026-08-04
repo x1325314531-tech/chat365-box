@@ -816,6 +816,37 @@
   const resolveInstagramTranslateInvoker = (p) =>
     ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', p);
 
+  const extractTranslateText = (res) =>
+    String(
+      (typeof res?.data === 'string' ? res.data : '') ||
+        res?.data?.data ||
+        res?.data?.translatedContent ||
+        res?.data?.translation ||
+        res?.data?.text ||
+        '',
+    ).trim();
+
+  const fetchDeepLCompareText = async (sourceText) => {
+    const text = String(sourceText || '').trim();
+    if (!text || typeof window.electronAPI?.translateText !== 'function') return '';
+    try {
+      const cfg = await fetchTranslateConfigNew();
+      const receive = cfg?.receiveSettings || {};
+      const fromLang = String(receive.rec_LanguageSource || 'en').trim() || 'en';
+      const targetLang = String(receive.rec_LanguageTarget || 'zh').trim() || 'zh';
+      const res = await window.electronAPI.translateText({
+        text,
+        local: fromLang,
+        target: targetLang,
+        platform: 'Deepl',
+      });
+      if (res?.success === false || (res?.code && Number(res.code) !== 200)) return '';
+      return extractTranslateText(res);
+    } catch (_) {
+      return '';
+    }
+  };
+
   const fetchAiPolishZhOne = async (index, sharedFromLang, sharedTranslate) => {
     const translate = typeof sharedTranslate === 'function' ? sharedTranslate : resolveInstagramTranslateInvoker;
     let fromLang = sharedFromLang;
@@ -1241,7 +1272,12 @@
       to: sendSettings.send_languageTarget,
     });
     const tTranslate0 = performance.now();
-    const res = await translate({ content: source, fyType, ...optionalSessionKeyPayload() });
+    const res = await translate({
+      content: source,
+      fyType,
+      translatePlatform: 'Google',
+      ...optionalSessionKeyPayload(),
+    });
     const translateMs = Math.round(performance.now() - tTranslate0);
     if (!res?.success || !res.data?.translatedContent) {
       logTranslateTiming(translateMs);
@@ -1253,7 +1289,10 @@
     if (fyType === FT.NORMAL_PREVIEW) {
       logTranslateTiming(translateMs);
       translateUi.setNormalTranslateState(source, translated, translated);
-      showNormalTranslateDialog(translated, composer);
+      showNormalTranslateDialog(translated, composer, {
+        compareLabel: 'DeepL回译',
+        compareText: await fetchDeepLCompareText(source),
+      });
       return;
     }
     const normalBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
