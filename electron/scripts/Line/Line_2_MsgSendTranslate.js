@@ -14,6 +14,7 @@
   /** Line 下拉项：与 FaceBook/WhatsApp/Zalo 一致，含 AI翻译(预览) */
   const LINE_FY_OPTIONS = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -26,7 +27,7 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 3, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
 
   let currentFyType = FT.NORMAL_PREVIEW;
@@ -77,10 +78,24 @@
   };
 
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(getCurrentFyType());
 
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(fyType);
 
   const composerTextEquals = (a, b) => {
     const left = normalizeComposerText(a);
@@ -363,6 +378,7 @@
         FT.LEGACY_NONE,
         FT.NORMAL_DIRECT,
         FT.NORMAL_PREVIEW,
+        FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
         FT.AI_DIRECT,
         FT.AI_PREVIEW,
         FT.AI_POLISH,
@@ -542,7 +558,7 @@
 
   const shouldConfirmNormalPreviewSend = (sourceText) => {
     const fyType = getCurrentFyType();
-    if (fyType !== FT.NORMAL_PREVIEW && fyType !== FT.AI_PREVIEW) return false;
+    if (fyType !== FT.NORMAL_PREVIEW && fyType !== FT.NORMAL_GOOGLE_DEEPL_PREVIEW && fyType !== FT.AI_PREVIEW) return false;
     const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
     const current = String(sourceText || ctx.getLineComposerText?.() || '').trim();
     return !!(normalTranslateTranslation && normalTranslateSource && current && current === normalTranslateSource);
@@ -848,16 +864,20 @@
     }
     translateUi.setNormalTranslateState(sourceText, translated, translated);
     const composer = ctx.getLineComposerElement?.();
-    const compareOptions = {
-      compareLabel: 'DeepL回译',
-      compareText: 'DeepL回译中...',
-    };
-    translateUi.showNormalTranslateDialog(translated, composer, compareOptions);
-    const deepLCompareText = await fetchDeepLCompareText(translated);
-    translateUi.showNormalTranslateDialog(translated, composer, {
-      ...compareOptions,
-      compareText: deepLCompareText || 'DeepL回译获取失败',
-    });
+    if (getCurrentFyType() === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+      const compareOptions = {
+        compareLabel: 'DeepL回译',
+        compareText: 'DeepL回译中...',
+      };
+      translateUi.showNormalTranslateDialog(translated, composer, compareOptions);
+      const deepLCompareText = await fetchDeepLCompareText(translated);
+      translateUi.showNormalTranslateDialog(translated, composer, {
+        ...compareOptions,
+        compareText: deepLCompareText || 'DeepL回译获取失败',
+      });
+    } else {
+      translateUi.showNormalTranslateDialog(translated, composer);
+    }
   };
 
   const handleAiDirect = async (sourceText) => {
@@ -918,7 +938,7 @@
     try {
       if (mode === FT.NONE || mode === FT.NONE_CHECK_CN) await handleNoneMode(sourceText);
       else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
-      else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
+      else if (mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
       else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);

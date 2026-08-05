@@ -16,12 +16,13 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 3, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
 
   /** WhatsApp 专用下拉项：含 AI翻译(预览)，其他平台暂不展示 */
   const WA_FY_OPTIONS = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -56,7 +57,14 @@
   const containsChineseText = (text) => /[\u3400-\u9fff]/.test(String(text || ''));
   const isBlockChineseEnabled = () => !!translateConfigNewCache?.sendSettings?.send_blockChinese;
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(fyType);
   const notify = (message, type = 'is-warning') => {
     try {
       window.electronAPI?.showNotification?.({ message, type, duration: 1500 });
@@ -115,7 +123,18 @@
   const hydrateFyTypeFromConfigNew = async () => {
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
-    if ([FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(saved)) {
+    if (
+      [
+        FT.LEGACY_NONE,
+        FT.NORMAL_DIRECT,
+        FT.NORMAL_PREVIEW,
+        FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+        FT.AI_DIRECT,
+        FT.AI_PREVIEW,
+        FT.AI_POLISH,
+        FT.NONE_CHECK_CN,
+      ].includes(saved)
+    ) {
       currentFyType = saved;
     }
     return currentFyType;
@@ -346,7 +365,14 @@
     sendTranslateLoadingOverlay.hideImmediate();
   };
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(getCurrentFyType());
   const runWithSendTranslateLoading = async (fn) => {
     if (!shouldShowSendTranslateLoadingOnSend()) return fn();
     beginSendTranslateLoadingSession();
@@ -834,9 +860,13 @@
         return;
       }
       translateUi.setNormalTranslateState(sourceText, translated, translated);
-      translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.(), {
-        compareText: await fetchDeepLCompareText(translated),
-      });
+      if (getCurrentFyType() === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+        translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.(), {
+          compareText: await fetchDeepLCompareText(translated),
+        });
+      } else {
+        translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.());
+      }
     });
   };
 
@@ -897,7 +927,7 @@
     if (mode === FT.NONE || mode === FT.NONE_CHECK_CN || mode === FT.LEGACY_NONE) return true;
     if (typeof ctx.shouldSkipTranslateContent === 'function' && ctx.shouldSkipTranslateContent(sourceText)) return true;
 
-    if (mode === FT.NORMAL_DIRECT || mode === FT.NORMAL_PREVIEW) {
+    if (mode === FT.NORMAL_DIRECT || mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
       const res = await normalTranslate(sourceText);
       const translated = String(res?.data?.translatedContent || '').trim();
       if (!res?.success || !translated) return false;
@@ -930,7 +960,7 @@
       return { ok: true, waiting: false };
     }
 
-    if (mode === FT.NORMAL_PREVIEW || mode === FT.AI_PREVIEW) {
+    if (mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW || mode === FT.AI_PREVIEW) {
       const state = translateUi.getNormalTranslateState();
       const previewSource = String(state.normalTranslateSource || '').trim();
       const previewText = String(state.normalTranslateCurrentText || state.normalTranslateTranslation || '').trim();
@@ -941,17 +971,23 @@
         return { ok: true, waiting: false };
       }
       const res =
-        mode === FT.NORMAL_PREVIEW ? await normalTranslate(sourceText) : await aiTranslateSimple(sourceText);
+        mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW
+          ? await normalTranslate(sourceText)
+          : await aiTranslateSimple(sourceText);
       const translated =
-        mode === FT.NORMAL_PREVIEW
+        mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW
           ? String(res?.data?.translatedContent || '').trim()
           : extractAiTranslateText(res);
       console.log('译文',  translated);      
       if (!res?.success || !translated) return { ok: false, waiting: false };
       translateUi.setNormalTranslateState(sourceText, translated, translated);
-      translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.(), {
-        compareText: mode === FT.NORMAL_PREVIEW ? await fetchDeepLCompareText(translated) : '',
-      });
+      if (mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+        translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.(), {
+          compareText: await fetchDeepLCompareText(translated),
+        });
+      } else {
+        translateUi.showNormalTranslateDialog(translated, ctx.getWhatsAppComposerElement?.());
+      }
       return { ok: true, waiting: true };
     }
 
@@ -1120,7 +1156,7 @@
         }
         await nativeSend(sourceText);
       } else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
-      else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
+      else if (mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
       else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);

@@ -6,6 +6,7 @@
  * - NONE_CHECK_CN(9)：不翻译、可限中文（send_blockChinese 等由平台 sendSettings 控制）
  * - NORMAL_DIRECT(1)：普通直发（无预览浮层）
  * - NORMAL_PREVIEW(2)：普通预览 → showNormalTranslateDialog
+ * - NORMAL_GOOGLE_DEEPL_PREVIEW(3)：谷歌翻译 + DeepL 回译预览 → showNormalTranslateDialog
  * - AI_DIRECT(5)：AI 直发（aiTranslate，无 UI）
  * - AI_PREVIEW(7)：AI 预览 → showNormalTranslateDialog（接口同 AI 直发）
  * - AI_POLISH(6)：AI 润色 → showAiPolishTranslateDialog
@@ -20,6 +21,7 @@
     NONE_CHECK_CN: 9,
     NORMAL_DIRECT: 1,
     NORMAL_PREVIEW: 2,
+    NORMAL_GOOGLE_DEEPL_PREVIEW: 3,
     AI_DIRECT: 5,
     AI_PREVIEW: 7, 
     AI_POLISH: 6,
@@ -30,6 +32,7 @@
   /** 模式切换器 typeSelector 默认下拉项（各平台可直接用；config.fyOptions 可覆盖） */
   window.Chat365FyOptions = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -39,7 +42,7 @@
   window.Chat365NormalizeFyType = function Chat365NormalizeFyType(value) {
     const raw = Number(value);
     if (!Number.isFinite(raw)) return FT.NORMAL_DIRECT;
-    const allowed = new Set([0, 1, 2, 5, 6, 7, 9]);
+    const allowed = new Set([0, 1, 2, 3, 5, 6, 7, 9]);
     return allowed.has(raw) ? raw : FT.NORMAL_DIRECT;
   };
 
@@ -848,7 +851,8 @@
             value = await onBeforeFyTypeChange(value);
             const prevFyType = getCurrentFyType();
             switchFyTypeForDoSomething(value);
-            const isPreviewMode = (v) => v === FT.NORMAL_PREVIEW || v === FT.AI_PREVIEW;
+            const isPreviewMode = (v) =>
+              v === FT.NORMAL_PREVIEW || v === FT.NORMAL_GOOGLE_DEEPL_PREVIEW || v === FT.AI_PREVIEW;
             if (!isPreviewMode(value)) {
               resetNormalTranslate();
             } else if (isPreviewMode(prevFyType) && prevFyType !== value) {

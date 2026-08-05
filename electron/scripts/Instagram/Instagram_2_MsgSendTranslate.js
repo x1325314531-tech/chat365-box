@@ -9,6 +9,7 @@
   /** Instagram 下拉项：与 WhatsApp/Zalo 一致，含 AI翻译(预览) */
   const INSTAGRAM_FY_OPTIONS = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -90,7 +91,7 @@
       : (value) => {
           const raw = Number(value);
           if (!Number.isFinite(raw)) return FT.NORMAL_DIRECT;
-          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : FT.NORMAL_DIRECT;
+          return [0, 1, 2, 3, 5, 6, 7, 9].includes(raw) ? raw : FT.NORMAL_DIRECT;
         };
   // 获取当前翻译模式（返回规范化后的值）。
   const getCurrentFyType = () => normalizeFyType(currentFyType);
@@ -152,7 +153,14 @@
     restoreComposerTextVisible();
   };
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(getCurrentFyType());
 
 
   /** 仅更新当前翻译模式（内存），供 setDefaultFyTypeUi 使用 */
@@ -276,6 +284,7 @@
           FT.LEGACY_NONE,
           FT.NORMAL_DIRECT,
           FT.NORMAL_PREVIEW,
+          FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
           FT.AI_DIRECT,
           FT.AI_PREVIEW,
           FT.AI_POLISH,
@@ -285,7 +294,11 @@
         currentFyType = savedFyType;
       }
       if (
-        (currentFyType === FT.NORMAL_DIRECT || currentFyType === FT.NORMAL_PREVIEW) &&
+        (
+          currentFyType === FT.NORMAL_DIRECT ||
+          currentFyType === FT.NORMAL_PREVIEW ||
+          currentFyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW
+        ) &&
         account &&
         account.translated === 0
       ) {
@@ -499,7 +512,14 @@
   };
 
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(fyType);
 
   const isSendInteractionBlocked = () =>
     isBlock ||
@@ -994,7 +1014,11 @@
       onBeforeFyTypeChange: async (value) => {
         const account = await ctx.fetchAccountInfo();
         if (
-          (value === FT.NORMAL_DIRECT || value === FT.NORMAL_PREVIEW) &&
+          (
+            value === FT.NORMAL_DIRECT ||
+            value === FT.NORMAL_PREVIEW ||
+            value === FT.NORMAL_GOOGLE_DEEPL_PREVIEW
+          ) &&
           account?.translated === 0
         ) {
           window.electronAPI?.showNotification?.({ message: '无普通翻译权限，请联系管理员开启', type: 'is-danger', duration: 1500 });
@@ -1286,13 +1310,17 @@
     }
     const translated = String(res.data.translatedContent).trim();
     //window._inner_show_dialog_tip_?.(`原文：${source}\n译文：${translated}`);===》测试
-    if (fyType === FT.NORMAL_PREVIEW) {
+    if (fyType === FT.NORMAL_PREVIEW || fyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
       logTranslateTiming(translateMs);
       translateUi.setNormalTranslateState(source, translated, translated);
-      showNormalTranslateDialog(translated, composer, {
-        compareLabel: 'DeepL回译',
-        compareText: await fetchDeepLCompareText(source),
-      });
+      if (fyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+        showNormalTranslateDialog(translated, composer, {
+          compareLabel: 'DeepL回译',
+          compareText: await fetchDeepLCompareText(source),
+        });
+      } else {
+        showNormalTranslateDialog(translated, composer);
+      }
       return;
     }
     const normalBlockChinese = !!translateConfigNew?.sendSettings?.send_blockChinese;
@@ -1391,7 +1419,7 @@
       const currentInput = (getInstagramComposerText(el) || '').trim();
       const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
       if (
-        (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
+        (fyType === FT.NORMAL_PREVIEW || fyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW || fyType === FT.AI_PREVIEW) &&
         normalTranslateTranslation &&
         normalTranslateSource &&
         currentInput &&
@@ -1442,7 +1470,7 @@
       const currentInput = (getInstagramComposerText(sendBtn) || '').trim();
       const { normalTranslateSource: previewSrc, normalTranslateTranslation: previewTrans } = translateUi.getNormalTranslateState();
       if (
-        (fyType === FT.NORMAL_PREVIEW || fyType === FT.AI_PREVIEW) &&
+        (fyType === FT.NORMAL_PREVIEW || fyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW || fyType === FT.AI_PREVIEW) &&
         previewTrans &&
         previewSrc &&
         currentInput &&
