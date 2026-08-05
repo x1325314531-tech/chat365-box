@@ -68,10 +68,39 @@
       ? ctx.getFbMessengerConversationSearchRoot()
       : null;
 
-  const getConversationMessageItems = () =>
-    typeof ctx.getFbMessengerConversationMessageItems === 'function'
-      ? ctx.getFbMessengerConversationMessageItems()
-      : [];
+  const hasRenderableImage = (node) => {
+    if (!node || typeof node.querySelectorAll !== 'function') return false;
+    try {
+      return Array.from(node.querySelectorAll('img')).some((img) => {
+        const alt = String(img.getAttribute('alt') || '').trim();
+        if (/^seen by\b/i.test(alt)) return false;
+        if (/border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || ''))) return false;
+        const rect = img.getBoundingClientRect?.();
+        const width = Number(img.getAttribute('width') || Math.round(rect?.width || 0) || img.naturalWidth || 0);
+        const height = Number(img.getAttribute('height') || Math.round(rect?.height || 0) || img.naturalHeight || 0);
+        const src = String(img.getAttribute('src') || img.src || '');
+        return /^(data:image|blob:|https?:\/\/)/i.test(src) && width >= 50 && height >= 50;
+      });
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const getConversationMessageItems = () => {
+    const baseItems =
+      typeof ctx.getFbMessengerConversationMessageItems === 'function'
+        ? ctx.getFbMessengerConversationMessageItems()
+        : [];
+    const searchRoot = getConversationSearchRoot();
+    if (!searchRoot || typeof searchRoot.querySelectorAll !== 'function') return baseItems;
+    const mediaItems = Array.from(searchRoot.querySelectorAll('[data-message-id], [role="article"]')).filter((node) => {
+      if (!hasRenderableImage(node)) return false;
+      if (baseItems.some((item) => item === node || item.contains?.(node) || node.contains?.(item))) return false;
+      const rect = node.getBoundingClientRect?.();
+      return !!rect && rect.width >= 30 && rect.height >= 12;
+    });
+    return baseItems.concat(mediaItems);
+  };
 
   const rememberCompletedTranslation = (messageKey, translated) => {
     if (!messageKey) return;
@@ -269,6 +298,26 @@
       }
     } catch (_) {}
 
+    try {
+      const media = Array.from(messageItem?.querySelectorAll?.('img') || []).find((img) => {
+        const alt = String(img.getAttribute('alt') || '').trim();
+        if (/^seen by\b/i.test(alt)) return false;
+        if (/border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || ''))) return false;
+        const rect = img.getBoundingClientRect?.();
+        const width = Number(img.getAttribute('width') || Math.round(rect?.width || 0) || img.naturalWidth || 0);
+        const height = Number(img.getAttribute('height') || Math.round(rect?.height || 0) || img.naturalHeight || 0);
+        return width >= 50 && height >= 50;
+      });
+      const rowRect = messageItem?.getBoundingClientRect?.();
+      const mediaRect = media?.getBoundingClientRect?.();
+      if (rowRect?.width >= 120 && mediaRect?.width > 0) {
+        const offset = mediaRect.left + mediaRect.width / 2 - (rowRect.left + rowRect.width / 2);
+        const threshold = Math.max(24, rowRect.width * 0.08);
+        if (offset > threshold) return 'outgoing';
+        if (offset < -threshold) return 'incoming';
+      }
+    } catch (_) {}
+
     return 'unknown';
   };
 
@@ -339,11 +388,25 @@
     return false;
   };
 
+  const getMessageMediaSearchRoots = (messageItem) => {
+    const roots = [];
+    const pushRoot = (node) => {
+      if (node && typeof node.querySelectorAll === 'function' && !roots.includes(node)) {
+        roots.push(node);
+      }
+    };
+    pushRoot(messageItem);
+    pushRoot(messageItem?.closest?.('[data-message-id]'));
+    pushRoot(messageItem?.closest?.('[role="article"]'));
+    return roots;
+  };
+
   const getMsgItemImage = (messageItem) => {
     if (!messageItem || typeof messageItem.querySelectorAll !== 'function') return null;
     try {
-      const article = messageItem.closest?.('[role="article"]') || messageItem;
-      const imgs = Array.from(messageItem.querySelectorAll('img')).filter((img) => {
+      const roots = getMessageMediaSearchRoots(messageItem);
+      const article = roots.find((node) => node?.matches?.('[role="article"]')) || roots[roots.length - 1] || messageItem;
+      const isValidMessageImage = (img) => {
         if (img.closest(`.${FB_MSG_TRANSLATION_CLASS}`)) return false;
         if (img.closest(`[${FB_MSG_TRANS_BLOCK_ATTR}="1"]`)) return false;
         if (img.closest(`[${FB_VOICE_BLOB_WRAP_ATTR}="1"]`)) return false;
@@ -361,11 +424,14 @@
           /border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || '')) ||
           (!!alt && !isPhotoAlt && width <= 80 && height <= 80);
         return isImageSrc && !isAvatarLike && (isPhotoAlt || isLikelyLarge);
-      });
+      };
+      const imgs = roots.flatMap((root) => Array.from(root.querySelectorAll('img'))).filter((img, index, list) =>
+        list.indexOf(img) === index && isValidMessageImage(img)
+      );
       if (imgs.length) return imgs[0];
 
       return Array.from(article.querySelectorAll('img')).find((img) => {
-        if (!messageItem.contains(img)) return false;
+        if (!article.contains(img)) return false;
         const alt = String(img.getAttribute('alt') || '').trim();
         if (/^seen by\b/i.test(alt)) return false;
         if (/border-radius\s*:\s*50%/i.test(String(img.getAttribute('style') || ''))) return false;
@@ -711,6 +777,51 @@
     return canvas.toDataURL('image/png', 0.92);
   };
 
+  const getImageSourceMetaForHistory = (messageItem, imageEl) => {
+    const src = String(imageEl?.currentSrc || imageEl?.src || imageEl?.getAttribute?.('src') || '').trim();
+    const alt = String(imageEl?.getAttribute?.('alt') || '').trim();
+    const rect = imageEl?.getBoundingClientRect?.();
+    const width = Number(imageEl?.getAttribute?.('width') || Math.round(rect?.width || 0) || imageEl?.naturalWidth || 0);
+    const height = Number(imageEl?.getAttribute?.('height') || Math.round(rect?.height || 0) || imageEl?.naturalHeight || 0);
+    const rawMessageId = String(messageItem?.getAttribute?.('data-message-id') || '').trim();
+    const label = String(messageItem?.getAttribute?.('aria-label') || '').trim();
+    const imageSrcHash = toShortHash([src, alt, width, height].join('|'));
+    const messageId = rawMessageId || `fb_dom_${toShortHash([label, imageSrcHash].join('|'))}`;
+    return {
+      messageId,
+      imageSrc: src,
+      imageSrcHash,
+      imageAlt: alt,
+      width,
+      height,
+    };
+  };
+
+  const buildImageHistoryEntry = async (messageItem, type) => {
+    const imageEl = getMsgItemImage(messageItem);
+    if (!imageEl) return null;
+    const meta = getImageSourceMetaForHistory(messageItem, imageEl);
+    try {
+      return {
+        type,
+        content: `image::pending:${meta.imageSrcHash}`,
+        mediaType: 'image',
+        ...meta,
+        imageDataUrl: await getImageDataUrlForTranslate(imageEl),
+      };
+    } catch (error) {
+      console.warn('[FaceBook history] get image data failed:', error);
+      return {
+        type,
+        content: `image::pending:${meta.imageSrcHash}`,
+        mediaType: 'image',
+        ...meta,
+        imageDataUrl: '',
+        error: error?.message || String(error || ''),
+      };
+    }
+  };
+
   const ensureMsgItemTranslateImage = (messageItem) => {
     if (!messageItem || !messageItem.isConnected) return;
     if (messageItem.querySelector(`[${FB_IMAGE_TRANSLATE_BTN_ATTR}="1"]`)) return;
@@ -828,6 +939,28 @@
       const type = historyTypeFromMessageItem(el);
       if (!type) continue;
       pickedNewestFirst.push({ type, content: t });
+    }
+    return pickedNewestFirst.reverse();
+  };
+
+  const getLatestConversationMessageHistory = async (n, options = {}) => {
+    const count = Math.max(0, Math.min(50, Math.floor(Number(n) || 0)));
+    if (!count) return [];
+    const { filterPureNumber = false, filterPureEmoji = false, includeImages = true } = options;
+    const items = getConversationMessageItems();
+    const pickedNewestFirst = [];
+    for (let i = items.length - 1; i >= 0 && pickedNewestFirst.length < count; i--) {
+      const el = items[i];
+      const type = historyTypeFromMessageItem(el);
+      if (!type) continue;
+
+      const t = getMsgItemText(el);
+      const textOk = !!t && !(filterPureNumber && isPureNumberText(t)) && !(filterPureEmoji && isPureEmojiText(t));
+      const imageEntry = includeImages ? await buildImageHistoryEntry(el, type) : null;
+      if (!textOk && !imageEntry) continue;
+
+      if (imageEntry) pickedNewestFirst.push(imageEntry);
+      if (textOk) pickedNewestFirst.push({ type, content: t });
     }
     return pickedNewestFirst.reverse();
   };
@@ -1158,6 +1291,7 @@
   langHydratePromise = hydrateTargetLangFromConfig().catch(() => currentTargetLang);
 
   ctx.getLatestConversationMessageTexts = getLatestConversationMessageTexts;
+  ctx.getLatestConversationMessageHistory = getLatestConversationMessageHistory;
   ctx.setupMessageTranslationUi = setupMessageTranslationUi;//===>后续再优化：MutationObserver！！！
 })();
 

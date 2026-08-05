@@ -179,6 +179,20 @@ const CHAT365_TABLES = {
     },
     constraints: [],
   },
+  persona_script_history_photo_cache: {
+    columns: {
+      cache_key: 'TEXT PRIMARY KEY',
+      platform: 'TEXT',
+      conversation_id: 'TEXT',
+      message_id: 'TEXT',
+      image_src_hash: 'TEXT',
+      image_src: 'TEXT',
+      cdn_url: 'TEXT',
+      created_at: 'INTEGER',
+      updated_at: 'INTEGER',
+    },
+    constraints: [],
+  },
   whatsapp_user_persona: {
     columns: {
       phone: 'TEXT PRIMARY KEY',

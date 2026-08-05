@@ -72,8 +72,8 @@
       return null;
     };
     // 获取历史消息
-    const getHistory = (count = historyCount) => {
-      const list = safeCall('getHistory', count);
+    const getHistory = async (count = historyCount) => {
+      const list = await Promise.resolve(safeCall('getHistory', count));
       return Array.isArray(list)
         ? list
           .map((item) => ({
@@ -135,7 +135,7 @@
         currentState = { conversationId: '', historySignature: '', latestMessageSignature: '' };
         return false;
       }
-      const previewHistory = getHistory(currentPreviewCount);
+      const previewHistory = await getHistory(currentPreviewCount);
       const signature = getHistorySignature(previewHistory);
       const latest = previewHistory[previewHistory.length - 1];
       const latestMessageSignature = getMessageSignature(latest);
@@ -155,11 +155,11 @@
       }
       if (latest.type !== 'user' || !latest.content) {
         if (latest.type === 'assistant' && latest.content) {
-          emitAgentMessage(conversationId, getHistory(historyCount), 'current-chat-agent-message');
+          emitAgentMessage(conversationId, await getHistory(historyCount), 'current-chat-agent-message');
         }
         return true;
       }
-      const history = getHistory(historyCount);
+      const history = await getHistory(historyCount);
       if (!history.length) return true;
       emitAutoReply(conversationId, history, 'current-chat-incoming');
       return true;
@@ -205,8 +205,8 @@
           { timeoutMs: 10000, intervalMs: 200 }
         );
         if (!opened) return true;
-        await waitUntil(() => getHistory(currentPreviewCount).length ? true : null, { timeoutMs: 6000, intervalMs: 300 });
-        const history = getHistory(historyCount);
+        await waitUntil(async () => (await getHistory(currentPreviewCount)).length ? true : null, { timeoutMs: 6000, intervalMs: 300 });
+        const history = await getHistory(historyCount);
         const latest = history[history.length - 1];
         if (latest?.type !== 'user' || !latest?.content) return true;
         emitAutoReply(conversationId, history, 'unread-conversation');
@@ -503,10 +503,19 @@
   ctx.scriptGuideAutoReply = createScriptGuideAutoReply({
     platform: 'FaceBook',
     getCurrentConversationId: () => ctx.getContent_ChatId_CurrentChat?.(),
-    getHistory: (count = 10) => ctx.getLatestConversationMessageTexts?.(count, {
-      filterPureEmoji: true,
-      filterPureNumber: false,
-    }) || [],
+    getHistory: (count = 10) => {
+      if (typeof ctx.getLatestConversationMessageHistory === 'function') {
+        return ctx.getLatestConversationMessageHistory(count, {
+          filterPureEmoji: true,
+          filterPureNumber: false,
+          includeImages: true,
+        });
+      }
+      return ctx.getLatestConversationMessageTexts?.(count, {
+        filterPureEmoji: true,
+        filterPureNumber: false,
+      }) || [];
+    },
     getUnreadItems: () => ctx.getElements_UnreadFriendListItem?.() || [],
     getConversationIdByItem: (item) => ctx.getContent_ChatId_ByFriendListItem?.(item),
     canAutoReplyConversation: (conversationId) => isScriptGuideAutoReplyEnabledForConversation(conversationId),

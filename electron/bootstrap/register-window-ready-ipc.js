@@ -1,6 +1,7 @@
 'use strict';
 
 const PlatformInstagramCtrController = require('../controller/PlatformInstagramCtr');
+const { CHAT365_TABLES } = require('./database-schema');
 
 /**
  * 窗口业务级 IPC 注册入口。
@@ -16,6 +17,12 @@ function ensureTempDir(fs, path, baseDir) {
   }
   return baseDir;
 }  
+
+async function ensureKnownSessionTable(app, tableName) {
+  const schema = CHAT365_TABLES?.[tableName];
+  if (!schema || !app?.sdb) return;
+  await app.sdb.syncTableStructure(tableName, schema.columns, schema.constraints || []);
+}
 
 /**
  * 根据 IPC 发送方 webContents.id 从运行时 viewsMap 反查 cardId 与 view。
@@ -89,19 +96,23 @@ function registerWindowReadyIpc({
 
   // 数据库操作 IPC
   ipcMain.handle('db-get', async (event, { tableName, conditions }) => {
+    await ensureKnownSessionTable(app, tableName);
     return app.sdb.selectOne(tableName, conditions);
   });
 
   ipcMain.handle('db-put', async (event, { tableName, data }) => {
+    await ensureKnownSessionTable(app, tableName);
     // 自动根据主键决定插入或更新 (SQLite 的 INSERT OR REPLACE)
     return app.sdb.replace(tableName, data);
   });
 
   ipcMain.handle('db-get-all', async (event, { tableName }) => {
+    await ensureKnownSessionTable(app, tableName);
     return app.sdb.select(tableName);
   });
 
   ipcMain.handle('db-bulk-put', async (event, { tableName, dataArray }) => {
+    await ensureKnownSessionTable(app, tableName);
     return app.sdb.bulkReplace(tableName, dataArray);
   });
 

@@ -160,6 +160,7 @@ import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
 import { useFacebookFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
+import { usePersonaHistoryImageUpload } from '@/composables/usePersonaHistoryImageUpload';
 import { debugError, debugLog, debugWarn } from '@/utils/scriptGuideDebug';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
@@ -244,7 +245,8 @@ const getLatestFacebookScriptGuideHistory = async (payload = {}, count = 10) => 
   if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
   const limit = Math.max(1, Math.min(20, Number(count) || 10));
   const conversationId = String(payload.conversationId || payload.chatId || sessionChatIdFromUrl.value || '').trim();
-  const cacheKey = [cardId, conversationId, limit].join(':');
+  const allowImageUpload = await facebookPersonaHistoryImages.shouldUploadImages(payload, conversationId);
+  const cacheKey = [cardId, conversationId, limit, allowImageUpload ? 'image_on' : 'image_off'].join(':');
   const now = Date.now();
   for (const [key, item] of latestHistoryCache) {
     if (now - Number(item?.cachedAt || 0) > LATEST_HISTORY_CACHE_TTL_MS) {
@@ -256,17 +258,25 @@ const getLatestFacebookScriptGuideHistory = async (payload = {}, count = 10) => 
     return Array.isArray(cached.history) ? cached.history.map((item) => ({ ...item })) : [];
   }
   const code = `
-    (() => {
+    (() => Promise.resolve().then(async () => {
       const ctx = window.__chat365_fb_ctx;
+      if (ctx && typeof ctx.getLatestConversationMessageHistory === 'function') {
+        return await ctx.getLatestConversationMessageHistory(${limit}, {
+          filterPureEmoji: true,
+          filterPureNumber: false,
+          includeImages: true
+        });
+      }
       if (!ctx || typeof ctx.getLatestConversationMessageTexts !== 'function') return [];
       return ctx.getLatestConversationMessageTexts(${limit}, {
         filterPureEmoji: true,
         filterPureNumber: false
       });
-    })();
+    }))();
   `;
   const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', { chatId: cardId, code });
-  const history = Array.isArray(result?.data) ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+  const rawHistory = Array.isArray(result?.data) ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+  const history = await facebookPersonaHistoryImages.normalizeHistory(rawHistory, conversationId, { allowImageUpload });
   latestHistoryCache.set(cacheKey, {
     cachedAt: Date.now(),
     history: history.map((item) => ({ ...item }))
@@ -293,6 +303,12 @@ const {
   onAutoReplyEnd: ({ cardId, pendingKey }) => setFacebookScriptGuideContactLock(false, cardId, pendingKey),
   fallbackSenders: ['sendFacebookPlainTextMessage', 'sendFacebookNativeComposerText']
 });
+const facebookPersonaHistoryImages = usePersonaHistoryImageUpload({
+  platform: 'FaceBook',
+  resolveAutoReplyConfig: resolvePersonaAutoReplyConfig,
+  getCurrentAppUserId: () => messengerUserIdFromWebview.value,
+  logPrefix: LOG_PREFIX
+});
 const facebookFollowUpScheduler = useFacebookFollowUpScheduler({
   handlePersonaAutoReplyPush,
   resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig,
@@ -300,13 +316,23 @@ const facebookFollowUpScheduler = useFacebookFollowUpScheduler({
   getCurrentAppUserId: () => messengerUserIdFromWebview.value,
   getLatestHistory: getLatestFacebookScriptGuideHistory
 });
-const handleScriptGuideMainPush = (_event, payload) => {
+const handleScriptGuideMainPush = async (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'facebook') return;
   debugLog('[FaceBook.vue] script-guide-main-push:', payload);
-  if (payload?.action === 'persona-auto-reply-unread') {
-    facebookFollowUpScheduler.handleCustomerMessage(payload);
-  } else if (payload?.action === 'persona-auto-reply-agent-message') {
-    facebookFollowUpScheduler.handleAgentMessage(payload);
+  const nextPayload = { ...(payload || {}) };
+  if (nextPayload?.action === 'persona-auto-reply-unread' || nextPayload?.action === 'persona-auto-reply-agent-message') {
+    const latestHistory = await getLatestFacebookScriptGuideHistory(nextPayload, 10).catch((error) => {
+      debugWarn(`${LOG_PREFIX} refresh script guide history failed:`, error);
+      return nextPayload.history;
+    });
+    if (Array.isArray(latestHistory) && latestHistory.length) {
+      nextPayload.history = latestHistory;
+    }
+  }
+  if (nextPayload?.action === 'persona-auto-reply-unread') {
+    facebookFollowUpScheduler.handleCustomerMessage(nextPayload);
+  } else if (nextPayload?.action === 'persona-auto-reply-agent-message') {
+    facebookFollowUpScheduler.handleAgentMessage(nextPayload);
   }
 };
 
