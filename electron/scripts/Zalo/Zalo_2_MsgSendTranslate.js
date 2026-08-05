@@ -16,12 +16,13 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 3, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
 
   /** Zalo 下拉项：与 WhatsApp 一致，含 AI翻译(预览) */
   const ZALO_FY_OPTIONS = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -87,10 +88,24 @@
   };
 
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(getCurrentFyType());
 
   const isTranslateSendMode = (fyType = getCurrentFyType()) =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(fyType);
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(fyType);
 
   const composerTextEquals = (a, b) => {
     const left = normalizeComposerText(a);
@@ -555,7 +570,16 @@
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
     if (
-      [FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(
+      [
+        FT.LEGACY_NONE,
+        FT.NORMAL_DIRECT,
+        FT.NORMAL_PREVIEW,
+        FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+        FT.AI_DIRECT,
+        FT.AI_PREVIEW,
+        FT.AI_POLISH,
+        FT.NONE_CHECK_CN,
+      ].includes(
         saved,
       )
     ) {
@@ -732,7 +756,7 @@
 
   const shouldConfirmPreviewSend = (sourceText) => {
     const fyType = getCurrentFyType();
-    if (fyType !== FT.NORMAL_PREVIEW && fyType !== FT.AI_PREVIEW) return false;
+    if (fyType !== FT.NORMAL_PREVIEW && fyType !== FT.NORMAL_GOOGLE_DEEPL_PREVIEW && fyType !== FT.AI_PREVIEW) return false;
     const { normalTranslateSource, normalTranslateTranslation, normalTranslateCurrentText } =
       translateUi.getNormalTranslateState();
     const preview = String(normalTranslateCurrentText || normalTranslateTranslation || '').trim();
@@ -981,10 +1005,14 @@
       return;
     }
     translateUi.setNormalTranslateState(sourceText, translated, translated);
-    translateUi.showNormalTranslateDialog(translated, ctx.getZaloComposerElement?.(), {
-      compareLabel: 'DeepL回译',
-      compareText: await fetchDeepLCompareText(sourceText),
-    });
+    if (getCurrentFyType() === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+      translateUi.showNormalTranslateDialog(translated, ctx.getZaloComposerElement?.(), {
+        compareLabel: 'DeepL回译',
+        compareText: await fetchDeepLCompareText(sourceText),
+      });
+    } else {
+      translateUi.showNormalTranslateDialog(translated, ctx.getZaloComposerElement?.());
+    }
   };
 
   const handleAiDirect = async (sourceText) => {
@@ -1048,7 +1076,7 @@
     try {
       if (mode === FT.NONE || mode === FT.NONE_CHECK_CN) await handleNoneMode(sourceText);
       else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
-      else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
+      else if (mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
       else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);

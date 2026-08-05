@@ -16,11 +16,12 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 3, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
 
   const TG_FY_OPTIONS = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -116,7 +117,14 @@
   const getCurrentFyType = () => normalizeFyType(currentFyType);
   const setFyType = (value) => { currentFyType = normalizeFyType(value); };
   const shouldShowLoading = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(getCurrentFyType());
 
   const containsChineseText = (text) => /[\u3400-\u9fff]/.test(String(text || ''));
 
@@ -160,7 +168,18 @@
   const hydrateFyTypeFromConfigNew = async () => {
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
-    if ([FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(saved)) {
+    if (
+      [
+        FT.LEGACY_NONE,
+        FT.NORMAL_DIRECT,
+        FT.NORMAL_PREVIEW,
+        FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+        FT.AI_DIRECT,
+        FT.AI_PREVIEW,
+        FT.AI_POLISH,
+        FT.NONE_CHECK_CN,
+      ].includes(saved)
+    ) {
       currentFyType = saved;
     }
     return currentFyType;
@@ -394,7 +413,7 @@
   const tryConfirmTranslationBeforeRetranslate = async (sourceText) => {
     const mode = getCurrentFyType();
     if (mode === FT.AI_POLISH) return trySendIfAiPolishReady(sourceText);
-    if ([FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW].includes(mode)) {
+    if ([FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.NORMAL_GOOGLE_DEEPL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW].includes(mode)) {
       return trySendIfPreviewReady(sourceText);
     }
     return false;
@@ -644,7 +663,7 @@
     isProcessingSend = true;
     try {
       const mode = getCurrentFyType();
-      if ([FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(mode)) {
+      if ([FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.NORMAL_GOOGLE_DEEPL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(mode)) {
         if (await tryConfirmTranslationBeforeRetranslate(sourceText)) return;
       }
       if (mode === FT.NONE || mode === FT.NONE_CHECK_CN) {
@@ -659,16 +678,20 @@
         const translated = normalizeSendText(res?.data?.translatedContent);
         if (!res?.success || !translated) { notify(res?.msg || '翻译失败', 'is-danger'); return; }
         await sendTranslatedText(translated, { sourceText });
-      } else if (mode === FT.NORMAL_PREVIEW) {
+      } else if (mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
         const res = await normalTranslate(sourceText);
         const translated = normalizeSendText(res?.data?.translatedContent);
         if (!res?.success || !translated) { notify(res?.msg || '翻译失败', 'is-danger'); return; }
         translateUi.setNormalTranslateState(sourceText, translated, translated);
         rememberPendingComposerTranslation(sourceText, translated);
-        translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.(), {
-          compareLabel: 'DeepL回译',
-          compareText: await fetchDeepLCompareText(translated),
-        });
+        if (mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+          translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.(), {
+            compareLabel: 'DeepL回译',
+            compareText: await fetchDeepLCompareText(translated),
+          });
+        } else {
+          translateUi.showNormalTranslateDialog(translated, ctx.getTelegramComposerElement?.());
+        }
         focusActiveComposer();
       } else if (mode === FT.AI_DIRECT) {
         const res = await aiTranslateSimple(sourceText);
@@ -809,7 +832,10 @@
         const source = String(state.normalTranslateSource || '').trim();
         translateUi.showNormalTranslateDialog(previewText, composer, {
           compareLabel: 'DeepL回译',
-          compareText: getCurrentFyType() === FT.NORMAL_PREVIEW ? await fetchDeepLCompareText(translated) : '',
+          compareText:
+            getCurrentFyType() === FT.NORMAL_GOOGLE_DEEPL_PREVIEW
+              ? await fetchDeepLCompareText(previewText)
+              : '',
         });
       }
       if (translateUi.hasActiveAiPolishTranslateDialog?.()) {

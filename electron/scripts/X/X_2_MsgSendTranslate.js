@@ -16,12 +16,13 @@
       ? window.Chat365NormalizeFyType
       : (value) => {
           const raw = Number(value);
-          return [0, 1, 2, 5, 6, 7, 9].includes(raw) ? raw : 1;
+          return [0, 1, 2, 3, 5, 6, 7, 9].includes(raw) ? raw : 1;
         };
 
   /** X 下拉项：与 WhatsApp/Zalo 一致，含 AI翻译(预览) */
   const X_FY_OPTIONS = [
     { value: FT.NONE_CHECK_CN, label: '不翻译' },
+    { value: FT.NORMAL_GOOGLE_DEEPL_PREVIEW, label: '谷歌DEEPL互译' },
     { value: FT.NORMAL_DIRECT, label: '普通翻译(直发)' },
     { value: FT.NORMAL_PREVIEW, label: '普通翻译(预览)' },
     { value: FT.AI_DIRECT, label: 'AI翻译(直发)' },
@@ -50,7 +51,14 @@
   const endSendTranslateLoadingSession = () => sendTranslateLoadingOverlay.endSession();
   const hideSendTranslateLoadingOverlayImmediate = () => sendTranslateLoadingOverlay.hideImmediate?.();
   const shouldShowSendTranslateLoadingOnSend = () =>
-    [FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH].includes(getCurrentFyType());
+    [
+      FT.NORMAL_DIRECT,
+      FT.NORMAL_PREVIEW,
+      FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+      FT.AI_DIRECT,
+      FT.AI_PREVIEW,
+      FT.AI_POLISH,
+    ].includes(getCurrentFyType());
 
   const getSessionKey = () => String(ctx.buildXTranslateSessionKey?.() || '').trim();
   const optionalSessionKeyPayload = () => {
@@ -112,7 +120,18 @@
   const hydrateFyTypeFromConfigNew = async () => {
     const cfg = await fetchTranslateConfigNew({ force: true });
     const saved = Number(cfg?.uiState?.fyType);
-    if ([FT.LEGACY_NONE, FT.NORMAL_DIRECT, FT.NORMAL_PREVIEW, FT.AI_DIRECT, FT.AI_PREVIEW, FT.AI_POLISH, FT.NONE_CHECK_CN].includes(saved)) {
+    if (
+      [
+        FT.LEGACY_NONE,
+        FT.NORMAL_DIRECT,
+        FT.NORMAL_PREVIEW,
+        FT.NORMAL_GOOGLE_DEEPL_PREVIEW,
+        FT.AI_DIRECT,
+        FT.AI_PREVIEW,
+        FT.AI_POLISH,
+        FT.NONE_CHECK_CN,
+      ].includes(saved)
+    ) {
       currentFyType = saved;
     }
     return currentFyType;
@@ -367,10 +386,14 @@
       return;
     }
     translateUi.setNormalTranslateState(sourceText, translated, translated);
-    translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.(), {
-      compareLabel: 'DeepL回译',
-      compareText: await fetchDeepLCompareText(translated),
-    });
+    if (getCurrentFyType() === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) {
+      translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.(), {
+        compareLabel: 'DeepL回译',
+        compareText: await fetchDeepLCompareText(translated),
+      });
+    } else {
+      translateUi.showNormalTranslateDialog(translated, ctx.getXComposerElement?.());
+    }
   };
 
   const handleAiDirect = async (sourceText) => {
@@ -440,7 +463,7 @@
       const mode = getCurrentFyType();
       if (mode === FT.NONE || mode === FT.NONE_CHECK_CN) await handleNoneMode(sourceText);
       else if (mode === FT.NORMAL_DIRECT) await handleNormalDirect(sourceText);
-      else if (mode === FT.NORMAL_PREVIEW) await handleNormalPreview(sourceText);
+      else if (mode === FT.NORMAL_PREVIEW || mode === FT.NORMAL_GOOGLE_DEEPL_PREVIEW) await handleNormalPreview(sourceText);
       else if (mode === FT.AI_DIRECT) await handleAiDirect(sourceText);
       else if (mode === FT.AI_PREVIEW) await handleAiPreview(sourceText);
       else if (mode === FT.AI_POLISH) await handleAiPolish(sourceText);
