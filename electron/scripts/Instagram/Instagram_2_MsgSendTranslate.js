@@ -58,6 +58,42 @@
   const personaImageFileCache = new Map();
   const PERSONA_IMAGE_FILE_CACHE_MAX = 12;
 
+  const isVisiblePersonaPreviewNode = (node) => {
+    const rect = node?.getBoundingClientRect?.();
+    if (!rect || rect.width < 24 || rect.height < 24) return false;
+    const style = window.getComputedStyle?.(node);
+    if (style?.display === 'none' || style?.visibility === 'hidden' || Number(style?.opacity) === 0) return false;
+    return rect.bottom > window.innerHeight - 260;
+  };
+
+  const getComposerCandidateRoots = () => {
+    const roots = [];
+    const seen = new Set();
+    const add = (node) => {
+      if (!node || seen.has(node) || !node.querySelector) return;
+      seen.add(node);
+      roots.push(node);
+    };
+    const input = getElement_ChatInput();
+    const sendBtn = getElement_ChatSendBtn();
+    add(getElement_ChatInputWrap());
+    add(getThreadComposer?.());
+    let n = input?.parentElement;
+    for (let depth = 0; depth < 10 && n; depth += 1, n = n.parentElement) add(n);
+    n = sendBtn?.parentElement;
+    for (let depth = 0; depth < 8 && n; depth += 1, n = n.parentElement) add(n);
+    add(document.querySelector('[role="main"]'));
+    return roots;
+  };
+
+  const hasVisiblePersonaPreviewInRoot = (root) => {
+    if (!root?.querySelectorAll) return false;
+    if (root.querySelector('img[src^="blob:"], img[src^="data:"], video[src^="blob:"], canvas')) return true;
+    if (Array.from(root.querySelectorAll('img[src], video, canvas') || []).some(isVisiblePersonaPreviewNode)) return true;
+    return Array.from(root.querySelectorAll('[aria-label*="Remove" i], [aria-label*="Delete" i], [aria-label*="移除" i], [aria-label*="删除" i]') || [])
+      .some(isVisiblePersonaPreviewNode);
+  };
+
   const hasPendingFileUploadInComposer = () => {
     const wrap =
       typeof ctx.getElement_ChatInputWrap === 'function'
@@ -69,9 +105,10 @@
     if (parent && Array.from(parent.children || []).some(
       (node) => node !== fileInput && node.matches?.('div[role="list"]')
     )) return true;
-    const root = wrap || getThreadComposer?.() || document.querySelector('[role="main"]');
-    if (!root?.querySelector) return false;
-    return !!root.querySelector('img[src^="blob:"], img[src^="data:"], video[src^="blob:"], canvas');
+    if (getComposerCandidateRoots().some(hasVisiblePersonaPreviewInRoot)) return true;
+    const sendBtn = getElement_ChatSendBtn();
+    const source = String(getInstagramComposerText?.(sendBtn) || '').trim();
+    return !source && !!sendBtn && isVisiblePersonaPreviewNode(sendBtn);
   };
 
   /** 聚焦 Instagram 输入框并将光标移到正文末尾（contenteditable）。 */
@@ -254,23 +291,6 @@
     return null;
   };
 
-  const dispatchPersonaImageSendClick = (sendBtn) => {
-    if (!sendBtn) return false;
-    const base = { bubbles: true, cancelable: true, composed: true, view: window };
-    try {
-      if (typeof PointerEvent === 'function') {
-        sendBtn.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerId: 1, buttons: 1, pointerType: 'mouse' }));
-      }
-      sendBtn.dispatchEvent(new MouseEvent('mousedown', { ...base, button: 0, buttons: 1 }));
-      sendBtn.dispatchEvent(new MouseEvent('mouseup', { ...base, button: 0, buttons: 0 }));
-      sendBtn.dispatchEvent(new MouseEvent('click', { ...base, button: 0, detail: 1 }));
-      return true;
-    } catch (_) {
-      sendBtn.click?.();
-      return true;
-    }
-  };
-
   const clickSendForPersonaImage = async () => {
     let sendBtn = null;
     for (let i = 0; i < 30; i += 1) {
@@ -279,11 +299,7 @@
       await delay(100);
     }
     if (!sendBtn) return false;
-    allowNativeComposerSendOnce = true;
-    pendingNativeSendText = '';
-    const sent = dispatchPersonaImageSendClick(sendBtn);
-    window.setTimeout(() => clearNativeSendBypass(), NATIVE_SEND_BYPASS_MS);
-    return sent;
+    return nativeComposerSend(sendBtn, '', { skipReceiveCache: true });
   };
   // 规范化翻译模式（与 common_ui_translate.js 中 Chat365NormalizeFyType 一致）
   const normalizeFyType =
@@ -888,6 +904,13 @@
     return true;
   };
 
+  const sendPendingAttachmentIfAny = async (sendBtnEl) => {
+    if (!hasPendingFileUploadInComposer()) return false;
+    const sendBtn = sendBtnEl || getElement_ChatSendBtn();
+    if (!sendBtn) return false;
+    return nativeComposerSend(sendBtn, '', { skipReceiveCache: true });
+  };
+
   /** 耗时日志中的正文摘要（与 WhatsApp 敏感拦截思路一致，便于排查）。 */
   ctx.sendChat365PersonaText = async (text, options = {}) => {
     const content = String(text || '').trim();
@@ -1362,10 +1385,7 @@
       return;
     }
     if (!source) {
-      if (hasPendingFileUploadInComposer()) {
-        await nativeComposerSend(sendBtnEl, '', { skipReceiveCache: true });
-        return;
-      }
+      if (await sendPendingAttachmentIfAny(sendBtnEl)) return;
       window._inner_show_dialog_tip_?.('输入框为空，未发送');
       return;
     }
@@ -1647,6 +1667,13 @@
       }
       const fyType = getCurrentFyType();
       const currentInput = (getInstagramComposerText(el) || '').trim();
+      if (!currentInput && hasPendingFileUploadInComposer()) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        isBlock = true;
+        sendPendingAttachmentIfAny(el).finally(() => (isBlock = false));
+        return;
+      }
       const { normalTranslateSource, normalTranslateTranslation } = translateUi.getNormalTranslateState();
       if (
         (fyType === FT.NORMAL_PREVIEW || fyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW || fyType === FT.AI_PREVIEW) &&
@@ -1698,6 +1725,13 @@
       const fyType = getCurrentFyType();
       console.log('------keydown------',fyType);
       const currentInput = (getInstagramComposerText(sendBtn) || '').trim();
+      if (!currentInput && hasPendingFileUploadInComposer()) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        isBlock = true;
+        sendPendingAttachmentIfAny(sendBtn).finally(() => (isBlock = false));
+        return;
+      }
       const { normalTranslateSource: previewSrc, normalTranslateTranslation: previewTrans } = translateUi.getNormalTranslateState();
       if (
         (fyType === FT.NORMAL_PREVIEW || fyType === FT.NORMAL_GOOGLE_DEEPL_PREVIEW || fyType === FT.AI_PREVIEW) &&
