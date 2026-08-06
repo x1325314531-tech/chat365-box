@@ -126,7 +126,14 @@ import UserPersonaX from '@/views/drawerRight/UserPersona/UserPersonaX.vue';
 import ScriptGuideCom from '@/views/scriptGuide/index_com.vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { post } from '@/utils/request';
-import { createScriptGuideMainPushHandler } from '@/utils/scriptGuideCom';
+import { usePersonaFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
+import {
+  fetchConversationHistory,
+  getTenantAccountId,
+  loadScriptGuideConfig,
+  normalizePlatform,
+  runScriptGuideAutoReply,
+} from '@/utils/scriptGuideCom';
 import {
   openUrlByWebContent as runOpenUrlByWebContent,
   openUrlByJs as runOpenUrlByJs,
@@ -159,20 +166,71 @@ const xUserIdFromWebview = ref('');
 const guideTipTitleByConversation = ref('');
 const pendingScriptGuideReplyKeys = new Set();
 
-const handleScriptGuideMainPush = createScriptGuideMainPushHandler({
-  ipc,
-  post,
+const getLatestXScriptGuideHistory = async (payload = {}, count = 10) => {
+  const cardId = String(payload.cardId || currentCardId.value || '').trim();
+  if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
+  const history = await fetchConversationHistory(ipc, {
+    platform: 'X',
+    cardId,
+    limit: count,
+  }).catch(() => []);
+  return Array.isArray(history) && history.length ? history : (Array.isArray(payload.history) ? payload.history : []);
+};
+
+const resolveXScriptGuidePersonaConfig = async (accountCandidates = [], conversationId = '') => {
+  const sessionId = String(conversationId || currentConversationId.value || xChatIdFromUrl.value || '').trim();
+  if (!sessionId) return { cache: null, accountId: '' };
+  const candidates = [
+    ...accountCandidates,
+    xUserIdFromWebview.value,
+    getTenantAccountId(),
+    'default_user',
+  ].map((item) => String(item || '').trim()).filter(Boolean);
+  for (const appUserId of candidates) {
+    const res = await loadScriptGuideConfig(ipc, {
+      platform: 'X',
+      tenantAccountId: getTenantAccountId(),
+      appUserId,
+      sessionId,
+    }).catch(() => null);
+    if (res?.config) return { cache: res.config, accountId: appUserId, cacheKey: res.configKey };
+  }
+  return { cache: null, accountId: candidates[0] || '' };
+};
+
+const handlePersonaAutoReplyPush = (payload = {}) => runScriptGuideAutoReply(ipc, post, {
   platform: 'X',
+  cardId: payload.cardId || currentCardId.value,
+  conversationId: payload.conversationId || payload.chatId || currentConversationId.value || xChatIdFromUrl.value,
+  appUserId: payload.userId || xUserIdFromWebview.value,
+  payload,
   pendingKeys: pendingScriptGuideReplyKeys,
-  getContext: () => ({
-    cardId: currentCardId.value,
-    conversationId: currentConversationId.value || xChatIdFromUrl.value,
-    appUserId: xUserIdFromWebview.value,
-  }),
   onGuideTip: (tip, sessionId) => {
     if (sessionId) guideTipTitleByConversation.value = tip;
   },
 });
+
+const xFollowUpScheduler = usePersonaFollowUpScheduler({
+  platform: 'X',
+  handlePersonaAutoReplyPush,
+  resolveScriptGuidePersonaConfig: resolveXScriptGuidePersonaConfig,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentAppUserId: () => xUserIdFromWebview.value,
+  getLatestHistory: getLatestXScriptGuideHistory,
+});
+
+const handleScriptGuideMainPush = async (_event, payload) => {
+  if (normalizePlatform(payload?.platform) !== 'X') return;
+  if (payload?.action !== 'persona-auto-reply-unread' && payload?.action !== 'persona-auto-reply-agent-message') return;
+  const nextPayload = { ...(payload || {}) };
+  const latestHistory = await getLatestXScriptGuideHistory(nextPayload, 10).catch(() => nextPayload.history);
+  if (Array.isArray(latestHistory) && latestHistory.length) nextPayload.history = latestHistory;
+  if (nextPayload.action === 'persona-auto-reply-agent-message') {
+    xFollowUpScheduler.handleAgentMessage(nextPayload);
+  } else {
+    xFollowUpScheduler.handleCustomerMessage(nextPayload);
+  }
+};
 
 const sidebarDebugVisible = ref(false);
 const sidebarDebugUnlockCount = ref(0);

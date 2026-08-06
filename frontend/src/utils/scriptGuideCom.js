@@ -114,6 +114,11 @@ export function extractSuggestions(data) {
   return content ? [content] : [];
 }
 
+export function normalizeReplyType(value) {
+  const type = String(value || '').trim().toLowerCase();
+  return type === 'image' ? 'image' : 'text';
+}
+
 export function extractReplyQueue(data) {
   if (!data || data.shouldReply === false) return [];
   if (Array.isArray(data.replies) && data.replies.length > 0) {
@@ -124,6 +129,7 @@ export function extractReplyQueue(data) {
         const typingMs = Math.max(0, Number(item?.typingMs) || 0);
         return {
           content: String(item?.content || '').trim(),
+          type: normalizeReplyType(item?.type),
           typingMs,
           totalDuration: typingMs,
         };
@@ -133,6 +139,7 @@ export function extractReplyQueue(data) {
   const typingMs = Math.max(0, Number(data?.typingMs) || 0);
   return extractSuggestions(data).map((content) => ({
     content,
+    type: 'text',
     typingMs,
     totalDuration: typingMs,
   }));
@@ -247,8 +254,8 @@ export async function runScriptGuideAutoReply(ipc, post, {
   const tenantAccountId = getTenantAccountId();
   const pendingKey = [targetCardId || 'no_card', resolvedAppUserId, sessionId].join(':');
 
-  if (!sessionId || !targetCardId) return;
-  if (pendingKeys?.has(pendingKey)) return;
+  if (!sessionId || !targetCardId) return { status: false, reason: 'pending_or_empty_conversation' };
+  if (pendingKeys?.has(pendingKey)) return { status: false, reason: 'pending_auto_reply' };
 
   const configRes = await loadScriptGuideConfig(ipc, {
     platform: normalizedPlatform,
@@ -257,13 +264,14 @@ export async function runScriptGuideAutoReply(ipc, post, {
     sessionId,
   });
   const cache = configRes?.config;
-  if (!cache || cache.autoReply !== true) return;
+  if (!cache || cache.autoReply !== true) return { status: false, reason: 'config_disabled' };
 
   const personaId = String(cache.selectedPersonaId || '').trim();
   const whatsappNum = normalizeWhatsappPhone(cache.whatsappAccount);
-  if (!personaId || !isValidWhatsappPhone(whatsappNum)) return;
+  if (!personaId || !isValidWhatsappPhone(whatsappNum)) return { status: false, reason: 'config_incomplete' };
 
   pendingKeys?.add(pendingKey);
+  let sentCount = 0;
   try {
     await setScriptGuideAutoReplyLoading(ipc, {
       cardId: targetCardId,
@@ -282,7 +290,7 @@ export async function runScriptGuideAutoReply(ipc, post, {
       history: formatHistory(payload.history),
     };
     const res = await post('/app/agentChat/personaGuide', params, { showError: false });
-    if (!res || res.code !== 200) return;
+    if (!res || res.code !== 200) return { status: false, reason: 'request_failed' };
 
     if (res.data?.shouldReply === false) {
       await showScriptGuideNonReplyReason(ipc, {
@@ -292,11 +300,11 @@ export async function runScriptGuideAutoReply(ipc, post, {
         onGuideTip,
         sessionId,
       });
-      return;
+      return { status: false, reason: res.data?.nonReplyReason || 'no_reply' };
     }
 
     const replyQueue = extractReplyQueue(res.data);
-    if (!replyQueue.length) return;
+    if (!replyQueue.length) return { status: false, reason: 'empty_reply' };
 
     for (let i = 0; i < replyQueue.length; i += 1) {
       const reply = replyQueue[i];
@@ -307,7 +315,7 @@ export async function runScriptGuideAutoReply(ipc, post, {
         appUserId: resolvedAppUserId,
         sessionId,
       });
-      if (latest?.config?.autoReply !== true) return;
+      if (latest?.config?.autoReply !== true) return { status: sentCount > 0, sentCount, reason: 'config_disabled' };
 
       await setScriptGuideAutoReplyLoading(ipc, {
         cardId: targetCardId,
@@ -320,12 +328,15 @@ export async function runScriptGuideAutoReply(ipc, post, {
         cardId: targetCardId,
         platform: normalizedPlatform,
         text: reply.content,
+        content: reply.content,
+        type: reply.type,
         typingMs: reply.typingMs,
       });
       if (!sendRes?.success) {
         console.warn('[scriptGuideCom] persona reply send failed:', sendRes?.message || sendRes);
-        break;
+        return { status: sentCount > 0, sentCount, reason: reply.type === 'image' ? 'image_send_failed' : 'send_failed' };
       }
+      sentCount += 1;
 
       if (i < replyQueue.length - 1) {
         await setScriptGuideAutoReplyLoading(ipc, {
@@ -337,8 +348,10 @@ export async function runScriptGuideAutoReply(ipc, post, {
         await delay(SCRIPT_GUIDE_MIN_REPLY_GAP_MS);
       }
     }
+    return { status: sentCount > 0, sentCount };
   } catch (error) {
     console.error('[scriptGuideCom] auto reply failed:', error);
+    return { status: sentCount > 0, sentCount, reason: 'error' };
   } finally {
     await setScriptGuideAutoReplyLoading(ipc, {
       cardId: targetCardId,

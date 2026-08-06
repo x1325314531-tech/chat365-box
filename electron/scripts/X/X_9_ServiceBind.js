@@ -26,6 +26,14 @@
     return false;
   };
 
+  const sendXImageMessage = async (imageUrl, options = {}) => {
+    if (typeof ctx.sendScriptGuideImage === 'function') {
+      return ctx.sendScriptGuideImage(imageUrl, options);
+    }
+    console.warn('[X_9_ServiceBind] sendScriptGuideImage missing');
+    return false;
+  };
+
   ctx.scriptGuide = {
     getHistory: (limit = 10) => {
       const count = Math.max(1, Math.min(50, Number(limit) || 10));
@@ -34,6 +42,7 @@
     },
     applyDraft: applyXDraftText,
     sendMessage: sendXPlainTextMessage,
+    sendImage: sendXImageMessage,
   };
 
   ipc.on('script-guide-apply-draft', async (_event, text) => {

@@ -47,6 +47,60 @@ const suggestions = ref([]);
 const languageList = ref([]);
 
 let autoSaveTimer = null;
+let runtimeTicker = null;
+
+const VALID_TERMINATION_CONDITIONS = ['customerMessage', 'agentManualMessage'];
+const FOLLOW_UP_RUNTIME_EVENTS = ['x-follow-up-runtime-change', 'zalo-follow-up-runtime-change'];
+const createDefaultFollowUpRules = () => ({
+  enabled: true,
+  stages: [
+    { enabled: true, delay: 5, unit: 'minute' },
+    { enabled: true, delay: 10, unit: 'minute' },
+    { enabled: true, delay: 20, unit: 'minute' },
+  ],
+  offlineResend: true,
+  resendPolicy: 'latestOnly',
+  timingMode: 'afterPreviousStageSent',
+  awayFollowUp: {
+    enabled: false,
+    delay: 30,
+    unit: 'minute',
+  },
+  terminationConditions: VALID_TERMINATION_CONDITIONS,
+});
+const normalizeFollowUpRules = (value = {}) => {
+  const defaults = createDefaultFollowUpRules();
+  const sourceStages = Array.isArray(value?.stages) ? value.stages : [];
+  const awayDelay = Number(value?.awayFollowUp?.delay);
+  const terminationConditions = Array.isArray(value?.terminationConditions)
+    ? value.terminationConditions.filter((item) => VALID_TERMINATION_CONDITIONS.includes(item))
+    : defaults.terminationConditions;
+  return {
+    enabled: value?.enabled !== false,
+    stages: defaults.stages.map((stage, index) => {
+      const source = sourceStages[index] || {};
+      const delay = Number(source.delay);
+      return {
+        enabled: source.enabled !== false,
+        delay: Number.isFinite(delay) && delay > 0 ? delay : stage.delay,
+        unit: source.unit === 'hour' ? 'hour' : 'minute',
+      };
+    }),
+    offlineResend: value?.offlineResend !== false,
+    resendPolicy: 'latestOnly',
+    timingMode: 'afterPreviousStageSent',
+    awayFollowUp: {
+      enabled: value?.awayFollowUp?.enabled === true,
+      delay: Number.isFinite(awayDelay) && awayDelay > 0 ? awayDelay : defaults.awayFollowUp.delay,
+      unit: value?.awayFollowUp?.unit === 'hour' ? 'hour' : 'minute',
+    },
+    terminationConditions,
+  };
+};
+
+const followUpRules = ref(createDefaultFollowUpRules());
+const followUpRuntime = ref(null);
+const runtimeNow = ref(Date.now());
 
 const guideTipText = computed(() => String(props.guideTipTitle || '').trim());
 const sessionId = computed(() => String(props.conversationId || '').trim());
@@ -54,6 +108,111 @@ const normalizedPlatform = computed(() => normalizePlatform(props.platform));
 const tenantAccountId = computed(() => getTenantAccountId());
 const resolvedAppUserId = computed(() => String(props.appUserId || 'default_user').trim() || 'default_user');
 const showManualPanel = computed(() => autoReply.value !== true);
+const followUpRulesDisabled = computed(() => autoReply.value !== true || followUpRules.value.enabled !== true);
+const hasWaitingFollowUpRuntime = computed(() => {
+  const stages = Array.isArray(followUpRuntime.value?.stages) ? followUpRuntime.value.stages : [];
+  return stages.some((stage) => stage?.status === 'waiting') || followUpRuntime.value?.awayFollowUp?.status === 'waiting';
+});
+
+const normalizeRuntimeText = (value) => String(value == null ? '' : value).trim();
+const isRuntimeForCurrentSession = (runtime = {}) => {
+  const runtimePlatform = normalizeRuntimeText(runtime.platform).toLowerCase();
+  if (runtimePlatform && runtimePlatform !== normalizedPlatform.value.toLowerCase()) return false;
+  const runtimeConversationId = normalizeRuntimeText(runtime.conversationId);
+  const currentConversationId = normalizeRuntimeText(props.conversationId || props.chatId);
+  if (!runtimeConversationId || !currentConversationId || runtimeConversationId !== currentConversationId) return false;
+  const runtimeCardId = normalizeRuntimeText(runtime.cardId);
+  if (runtimeCardId && props.chatId && runtimeCardId !== normalizeRuntimeText(props.chatId)) return false;
+  const runtimeUserId = normalizeRuntimeText(runtime.userId);
+  if (runtimeUserId && props.appUserId && runtimeUserId !== normalizeRuntimeText(props.appUserId)) return false;
+  return true;
+};
+const findCurrentFollowUpRuntime = () => {
+  if (typeof window === 'undefined') return null;
+  const store = window.__chat365FacebookFollowUpRuntimes || {};
+  return Object.values(store).find((runtime) => isRuntimeForCurrentSession(runtime)) || null;
+};
+const stopRuntimeTicker = () => {
+  if (!runtimeTicker || typeof window === 'undefined') return;
+  window.clearInterval(runtimeTicker);
+  runtimeTicker = null;
+};
+const syncRuntimeTicker = () => {
+  if (typeof window === 'undefined') return;
+  if (!hasWaitingFollowUpRuntime.value) {
+    stopRuntimeTicker();
+    return;
+  }
+  if (runtimeTicker) return;
+  runtimeNow.value = Date.now();
+  runtimeTicker = window.setInterval(() => {
+    runtimeNow.value = Date.now();
+  }, 1000);
+};
+const syncCurrentFollowUpRuntime = () => {
+  followUpRuntime.value = findCurrentFollowUpRuntime();
+  syncRuntimeTicker();
+};
+const handleFollowUpRuntimeChange = (event) => {
+  const runtime = event?.detail || null;
+  if (runtime && isRuntimeForCurrentSession(runtime)) {
+    followUpRuntime.value = runtime;
+    syncRuntimeTicker();
+  }
+};
+const isFollowUpStageAvailable = (index) => {
+  if (autoReply.value !== true || followUpRules.value.enabled !== true) return false;
+  if (index <= 0) return true;
+  return followUpRules.value.stages.slice(0, index).every((stage) => stage?.enabled === true);
+};
+const followUpStatusText = (status) => ({
+  pending: '未开始',
+  waiting: '等待中',
+  sent: '已发送',
+  failed: '失败',
+  stopped: '已停止',
+  skipped: '已跳过',
+})[status] || '未开始';
+const formatFollowUpTime = (value) => {
+  const ts = Number(value) || 0;
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+const formatFollowUpRemaining = (value) => {
+  const diff = Math.max(0, Number(value) - runtimeNow.value);
+  if (!diff) return '';
+  const minutes = Math.floor(diff / 60000);
+  const seconds = Math.ceil((diff % 60000) / 1000);
+  return minutes > 0 ? `${minutes}分${seconds}秒` : `${seconds}秒`;
+};
+const getFollowUpStageRuntime = (index) => followUpRuntime.value?.stages?.[index] || null;
+const getFollowUpStageStatus = (index) => getFollowUpStageRuntime(index)?.status || 'pending';
+const getFollowUpStageRuntimeText = (index) => {
+  const stage = getFollowUpStageRuntime(index);
+  if (!stage) return '暂无触发记录';
+  if (stage.status === 'sent') return `${formatFollowUpTime(stage.triggeredAt)} 自动发送`;
+  if (stage.status === 'waiting') {
+    const remaining = formatFollowUpRemaining(stage.scheduledAt);
+    return remaining ? `预计 ${formatFollowUpTime(stage.scheduledAt)} 触发，剩余 ${remaining}` : '等待触发';
+  }
+  if (stage.status === 'failed') return stage.error || '发送失败';
+  if (stage.status === 'stopped') return '当前跟进序列已终止';
+  return '暂无触发记录';
+};
+const getAwayFollowUpStatus = () => followUpRuntime.value?.awayFollowUp?.status || 'pending';
+const getAwayFollowUpRuntimeText = () => {
+  const runtime = followUpRuntime.value?.awayFollowUp;
+  if (!runtime) return '暂无触发记录';
+  if (runtime.status === 'sent') return `${formatFollowUpTime(runtime.triggeredAt)} 自动发送`;
+  if (runtime.status === 'waiting') {
+    const remaining = formatFollowUpRemaining(runtime.scheduledAt);
+    return remaining ? `预计 ${formatFollowUpTime(runtime.scheduledAt)} 触发，剩余 ${remaining}` : '等待触发';
+  }
+  if (runtime.status === 'failed') return runtime.error || '发送失败';
+  if (runtime.status === 'stopped') return '当前中途离开跟进已终止';
+  return '暂无触发记录';
+};
 
 const getWhatsappAccountForCache = () => {
   const phone = normalizeWhatsappPhone(whatsappAccount.value);
@@ -79,6 +238,7 @@ const buildCachePayload = () => ({
   whatsappCountryCode: getWhatsappCountryCodeForCache(),
   targetLanguage: targetLanguage.value || 'en',
   autoReply: autoReply.value === true,
+  followUpRules: normalizeFollowUpRules(followUpRules.value),
 });
 
 const validateWhatsappAccount = (showTip = false) => {
@@ -132,6 +292,7 @@ const restoreCache = async () => {
     lastValidWhatsappCountryCode.value = whatsappAccount.value ? whatsappCountryCode.value : '';
     targetLanguage.value = String(cache.targetLanguage || 'en');
     autoReply.value = cache.autoReply === true;
+    followUpRules.value = normalizeFollowUpRules(cache.followUpRules);
     whatsappAccountError.value = '';
     whatsappTelInputKey.value += 1;
     return;
@@ -142,6 +303,7 @@ const restoreCache = async () => {
   whatsappCountryCode.value = '';
   targetLanguage.value = 'en';
   autoReply.value = true;
+  followUpRules.value = createDefaultFollowUpRules();
   whatsappAccountError.value = '';
   whatsappTelInputKey.value += 1;
 };
@@ -257,6 +419,7 @@ const handleSendImmediate = (text) => {
 };
 
 onMounted(async () => {
+  FOLLOW_UP_RUNTIME_EVENTS.forEach((eventName) => window.addEventListener(eventName, handleFollowUpRuntimeChange));
   const cached = await hydrateReferenceDataFromMainCache();
   if (cached.langs?.length) languageList.value = cached.langs;
   else {
@@ -267,6 +430,7 @@ onMounted(async () => {
   }
   await fetchPersonaList();
   await restoreCache();
+  syncCurrentFollowUpRuntime();
 });
 
 watch(
@@ -278,11 +442,24 @@ watch(
     }
     suggestions.value = [];
     await restoreCache();
+    syncCurrentFollowUpRuntime();
   },
 );
 
-watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, autoReply], () => {
+watch([selectedPersonaId, whatsappAccount, whatsappCountryCode, targetLanguage, autoReply, followUpRules], () => {
   if (sessionId.value) scheduleAutoSave();
+}, { deep: true });
+
+watch(followUpRules, () => {
+  followUpRules.value.stages.forEach((stage, index) => {
+    if (index > 0 && !isFollowUpStageAvailable(index) && stage.enabled) {
+      stage.enabled = false;
+    }
+  });
+}, { deep: true });
+
+watch(hasWaitingFollowUpRuntime, () => {
+  syncRuntimeTicker();
 });
 
 onBeforeUnmount(() => {
@@ -290,6 +467,8 @@ onBeforeUnmount(() => {
     window.clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
   }
+  stopRuntimeTicker();
+  FOLLOW_UP_RUNTIME_EVENTS.forEach((eventName) => window.removeEventListener(eventName, handleFollowUpRuntimeChange));
 });
 </script>
 
@@ -355,6 +534,111 @@ onBeforeUnmount(() => {
             <el-icon class="guide-tip-icon"><InfoFilled /></el-icon>
             <span>{{ guideTipText }}</span>
           </div>
+          <div class="follow-up-panel" :class="{ 'is-disabled': autoReply !== true }">
+            <div class="follow-up-header">
+              <div class="follow-up-title">跟进规则设置</div>
+              <el-switch
+                v-model="followUpRules.enabled"
+                active-color="#13ce66"
+                inactive-color="#cbd5e1"
+                :disabled="autoReply !== true"
+              />
+            </div>
+            <div class="follow-up-desc">客户在指定时间内未回复时，按阶段自动触发预设跟进消息。</div>
+            <div class="follow-up-stages">
+              <div
+                v-for="(stage, index) in followUpRules.stages"
+                :key="index"
+                class="follow-up-stage"
+                :class="{ 'is-disabled': followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled }"
+              >
+                <div class="stage-top">
+                  <div>
+                    <div class="stage-title">阶段 {{ index + 1 }}</div>
+                    <div class="stage-desc">上一阶段触发后，客户仍未回复</div>
+                  </div>
+                  <el-switch
+                    v-model="stage.enabled"
+                    :disabled="!isFollowUpStageAvailable(index)"
+                    active-color="#13ce66"
+                    inactive-color="#cbd5e1"
+                  />
+                </div>
+                <div class="stage-time-row">
+                  <span>触发时间</span>
+                  <el-input-number
+                    v-model="stage.delay"
+                    :min="1"
+                    :max="999"
+                    size="small"
+                    :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
+                  />
+                  <el-select
+                    v-model="stage.unit"
+                    size="small"
+                    class="unit-select"
+                    :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
+                  >
+                    <el-option label="分钟" value="minute" />
+                    <el-option label="小时" value="hour" />
+                  </el-select>
+                </div>
+                <div class="runtime-pill" :class="`is-${getFollowUpStageStatus(index)}`">
+                  <span>{{ followUpStatusText(getFollowUpStageStatus(index)) }}</span>
+                  <em>{{ getFollowUpStageRuntimeText(index) }}</em>
+                </div>
+              </div>
+            </div>
+            <div class="away-follow-up" :class="{ 'is-disabled': followUpRulesDisabled || !followUpRules.awayFollowUp.enabled }">
+              <div class="stage-top">
+                <div>
+                  <div class="stage-title">中途离开跟进</div>
+                  <div class="stage-desc">座席主动发送消息后，客户长时间未回复时自动发送。</div>
+                </div>
+                <el-switch
+                  v-model="followUpRules.awayFollowUp.enabled"
+                  active-color="#13ce66"
+                  inactive-color="#cbd5e1"
+                  :disabled="followUpRulesDisabled"
+                />
+              </div>
+              <div class="stage-time-row">
+                <span>离开时间</span>
+                <el-input-number
+                  v-model="followUpRules.awayFollowUp.delay"
+                  :min="1"
+                  :max="999"
+                  size="small"
+                  :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
+                />
+                <el-select
+                  v-model="followUpRules.awayFollowUp.unit"
+                  size="small"
+                  class="unit-select"
+                  :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
+                >
+                  <el-option label="分钟" value="minute" />
+                  <el-option label="小时" value="hour" />
+                </el-select>
+              </div>
+              <div class="runtime-pill" :class="`is-${getAwayFollowUpStatus()}`">
+                <span>{{ followUpStatusText(getAwayFollowUpStatus()) }}</span>
+                <em>{{ getAwayFollowUpRuntimeText() }}</em>
+              </div>
+            </div>
+            <div class="advanced-follow-up">
+              <el-checkbox v-model="followUpRules.offlineResend" :disabled="followUpRulesDisabled">
+                断网/离线补发
+              </el-checkbox>
+              <div class="termination-box" :class="{ 'is-disabled': followUpRulesDisabled }">
+                <div class="advanced-label">终止跟进条件</div>
+                <el-checkbox-group v-model="followUpRules.terminationConditions" :disabled="followUpRulesDisabled">
+                  <el-checkbox label="customerMessage">收到客户任意新消息</el-checkbox>
+                  <el-checkbox label="agentManualMessage">座席人工手动发送消息</el-checkbox>
+                </el-checkbox-group>
+              </div>
+            </div>
+          </div>
           <div v-if="showManualPanel" class="action-btn-row">
             <el-button type="primary" class="generate-btn" :loading="isGenerating" @click="handleGetPersonaGuide">
               {{ isGenerating ? '正在精准匹配话术...' : '分析上下文并获取指引' }}
@@ -411,6 +695,25 @@ onBeforeUnmount(() => {
 .field-label.required::after { content: '*'; color: #f56c6c; margin-left: 4px; }
 .field-error { font-size: 12px; color: #f56c6c; }
 .guide-tip { display: flex; gap: 6px; padding: 8px 10px; border-radius: 4px; background: #fff7ed; color: #c2410c; font-size: 12px; }
+.follow-up-panel { border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: #fff; }
+.follow-up-panel.is-disabled { opacity: 0.78; }
+.follow-up-header, .stage-top, .stage-time-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.follow-up-title, .stage-title, .advanced-label { font-size: 13px; font-weight: 600; color: #334155; }
+.follow-up-desc, .stage-desc { font-size: 12px; color: #64748b; line-height: 1.45; }
+.follow-up-stages { display: flex; flex-direction: column; gap: 8px; }
+.follow-up-stage, .away-follow-up, .termination-box { border: 1px solid #edf2f7; border-radius: 6px; padding: 10px; background: #f8fafc; display: flex; flex-direction: column; gap: 8px; }
+.follow-up-stage.is-disabled, .away-follow-up.is-disabled, .termination-box.is-disabled { background: #f8fafc; color: #94a3b8; }
+.stage-time-row { justify-content: flex-start; font-size: 12px; color: #64748b; }
+.stage-time-row :deep(.el-input-number) { width: 92px; }
+.unit-select { width: 80px; }
+.runtime-pill { display: flex; flex-direction: column; gap: 3px; border-radius: 4px; padding: 6px 8px; background: #f1f5f9; color: #64748b; font-size: 12px; }
+.runtime-pill span { font-weight: 600; }
+.runtime-pill em { font-style: normal; }
+.runtime-pill.is-waiting { background: #fff7ed; color: #ea580c; }
+.runtime-pill.is-sent { background: #ecfdf5; color: #16a34a; }
+.runtime-pill.is-failed { background: #fef2f2; color: #dc2626; }
+.runtime-pill.is-stopped { background: #f1f5f9; color: #475569; }
+.advanced-follow-up { display: flex; flex-direction: column; gap: 8px; }
 .custom-select, .custom-tel-input { width: 100%; }
 .persona-option-item { display: flex; align-items: center; gap: 8px; }
 .option-icon { color: #f97316; }

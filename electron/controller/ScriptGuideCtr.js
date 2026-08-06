@@ -88,10 +88,12 @@ function buildHistoryCode(platform, limit = 10) {
   })()`;
 }
 
-function buildScriptGuideSendCode(platform, text, options = {}) {
+function buildScriptGuideSendCode(platform, content, options = {}) {
   const ctxVar = getCtxVar(platform);
   const payload = JSON.stringify({
-    text: String(text || ''),
+    content: String(content || ''),
+    text: String(content || ''),
+    type: String(options?.type || '').trim().toLowerCase() === 'image' ? 'image' : 'text',
     typingMs: Math.max(0, Number(options?.typingMs) || 0),
     immediate: options?.immediate === true,
   });
@@ -100,9 +102,11 @@ function buildScriptGuideSendCode(platform, text, options = {}) {
     const payload = ${payload};
     const ctx = window['${ctxVar}'];
     if (!ctx) return { ok: false, message: 'ctx missing' };
-    const send = ctx.scriptGuide?.sendMessage || ctx.sendScriptGuidePlainText;
+    const send = payload.type === 'image'
+      ? (ctx.scriptGuide?.sendImage || ctx.sendScriptGuideImage || ctx.sendChat365PersonaImage)
+      : (ctx.scriptGuide?.sendMessage || ctx.sendScriptGuidePlainText);
     if (typeof send !== 'function') return { ok: false, message: 'send missing' };
-    return Promise.resolve(send(payload.text, { typingMs: payload.typingMs, immediate: payload.immediate }))
+    return Promise.resolve(send(payload.content, { typingMs: payload.typingMs, immediate: payload.immediate, type: payload.type }))
       .then((ok) => ({ ok: !!ok }))
       .catch((error) => ({ ok: false, message: error?.message || String(error) }));
   })()`;
@@ -246,7 +250,8 @@ class ScriptGuideCtrController extends Controller {
   async sendMessage(args = {}) {
     const cardId = String(args.cardId || args.chatId || '').trim();
     const platform = normalizePlatform(args.platform);
-    const text = String(args.text || '').trim();
+    const type = String(args.type || '').trim().toLowerCase() === 'image' ? 'image' : 'text';
+    const text = String(args.content || args.text || '').trim();
     const typingMs = Math.max(0, Number(args.typingMs) || 0);
     const immediate = args.immediate === true;
     if (!cardId || !text) {
@@ -258,7 +263,7 @@ class ScriptGuideCtrController extends Controller {
     try {
       const result = await getWindowService().sendToWebViewAndRunJS({
         cardId,
-        code: buildScriptGuideSendCode(platform, text, { typingMs, immediate }),
+        code: buildScriptGuideSendCode(platform, text, { typingMs, immediate, type }),
       });
       const ok = !!(result?.status && result?.data?.ok !== false);
       return {

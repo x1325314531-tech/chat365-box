@@ -77,6 +77,21 @@
       safeCall('emit', payload);
     };
 
+    const emitAgentMessage = (conversationId, history, source) => {
+      const payload = {
+        action: 'persona-auto-reply-agent-message',
+        source,
+        platform,
+        chatId: conversationId,
+        conversationId,
+        userId: safeString(safeCall('getUserId')),
+        friendId: safeString(safeCall('getFriendId')),
+        friendName: safeString(safeCall('getFriendName')),
+        history,
+      };
+      safeCall('emit', payload);
+    };
+
     const processCurrentConversation = async () => {
       const conversationId = safeString(safeCall('getCurrentConversationId'));
       if (!conversationId) {
@@ -92,8 +107,12 @@
       if (!history.length || !signature || currentState.historySignature === signature) return;
       currentState.historySignature = signature;
       const latest = history[history.length - 1];
-      if (latest.type !== 'user' || !latest.content) return;
-      emitAutoReply(conversationId, history, 'current-chat-incoming');
+      if (!latest.content) return;
+      if (latest.type === 'user') {
+        emitAutoReply(conversationId, history, 'current-chat-incoming');
+      } else if (latest.type === 'assistant') {
+        emitAgentMessage(conversationId, history, 'current-chat-agent-message');
+      }
     };
 
     const pruneUnreadDedupe = () => {
