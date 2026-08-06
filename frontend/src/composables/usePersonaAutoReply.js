@@ -20,10 +20,15 @@ Object.assign(PERSONA_GUIDE_NON_REPLY_TIPS, {
 });
 // 规划文本
 const normalizeText = (value) => String(value || '').trim();
+const normalizeReplyType = (value) => {
+  const type = normalizeText(value).toLowerCase();
+  return type === 'image' ? 'image' : 'text';
+};
 const isRequestTimeoutError = (error) => (
   error?.code === 'ECONNABORTED'
   || error?.message?.toLowerCase?.().includes('timeout')
 );
+const isPlatformSendSuccess = (result) => !!(result?.status && result?.data?.ok !== false);
 // 延迟
 const delay = (ms = 0) => new Promise((resolve) => {
   window.setTimeout(resolve, Math.max(0, Number(ms) || 0));
@@ -102,6 +107,7 @@ const extractPersonaGuideReplyQueue = (data) => {
         const delayMs = Math.max(0, Number(item?.delayMs) || 0);
         const typingMs = Math.max(0, Number(item?.typingMs) || 0);
         return {
+          type: normalizeReplyType(item?.type),
           content: normalizeText(item?.content),
           delayMs,
           typingMs,
@@ -114,6 +120,7 @@ const extractPersonaGuideReplyQueue = (data) => {
     const delayMs = Math.max(0, Number(data?.delayMs) || 0);
     const typingMs = Math.max(0, Number(data?.typingMs) || 0);
     return {
+      type: 'text',
       content,
       delayMs,
       typingMs,
@@ -126,6 +133,7 @@ const extractPersonaGuideReplyQueue = (data) => {
 export const sendPersonaTextToPlatform = async ({
   cardId,
   text,
+  type = 'text',
   typingMs,
   totalDuration,
   ctxName,
@@ -133,6 +141,7 @@ export const sendPersonaTextToPlatform = async ({
 }) => {
   const targetCardId = normalizeText(cardId);
   const content = normalizeText(text);
+  const replyType = normalizeReplyType(type);
   const contextName = normalizeText(ctxName);
   if (!targetCardId || !content || !contextName) {
     return { status: false, message: 'empty cardId, content or ctxName' };
@@ -142,6 +151,20 @@ export const sendPersonaTextToPlatform = async ({
     (() => Promise.resolve().then(async () => {
       const ctx = window[${JSON.stringify(contextName)}];
       if (!ctx) return { ok: false, message: 'platform ctx missing' };
+      const replyType = ${JSON.stringify(replyType)};
+      const typingMs = ${Math.max(0, Number(typingMs) || 0)};
+      const totalDuration = ${Math.max(0, Number(totalDuration) || 0)};
+      if (replyType === 'image') {
+        const sendImage =
+          typeof ctx.sendChat365PersonaImage === 'function'
+            ? ctx.sendChat365PersonaImage
+            : typeof ctx.sendFacebookPersonaImage === 'function'
+              ? ctx.sendFacebookPersonaImage
+              : null;
+        if (typeof sendImage !== 'function') return { ok: false, message: 'persona image sender missing' };
+        const ok = await sendImage(${JSON.stringify(content)}, { typingMs, totalDuration });
+        return { ok: !!ok };
+      }
       const fallbackNames = ${JSON.stringify(fallbackSenders)};
       let send = typeof ctx.sendChat365PersonaText === 'function' ? ctx.sendChat365PersonaText : null;
       let useGenericSignature = !!send;
@@ -154,8 +177,6 @@ export const sendPersonaTextToPlatform = async ({
         }
       }
       if (typeof send !== 'function') return { ok: false, message: 'persona sender missing' };
-      const typingMs = ${Math.max(0, Number(typingMs) || 0)};
-      const totalDuration = ${Math.max(0, Number(totalDuration) || 0)};
       const ok = useGenericSignature
         ? await send(${JSON.stringify(content)}, { typingMs, totalDuration })
         : await send(${JSON.stringify(content)}, typingMs, totalDuration);
@@ -511,13 +532,14 @@ export const usePersonaAutoReply = ({
     return true;
   };
 
-  const sendReply = async ({ cardId, text, typingMs, totalDuration }) => {
+  const sendReply = async ({ cardId, text, type, typingMs, totalDuration }) => {
     if (typeof sendTextToPlatform === 'function') {
-      return sendTextToPlatform({ cardId, text, typingMs, totalDuration });
+      return sendTextToPlatform({ cardId, text, type, typingMs, totalDuration });
     }
     return sendPersonaTextToPlatform({
       cardId,
       text,
+      type,
       typingMs,
       totalDuration,
       ctxName,
@@ -635,12 +657,20 @@ export const usePersonaAutoReply = ({
         if (latestConfig?.cache?.autoReply !== true) {
           return { status: false, reason: 'config_disabled_before_send', sentCount };
         }
-        await sendReply({
+        const sendResult = await sendReply({
           cardId,
           text: reply.content,
+          type: reply.type,
           typingMs: reply.typingMs,
           totalDuration: reply.totalDuration
         });
+        if (!isPlatformSendSuccess(sendResult)) {
+          return {
+            status: false,
+            reason: reply.type === 'image' ? 'image_send_failed' : 'send_failed',
+            sentCount
+          };
+        }
         sentCount += 1;
       }
       return { status: sentCount > 0, sentCount };

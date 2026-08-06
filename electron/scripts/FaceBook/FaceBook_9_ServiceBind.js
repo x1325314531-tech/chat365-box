@@ -46,6 +46,10 @@
   ctx.sendFacebookPlainTextMessage = sendFacebookPlainTextMessage;
   ctx.sendChat365PersonaText = async (text, options = {}) =>
     sendFacebookPlainTextMessage(text, options?.typingMs, options?.totalDuration);
+  ctx.sendChat365PersonaImage = async (imageUrl, options = {}) => {
+    if (typeof ctx.sendFacebookPersonaImage !== 'function') return false;
+    return ctx.sendFacebookPersonaImage(imageUrl, options);
+  };
   ctx.applyFacebookDraftText = applyFacebookDraftText;
 
   let servicesStarted = false;

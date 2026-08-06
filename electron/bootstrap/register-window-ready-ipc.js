@@ -1,6 +1,7 @@
 'use strict';
 
 const PlatformInstagramCtrController = require('../controller/PlatformInstagramCtr');
+require('../controller/personaImageTempFileCtr');
 const { CHAT365_TABLES } = require('./database-schema');
 
 /**
@@ -123,6 +124,7 @@ function registerWindowReadyIpc({
   ipcMain.handle('session-media-to-data-url', (event, args = {}) =>
     platformInstagramCtr.sessionMediaToDataUrl(event, args)
   );
+
     /*
     （1）脚本可以通过直接获取（静态值），不需要通过 IPC 调用，也不用await：
     window.electronAPI?.cardId 会话ID
