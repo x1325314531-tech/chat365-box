@@ -55,6 +55,8 @@
     typeof ctx.getElement_ChatInputWrap === 'function'
       ? ctx.getElement_ChatInputWrap.bind(ctx)
       : () => null;
+  const personaImageFileCache = new Map();
+  const PERSONA_IMAGE_FILE_CACHE_MAX = 12;
 
   const hasPendingFileUploadInComposer = () => {
     const wrap =
@@ -85,6 +87,139 @@
     } catch (_) {}
   };
   // 规范化翻译模式（与 common_ui_translate.js 中 Chat365NormalizeFyType 一致）
+  const sanitizePersonaImageFileNamePart = (value) =>
+    String(value || '').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+
+  const getPersonaImageExt = (url = '', mime = '') => {
+    const mimeExt = String(mime || '').split('/')[1] || '';
+    if (mimeExt) return mimeExt.replace(/[^a-z0-9]+/gi, '').toLowerCase() || 'png';
+    try {
+      const match = new URL(String(url || ''), window.location.href).pathname.match(/\.([a-z0-9]{2,5})$/i);
+      if (match?.[1]) return match[1].toLowerCase();
+    } catch (_) {}
+    return 'png';
+  };
+
+  const getPersonaImageFileName = (url = '', mime = '') => {
+    const ext = getPersonaImageExt(url, mime);
+    let base = '';
+    try {
+      base = sanitizePersonaImageFileNamePart(decodeURIComponent(new URL(String(url || ''), window.location.href).pathname.split('/').pop() || ''));
+    } catch (_) {}
+    return base && /\.[a-z0-9]{2,5}$/i.test(base) ? base : `chat365-persona-${Date.now()}.${ext}`;
+  };
+
+  const rememberPersonaImageFile = (key, file) => {
+    personaImageFileCache.set(key, { file, cachedAt: Date.now() });
+    while (personaImageFileCache.size > PERSONA_IMAGE_FILE_CACHE_MAX) {
+      const firstKey = personaImageFileCache.keys().next().value;
+      if (!firstKey) break;
+      personaImageFileCache.delete(firstKey);
+    }
+    return file;
+  };
+
+  const personaImageDataUrlToFile = (dataUrl, sourceUrl = '') => {
+    const [header = '', body = ''] = String(dataUrl || '').split(',');
+    const mime = header.match(/^data:([^;]+);base64$/i)?.[1] || 'image/png';
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], getPersonaImageFileName(sourceUrl, mime), { type: mime });
+  };
+
+  const fetchPersonaImageFileBySession = async (url) => {
+    const invoke = window.electronAPI?.ipcRenderer?.invoke;
+    if (typeof invoke !== 'function') return null;
+    let res = await invoke('persona-image-url-to-temp-file', { url });
+    if (!res?.success) res = await invoke('session-image-to-data-url', { url });
+    const dataUrl = String(res?.dataUrl || '').trim();
+    if (!res?.success || !dataUrl) throw new Error(res?.msg || 'session image download failed');
+    return personaImageDataUrlToFile(dataUrl, url);
+  };
+
+  const fetchPersonaImageFile = async (imageUrl) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) throw new Error('empty image url');
+    const cached = personaImageFileCache.get(url);
+    if (cached?.file instanceof File) {
+      cached.cachedAt = Date.now();
+      return cached.file;
+    }
+    try {
+      const res = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
+      if (!res.ok) throw new Error(`download image failed: ${res.status}`);
+      const blob = await res.blob();
+      const mime = String(blob.type || 'image/png');
+      if (!/^image\//i.test(mime)) throw new Error(`not an image: ${mime || 'unknown'}`);
+      return rememberPersonaImageFile(url, new File([blob], getPersonaImageFileName(url, mime), { type: mime }));
+    } catch (error) {
+      const file = await fetchPersonaImageFileBySession(url);
+      if (file) return rememberPersonaImageFile(url, file);
+      throw error;
+    }
+  };
+
+  const createPersonaImageDataTransfer = (file) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    return transfer;
+  };
+
+  const dispatchPersonaImagePaste = (composer, file) => {
+    if (!composer || !(file instanceof File)) return false;
+    composer.focus?.();
+    focusChatInputCaretEnd();
+    const transfer = createPersonaImageDataTransfer(file);
+    let event = null;
+    try {
+      event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer });
+    } catch (_) {
+      event = new Event('paste', { bubbles: true, cancelable: true });
+    }
+    try { Object.defineProperty(event, 'clipboardData', { value: transfer }); } catch (_) {}
+    try { Object.defineProperty(event, 'dataTransfer', { value: transfer }); } catch (_) {}
+    return composer.dispatchEvent(event);
+  };
+
+  const tryPersonaImageFileInputFallback = (file) => {
+    const input = (getElement_ChatInputWrap() || getThreadComposer?.())?.querySelector?.('input[type="file"]');
+    if (!input || !(file instanceof File)) return false;
+    const transfer = createPersonaImageDataTransfer(file);
+    try {
+      input.files = transfer.files;
+    } catch (_) {
+      try { Object.defineProperty(input, 'files', { value: transfer.files, configurable: true }); } catch (_) { return false; }
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  };
+
+  const waitPersonaImageUploadReady = async ({ timeoutMs = 12000 } = {}) => {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      if (hasPendingFileUploadInComposer()) return true;
+      await delay(200);
+    }
+    return false;
+  };
+
+  const clickSendForPersonaImage = async () => {
+    let sendBtn = null;
+    for (let i = 0; i < 20; i += 1) {
+      sendBtn = getElement_ChatSendBtn();
+      if (sendBtn) break;
+      await delay(100);
+    }
+    if (!sendBtn?.click) return false;
+    allowNativeComposerSendOnce = true;
+    pendingNativeSendText = '';
+    sendBtn.click();
+    window.setTimeout(() => clearNativeSendBypass(), NATIVE_SEND_BYPASS_MS);
+    return true;
+  };
+
   const normalizeFyType =
     typeof window.Chat365NormalizeFyType === 'function'
       ? window.Chat365NormalizeFyType
@@ -704,6 +839,35 @@
       }
       if (!sendBtn) return false;
       return nativeComposerSend(sendBtn, content, { sourceText: content, skipReceiveCache: true });
+    } finally {
+      endSendTranslateLoadingSession();
+    }
+  };
+  ctx.sendChat365PersonaImage = async (imageUrl, options = {}) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) return false;
+    const composer = getMessengerComposerElement?.() || getElement_ChatInput();
+    if (!composer) return false;
+    beginSendTranslateLoadingSession('AI 正在为您发送图片...', { suppressText: false });
+    try {
+      const waitBeforeSendMs = Math.max(0, Number(options?.totalDuration || options?.typingMs) || 0);
+      if (waitBeforeSendMs) await delay(waitBeforeSendMs);
+      const file = await fetchPersonaImageFile(url);
+      const pasted = dispatchPersonaImagePaste(composer, file);
+      let ready = await waitPersonaImageUploadReady();
+      if (!ready && !pasted) {
+        tryPersonaImageFileInputFallback(file);
+        ready = await waitPersonaImageUploadReady();
+      }
+      if (!ready) {
+        tryPersonaImageFileInputFallback(file);
+        ready = await waitPersonaImageUploadReady({ timeoutMs: 8000 });
+      }
+      if (!ready) return false;
+      return clickSendForPersonaImage();
+    } catch (error) {
+      console.error('[Messenger_2_MsgSendTranslate] send persona image failed:', error);
+      return false;
     } finally {
       endSendTranslateLoadingSession();
     }

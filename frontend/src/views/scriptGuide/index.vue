@@ -52,8 +52,9 @@ const lastValidWhatsappCountryCode = ref('');
 const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
-const FOLLOW_UP_RUNTIME_EVENT = 'facebook-follow-up-runtime-change';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
+const PERSONA_FOLLOW_UP_PLATFORMS = ['facebook', 'tiktok', 'instagram', 'messenger'];
+const FOLLOW_UP_RUNTIME_EVENTS = PERSONA_FOLLOW_UP_PLATFORMS.map((platform) => `${platform}-follow-up-runtime-change`);
 const PERSONA_GUIDE_REQUEST_TIMEOUT_MS = 20 * 1000;
 const SESSION_KEY_JS =
   `(function(){try{if(typeof window.chat365_getSessionKey==='function'){var sk=window.chat365_getSessionKey();if(sk==null||sk==='')return null;return sk;}return null;}catch(e){return null;}})()`;
@@ -111,6 +112,8 @@ const followUpRuntime = ref(null);
 const runtimeNow = ref(Date.now());
 const savedFollowUpRulesSignature = ref('');
 let runtimeTicker = null;
+const normalizedFollowUpPlatform = computed(() => String(props.platform || '').trim().toLowerCase());
+const isPersonaFollowUpPlatform = computed(() => PERSONA_FOLLOW_UP_PLATFORMS.includes(normalizedFollowUpPlatform.value));
 const followUpRulesDisabled = computed(() => autoReply.value !== true || followUpRules.value.enabled !== true);
 const controlsDisabled = computed(() => false);
 const hasWaitingFollowUpRuntime = computed(() => {
@@ -153,6 +156,10 @@ const guideTipText = computed(() => {
 });
 const normalizeRuntimeText = (value) => String(value == null ? '' : value).trim();
 const isRuntimeForCurrentSession = (runtime = {}) => {
+  const runtimePlatform = normalizeRuntimeText(runtime.platform).toLowerCase();
+  const currentPlatform = normalizedFollowUpPlatform.value;
+  if (runtimePlatform && currentPlatform && runtimePlatform !== currentPlatform) return false;
+
   const runtimeConversationId = normalizeRuntimeText(runtime.conversationId);
   const currentConversationId = normalizeRuntimeText(props.conversationId || props.chatId);
   if (!runtimeConversationId || !currentConversationId || runtimeConversationId !== currentConversationId) return false;
@@ -912,7 +919,7 @@ const handleSendImmediate = async (text) => {
   }
 };
 onMounted(async () => {
-  window.addEventListener(FOLLOW_UP_RUNTIME_EVENT, handleFollowUpRuntimeChange);
+  FOLLOW_UP_RUNTIME_EVENTS.forEach((eventName) => window.addEventListener(eventName, handleFollowUpRuntimeChange));
   await refreshCurrentAccountCacheId();
   const cached = await hydrateReferenceDataFromMainCache();
   if (cached.langs?.length) languageList.value = cached.langs;
@@ -951,7 +958,7 @@ onBeforeUnmount(() => {
     autoSaveTimer = null;
   }
   stopRuntimeTicker();
-  window.removeEventListener(FOLLOW_UP_RUNTIME_EVENT, handleFollowUpRuntimeChange);
+  FOLLOW_UP_RUNTIME_EVENTS.forEach((eventName) => window.removeEventListener(eventName, handleFollowUpRuntimeChange));
 });
 </script>
 <template>
@@ -1056,7 +1063,7 @@ onBeforeUnmount(() => {
           <el-icon class="guide-tip-icon"><InfoFilled /></el-icon>
           <span>{{ guideTipText }}</span>
         </div>
-        <div v-if="props.platform==='FaceBook'" class="follow-up-panel" :class="{ 'is-disabled': autoReply !== true }">
+        <div v-if="isPersonaFollowUpPlatform" class="follow-up-panel" :class="{ 'is-disabled': autoReply !== true }">
           <div class="follow-up-header">
             <div class="follow-up-row">
               <div class="follow-up-title">跟进规则设置</div>

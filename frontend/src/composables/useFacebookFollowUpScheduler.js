@@ -1,8 +1,6 @@
 import { debugError } from '@/utils/scriptGuideDebug';
 
-const PLATFORM = 'FaceBook';
 const VALID_TERMINATION_CONDITIONS = ['customerMessage', 'agentManualMessage'];
-const FOLLOW_UP_RUNTIME_EVENT = 'facebook-follow-up-runtime-change';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
 const CUSTOMER_MESSAGE_DEDUPE_MS = 60 * 1000;
 const AGENT_MESSAGE_DEDUPE_MS = 60 * 1000;
@@ -104,12 +102,16 @@ const getLatestDueStageIndex = (state, now = Date.now()) => {
 };
 // Facebook 跟进规则主流程
 export const useFacebookFollowUpScheduler = ({
+  platform = 'FaceBook',
   handlePersonaAutoReplyPush,
   resolveScriptGuidePersonaConfig,
   getCurrentCardId,
   getCurrentAppUserId,
   getLatestHistory
 }) => {
+  const platformName = normalizeText(platform) || 'FaceBook';
+  const platformKey = platformName.toLowerCase();
+  const followUpRuntimeEvent = `${platformKey}-follow-up-runtime-change`;
   const sessions = new Map();
   const pendingInitialReplies = new Map();
   const assistantIgnoreUntil = new Map();
@@ -166,7 +168,7 @@ export const useFacebookFollowUpScheduler = ({
   };
    // 构建会话 key
   const buildSessionKey = (payload = {}, accountId = '') => [
-    PLATFORM,
+    platformName,
     normalizeText(payload.cardId || getCurrentCardId?.() || 'no_card'),
     normalizeText(accountId || payload.userId || getCurrentAppUserId?.() || getLocalAccountCacheId()),
     normalizeText(payload.conversationId || payload.chatId)
@@ -182,7 +184,7 @@ export const useFacebookFollowUpScheduler = ({
     return normalizeText(payload.content || payload.text || '');
   };
   const buildCustomerMessageDedupeKey = (payload = {}) => [
-    PLATFORM,
+    platformName,
     normalizeText(payload.cardId || getCurrentCardId?.() || 'no_card'),
     normalizeText(payload.conversationId || payload.chatId),
     normalizeText(payload.userId || getCurrentAppUserId?.() || getLocalAccountCacheId()),
@@ -209,7 +211,7 @@ export const useFacebookFollowUpScheduler = ({
     return normalizeText(payload.content || payload.text || '');
   };
   const buildAgentMessageDedupeKey = (payload = {}) => [
-    PLATFORM,
+    platformName,
     normalizeText(payload.cardId || getCurrentCardId?.() || 'no_card'),
     normalizeText(payload.conversationId || payload.chatId),
     normalizeText(payload.userId || getCurrentAppUserId?.() || getLocalAccountCacheId()),
@@ -248,6 +250,7 @@ export const useFacebookFollowUpScheduler = ({
     if (!state?.sessionKey || typeof window === 'undefined') return;
     const runtime = {
       sessionKey: state.sessionKey,
+      platform: platformName,
       cardId: normalizeText(state.payload?.cardId),
       conversationId: normalizeText(state.payload?.conversationId || state.payload?.chatId),
       userId: normalizeText(state.payload?.userId || state.accountId || getCurrentAppUserId?.()),
@@ -259,7 +262,7 @@ export const useFacebookFollowUpScheduler = ({
       awayFollowUp: state.awayRuntime ? { ...state.awayRuntime } : null
     };
     runtimeStore[state.sessionKey] = runtime;
-    window.dispatchEvent(new CustomEvent(FOLLOW_UP_RUNTIME_EVENT, { detail: runtime }));
+    window.dispatchEvent(new CustomEvent(followUpRuntimeEvent, { detail: runtime }));
   };
   const markRemainingStages = (state, status, error = '') => {
     if (!state?.runtimeStages) return;
@@ -344,7 +347,7 @@ export const useFacebookFollowUpScheduler = ({
     return {
       ...state.payload,
       action: 'persona-auto-reply-unread',
-      source: `facebook-follow-up-stage-${stageIndex + 1}`,
+      source: `${platformKey}-follow-up-stage-${stageIndex + 1}`,
       followUpStage: stageIndex + 1,
       history: Array.isArray(history) && history.length ? history : state.payload.history
     };
@@ -444,7 +447,7 @@ export const useFacebookFollowUpScheduler = ({
     recoveryRunning = true;
     Promise.resolve(handleOnlineRecovery())
       .catch((error) => {
-        debugError('[facebookFollowUpScheduler] online recovery failed:', error);
+        debugError(`[${platformKey}FollowUpScheduler] online recovery failed:`, error);
       })
       .finally(() => {
         recoveryRunning = false;
@@ -489,7 +492,7 @@ export const useFacebookFollowUpScheduler = ({
  // 开始或重置会话
   const startOrResetSession = async (payload = {}) => {
     const payloadPlatform = normalizeText(payload.platform);
-    if (payloadPlatform && payloadPlatform.toLowerCase() !== 'facebook') return null;
+    if (payloadPlatform && payloadPlatform.toLowerCase() !== platformKey) return null;
 
     const conversationId = normalizeText(payload.conversationId || payload.chatId);
     if (!conversationId) return null;
@@ -510,7 +513,7 @@ export const useFacebookFollowUpScheduler = ({
       sessionKey,
       payload: {
         ...payload,
-        platform: PLATFORM,
+        platform: platformName,
         conversationId,
         chatId: conversationId,
         cardId: normalizeText(payload.cardId || getCurrentCardId?.())
@@ -536,7 +539,7 @@ export const useFacebookFollowUpScheduler = ({
   };
   const startFromAgentMessage = async (payload = {}) => {
     const payloadPlatform = normalizeText(payload.platform);
-    if (payloadPlatform && payloadPlatform.toLowerCase() !== 'facebook') return null;
+    if (payloadPlatform && payloadPlatform.toLowerCase() !== platformKey) return null;
 
     const conversationId = normalizeText(payload.conversationId || payload.chatId);
     if (!conversationId) return null;
@@ -561,9 +564,9 @@ export const useFacebookFollowUpScheduler = ({
       sessionKey,
       payload: {
         ...payload,
-        platform: PLATFORM,
+        platform: platformName,
         action: 'persona-auto-reply-unread',
-        source: 'facebook-agent-manual-message-follow-up',
+        source: `${platformKey}-agent-manual-message-follow-up`,
         conversationId,
         chatId: conversationId,
         cardId: normalizeText(payload.cardId || getCurrentCardId?.())
@@ -627,7 +630,7 @@ export const useFacebookFollowUpScheduler = ({
       const result = await handlePersonaAutoReplyPush({
         ...state.payload,
         action: 'persona-auto-reply-unread',
-        source: 'facebook-away-follow-up',
+        source: `${platformKey}-away-follow-up`,
         followUpType: 'away',
         history: Array.isArray(history) && history.length ? history : state.payload.history
       });
@@ -868,7 +871,7 @@ export const useFacebookFollowUpScheduler = ({
           : state.payload.history;
         const result = await handlePersonaAutoReplyPush({
           ...state.payload,
-          source: 'facebook-offline-initial-reply-resend',
+          source: `${platformKey}-offline-initial-reply-resend`,
           history: Array.isArray(history) && history.length ? history : state.payload.history
         });
         if (isSendSuccessResult(result)) {
@@ -977,3 +980,5 @@ export const useFacebookFollowUpScheduler = ({
     stop
   };
 };
+
+export const usePersonaFollowUpScheduler = useFacebookFollowUpScheduler;

@@ -257,6 +257,121 @@
     return ctx.getElement_ChatSendBtn?.();
   };
 
+  const personaImageFileCache = new Map();
+  const rememberPersonaImageFile = (key, file) => {
+    personaImageFileCache.set(key, { file, cachedAt: Date.now() });
+    while (personaImageFileCache.size > 12) {
+      const firstKey = personaImageFileCache.keys().next().value;
+      if (!firstKey) break;
+      personaImageFileCache.delete(firstKey);
+    }
+    return file;
+  };
+  const getPersonaImageFileName = (url = '', mime = '') => {
+    const ext = (String(mime || '').split('/')[1] || 'png').replace(/[^a-z0-9]+/gi, '') || 'png';
+    try {
+      const base = decodeURIComponent(new URL(String(url || ''), window.location.href).pathname.split('/').pop() || '');
+      if (/\.[a-z0-9]{2,5}$/i.test(base)) return base.replace(/[^\w.-]+/g, '_').slice(0, 90);
+    } catch (_) {}
+    return `chat365-persona-${Date.now()}.${ext}`;
+  };
+  const personaImageDataUrlToFile = (dataUrl, sourceUrl = '') => {
+    const [header = '', body = ''] = String(dataUrl || '').split(',');
+    const mime = header.match(/^data:([^;]+);base64$/i)?.[1] || 'image/png';
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], getPersonaImageFileName(sourceUrl, mime), { type: mime });
+  };
+  const fetchPersonaImageFileBySession = async (url) => {
+    const invoke = window.electronAPI?.ipcRenderer?.invoke;
+    if (typeof invoke !== 'function') return null;
+    let res = await invoke('persona-image-url-to-temp-file', { url });
+    if (!res?.success) res = await invoke('session-image-to-data-url', { url });
+    const dataUrl = String(res?.dataUrl || '').trim();
+    if (!res?.success || !dataUrl) throw new Error(res?.msg || 'session image download failed');
+    return personaImageDataUrlToFile(dataUrl, url);
+  };
+  const fetchPersonaImageFile = async (imageUrl) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) throw new Error('empty image url');
+    const cached = personaImageFileCache.get(url);
+    if (cached?.file instanceof File) return cached.file;
+    try {
+      const res = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
+      if (!res.ok) throw new Error(`download image failed: ${res.status}`);
+      const blob = await res.blob();
+      const mime = String(blob.type || 'image/png');
+      if (!/^image\//i.test(mime)) throw new Error(`not an image: ${mime || 'unknown'}`);
+      return rememberPersonaImageFile(url, new File([blob], getPersonaImageFileName(url, mime), { type: mime }));
+    } catch (error) {
+      const file = await fetchPersonaImageFileBySession(url);
+      if (file) return rememberPersonaImageFile(url, file);
+      throw error;
+    }
+  };
+  const createPersonaImageDataTransfer = (file) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    return transfer;
+  };
+  const getTikTokFileInput = () => {
+    const wrap = ctx.getElement_ChatInputWrap?.() || ctx.getThreadComposer?.() || document;
+    return wrap.querySelector?.('input[type="file"]') || document.querySelector('input[type="file"]');
+  };
+  const pastePersonaImageToTikTokComposer = (composer, file) => {
+    if (!composer || !(file instanceof File)) return false;
+    composer.focus?.();
+    ctx.focusChatInputCaretEnd?.();
+    const transfer = createPersonaImageDataTransfer(file);
+    let event = null;
+    try {
+      event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer });
+    } catch (_) {
+      event = new Event('paste', { bubbles: true, cancelable: true });
+    }
+    try { Object.defineProperty(event, 'clipboardData', { value: transfer }); } catch (_) {}
+    try { Object.defineProperty(event, 'dataTransfer', { value: transfer }); } catch (_) {}
+    return composer.dispatchEvent(event);
+  };
+  const fallbackPersonaImageFileInput = (file) => {
+    const input = getTikTokFileInput();
+    if (!input || !(file instanceof File)) return false;
+    const transfer = createPersonaImageDataTransfer(file);
+    try {
+      input.files = transfer.files;
+    } catch (_) {
+      try { Object.defineProperty(input, 'files', { value: transfer.files, configurable: true }); } catch (_) { return false; }
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  };
+  const hasPersonaImageReadyToSend = () => {
+    const wrap = ctx.getElement_ChatInputWrap?.() || ctx.getThreadComposer?.();
+    if (!wrap) return false;
+    if (wrap.querySelector?.('[role="list"], img, video, canvas')) return true;
+    return !!getTikTokFileInput()?.files?.length;
+  };
+  const waitPersonaImageReadyToSend = async (timeoutMs = 12000) => {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (hasPersonaImageReadyToSend()) return true;
+      if (await waitForSendButtonReady(120)) return true;
+      await delay(180);
+    }
+    return false;
+  };
+  const clickTikTokSendForPersonaImage = async () => {
+    const btn = await waitForSendButtonReady(2500);
+    if (!btn) return false;
+    allowNativeSendOnce = true;
+    pendingNativeSendText = '';
+    dispatchPointerClick(btn);
+    window.setTimeout(() => clearNativeSendBypass(), NATIVE_SEND_BYPASS_MS);
+    return true;
+  };
+
   const splitTextForNativeTyping = (text) => {
     try {
       if (typeof Intl?.Segmenter === 'function') {
@@ -1172,6 +1287,47 @@
   };
   ctx.sendChat365PersonaText = async (text, options = {}) =>
     ctx.sendTikTokNativeComposerText(text, options?.typingMs, options?.totalDuration);
+  ctx.sendChat365PersonaImage = async (imageUrl, options = {}) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) return false;
+    const composer = ctx.getTikTokComposerElement?.();
+    if (!composer) return false;
+    const sendSeq = ++personaNativeSendSeq;
+    personaNativeSending = true;
+    extendPersonaNativeBypass(10000);
+    clearPersonaNativeTranslateUi();
+    beginSendTranslateLoadingSession('AI 正在为您发送图片...');
+    try {
+      const waitBeforeSendMs = Math.max(0, Number(options?.totalDuration || options?.typingMs) || 0);
+      if (waitBeforeSendMs) await delay(waitBeforeSendMs);
+      const file = await fetchPersonaImageFile(url);
+      const pasted = pastePersonaImageToTikTokComposer(composer, file);
+      let ready = await waitPersonaImageReadyToSend();
+      if (!ready && !pasted) {
+        fallbackPersonaImageFileInput(file);
+        ready = await waitPersonaImageReadyToSend();
+      }
+      if (!ready) {
+        fallbackPersonaImageFileInput(file);
+        ready = await waitPersonaImageReadyToSend(8000);
+      }
+      if (!ready) return false;
+      const sent = await clickTikTokSendForPersonaImage();
+      extendPersonaNativeBypass(2500);
+      return sent;
+    } catch (error) {
+      console.error('[TikTok_2_MsgSendTranslate] send persona image failed:', error);
+      return false;
+    } finally {
+      endSendTranslateLoadingSession();
+      extendPersonaNativeBypass(2500);
+      window.setTimeout(() => {
+        if (sendSeq !== personaNativeSendSeq) return;
+        personaNativeSending = false;
+        clearPersonaNativeTranslateUi();
+      }, 1200);
+    }
+  };
 
   const { bindTranslateDialogsOnRouteChange } = translateUi;
   bindTranslateDialogsOnRouteChange?.();

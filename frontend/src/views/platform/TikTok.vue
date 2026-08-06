@@ -138,6 +138,7 @@ import UserPersona from '@/views/drawerRight/UserPersona/index.vue';
 import ScriptGuide from "@/views/scriptGuide/index.vue";
 import { ipc } from '@/utils/ipcRenderer';
 import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
+import { usePersonaFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 
 const { t } = useI18n();
@@ -207,7 +208,7 @@ const setTikTokScriptGuideContactLock = async (locked, cardId = currentCardId.va
   }
   return ok;
 };
-const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
+const { handlePersonaAutoReplyPush, resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig } = usePersonaAutoReply({
   platform: 'TikTok',
   ctxName: '__chat365_tiktok_ctx',
   guideTipTitleByConversation,
@@ -219,11 +220,45 @@ const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   fallbackSenders: ['sendTikTokNativeComposerText']
 });
 
-const handleScriptGuideMainPush = (_event, payload) => {
+const getLatestTikTokScriptGuideHistory = async (payload = {}, count = 10) => {
+  const cardId = String(payload.cardId || currentCardId.value || '').trim();
+  if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
+  const limit = Math.max(1, Math.min(20, Number(count) || 10));
+  const code = `
+    (() => {
+      const ctx = window.__chat365_tiktok_ctx;
+      if (!ctx || typeof ctx.getLatestConversationMessageTexts !== 'function') return [];
+      return ctx.getLatestConversationMessageTexts(${limit}, {
+        filterPureEmoji: true,
+        filterPureNumber: false
+      });
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', { chatId: cardId, code });
+  return Array.isArray(result?.data) && result.data.length ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+};
+
+const tiktokFollowUpScheduler = usePersonaFollowUpScheduler({
+  platform: 'TikTok',
+  handlePersonaAutoReplyPush,
+  resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentAppUserId: () => tiktokUserIdFromWebview.value,
+  getLatestHistory: getLatestTikTokScriptGuideHistory
+});
+
+const handleScriptGuideMainPush = async (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'tiktok') return;
   console.log(LOG_PREFIX, 'script-guide-main-push:', payload);
-  if (payload?.action === 'persona-auto-reply-unread') {
-    handlePersonaAutoReplyPush(payload);
+  const nextPayload = { ...(payload || {}) };
+  if (nextPayload?.action === 'persona-auto-reply-unread' || nextPayload?.action === 'persona-auto-reply-agent-message') {
+    const latestHistory = await getLatestTikTokScriptGuideHistory(nextPayload, 10).catch(() => nextPayload.history);
+    if (Array.isArray(latestHistory) && latestHistory.length) nextPayload.history = latestHistory;
+  }
+  if (nextPayload?.action === 'persona-auto-reply-unread') {
+    tiktokFollowUpScheduler.handleCustomerMessage(nextPayload);
+  } else if (nextPayload?.action === 'persona-auto-reply-agent-message') {
+    tiktokFollowUpScheduler.handleAgentMessage(nextPayload);
   }
 };
 

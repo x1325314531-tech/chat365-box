@@ -237,6 +237,19 @@
         history,
       });
     };
+    const emitAgentMessage = (conversationId, history, source) => {
+      ctx.ipc.send('script-guide-main-push', {
+        action: 'persona-auto-reply-agent-message',
+        source,
+        platform: 'Instagram',
+        chatId: conversationId,
+        conversationId,
+        userId: safeText(ctx.getContent_UserId?.()),
+        friendId: safeText(ctx.getContent_FriendId_CurrentChat?.()) || conversationId,
+        friendName: safeText(ctx.getContent_FriendName_CurrentChat?.()),
+        history,
+      });
+    };
     const processCurrentConversation = async () => {
       if (!isPageVisible()) return false;
       const conversationId = safeText(ctx.getContent_ChatId_CurrentChat?.());
@@ -262,7 +275,12 @@
       ) {
         return true;
       }
-      if (latest?.type !== 'user' || !safeText(latest?.content)) return true;
+      if (latest?.type !== 'user' || !safeText(latest?.content)) {
+        if (latest?.type === 'assistant' && safeText(latest?.content)) {
+          emitAgentMessage(conversationId, getHistory(historyCount), 'current-chat-agent-message');
+        }
+        return true;
+      }
       const history = getHistory(historyCount);
       if (!history.length) return true;
       emitAutoReply(conversationId, history, 'current-chat-incoming');

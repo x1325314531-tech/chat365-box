@@ -80,6 +80,19 @@
           history,
         });
       };
+      const emitAgentMessage = (conversationId, history, source) => {
+        safeCall('emit', {
+          action: 'persona-auto-reply-agent-message',
+          source,
+          platform,
+          chatId: conversationId,
+          conversationId,
+          userId: safeString(safeCall('getUserId')),
+          friendId: safeString(safeCall('getFriendId')),
+          friendName: safeString(safeCall('getFriendName')),
+          history,
+        });
+      };
 
       const processCurrentConversation = async () => {
         if (!isPageVisible()) return false;
@@ -97,7 +110,12 @@
         if (!previewHistory.length || !signature || currentState.historySignature === signature) return false;
         currentState.historySignature = signature;
         const latest = previewHistory[previewHistory.length - 1];
-        if (latest.type !== 'user' || !latest.content) return true;
+        if (latest.type !== 'user' || !latest.content) {
+          if (latest.type === 'assistant' && latest.content) {
+            emitAgentMessage(conversationId, getHistory(historyCount), 'current-chat-agent-message');
+          }
+          return true;
+        }
         const history = getHistory(historyCount);
         if (!history.length) return true;
         emitAutoReply(conversationId, history, 'current-chat-incoming');
