@@ -781,13 +781,14 @@
 
   document.addEventListener('input', (event) => {
     if (!isComposerTarget(event.target)) return;
-    if (isTelegramNormalPreviewVisible()) return;
-    if (translateUi.hasActiveAiPolishTranslateDialog?.()) return;
     const state = translateUi.getNormalTranslateState();
     const source = normalizeSendText(state.normalTranslateSource);
-    const previewText = normalizeSendText(state.normalTranslateCurrentText || state.normalTranslateTranslation);
     const now = normalizeSendText(ctx.getTelegramComposerText?.());
-    if (source && now && now !== source && now !== previewText) translateUi.resetNormalTranslate();
+    if (source && now && now !== source) translateUi.resetNormalTranslate();
+    const { aiPolishTranslateSource } = translateUi.getAiPolishTranslateState();
+    if (aiPolishTranslateSource && now !== normalizeSendText(aiPolishTranslateSource)) {
+      translateUi.hideAiPolishTranslateDialog?.();
+    }
   }, true);
 
   ctx.showTypeSelector = () => translateUi.showTypeSelector();
@@ -796,6 +797,8 @@
     translateUi.setDefaultFyTypeUi(fyType);
     return fyType;
   };
+  ctx.hideNormalAndAiPolishTranslate = () => translateUi.hideNormalAndAiPolishTranslate();
+  ctx.resetNormalTranslate = () => translateUi.resetNormalTranslate();
 
   ctx.addEventListenerOnRouteChange?.(() => {
     translateUi.hideNormalAndAiPolishTranslate();
