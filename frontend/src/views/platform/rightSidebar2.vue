@@ -49,7 +49,7 @@ const platformHintText = computed(() => {
   }
   return '';
 });
-const guidePlatform= ['facebook', 'messenger','tiktok', 'instagram', 'line'];
+const guidePlatform= ['facebook', 'messenger','tiktok', 'instagram'];
 const isFacebook = computed(() => normalizedPlatform.value === 'facebook');
 const isX = computed(() => normalizedPlatform.value === 'x');
 const isTiktok = computed(() => normalizedPlatform.value === 'tiktok');
