@@ -571,7 +571,7 @@ defineExpose({
       </div>
       <!-- 人设话术指引 -->
       <div
-        v-if="props.platform === 'facebook' || props.platform === 'x' || props.platform === 'zalo'"
+        v-if="props.platform === 'facebook' || props.platform === 'x'"
         class="menu-item script-guide-item"
         :class="{ active: props.scriptGuideVisible, 'script-guide-enabled': scriptGuideAutoReplyEnabled }"
         @click="handleScriptGuideClick"
