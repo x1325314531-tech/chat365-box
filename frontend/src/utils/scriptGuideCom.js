@@ -399,6 +399,35 @@ export async function forceScriptGuideAutoReply(ipc, post, {
   return { success: true };
 }
 
+export async function resolveScriptGuidePersonaConfigFromCache(ipc, {
+  platform,
+  conversationId,
+  appUserId,
+  accountCandidates = [],
+} = {}) {
+  const normalizedPlatform = normalizePlatform(platform);
+  const sessionId = String(conversationId || '').trim();
+  if (!normalizedPlatform || !sessionId) return { cache: null, accountId: '' };
+  const candidates = [
+    ...(Array.isArray(accountCandidates) ? accountCandidates : []),
+    appUserId,
+    getTenantAccountId(),
+    'default_user',
+  ].map((item) => String(item || '').trim()).filter(Boolean);
+  for (const candidateAppUserId of candidates) {
+    const res = await loadScriptGuideConfig(ipc, {
+      platform: normalizedPlatform,
+      tenantAccountId: getTenantAccountId(),
+      appUserId: candidateAppUserId,
+      sessionId,
+    }).catch(() => null);
+    if (res?.config) {
+      return { cache: res.config, accountId: candidateAppUserId, cacheKey: res.configKey };
+    }
+  }
+  return { cache: null, accountId: candidates[0] || '' };
+}
+
 export function createScriptGuideMainPushHandler({
   ipc,
   post,

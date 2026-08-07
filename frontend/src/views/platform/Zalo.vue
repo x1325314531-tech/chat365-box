@@ -140,7 +140,13 @@ import UserPersonaMessenger from "@/views/drawerRight/UserPersona/UserPersonaMes
 import ScriptGuideCom from '@/views/scriptGuide/index_com.vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { post } from '@/utils/request';
-import { createScriptGuideMainPushHandler } from '@/utils/scriptGuideCom';
+import { usePersonaFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
+import {
+  fetchConversationHistory,
+  normalizePlatform,
+  resolveScriptGuidePersonaConfigFromCache,
+  runScriptGuideAutoReply,
+} from '@/utils/scriptGuideCom';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 
 const asideCardRef = ref(null);
@@ -169,20 +175,58 @@ const zaloUserIdFromWebview = ref('');
 const guideTipTitleByConversation = ref('');
 const pendingScriptGuideReplyKeys = new Set();
 
-const handleScriptGuideMainPush = createScriptGuideMainPushHandler({
-  ipc,
-  post,
-  platform: 'Zalo',
-  pendingKeys: pendingScriptGuideReplyKeys,
-  getContext: () => ({
-    cardId: currentCardId.value,
-    conversationId: sessionChatIdFromUrl.value,
+const getLatestZaloScriptGuideHistory = async (payload = {}, count = 10) => {
+  const cardId = String(payload.cardId || currentCardId.value || '').trim();
+  if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
+  const history = await fetchConversationHistory(ipc, {
+    platform: 'Zalo',
+    cardId,
+    limit: count,
+  }).catch(() => []);
+  return Array.isArray(history) && history.length ? history : (Array.isArray(payload.history) ? payload.history : []);
+};
+
+const resolveZaloScriptGuidePersonaConfig = async (accountCandidates = [], conversationId = '') =>
+  resolveScriptGuidePersonaConfigFromCache(ipc, {
+    platform: 'Zalo',
+    conversationId: conversationId || sessionChatIdFromUrl.value,
     appUserId: zaloUserIdFromWebview.value,
-  }),
-  onGuideTip: (tip) => {
-    guideTipTitleByConversation.value = tip;
+    accountCandidates,
+  });
+
+const handlePersonaAutoReplyPush = (payload = {}) => runScriptGuideAutoReply(ipc, post, {
+  platform: 'Zalo',
+  cardId: payload.cardId || currentCardId.value,
+  conversationId: payload.conversationId || payload.chatId || sessionChatIdFromUrl.value,
+  appUserId: payload.userId || zaloUserIdFromWebview.value,
+  payload,
+  pendingKeys: pendingScriptGuideReplyKeys,
+  onGuideTip: (tip, sessionId) => {
+    if (sessionId) guideTipTitleByConversation.value = tip;
   },
 });
+
+const zaloFollowUpScheduler = usePersonaFollowUpScheduler({
+  platform: 'Zalo',
+  handlePersonaAutoReplyPush,
+  resolveScriptGuidePersonaConfig: resolveZaloScriptGuidePersonaConfig,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentAppUserId: () => zaloUserIdFromWebview.value,
+  getLatestHistory: getLatestZaloScriptGuideHistory,
+});
+
+const handleScriptGuideMainPush = async (_event, payload) => {
+  if (normalizePlatform(payload?.platform) !== 'Zalo') return;
+  if (payload?.action !== 'persona-auto-reply-unread' && payload?.action !== 'persona-auto-reply-agent-message') return;
+  const nextPayload = { ...(payload || {}) };
+  const latestHistory = await getLatestZaloScriptGuideHistory(nextPayload, 10).catch(() => nextPayload.history);
+  if (Array.isArray(latestHistory) && latestHistory.length) nextPayload.history = latestHistory;
+  if (nextPayload.action === 'persona-auto-reply-agent-message') {
+    zaloFollowUpScheduler.handleAgentMessage(nextPayload);
+  } else {
+    zaloFollowUpScheduler.handleCustomerMessage(nextPayload);
+  }
+};
 
 const sidebarDebugVisible = ref(false);
 const sidebarDebugUnlockCount = ref(0);

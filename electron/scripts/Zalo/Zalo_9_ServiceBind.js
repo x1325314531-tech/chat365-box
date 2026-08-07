@@ -40,6 +40,12 @@
     },
     applyDraft: applyZaloDraftText,
     sendMessage: sendZaloPlainTextMessage,
+    sendImage: (imageUrl, options = {}) => {
+      if (typeof ctx.sendScriptGuideImage === 'function') {
+        return ctx.sendScriptGuideImage(imageUrl, options);
+      }
+      return false;
+    },
   };
 
   ipc.on('script-guide-apply-draft', async (_event, text) => {
