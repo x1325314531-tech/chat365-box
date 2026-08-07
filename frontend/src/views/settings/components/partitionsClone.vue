@@ -44,14 +44,15 @@
     </div>
 
     <div class="table-card">
-      <el-table
-        :data="displayRows"
-        stripe
-        v-loading="loading"
-        max-height="520"
-        class="clone-table"
-        :row-class-name="tableRowClassName"
-      >
+      <div ref="tableWrapRef" class="table-wrap">
+        <el-table
+          :data="displayRows"
+          stripe
+          v-loading="loading"
+          :height="tableHeight"
+          class="clone-table"
+          :row-class-name="tableRowClassName"
+        >
         <el-table-column prop="platform" width="100" align="center" header-align="center">
           <template #header>
             <div class="th-sort" @click="cycleSort('platform')">
@@ -93,7 +94,7 @@
               <el-icon class="th-sort-icon" :class="sortIconClass('totalSize')"><component :is="sortIconComp('totalSize')" /></el-icon>
             </div>
           </template>
-          <template #default="{ row }">{{ formatSize(row.totalSize) }}</template>
+          <template #default="{ row }">{{ formatSizeMb(row.totalSize) }}</template>
         </el-table-column>
         <el-table-column prop="todayUpdatedSize" width="100" align="center" header-align="center">
           <template #header>
@@ -102,9 +103,9 @@
               <el-icon class="th-sort-icon" :class="sortIconClass('todayUpdatedSize')"><component :is="sortIconComp('todayUpdatedSize')" /></el-icon>
             </div>
           </template>
-          <template #default="{ row }">{{ formatSize(row.todayUpdatedSize) }}</template>
+          <template #default="{ row }">{{ formatSizeMb(row.todayUpdatedSize) }}</template>
         </el-table-column>
-        <el-table-column prop="cloudVersion" :min-width="testing ? 220 : 150" align="center" header-align="center">
+        <el-table-column prop="cloudVersion" :min-width="testing ? 220 : 120" align="center" header-align="center">
           <template #header>
             <div class="th-sort" @click="cycleSort('cloudVersion')">
               <span>云版本</span>
@@ -125,7 +126,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="cloneStatus" width="220" align="center" header-align="center">
+        <el-table-column prop="cloneStatus" width="200" align="center" header-align="center">
           <template #header>
             <div class="th-sort" @click="cycleSort('cloneStatus')">
               <span>状态</span>
@@ -255,13 +256,21 @@
             </el-button>
           </template>
         </el-table-column>
-      </el-table>
+        </el-table>
+      </div>
+      <div class="list-notes">
+        <div class="list-notes-title">说明</div>
+        <ol class="list-notes-ol">
+          <li>克隆还原为后台服务，不影响软件使用。</li>
+          <li>云版本为压缩文件，小于目录大小。</li>
+        </ol>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, h, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { HomeFilled, Sort, SortUp, SortDown } from '@element-plus/icons-vue'
 import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
@@ -281,6 +290,11 @@ const batchCloning = ref(false)
 const operatingCardId = ref('')
 const operatingAction = ref('')
 const rows = ref([])
+/** 表格自适应高度（随视口剩余空间变化，底部说明不挤占） */
+const tableWrapRef = ref(null)
+const tableHeight = ref(520)
+const TABLE_HEIGHT_MIN = 280
+let tableResizeObserver = null
 /** 稳定行序（cardId）：进入/刷新/切换「操作」排序时更新；操作过程中不因状态变化重排 */
 const orderSnapshotIds = ref([])
 /** 最近一次接口返回的原始顺序（用于「不排序」） */
@@ -466,6 +480,12 @@ function formatSize(bytes) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
   return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`
+}
+
+/** 目录大小 / 今天更新：统一以 MB 展示 */
+function formatSizeMb(bytes) {
+  const n = Number(bytes) || 0
+  return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
 function formatDateTime(value) {
@@ -1216,14 +1236,47 @@ function goBack() {
   router.push('/home')
 }
 
+function updateTableHeight() {
+  const el = tableWrapRef.value
+  if (!el) return
+  const next = Math.floor(el.clientHeight || 0)
+  tableHeight.value = Math.max(TABLE_HEIGHT_MIN, next)
+}
+
+function bindTableResizeObserver() {
+  unbindTableResizeObserver()
+  const el = tableWrapRef.value
+  if (!el || typeof ResizeObserver === 'undefined') {
+    updateTableHeight()
+    return
+  }
+  tableResizeObserver = new ResizeObserver(() => {
+    updateTableHeight()
+  })
+  tableResizeObserver.observe(el)
+  updateTableHeight()
+}
+
+function unbindTableResizeObserver() {
+  if (tableResizeObserver) {
+    tableResizeObserver.disconnect()
+    tableResizeObserver = null
+  }
+}
+
 onMounted(async () => {
   ipc.on('file-upload-progress', onUploadProgress)
   ipc.on('partitions-clone-progress', onCloneProgress)
   await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true })
   await refreshList()
+  await nextTick()
+  bindTableResizeObserver()
+  window.addEventListener('resize', updateTableHeight)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', updateTableHeight)
+  unbindTableResizeObserver()
   if (ipc?.removeListener) {
     ipc.removeListener('file-upload-progress', onUploadProgress)
     ipc.removeListener('partitions-clone-progress', onCloneProgress)
@@ -1235,10 +1288,12 @@ onUnmounted(() => {
 .partitions-clone-page {
   height: 100%;
   min-height: 0;
-  padding: 16px 20px 24px;
+  padding: 16px 20px 16px;
   box-sizing: border-box;
   background: #f5f7fa;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .page-header {
@@ -1247,6 +1302,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 16px;
   margin-bottom: 16px;
+  flex-shrink: 0;
 }
 
 .header-left {
@@ -1299,6 +1355,28 @@ onUnmounted(() => {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
+.summary-card {
+  flex-shrink: 0;
+}
+
+.table-card {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.table-wrap {
+  flex: 1;
+  min-height: 280px;
+  overflow: hidden;
+}
+
+.clone-table {
+  width: 100%;
+}
+
 .summary-title {
   font-size: 16px;
   font-weight: 600;
@@ -1341,6 +1419,34 @@ onUnmounted(() => {
   margin-top: 12px;
   font-size: 13px;
   color: #5d6571;
+}
+
+.list-notes {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #eef0f3;
+  color: #6b7280;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  flex-shrink: 0;
+}
+
+.list-notes-title {
+  font-weight: 600;
+  color: #4b5563;
+  margin-bottom: 4px;
+  text-align: left;
+}
+
+.list-notes-ol {
+  margin: 0;
+  padding-left: 1.3em;
+  text-align: left;
+}
+
+.list-notes-ol li {
+  margin: 2px 0;
 }
 
 .upload-progress-text {

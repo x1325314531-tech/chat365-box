@@ -60,7 +60,7 @@
     "fileTransfer": "文件上传",
     "fileTransferDesc": "分片上传、断点续传与文件下载",
     "partitionsClone": "会话克隆",
-    "partitionsCloneDesc": "按分区打包备份会话数据",
+    "partitionsCloneDesc": "物理克隆会话和还原会话",
     "aiTranslationAndAiPolish":"AI翻译与润色",
     "aiTranslationAndAiPolishTitle":"AI翻译与润色",
     "aiPolishTitle":"AI润色",
