@@ -455,11 +455,11 @@ function buildWaitingPageHtml({ platformLabel, windowTitle, statusText }) {
   p{line-height:1.6;margin:0 0 10px;color:#8b98a5;font-size:14px}
   .ok{color:#00ba7c}
 </style></head><body><div class="box">
-  <h1>正在通过系统 Chrome 登录 ${label.replace(/[<>&]/g, '')}</h1>
+  <h1>正在通过 Google Chrome 登录 ${label.replace(/[<>&]/g, '')}</h1>
   <p> 1.系统会弹出「Chrome登录窗口」，请完成登录。</p>
   <p> 2.登录成功后，会自动同步到本会话，并关闭「Chrome登录窗口」。</p>
   <p> 3.如「Chrome登录窗口」已关闭，可刷新会话重开。</p>
-  <p class="ok"> 提醒：如2FA登录，请在有效时间内登录，避免超时。</p>
+  <p class="ok"> 提醒：如使用系统代理，请选择TUN模式。</p>
  
   
 </div></body></html>`;
