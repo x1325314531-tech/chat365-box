@@ -18,8 +18,12 @@ const {
 
 const UPLOAD_TASK_TABLE = 'file_upload_task';
 const UPLOAD_PART_TABLE = 'file_upload_part';
-const PART_SIZE = 8 * 1024 * 1024; // 8MB（除最后一片外须 ≥ 5MB）
+const PART_SIZE = 6 * 1024 * 1024; // 8MB（除最后一片外须 ≥ 5MB）
 const MAX_CONCURRENCY = 3;
+/** 单分片上传超时（避免 TCP 假死导致一直「上传中」不动；5 分钟兼顾弱网） */
+const PART_UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
+/** 单分片失败（超时/网络）自动重试次数 */
+const PART_UPLOAD_RETRIES = 3;
 const PROGRESS_CHANNEL = 'file-upload-progress';
 
 /** @type {Map<string, { cancelled: boolean, paused: boolean, running: boolean }>} */
@@ -378,8 +382,9 @@ async function apiListMy() {
   return Array.isArray(data) ? data : [];
 }
 
-async function putPart(uploadUrl, filePath, start, end) {
+async function putPart(uploadUrl, filePath, start, end, options = {}) {
   const length = end - start + 1;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : PART_UPLOAD_TIMEOUT_MS;
   const stream = fs.createReadStream(filePath, { start, end });
   try {
     const response = await axios.put(uploadUrl, stream, {
@@ -388,7 +393,8 @@ async function putPart(uploadUrl, filePath, start, end) {
       },
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
-      timeout: 0,
+      // 必须设超时：timeout:0 时弱网/代理假死会永远卡住
+      timeout: timeoutMs,
       validateStatus: (status) => status >= 200 && status < 300,
     });
     const etag = normalizeEtag(
@@ -401,8 +407,60 @@ async function putPart(uploadUrl, filePath, start, end) {
     }
     return etag;
   } finally {
-    stream.destroy();
+    try { stream.destroy(); } catch (_) {}
   }
+}
+
+function isRetriablePartError(error) {
+  const msg = error?.message || String(error || '');
+  const code = String(error?.code || '');
+  if (msg === 'UPLOAD_ABORTED' || msg === 'UPLOAD_PAUSED') return false;
+  if (isNetworkTransferError(msg) || isNetworkTransferError(code)) return true;
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') return true;
+  if (/timeout/i.test(msg)) return true;
+  if (/ETag/i.test(msg)) return true;
+  return false;
+}
+
+async function uploadOnePartWithRetry({
+  taskId,
+  recordId,
+  filePath,
+  fileSize,
+  partSize,
+  partNumber,
+  runtime,
+}) {
+  const range = partByteRange(partNumber, fileSize, partSize);
+  let lastError = null;
+  for (let attempt = 1; attempt <= PART_UPLOAD_RETRIES; attempt += 1) {
+    if (runtime.cancelled) throw new Error('UPLOAD_ABORTED');
+    if (runtime.paused) throw new Error('UPLOAD_PAUSED');
+    try {
+      // 每次重试重新取签名 URL，避免过期
+      const uploadUrl = await apiPartUploadUrl(recordId, partNumber);
+      if (runtime.cancelled) throw new Error('UPLOAD_ABORTED');
+      if (runtime.paused) throw new Error('UPLOAD_PAUSED');
+      const eTag = await putPart(uploadUrl, filePath, range.start, range.end);
+      return { eTag, size: range.size, partNumber };
+    } catch (error) {
+      lastError = error;
+      const msg = error?.message || String(error);
+      if (msg === 'UPLOAD_ABORTED' || msg === 'UPLOAD_PAUSED') throw error;
+      if (runtime.cancelled) throw new Error('UPLOAD_ABORTED');
+      if (runtime.paused) throw new Error('UPLOAD_PAUSED');
+      if (!isRetriablePartError(error) || attempt >= PART_UPLOAD_RETRIES) {
+        throw error;
+      }
+      Log.warn(
+        `[fileUploadCtr] part ${partNumber} failed, retry ${attempt}/${PART_UPLOAD_RETRIES}`,
+        taskId,
+        msg
+      );
+      await sleepMs(800 * attempt);
+    }
+  }
+  throw lastError || new Error(`分片 ${partNumber} 上传失败`);
 }
 
 async function runPool(items, concurrency, worker) {
@@ -824,15 +882,21 @@ class FileUploadCtrController extends Controller {
         if (runtime.cancelled) throw new Error('UPLOAD_ABORTED');
         if (runtime.paused) throw new Error('UPLOAD_PAUSED');
 
-        const range = partByteRange(partNumber, fileSize, partSize);
-        const uploadUrl = await apiPartUploadUrl(task.recordId, partNumber);
-        const eTag = await putPart(uploadUrl, task.filePath, range.start, range.end);
+        const { eTag, size } = await uploadOnePartWithRetry({
+          taskId,
+          recordId: task.recordId,
+          filePath: task.filePath,
+          fileSize,
+          partSize,
+          partNumber,
+          runtime,
+        });
 
         if (runtime.cancelled) throw new Error('UPLOAD_ABORTED');
         if (runtime.paused) throw new Error('UPLOAD_PAUSED');
 
-        savePartDone(taskId, partNumber, eTag, range.size);
-        doneMap.set(partNumber, { partNumber, eTag, size: range.size });
+        savePartDone(taskId, partNumber, eTag, size);
+        doneMap.set(partNumber, { partNumber, eTag, size });
         uploadedBytes = refreshUploadedBytes();
         updateTaskFields(taskId, { uploadedBytes });
         pushProgress({

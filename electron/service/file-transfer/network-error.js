@@ -23,6 +23,7 @@ const NETWORK_ERROR_PATTERNS = [
   /TLS|SSL.*(error|fail|disconnect)/i,
   /request timed out/i,
   /timeout of \d+ms exceeded/i,
+  /\btimeout\b/i,
   /FetchError/i,
   /Failed to fetch/i,
   /net::ERR_/i,
