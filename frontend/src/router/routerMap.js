@@ -88,6 +88,16 @@ const constantRouterMap = [
         component: () => import('@/views/settings/TranslateSettings.vue')
       },
       {
+        path: 'file-transfer',
+        name: 'FileTransfer',
+        component: () => import('@/views/settings/components/FileTransfer.vue')
+      },
+      {
+        path: 'partitions-clone',
+        name: 'PartitionsClone',
+        component: () => import('@/views/settings/components/partitionsClone.vue')
+      },
+      {
         path: 'livechat',
         name: 'LiveChat',
         component: () => import('@/views/liveChat/imService.vue')
