@@ -219,6 +219,189 @@
     }, NATIVE_SEND_BYPASS_MS);
   };
 
+  const armNativeAttachmentSendBypass = () => {
+    pendingNativeSendText = '';
+    allowNativeSendOnce = true;
+    window.setTimeout(() => {
+      if (allowNativeSendOnce) clearNativeSendBypass();
+    }, NATIVE_SEND_BYPASS_MS);
+  };
+
+  const personaImageFileCache = new Map();
+  const rememberPersonaImageFile = (key, file) => {
+    personaImageFileCache.set(key, { file, cachedAt: Date.now() });
+    while (personaImageFileCache.size > 12) {
+      const firstKey = personaImageFileCache.keys().next().value;
+      if (!firstKey) break;
+      personaImageFileCache.delete(firstKey);
+    }
+    return file;
+  };
+  const getPersonaImageFileName = (url = '', mime = '') => {
+    const ext = (String(mime || '').split('/')[1] || 'png').replace(/[^a-z0-9]+/gi, '') || 'png';
+    try {
+      const base = decodeURIComponent(new URL(String(url || ''), window.location.href).pathname.split('/').pop() || '');
+      if (/\.[a-z0-9]{2,5}$/i.test(base)) return base.replace(/[^\w.-]+/g, '_').slice(0, 90);
+    } catch (_) {}
+    return `chat365-persona-${Date.now()}.${ext}`;
+  };
+  const personaImageDataUrlToFile = (dataUrl, sourceUrl = '') => {
+    const [header = '', body = ''] = String(dataUrl || '').split(',');
+    const mime = header.match(/^data:([^;]+);base64$/i)?.[1] || 'image/png';
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], getPersonaImageFileName(sourceUrl, mime), { type: mime });
+  };
+  const fetchPersonaImageFileBySession = async (url) => {
+    const invoke = window.electronAPI?.ipcRenderer?.invoke;
+    if (typeof invoke !== 'function') return null;
+    let res = await invoke('persona-image-url-to-temp-file', { url });
+    if (!res?.success) res = await invoke('session-image-to-data-url', { url });
+    const dataUrl = String(res?.dataUrl || '').trim();
+    if (!res?.success || !dataUrl) throw new Error(res?.msg || 'session image download failed');
+    return personaImageDataUrlToFile(dataUrl, url);
+  };
+  const fetchPersonaImageFile = async (imageUrl) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) throw new Error('empty image url');
+    const cached = personaImageFileCache.get(url);
+    if (cached?.file instanceof File) {
+      cached.cachedAt = Date.now();
+      return cached.file;
+    }
+    try {
+      const res = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
+      if (!res.ok) throw new Error(`download image failed: ${res.status}`);
+      const blob = await res.blob();
+      const mime = String(blob.type || 'image/png');
+      if (!/^image\//i.test(mime)) throw new Error(`not an image: ${mime || 'unknown'}`);
+      return rememberPersonaImageFile(url, new File([blob], getPersonaImageFileName(url, mime), { type: mime }));
+    } catch (error) {
+      const file = await fetchPersonaImageFileBySession(url);
+      if (file) return rememberPersonaImageFile(url, file);
+      throw error;
+    }
+  };
+  const createPersonaImageDataTransfer = (file) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    return transfer;
+  };
+  const uniqueElements = (items) => {
+    const seen = new Set();
+    return items.filter((item) => {
+      if (!item || seen.has(item)) return false;
+      seen.add(item);
+      return true;
+    });
+  };
+  const getLinePersonaImagePasteTargets = (composer) => {
+    const input = composer || ctx.getLineComposerElement?.();
+    const root = input?.getRootNode?.();
+    const host = root instanceof ShadowRoot ? root.host : input;
+    return uniqueElements([
+      input,
+      host,
+      ctx.getElement_ChatInputWrap?.(),
+      ctx.getThreadComposer?.(),
+    ]);
+  };
+  const dispatchPersonaImagePaste = (composer, file) => {
+    if (!(file instanceof File)) return false;
+    const transfer = createPersonaImageDataTransfer(file);
+    let dispatched = false;
+    for (const target of getLinePersonaImagePasteTargets(composer)) {
+      try {
+        target.focus?.();
+        ctx.focusChatInputCaretEnd?.();
+      } catch (_) {}
+      let event = null;
+      try {
+        event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: transfer });
+      } catch (_) {
+        event = new Event('paste', { bubbles: true, cancelable: true, composed: true });
+      }
+      try { Object.defineProperty(event, 'clipboardData', { value: transfer }); } catch (_) {}
+      try { Object.defineProperty(event, 'dataTransfer', { value: transfer }); } catch (_) {}
+      try {
+        dispatched = target.dispatchEvent(event) || dispatched;
+      } catch (_) {}
+    }
+    return dispatched;
+  };
+  const getLinePersonaFileInput = () => {
+    const roots = uniqueElements([
+      ctx.getElement_ChatInputWrap?.(),
+      ctx.getThreadComposer?.(),
+      document,
+    ]);
+    for (const root of roots) {
+      const input =
+        root.querySelector?.('input[type="file"][accept*="image" i]') ||
+        root.querySelector?.('input[type="file"]');
+      if (input) return input;
+    }
+    return null;
+  };
+  const fallbackPersonaImageFileInput = (file) => {
+    const input = getLinePersonaFileInput();
+    if (!input || !(file instanceof File)) return false;
+    const transfer = createPersonaImageDataTransfer(file);
+    try {
+      input.files = transfer.files;
+    } catch (_) {
+      try { Object.defineProperty(input, 'files', { value: transfer.files, configurable: true }); } catch (_) { return false; }
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  };
+  const isVisiblePersonaMedia = (node) => {
+    const rect = node?.getBoundingClientRect?.();
+    if (!rect || rect.width < 32 || rect.height < 32) return false;
+    if (rect.bottom < window.innerHeight - 360) return false;
+    return true;
+  };
+  const hasPersonaImageReadyToSend = () => {
+    if (getLinePersonaFileInput()?.files?.length) return true;
+    const roots = uniqueElements([
+      ctx.getElement_ChatInputWrap?.(),
+      ctx.getThreadComposer?.(),
+      document.querySelector?.('div[class*="chatroomEditor-module__editor_area__"]'),
+    ]);
+    for (const root of roots) {
+      const media = Array.from(root.querySelectorAll?.('img, video, canvas') || []);
+      if (media.some(isVisiblePersonaMedia)) return true;
+      if (root.querySelector?.('[aria-label*="remove" i], [aria-label*="delete" i], [title*="remove" i], [title*="delete" i]')) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const waitPersonaImageReadyToSend = async ({ timeoutMs = 12000 } = {}) => {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (hasPersonaImageReadyToSend()) return true;
+      await delay(180);
+    }
+    return false;
+  };
+  const clickLineSendForPersonaImage = async () => {
+    let sendBtn = null;
+    for (let i = 0; i < 24; i += 1) {
+      sendBtn = ctx.getElement_ChatSendBtn?.();
+      if (sendBtn) break;
+      await delay(100);
+    }
+    armNativeAttachmentSendBypass();
+    if (sendBtn?.click) {
+      sendBtn.click();
+      return true;
+    }
+    return !!ctx.sendLineComposerByEnter?.();
+  };
+
   const waitComposerStateSettled = async () => {
     await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
     await delay(120);
@@ -989,6 +1172,10 @@
     const isSendBtn = event.target === sendBtn || sendBtn.contains(event.target);
     if (!isSendBtn) return;
     if (tryConsumeNativeSendBypass(event)) return;
+    if (!getComposerText() && hasPersonaImageReadyToSend()) {
+      armNativeAttachmentSendBypass();
+      return;
+    }
     if (mustBlockNativeSendForTranslate()) blockNativeSendEvent(event);
   };
 
@@ -1008,7 +1195,13 @@
       return;
     }
     const text = getComposerText();
-    if (!text) return;
+    if (!text) {
+      if (hasPersonaImageReadyToSend()) {
+        armNativeAttachmentSendBypass();
+        return;
+      }
+      return;
+    }
     blockNativeSendEvent(event);
     routeUserSendAction();
   };
@@ -1028,7 +1221,13 @@
       return;
     }
     const text = getComposerText();
-    if (!text) return;
+    if (!text) {
+      if (hasPersonaImageReadyToSend()) {
+        armNativeAttachmentSendBypass();
+        return;
+      }
+      return;
+    }
     blockNativeSendEvent(event);
     routeUserSendAction();
   };
@@ -1055,6 +1254,38 @@
   ctx.applyDefaultFyTypeFromPlatform = applyDefaultFyTypeFromPlatform;
   ctx.hideNormalAndAiPolishTranslate = () => translateUi.hideNormalAndAiPolishTranslate();
   ctx.resetNormalTranslate = () => translateUi.resetNormalTranslate();
+  ctx.sendLinePersonaImage = async (imageUrl, options = {}) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) return false;
+    const composer = ctx.getLineComposerElement?.();
+    if (!composer) return false;
+    beginSendTranslateLoadingSession('AI is sending image...');
+    try {
+      const waitBeforeSendMs = Math.max(0, Number(options?.totalDuration || options?.typingMs) || 0);
+      if (waitBeforeSendMs) await delay(waitBeforeSendMs);
+      const file = await fetchPersonaImageFile(url);
+      const pasted = dispatchPersonaImagePaste(composer, file);
+      let ready = await waitPersonaImageReadyToSend();
+      if (!ready && !pasted) {
+        fallbackPersonaImageFileInput(file);
+        ready = await waitPersonaImageReadyToSend();
+      }
+      if (!ready) {
+        fallbackPersonaImageFileInput(file);
+        ready = await waitPersonaImageReadyToSend({ timeoutMs: 8000 });
+      }
+      if (!ready) return false;
+      return clickLineSendForPersonaImage();
+    } catch (error) {
+      console.error('[Line_2_MsgSendTranslate] send persona image failed:', error);
+      return false;
+    } finally {
+      endSendTranslateLoadingSession();
+    }
+  };
+  ctx.sendChat365PersonaImage = async (imageUrl, options = {}) =>
+    ctx.sendLinePersonaImage(imageUrl, options);
+  ctx.armLineNativeAttachmentSendBypass = armNativeAttachmentSendBypass;
 
   const { bindTranslateDialogsOnRouteChange } = translateUi;
   bindTranslateDialogsOnRouteChange?.();

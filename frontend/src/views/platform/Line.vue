@@ -137,6 +137,7 @@ import UserPersonaLine from "@/views/drawerRight/UserPersona/UserPersonaLine.vue
 import ScriptGuide from '@/views/scriptGuide/index.vue';
 import { ipc } from '@/utils/ipcRenderer';
 import { usePersonaAutoReply } from '@/composables/usePersonaAutoReply';
+import { usePersonaFollowUpScheduler } from '@/composables/useFacebookFollowUpScheduler';
 import { openUrlByMerge as runOpenUrlByMerge } from '@/utils/openUrl';
 
 const { t } = useI18n();
@@ -206,7 +207,7 @@ const setLineScriptGuideContactLock = async (locked, cardId = currentCardId.valu
   }
   return ok;
 };
-const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
+const { handlePersonaAutoReplyPush, resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig } = usePersonaAutoReply({
   platform: 'Line',
   ctxName: '__chat365_line_ctx',
   guideTipTitleByConversation,
@@ -218,11 +219,48 @@ const { handlePersonaAutoReplyPush } = usePersonaAutoReply({
   fallbackSenders: ['sendLinePlainTextMessage']
 });
 
-const handleScriptGuideMainPush = (_event, payload) => {
+const getLatestLineScriptGuideHistory = async (payload = {}, count = 10) => {
+  const cardId = String(payload.cardId || currentCardId.value || '').trim();
+  if (!cardId) return Array.isArray(payload.history) ? payload.history : [];
+  const limit = Math.max(1, Math.min(20, Number(count) || 10));
+  const code = `
+    (() => {
+      const ctx = window.__chat365_line_ctx;
+      if (!ctx || typeof ctx.getLatestConversationMessageTexts !== 'function') return [];
+      return ctx.getLatestConversationMessageTexts(${limit}, {
+        filterPureEmoji: true,
+        filterPureNumber: false
+      });
+    })();
+  `;
+  const result = await ipc.invoke('controller.window.sendToWebViewAndRunJS', { chatId: cardId, code });
+  return Array.isArray(result?.data) && result.data.length ? result.data : (Array.isArray(payload.history) ? payload.history : []);
+};
+
+const lineFollowUpScheduler = usePersonaFollowUpScheduler({
+  platform: 'Line',
+  handlePersonaAutoReplyPush,
+  resolveScriptGuidePersonaConfig: resolvePersonaAutoReplyConfig,
+  getCurrentCardId: () => currentCardId.value,
+  getCurrentAppUserId: () => lineUserIdFromWebview.value,
+  getLatestHistory: getLatestLineScriptGuideHistory
+});
+
+const handleScriptGuideMainPush = async (_event, payload) => {
   if (String(payload?.platform || '').toLowerCase() !== 'line') return;
   console.log(LOG_PREFIX, 'script-guide-main-push:', payload);
-  if (payload?.action === 'persona-auto-reply-unread') {
-    handlePersonaAutoReplyPush(payload);
+  const nextPayload = { ...(payload || {}) };
+  if (nextPayload?.action === 'persona-auto-reply-unread' || nextPayload?.action === 'persona-auto-reply-agent-message') {
+    const latestHistory = await getLatestLineScriptGuideHistory(nextPayload, 10).catch((error) => {
+      console.warn(`${LOG_PREFIX} refresh script guide history failed:`, error);
+      return nextPayload.history;
+    });
+    if (Array.isArray(latestHistory) && latestHistory.length) nextPayload.history = latestHistory;
+  }
+  if (nextPayload?.action === 'persona-auto-reply-unread') {
+    lineFollowUpScheduler.handleCustomerMessage(nextPayload);
+  } else if (nextPayload?.action === 'persona-auto-reply-agent-message') {
+    lineFollowUpScheduler.handleAgentMessage(nextPayload);
   }
 };
 

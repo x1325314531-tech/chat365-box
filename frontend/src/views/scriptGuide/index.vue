@@ -53,7 +53,7 @@ const SCRIPT_GUIDE_CACHE_PREFIX = 'scriptGuide:personaConfig';
 const SCRIPT_GUIDE_CACHE_INDEX_PREFIX = `${SCRIPT_GUIDE_CACHE_PREFIX}:index`;
 const SCRIPT_GUIDE_CONFIG_TABLE = 'script_guide_persona_config';
 const FOLLOW_UP_RULES_RESTART_EVENT = 'facebook-follow-up-rules-restart';
-const PERSONA_FOLLOW_UP_PLATFORMS = ['facebook', 'tiktok', 'instagram', 'messenger'];
+const PERSONA_FOLLOW_UP_PLATFORMS = ['facebook', 'tiktok', 'instagram', 'messenger', 'line'];
 const FOLLOW_UP_RUNTIME_EVENTS = PERSONA_FOLLOW_UP_PLATFORMS.map((platform) => `${platform}-follow-up-runtime-change`);
 const PERSONA_GUIDE_REQUEST_TIMEOUT_MS = 20 * 1000;
 const SESSION_KEY_JS =

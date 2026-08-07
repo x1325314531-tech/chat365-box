@@ -78,6 +78,19 @@
     });
   };
 
+  const emitAgentMessage = (conversationId, history, source) => {
+    ctx.ipc.send('script-guide-main-push', {
+      action: 'persona-auto-reply-agent-message',
+      source,
+      platform: 'Line',
+      chatId: conversationId,
+      conversationId,
+      userId: safeText(ctx.getContent_UserId?.()),
+      friendName: safeText(ctx.getContent_FriendName_CurrentChat?.()),
+      history,
+    });
+  };
+
   const hasUnreadSignal = (item) => {
     if (!item) return false;
     const attrs = [
@@ -149,9 +162,13 @@
     if (!preview.length || currentState.historySignature === historySignature) return false;
     currentState.historySignature = historySignature;
     currentState.latestSignature = latestSignature;
-    if (latest?.type !== 'user' || !latest?.content) return true;
     const history = getHistory(10);
-    if (history.length) emitAutoReply(conversationId, history, 'current-chat-incoming');
+    if (!latest?.content || !history.length) return true;
+    if (latest.type === 'user') {
+      emitAutoReply(conversationId, history, 'current-chat-incoming');
+    } else if (latest.type === 'assistant') {
+      emitAgentMessage(conversationId, history, 'current-chat-agent-message');
+    }
     return true;
   };
 
