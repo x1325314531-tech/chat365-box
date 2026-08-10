@@ -566,22 +566,26 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="stage-time-row">
                   <span>触发时间</span>
-                  <el-input-number
+                  <div class="time-control-group">
+                    <el-input-number
                     v-model="stage.delay"
                     :min="1"
                     :max="999"
+                    :step="1"
                     size="small"
+                    controls-position="right"
                     :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
-                  />
-                  <el-select
+                    />
+                    <el-select
                     v-model="stage.unit"
                     size="small"
-                    class="unit-select"
+                    class="stage-unit-select"
                     :disabled="followUpRulesDisabled || !isFollowUpStageAvailable(index) || !stage.enabled"
                   >
                     <el-option label="分钟" value="minute" />
                     <el-option label="小时" value="hour" />
-                  </el-select>
+                    </el-select>
+                  </div>
                 </div>
                 <div class="runtime-pill" :class="`is-${getFollowUpStageStatus(index)}`">
                   <span>{{ followUpStatusText(getFollowUpStageStatus(index)) }}</span>
@@ -604,22 +608,26 @@ onBeforeUnmount(() => {
               </div>
               <div class="stage-time-row">
                 <span>离开时间</span>
-                <el-input-number
+                <div class="time-control-group">
+                  <el-input-number
                   v-model="followUpRules.awayFollowUp.delay"
                   :min="1"
                   :max="999"
+                  :step="1"
                   size="small"
+                  controls-position="right"
                   :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
-                />
-                <el-select
+                  />
+                  <el-select
                   v-model="followUpRules.awayFollowUp.unit"
                   size="small"
-                  class="unit-select"
+                  class="stage-unit-select"
                   :disabled="followUpRulesDisabled || !followUpRules.awayFollowUp.enabled"
                 >
                   <el-option label="分钟" value="minute" />
                   <el-option label="小时" value="hour" />
-                </el-select>
+                  </el-select>
+                </div>
               </div>
               <div class="runtime-pill" :class="`is-${getAwayFollowUpStatus()}`">
                 <span>{{ followUpStatusText(getAwayFollowUpStatus()) }}</span>
@@ -703,9 +711,102 @@ onBeforeUnmount(() => {
 .follow-up-stages { display: flex; flex-direction: column; gap: 8px; }
 .follow-up-stage, .away-follow-up, .termination-box { border: 1px solid #edf2f7; border-radius: 6px; padding: 10px; background: #f8fafc; display: flex; flex-direction: column; gap: 8px; }
 .follow-up-stage.is-disabled, .away-follow-up.is-disabled, .termination-box.is-disabled { background: #f8fafc; color: #94a3b8; }
-.stage-time-row { justify-content: flex-start; font-size: 12px; color: #64748b; }
-.stage-time-row :deep(.el-input-number) { width: 92px; }
-.unit-select { width: 80px; }
+.stage-time-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #475569;
+}
+.stage-time-row > span {
+  line-height: 16px;
+  text-align: left;
+}
+.time-control-group {
+  --time-control-height: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: stretch;
+  width: 100%;
+  height: var(--time-control-height);
+  min-width: 0;
+}
+.time-control-group :deep(.el-input-number--small) {
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  box-sizing: border-box;
+}
+.time-control-group :deep(.el-input-number .el-input) {
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+}
+.time-control-group :deep(.el-input-number .el-input__wrapper) {
+  min-height: var(--time-control-height) !important;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: 4px 0 0 4px;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px #dcdfe6 inset;
+}
+.time-control-group :deep(.el-input-number .el-input__inner) {
+  height: calc(var(--time-control-height) - 2px) !important;
+  line-height: calc(var(--time-control-height) - 2px) !important;
+}
+.time-control-group :deep(.el-input-number__increase),
+.time-control-group :deep(.el-input-number__decrease) {
+  height: calc((var(--time-control-height) - 2px) / 2) !important;
+  line-height: calc((var(--time-control-height) - 2px) / 2) !important;
+  box-sizing: border-box;
+}
+.time-control-group :deep(.el-input-number .el-input__wrapper:hover),
+.time-control-group :deep(.el-input-number .el-input__wrapper.is-focus) {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 1px #409eff inset;
+}
+.stage-unit-select {
+  align-self: stretch;
+  width: 100%;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  margin-left: -1px;
+  box-sizing: border-box;
+}
+.stage-unit-select :deep(.el-input),
+.stage-unit-select :deep(.el-select__wrapper) {
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+}
+.stage-unit-select :deep(.el-input__wrapper),
+.stage-unit-select :deep(.el-select__wrapper) {
+  min-height: var(--time-control-height) !important;
+  height: var(--time-control-height) !important;
+  line-height: var(--time-control-height) !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: 0 4px 4px 0;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 1px #dcdfe6 inset;
+}
+.stage-unit-select :deep(.el-input__inner) {
+  height: calc(var(--time-control-height) - 2px) !important;
+  line-height: calc(var(--time-control-height) - 2px) !important;
+}
+.stage-unit-select :deep(.el-input__wrapper:hover),
+.stage-unit-select :deep(.el-input__wrapper.is-focus),
+.stage-unit-select :deep(.el-select__wrapper:hover),
+.stage-unit-select :deep(.el-select__wrapper.is-focused) {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 1px #409eff inset;
+}
 .runtime-pill { display: flex; flex-direction: column; gap: 3px; border-radius: 4px; padding: 6px 8px; background: #f1f5f9; color: #64748b; font-size: 12px; }
 .runtime-pill span { font-weight: 600; }
 .runtime-pill em { font-style: normal; }
