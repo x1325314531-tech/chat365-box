@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { Refresh, Iphone } from '@element-plus/icons-vue';
 import { ipc } from '@/utils/ipcRenderer';
-import { post, put, get } from "@/utils/request";
+import { post, get } from "@/utils/request";
 import { nanoid } from 'nanoid';
 import { ElMessage, ElNotification } from 'element-plus';
 import Notification from '@/utils/notification';
@@ -1951,9 +1951,12 @@ async function confirmClick() {
   
   try {
     confirmSubmitting.value = true;
-    const requestMethod = props.isEdit ? put : post;
-    const res = await requestMethod('/app/session', data);
-    
+    // 新建：走服务端创建；编辑：跳过服务端（避免 sessionId 缺失报「没有数据」），只写本地
+    let res = { code: 200 };
+    if (!props.isEdit) {
+      res = await post('/app/session', data);
+    }
+
     if (res.code === 200) {
       // 准备 IPC 配置数据
       const argsConfig = {

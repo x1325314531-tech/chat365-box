@@ -255,7 +255,106 @@ const CHAT365_TABLES = {
       updated_at: 'DATETIME DEFAULT CURRENT_TIMESTAMP'
     },
     constraints: []
-  }
+  },
+  /** 本地分片上传任务（支持软件重启后续传） */
+  file_upload_task: {
+    columns: {
+      task_id: 'TEXT PRIMARY KEY',
+      record_id: 'INTEGER',
+      business_id: 'TEXT',
+      record_type: 'TEXT',
+      file_path: 'TEXT',
+      file_name: 'TEXT',
+      content_type: 'TEXT',
+      file_size: 'INTEGER',
+      part_size: 'INTEGER',
+      total_parts: 'INTEGER',
+      uploaded_bytes: 'INTEGER',
+      status: 'TEXT',
+      error_message: 'TEXT',
+      /** 源文件创建时间（毫秒），用于克隆时间展示 */
+      file_created_at: 'INTEGER',
+      created_at: 'INTEGER',
+      updated_at: 'INTEGER',
+      completed_at: 'INTEGER',
+    },
+    constraints: [],
+  },
+  /** 本地已成功上传分片（ETag 供 complete / 续传） */
+  file_upload_part: {
+    columns: {
+      id: 'TEXT PRIMARY KEY',
+      task_id: 'TEXT',
+      part_number: 'INTEGER',
+      etag: 'TEXT',
+      size: 'INTEGER',
+      status: 'TEXT',
+      updated_at: 'INTEGER',
+    },
+    constraints: [],
+  },
+  /** 本地文件下载任务（支持断点续传） */
+  file_download_task: {
+    columns: {
+      task_id: 'TEXT PRIMARY KEY',
+      record_id: 'INTEGER',
+      file_name: 'TEXT',
+      file_size: 'INTEGER',
+      save_path: 'TEXT',
+      temp_path: 'TEXT',
+      downloaded_bytes: 'INTEGER',
+      status: 'TEXT',
+      error_message: 'TEXT',
+      created_at: 'INTEGER',
+      updated_at: 'INTEGER',
+      completed_at: 'INTEGER',
+    },
+    constraints: [],
+  },
+  /** 会话克隆-还原结果（按 cardId 记录最近一次还原） */
+  partition_restore_record: {
+    columns: {
+      card_id: 'TEXT PRIMARY KEY',
+      platform: 'TEXT',
+      /** success | partial */
+      status: 'TEXT',
+      /** 还原版本（云版本 createTime 原文或时间戳） */
+      cloud_version: 'TEXT',
+      cloud_record_id: 'INTEGER',
+      /** 还原操作成功时间（毫秒） */
+      restored_at: 'INTEGER',
+      skipped_count: 'INTEGER',
+      /** 跳过文件相对路径清单 JSON 数组 */
+      skipped_files: 'TEXT',
+      message: 'TEXT',
+      updated_at: 'INTEGER',
+    },
+    constraints: [],
+  },
+  /** 克隆/还原流水线意图（重启后续跑；粗粒度 phase） */
+  partition_pipeline_job: {
+    columns: {
+      /** clone:cardId | restore:cardId */
+      id: 'TEXT PRIMARY KEY',
+      card_id: 'TEXT',
+      /** clone | restore */
+      job_type: 'TEXT',
+      platform: 'TEXT',
+      card_name: 'TEXT',
+      /** clone: backup|upload ; restore: download|apply */
+      phase: 'TEXT',
+      /** running | error */
+      status: 'TEXT',
+      /** 关联上传/下载 taskId */
+      ref_task_id: 'TEXT',
+      record_id: 'INTEGER',
+      cloud_version: 'TEXT',
+      zip_path: 'TEXT',
+      created_at: 'INTEGER',
+      updated_at: 'INTEGER',
+    },
+    constraints: [],
+  },
 };
 
 async function initializeChat365Database(app) {

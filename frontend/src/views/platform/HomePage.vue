@@ -111,9 +111,9 @@
 
     <!-- 快捷入口模块 -->
     <div class="quick-access-section">
-      <div class="section-title">{{ $t('home.quickAccess') }}</div>
+      <div class="section-title" @click="handleTestingUnlock">{{ $t('home.quickAccess') }}</div>
       <div class="quick-grid">
-        <div class="quick-item" v-for="(item, index) in quickAccessList" :key="index" @click="handleQuickAccess(item)">
+        <div class="quick-item" v-for="(item, index) in visibleQuickAccessList" :key="index" @click="handleQuickAccess(item)">
           <div class="quick-item-icon">
             <img :src="item.icon" :alt="item.titleKey" />
           </div>
@@ -337,6 +337,22 @@ import charQuotaIcon from '@/assets/home/char-quota.png'
 import portQuotaIcon from '@/assets/home/port-quota.png'
 import planRenewalIcon from '@/assets/home/plan-renewal.png'
 import  aiTranslateIcon from '@/assets/home/ai-translate.svg'
+// 测试模式：3 秒内连续点击「快捷入口」标题 5 次开启
+const testing = ref(false)
+const testingClickTimes = []
+const handleTestingUnlock = () => {
+  if (testing.value) return
+  const now = Date.now()
+  testingClickTimes.push(now)
+  while (testingClickTimes.length && now - testingClickTimes[0] > 3000) {
+    testingClickTimes.shift()
+  }
+  if (testingClickTimes.length >= 5) {
+    testing.value = true
+    testingClickTimes.length = 0
+  }
+}
+
 // 快捷入口数据 (使用 i18n key 而非硬编码文案)
 const quickAccessList = ref([
   { id: 'translate', icon: translateIcon, titleKey: 'quickItems.translate', descKey: 'quickItems.translateDesc' },
@@ -346,6 +362,8 @@ const quickAccessList = ref([
   //  { id: 'aiTranslate', icon: aiTranslateIcon, titleKey: 'quickItems.aiTranslation', descKey: 'quickItems.aiTranslationDesc' },
   //  { id: 'fans', icon: fansIcon, titleKey: 'quickItems.fans', descKey: 'quickItems.fansDesc' },
     { id: 'dashboard', icon: fansIcon, titleKey: 'quickItems.fans', descKey: 'quickItems.fansDesc' },
+  { id: 'fileTransfer', icon: materialIcon, titleKey: 'quickItems.fileTransfer', descKey: 'quickItems.fileTransferDesc' },
+  { id: 'partitionsClone', icon: materialIcon, titleKey: 'quickItems.partitionsClone', descKey: 'quickItems.partitionsCloneDesc' },
   // { id: 'material', icon: materialIcon, titleKey: 'quickItems.material', descKey: 'quickItems.materialDesc' },
   // { id: 'wsGroup', icon: wsGroupIcon, titleKey: 'quickItems.wsGroup', descKey: 'quickItems.wsGroupDesc' },
   // { id: 'wsJoin', icon: wsJoinIcon, titleKey: 'quickItems.wsJoin', descKey: 'quickItems.wsJoinDesc' },
@@ -355,6 +373,10 @@ const quickAccessList = ref([
   // { id: 'fans', icon: fansIcon, titleKey: 'quickItems.fans', descKey: 'quickItems.fansDesc' },
   // { icon: wsContactIcon, titleKey: 'quickItems.wsContact', descKey: 'quickItems.wsContactDesc' }
 ])
+
+const visibleQuickAccessList = computed(() =>
+  quickAccessList.value.filter((item) => item.id !== 'fileTransfer' || testing.value)
+)
 
 const router = useRouter()
 // 处理快捷入口点击
@@ -375,6 +397,12 @@ const handleQuickAccess = async (item) => {
     router.push('/home/fans')
   } else if(item.id==='dashboard') { 
       router.push('/home/dashboard')
+  } else if (item.id === 'fileTransfer') {
+    await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
+    router.push('/home/file-transfer')
+  } else if (item.id === 'partitionsClone') {
+    await ipc.invoke('controller.window.hideWindow', { ignoreUserIntent: true });
+    router.push('/home/partitions-clone')
   }else { 
      Notification.message({ 
       message: t('home.developing'),

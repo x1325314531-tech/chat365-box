@@ -52,15 +52,29 @@
     return getAttachmentModalComposerRow(captionHost) || captionHost;
   };
 
+  const pickVisibleElement = (nodes) => {
+    const list = Array.from(nodes || []).filter(isVisible);
+    if (!list.length) return null;
+    const active = document.activeElement;
+    const activeHit = list.find((el) => el === active || el.contains?.(active));
+    if (activeHit) return activeHit;
+    const middleHit = list.find((el) => el.closest?.('#MiddleColumn'));
+    return middleHit || list[list.length - 1] || null;
+  };
+
   const getElement_ChatInputWrap = () =>
-    document.querySelector('div.Composer.shown.mounted') ||
-    document.querySelector('div.Composer.shown') ||
-    document.querySelector('div.Composer') ||
+    pickVisibleElement(document.querySelectorAll('div.Composer.shown.mounted')) ||
+    pickVisibleElement(document.querySelectorAll('div.Composer.shown')) ||
+    pickVisibleElement(document.querySelectorAll('div.Composer')) ||
     null;
 
   const getElement_ChatInput = () => {
-    const el = document.querySelector('#editable-message-text');
-    return el && isVisible(el) ? el : null;
+    const active = document.activeElement;
+    if (active?.id === 'editable-message-text' && isVisible(active)) return active;
+    const wrap = getElement_ChatInputWrap();
+    const inWrap = pickVisibleElement(wrap?.querySelectorAll?.('#editable-message-text'));
+    if (inWrap) return inWrap;
+    return pickVisibleElement(document.querySelectorAll('#editable-message-text'));
   };
 
   const getElement_ChatSendBtn = () => {
@@ -125,7 +139,7 @@
     return getElement_ChatInputWrap();
   };
 
-  const getThreadComposer = () => getElement_ChatInputWrap();
+  const getThreadComposer = () => getTelegramComposeInputWrap();
 
   const getTelegramComposerText = () => {
     if (isAttachmentModalOpen()) {
@@ -222,6 +236,14 @@
   const getContent_ChatId_CurrentChat = () => {
     const fromHash = parseChatIdFromHref(window.location.hash || '');
     if (fromHash) return fromHash;
+    const middle = document.querySelector('#MiddleColumn');
+    const peerEl = pickVisibleElement(middle?.querySelectorAll?.('[data-peer-id]'));
+    const peerId = String(peerEl?.getAttribute?.('data-peer-id') || '').trim();
+    if (/^-?\d+$/.test(peerId)) return peerId;
+    const middleHref = Array.from(middle?.querySelectorAll?.('a[href*="#"]') || [])
+      .map((node) => parseChatIdFromHref(node.getAttribute('href') || ''))
+      .find(Boolean);
+    if (middleHref) return middleHref;
     const selected = document.querySelector('.chat-list .ListItem.Chat.selected a.ListItem-button');
     return getChatIdFromFriendListItem(selected);
   };
@@ -284,25 +306,25 @@
   };
 
   const getElement_ChatMain = () =>
-    document.querySelector('#MiddleColumn .Transition.MessageList.custom-scroll') ||
-    document.querySelector('.Transition.MessageList.custom-scroll') ||
-    document.querySelector('#MiddleColumn .MessageList') ||
-    document.querySelector('.MessageList') ||
+    pickVisibleElement(document.querySelectorAll('#MiddleColumn .Transition.MessageList.custom-scroll')) ||
+    pickVisibleElement(document.querySelectorAll('.Transition.MessageList.custom-scroll')) ||
+    pickVisibleElement(document.querySelectorAll('#MiddleColumn .MessageList')) ||
+    pickVisibleElement(document.querySelectorAll('.MessageList')) ||
     document.querySelector('#MiddleColumn') ||
     null;
 
   const getTelegramMessageListRoot = () =>
-    document.querySelector('#MiddleColumn .Transition.MessageList.custom-scroll') ||
-    document.querySelector('.Transition.MessageList.custom-scroll') ||
-    document.querySelector('#MiddleColumn .MessageList') ||
-    document.querySelector('.MessageList') ||
+    pickVisibleElement(document.querySelectorAll('#MiddleColumn .Transition.MessageList.custom-scroll')) ||
+    pickVisibleElement(document.querySelectorAll('.Transition.MessageList.custom-scroll')) ||
+    pickVisibleElement(document.querySelectorAll('#MiddleColumn .MessageList')) ||
+    pickVisibleElement(document.querySelectorAll('.MessageList')) ||
     null;
 
   /** Telegram 会话消息滚动条所在容器（MessageList.custom-scroll）。 */
   const getTelegramConversationScrollEl = () => {
     const scrollEl =
-      document.querySelector('#MiddleColumn .Transition.MessageList.custom-scroll') ||
-      document.querySelector('.Transition.MessageList.custom-scroll');
+      pickVisibleElement(document.querySelectorAll('#MiddleColumn .Transition.MessageList.custom-scroll')) ||
+      pickVisibleElement(document.querySelectorAll('.Transition.MessageList.custom-scroll'));
     if (scrollEl) return scrollEl;
     const root = getTelegramMessageListRoot();
     if (root?.classList?.contains('custom-scroll')) return root;

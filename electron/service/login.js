@@ -77,6 +77,13 @@ class LoginService extends Service {
         }
         app.boxToken = token;
         Log.info('Token saved to app.boxToken');
+        try {
+            const { scheduleResumeAfterLogin } = require('./file-transfer/auto-resume-on-startup');
+            // 登录后延时 5 秒再续传未完成上传/下载
+            scheduleResumeAfterLogin(5000);
+        } catch (error) {
+            Log.warn('[login] schedule file-transfer auto-resume failed:', error?.message || error);
+        }
     }
 
     /**
