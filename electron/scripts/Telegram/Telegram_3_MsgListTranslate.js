@@ -811,6 +811,10 @@
       if (shouldIgnoreMutationTarget(node)) return false;
       return isMessageListMutationTarget(node);
     };
+    const scheduleRunSeries = () => {
+      scheduleRun();
+      [800, 1600, 2800].forEach((ms) => window.setTimeout(scheduleRun, ms));
+    };
     renderTranslationUiForMessages();
     applyBottomMargin();
     const observer = new MutationObserver((mutations) => {
@@ -831,12 +835,16 @@
         scheduleRun();
       }
     });
-    const main = ctx.getElement_ChatMain?.() || document.body;
-    observer.observe(main, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: true });
     ctx.addEventListenerOnConversationChange?.(() => {
       clearRenderedTranslations();
       applyBottomMargin();
-      scheduleRun();
+      scheduleRunSeries();
+    });
+    ctx.addEventListenerOnRouteChange?.(() => {
+      clearRenderedTranslations();
+      applyBottomMargin();
+      scheduleRunSeries();
     });
   };
 
