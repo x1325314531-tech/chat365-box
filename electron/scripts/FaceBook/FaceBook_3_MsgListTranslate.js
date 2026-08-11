@@ -345,12 +345,24 @@
 
   const normMsgText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
+  const isLikelyMessengerDeletedMessageText = (text) => {
+    const t = normMsgText(text)
+      .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
+      .replace(/[。.!！]+$/g, '')
+      .trim();
+    if (!t) return false;
+    if (/^(你|您|.+?)(?:已)?(?:删除|撤回|移除)了(?:一|1)条消息$/i.test(t)) return true;
+    if (/^(?:you|.+?)\s+(?:deleted|removed|unsent)\s+(?:a|one)\s+message$/i.test(t)) return true;
+    return false;
+  };
+
   /** 排除 Sent 行、以及底部「Enter, Message sent …」无障碍副本等，避免误当成气泡正文（见 .1planning/0427#4）。 */
   const isLikelyMessengerChromeText = (text) => {
     const t = normMsgText(text);
     if (!t) return true;
     if (/^sent(\s+\d+\s*[smhd]\s+ago)?$/i.test(t)) return true;
     if (/^enter,?\s*message sent\b/i.test(t)) return true;
+    if (isLikelyMessengerDeletedMessageText(t)) return true;
     return false;
   };
 
