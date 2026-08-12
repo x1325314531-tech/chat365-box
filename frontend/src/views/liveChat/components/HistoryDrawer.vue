@@ -18,7 +18,7 @@
             :key="item.value"
             type="button"
             class="segment-item"
-            :class="{ 'is-active': filters.messageType === item.value }"
+            :class="{ 'is-active': normalizeMessageTypeValue(filters.messageType) === normalizeMessageTypeValue(item.value) }"
             @click="handleSegmentChange(item.value)"
           >
             {{ item.label }}
@@ -34,7 +34,7 @@
           placeholder="搜索消息内容..."
           :prefix-icon="Search"
           class="search-input"
-          @keyup.enter="handleSearch"
+          @keyup.enter="handleLocalSearch"
         />
       </div>
       <!--日期选择器 -->
@@ -253,12 +253,20 @@
 </template>
 
 <script setup>
+import MiniSearch from 'minisearch';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Close, Refresh, Search } from '@element-plus/icons-vue';
 import { getDictListData, searchHistory, getAccountProfilesByIds } from '@/api/box/imService';
 import { formatDateTime } from '@/utils/formatTime.js';
 import { getFileExt, getFileNameByUrl, getFileSvgDataUrl, getFileTypeByUrl } from '../utils/fileSvg.js';
+import {
+  decryptEncryptedMessageFields,
+  decryptJsonWithKey,
+  getCryptoSubtle,
+  importAesGcmKey,
+  randomBase64Key,
+} from '../utils/messageCrypto.js';
 
 
 const props = defineProps({
@@ -281,6 +289,7 @@ const senderNameMap = ref({});
 const senderNameLoadingIds = new Set();
 const playingAudioKey = ref('');
 const audioDurationMap = ref({});
+const localSearchVersion = ref(0);
 const fileContextMenu = reactive({
   visible: false,
   x: 0,
@@ -289,6 +298,11 @@ const fileContextMenu = reactive({
 });
 let historyAudioPlayer = null;
 let historySearchSeq = 0;
+const TEXT_MESSAGE_TYPE = '0';
+const IDB_SESSION_MESSAGE_LIMIT = 1000;
+const normalizeMessageTypeValue = (value) => String(value ?? '').trim();
+const hasSelectedMessageType = () => normalizeMessageTypeValue(filters.messageType) !== '';
+let localCacheCryptoKeyPromise = null;
 const now = new Date();
 // 时间范围
 const createDayTimeRange = (date = new Date()) => {
@@ -316,13 +330,16 @@ const yearOptions = Array.from({ length: 12 }, (_, index) => now.getFullYear() -
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const currentUserId = ref(userInfo.accountId || '114');
+const isSelf = (msg) => String(msg?.sendId || '') === String(currentUserId.value);
+const ENCRYPTED_CONTENT_FIELDS = ['content', 'translatedContent', 'originalContent'];
+const decryptHistoryItem = (item) => decryptEncryptedMessageFields(item, ENCRYPTED_CONTENT_FIELDS);
+const decryptHistoryList = async (list) => Promise.all((list || []).map(decryptHistoryItem));
 const sessionId = computed(() => String(props.activeSession?.id || '').trim());
 const sessionLabel = computed(() => {
-  if (!props.activeSession) return '请先选择会话';
+  if (!props.activeSession) return '请选择会话';
   return props.activeSession.remark || props.activeSession.user1Id || `会话 ${sessionId.value}`;
 });
 const sourceFilterLabel = computed(() => `当前会话 / ${sessionLabel.value}`);
-const isSelf = (msg) => String(msg.sendId) === String(currentUserId.value);
 const normalizeList = (res) => {
   const data = res?.data;
   if (Array.isArray(data)) return data;
@@ -346,10 +363,293 @@ const getTimeValue = (item) => {
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? parsed : 0;
 };
+const getSearchRecordId = (item, index = 0) =>
+  String(item?.id || item?.messageId || item?.contextId || `${item?.sessionId || sessionId.value}:${getTimeValue(item)}:${index}`);
+
+const normalizeSearchText = (value) =>
+  String(value ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .trim();
+
+const getPlainText = (value) => String(value ?? '').trim();
+
+const getDisplayContent = (item) => {
+  const originalContent = getPlainText(item?.originalContent);
+  const content = getPlainText(item?.content);
+  const message = getPlainText(item?.message);
+  const text = getPlainText(item?.text);
+  const translatedContent = getPlainText(item?.translatedContent);
+
+  if (isSelf(item)) {
+    return translatedContent || content || message || text || originalContent;
+  }
+  return content || message || text || translatedContent || originalContent;
+};
+
+const getSearchableText = (item) =>
+  [
+    getDisplayContent(item),
+    item?.content,
+    item?.message,
+    item?.text,
+    item?.translatedContent,
+    item?.originalContent,
+    item?.senderName,
+    item?.sendName,
+    item?.userName,
+  ]
+    .map(normalizeSearchText)
+    .filter(Boolean)
+    .join(' ');
+
+const tokenizeSearchText = (value) => {
+  const text = normalizeSearchText(value);
+  const tokens = new Set();
+  const latinWords = text.match(/[a-z0-9]+/g) || [];
+  latinWords.forEach((word) => {
+    tokens.add(word);
+    if (word.length > 2) {
+      for (let i = 0; i <= word.length - 2; i += 1) tokens.add(word.slice(i, i + 2));
+      for (let i = 0; i <= word.length - 3; i += 1) tokens.add(word.slice(i, i + 3));
+    }
+  });
+
+  const cjkRuns = text.match(/[\u3400-\u9fff]+/g) || [];
+  cjkRuns.forEach((run) => {
+    for (let i = 0; i < run.length; i += 1) {
+      tokens.add(run[i]);
+      if (i + 1 < run.length) tokens.add(run.slice(i, i + 2));
+      if (i + 2 < run.length) tokens.add(run.slice(i, i + 3));
+    }
+  });
+
+  return Array.from(tokens).filter(Boolean);
+};
+
+const createHistoryMiniSearch = () => new MiniSearch({
+  fields: ['content'],
+  storeFields: ['id'],
+  tokenize: tokenizeSearchText,
+  processTerm: normalizeSearchText,
+  searchOptions: {
+    combineWith: 'AND',
+    prefix: true,
+    fuzzy: (term) => term.length > 3 ? 0.2 : false,
+  },
+});
+
+const historySearchIndex = ref({
+  engine: createHistoryMiniSearch(),
+  itemById: new Map(),
+  textById: new Map(),
+});
+
+const isTextMessageTypeSelected = () => {
+  return normalizeMessageTypeValue(filters.messageType) === TEXT_MESSAGE_TYPE;
+};
+
+const getLocalCacheCryptoKey = async () => {
+  if (localCacheCryptoKeyPromise) return localCacheCryptoKeyPromise;
+  localCacheCryptoKeyPromise = (async () => {
+    if (!getCryptoSubtle() || !window.crypto?.getRandomValues) return null;
+    const keyName = `chat365_im_cache_aes_key_${currentUserId.value || 'default'}`;
+    let rawKey = localStorage.getItem(keyName);
+    if (!rawKey) {
+      rawKey = randomBase64Key();
+      localStorage.setItem(keyName, rawKey);
+    }
+    return importAesGcmKey(rawKey);
+  })().catch((error) => {
+    console.warn('[HistoryDrawer] local IndexedDB encryption unavailable:', error);
+    return null;
+  });
+  return localCacheCryptoKeyPromise;
+};
+
+const decryptMessageCacheRow = async (row) => {
+  if (!row || Number(row.enc) !== 1 || row.alg !== 'AES-256-GCM' || !row.cacheIv || !row.cacheCiphertext) {
+    return row;
+  }
+  const key = await getLocalCacheCryptoKey();
+  if (!key) return row;
+  try {
+    const decrypted = await decryptJsonWithKey(key, {
+      iv: row.cacheIv,
+      ciphertext: row.cacheCiphertext,
+    });
+    return { ...row, ...(decrypted || {}) };
+  } catch (error) {
+    console.warn('[HistoryDrawer] decrypt IndexedDB row failed:', error);
+    return row;
+  }
+};
+
+const mapCachedMessageRow = (row) => ({
+  id: row.id,
+  tempId: row.tempId,
+  content: row.content,
+  translatedContent: row.translatedContent,
+  originalContent: row.originalContent,
+  messageType: row.messageType,
+  sendId: row.sendId,
+  createTime: row.createTime,
+  contextId: row.contextId,
+  messageStatus: row.messageStatus,
+  sendFailed: row.sendFailed || false,
+  sendPending: row.sendPending || false,
+  sessionId: row.sessionId,
+});
+
+const getLocalTextMessageDedupeKey = (item) => {
+  const displayContent = normalizeSearchText(getDisplayContent(item));
+  const minuteTime = Math.floor((getTimeValue(item) || 0) / 60000);
+  if (displayContent) {
+    return [
+      'text',
+      getPlainText(item?.sessionId || sessionId.value),
+      getPlainText(item?.sendId),
+      normalizeMessageTypeValue(item?.messageType || TEXT_MESSAGE_TYPE),
+      minuteTime,
+      displayContent,
+    ].join(':');
+  }
+  const id = getPlainText(item?.id || item?.messageId);
+  if (id) return `id:${id}`;
+  const contextId = getPlainText(item?.contextId);
+  if (contextId) return `context:${contextId}`;
+  return [
+    'fallback',
+    getPlainText(item?.sendId),
+    minuteTime,
+    getPlainText(item?.tempId),
+  ].join(':');
+};
+
+const getMessageCompletenessScore = (item) => {
+  let score = 0;
+  if (getPlainText(item?.id)) score += 8;
+  if (getPlainText(item?.contextId)) score += 4;
+  if (getPlainText(item?.translatedContent)) score += 4;
+  if (getPlainText(item?.originalContent)) score += 3;
+  if (getPlainText(item?.content)) score += 2;
+  if (getPlainText(item?.createTime)) score += 1;
+  if (item?.sendPending === false) score += 1;
+  if (item?.sendFailed === false) score += 1;
+  return score;
+};
+
+const dedupeLocalTextMessages = (list = []) => {
+  const map = new Map();
+  list.forEach((item) => {
+    const key = getLocalTextMessageDedupeKey(item);
+    const existing = map.get(key);
+    if (!existing || getMessageCompletenessScore(item) >= getMessageCompletenessScore(existing)) {
+      map.set(key, item);
+    }
+  });
+  return Array.from(map.values());
+};
+
+const openLocalMessageDb = () => new Promise((resolve, reject) => {
+  if (!('indexedDB' in window)) {
+    reject(new Error('IndexedDB not supported'));
+    return;
+  }
+  const req = window.indexedDB.open('imServiceDb', 1);
+  req.onupgradeneeded = (event) => {
+    const db = event.target.result;
+    if (!db.objectStoreNames.contains('messages')) {
+      const store = db.createObjectStore('messages', { keyPath: 'key' });
+      store.createIndex('bySessionId', 'sessionId', { unique: false });
+      store.createIndex('bySessionTime', ['sessionId', 'sortTime'], { unique: false });
+    }
+  };
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error || new Error('open IndexedDB failed'));
+});
+
+const getLocalSessionTextMessages = async (currentSessionId) => {
+  const sid = String(currentSessionId || '').trim();
+  if (!sid) return [];
+  try {
+    const db = await openLocalMessageDb();
+    const rawRows = await new Promise((resolve, reject) => {
+      const tx = db.transaction(['messages'], 'readonly');
+      const store = tx.objectStore('messages');
+      const index = store.index('bySessionTime');
+      const range = window.IDBKeyRange.bound([sid, 0], [sid, Number.MAX_SAFE_INTEGER]);
+      const rows = [];
+      const req = index.openCursor(range, 'prev');
+      req.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (!cursor || rows.length >= IDB_SESSION_MESSAGE_LIMIT) {
+          resolve(rows.reverse());
+          return;
+        }
+        rows.push(cursor.value);
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error || new Error('cursor failed'));
+      tx.oncomplete = () => db.close();
+    });
+    const decryptedRows = await Promise.all(rawRows.map(decryptMessageCacheRow));
+    const textMessages = decryptedRows
+      .map(mapCachedMessageRow)
+      .filter((item) => normalizeMessageTypeValue(item.messageType || TEXT_MESSAGE_TYPE) === TEXT_MESSAGE_TYPE);
+    return dedupeLocalTextMessages(textMessages);
+  } catch (error) {
+    console.warn('[HistoryDrawer] load local text history failed:', error);
+    return [];
+  }
+};
+
+const rebuildHistorySearchIndex = (list = []) => {
+  const engine = createHistoryMiniSearch();
+  const itemById = new Map();
+  const textById = new Map();
+  const documents = [];
+
+  list.forEach((item, index) => {
+    if (!isTextMessage(item)) return;
+    const id = getSearchRecordId(item, index);
+    const text = getSearchableText(item);
+    itemById.set(id, item);
+    textById.set(id, text);
+    if (text) documents.push({ id, content: text });
+  });
+
+  if (documents.length) {
+    engine.addAll(documents);
+  }
+  historySearchIndex.value = { engine, itemById, textById };
+};
+
+const searchLoadedHistory = (keyword, version = 0) => {
+  void version;
+  const normalizedKeyword = normalizeSearchText(keyword);
+  if (!normalizedKeyword) return records.value;
+  if (!isTextMessageTypeSelected()) return records.value;
+
+  const tokens = tokenizeSearchText(normalizedKeyword);
+  if (!tokens.length) return [];
+
+  const { engine, itemById, textById } = historySearchIndex.value;
+  const miniSearchResults = engine.search(normalizedKeyword);
+  const ids = miniSearchResults.map((item) => String(item.id));
+
+  return ids
+    .filter((id) => {
+      const text = textById.get(id) || '';
+      return text.includes(normalizedKeyword) || tokens.every((token) => text.includes(token));
+    })
+    .map((id) => itemById.get(id))
+    .filter(Boolean);
+};
  //   消息列表
 const displayRecords = computed(() => {
   const range = Array.isArray(filters.timeRange) ? filters.timeRange.map(Number) : null;
-  return records.value
+  return searchLoadedHistory(filters.content, localSearchVersion.value)
     .filter((item) => {
       if (!range || range.length !== 2) return true;
       const time = getTimeValue(item);
@@ -501,7 +801,7 @@ const confirmDatePicker = () => {
 
 // 获取消息内容
 const getContent = (item) =>
-  String(item?.content || item?.message || item?.text || item?.translatedContent || '').trim();
+  getDisplayContent(item);
 
 const getHighlightedContentParts = (item) => {
   const text = getContent(item);
@@ -833,8 +1133,8 @@ const loadMessageTypes = async () => {
   try {
     const res = await getDictListData('box_im_message_type');
     messageTypeOptions.value = normalizeDictOptions(res);
-    if (!filters.messageType && messageTypeOptions.value.length) {
-      filters.messageType = messageTypeOptions.value[0].value;
+    if (!hasSelectedMessageType() && messageTypeOptions.value.length) {
+      filters.messageType = normalizeMessageTypeValue(messageTypeOptions.value[0].value);
     }
   } catch (error) {
     console.error('[HistoryDrawer] load message type failed:', error);
@@ -842,8 +1142,35 @@ const loadMessageTypes = async () => {
 };
   // 处理时间段改变
 const handleSegmentChange = (val) => {
-  filters.messageType = val;
+  filters.messageType = normalizeMessageTypeValue(val);
   handleSearch();
+};
+const handleLocalSearch = () => {
+  if (!isTextMessageTypeSelected()) return;
+  localSearchVersion.value += 1;
+};
+
+const loadLocalTextHistory = async () => {
+  if (!sessionId.value) {
+    records.value = [];
+    rebuildHistorySearchIndex([]);
+    return;
+  }
+  const requestSeq = ++historySearchSeq;
+  const requestSessionId = sessionId.value;
+  loading.value = true;
+  try {
+    const list = await getLocalSessionTextMessages(requestSessionId);
+    if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
+    records.value = list;
+    rebuildHistorySearchIndex(list);
+    void resolveSenderNames(list);
+    handleLocalSearch();
+  } finally {
+    if (requestSeq === historySearchSeq && requestSessionId === sessionId.value) {
+      loading.value = false;
+    }
+  }
 };
   // 处理搜索
 const handleSearch = async () => {
@@ -851,11 +1178,14 @@ const handleSearch = async () => {
     ElMessage.warning('请先选择会话');
     return;
   }
-  if (!filters.messageType) {
+  if (!hasSelectedMessageType()) {
     ElMessage.warning('请选择消息类型');
     return;
   }
-
+  if (isTextMessageTypeSelected()) {
+    await loadLocalTextHistory();
+    return;
+  }
   const [startTimestamp, endTimestamp] = Array.isArray(filters.timeRange) && filters.timeRange.length === 2
     ? filters.timeRange
     : createDayTimeRange(todayDate);
@@ -869,19 +1199,23 @@ const handleSearch = async () => {
   try {
     const res = await searchHistory({
       sessionId:  Number(requestSessionId),
-      content: String(filters.content || '').trim(),
+      content: '',
       messageType: Number(filters.messageType),
       startTime,
       endTime,
     });
     if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
     const list = normalizeList(res);
-    records.value = list;
-    void resolveSenderNames(list);
+    const decryptedList = await decryptHistoryList(list);
+    if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
+    records.value = decryptedList;
+    rebuildHistorySearchIndex(decryptedList);
+    void resolveSenderNames(decryptedList);
   } catch (error) {
     if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
     console.error('[HistoryDrawer] search history failed:', error);
     records.value = [];
+    rebuildHistorySearchIndex([]);
   } finally {
     if (requestSeq === historySearchSeq && requestSessionId === sessionId.value) {
       loading.value = false;
@@ -906,6 +1240,7 @@ watch(
 watch(sessionId, async (nextSessionId, prevSessionId) => {
   historySearchSeq += 1;
   records.value = [];
+  rebuildHistorySearchIndex([]);
   senderNameMap.value = {};
   closeFileContextMenu();
   stopAudioMessage();

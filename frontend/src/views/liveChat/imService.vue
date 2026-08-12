@@ -106,6 +106,20 @@ import {
   syncLegacyFormFromConfig,
   applyFyTypeToLegacyForm,
 } from './utils/talknowTranslateConfig';
+import {
+  WS_STATIC_AES_KEY_ID,
+  getCryptoSubtle,
+  randomBase64Key,
+  importAesGcmKey,
+  getWsCryptoKey,
+  encryptJsonWithKey,
+  decryptJsonWithKey,
+  decryptWsContentWithKey,
+  packWsEncryptedContent,
+  unpackWsEncryptedContent,
+  decryptWsPackedContent,
+  decryptEncryptedMessageFields,
+} from './utils/messageCrypto';
 // 状态变量
 const loading =ref(false)
 const keyword = ref('');
@@ -152,6 +166,139 @@ const HISTORY_DRAWER_WIDTH = 480;
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const currentUserId = ref(userInfo.accountId || '114');
+
+const IDB_CACHE_ENCRYPT_FIELDS = ['content', 'translatedContent', 'originalContent', 'url', 'fileUrl', 'mediaUrl'];
+let wsEncryptState = {
+  keyId: '',
+  key: null,
+  loading: null,
+};
+const wsContentIvByContextId = new Map();
+let localCacheCryptoKeyPromise = null;
+const getLocalCacheCryptoKey = async () => {
+  if (localCacheCryptoKeyPromise) return localCacheCryptoKeyPromise;
+  localCacheCryptoKeyPromise = (async () => {
+    if (!getCryptoSubtle() || !window.crypto?.getRandomValues) return null;
+    const keyName = `chat365_im_cache_aes_key_${currentUserId.value || 'default'}`;
+    let rawKey = localStorage.getItem(keyName);
+    if (!rawKey) {
+      rawKey = randomBase64Key();
+      localStorage.setItem(keyName, rawKey);
+    }
+    return importAesGcmKey(rawKey);
+  })().catch((error) => {
+    console.warn('[imService] local IndexedDB encryption unavailable:', error);
+    return null;
+  });
+  return localCacheCryptoKeyPromise;
+};
+
+const getWsEncryptState = async ({ force = false } = {}) => {
+  if (!force && wsEncryptState.key) return wsEncryptState;
+  if (!force && wsEncryptState.loading) return wsEncryptState.loading;
+  wsEncryptState.loading = (async () => {
+    try {
+      const key = await getWsCryptoKey();
+      if (!key) throw new Error('invalid AES key');
+      wsEncryptState = {
+        keyId: WS_STATIC_AES_KEY_ID,
+        key,
+        loading: null,
+      };
+      return wsEncryptState;
+    } catch (error) {
+      console.warn('[imService] WebSocket static encryption key unavailable, fallback to plaintext:', error);
+      wsEncryptState = { keyId: '', key: null, loading: null };
+      return wsEncryptState;
+    }
+  })();
+  return wsEncryptState.loading;
+};
+
+const resetWsEncryptState = () => {
+  wsEncryptState = { keyId: '', key: null, loading: null };
+  wsContentIvByContextId.clear();
+};
+
+const isEncryptedWsEnvelope = (payload) => Number(payload?.enc) === 1 && payload?.alg === 'AES-256-GCM';
+const getWsPayloadContextId = (payload) => String(payload?.contextId || payload?.messageId || '').trim();
+const decryptWsMessageFields = (msg) => decryptEncryptedMessageFields(msg);
+const encryptWsPayload = async (payload) => {
+  if (!payload || payload.messageType === '-1') return payload;
+  const state = await getWsEncryptState();
+  if (!state?.key) return payload;
+  const {
+    content,
+    originalContent,
+    translatedContent,
+    ...publicPayload
+  } = payload;
+  const encrypted = await encryptJsonWithKey(state.key, {
+    content,
+    originalContent,
+    translatedContent,
+  });
+  if (!encrypted) return payload;
+  const contextId = getWsPayloadContextId(payload);
+  if (contextId) {
+    wsContentIvByContextId.set(contextId, encrypted.iv);
+  }
+  return {
+    ...publicPayload,
+    content: packWsEncryptedContent(encrypted),
+  };
+};
+
+const decryptWsPayload = async (payload) => {
+  if (!payload || typeof payload !== 'object') return payload;
+  let currentPayload = payload;
+  if (payload.data && typeof payload.data === 'object') {
+    const decryptedData = await decryptWsPayload(payload.data);
+    if (decryptedData !== payload.data) {
+      currentPayload = { ...payload, data: decryptedData };
+    }
+  }
+  const isEnvelope = isEncryptedWsEnvelope(currentPayload);
+  const contextId = getWsPayloadContextId(currentPayload);
+  const packedContent = unpackWsEncryptedContent(currentPayload?.content);
+  const localIv = contextId ? wsContentIvByContextId.get(contextId) : '';
+  if (!isEnvelope && !packedContent && !localIv) return currentPayload;
+  const state = await getWsEncryptState();
+  if (!state?.key) return currentPayload;
+  try {
+    const decrypted = packedContent
+      ? await decryptWsPackedContent(currentPayload.content)
+      : await decryptWsContentWithKey(state.key, {
+        iv: currentPayload.iv || localIv,
+        ciphertext: currentPayload.ciphertext || currentPayload.content,
+      });
+    const { enc, alg, keyId, iv, ciphertext, content, ...publicPayload } = currentPayload;
+    return decryptWsMessageFields({ ...publicPayload, ...(decrypted || {}) });
+  } catch (error) {
+    console.warn('[imService] decrypt websocket payload failed:', error);
+    return decryptWsMessageFields({ ...currentPayload, content: '' });
+  }
+};
+
+const sendWsPayload = async (payload) => {
+  const nextPayload = await encryptWsPayload(payload);
+  ws.value.send(JSON.stringify(nextPayload));
+};
+
+const decryptMessageForRender = async (msg) => {
+  if (!msg || typeof msg !== 'object') return msg;
+  const contextId = getWsPayloadContextId(msg);
+  const packedContent = unpackWsEncryptedContent(msg.content);
+  const localIv = contextId ? wsContentIvByContextId.get(contextId) : '';
+  const hasEncryptedField = ['content', 'translatedContent', 'originalContent']
+    .some((field) => unpackWsEncryptedContent(msg[field]));
+  if (!hasEncryptedField && !localIv && !isEncryptedWsEnvelope(msg)) return msg;
+  const decrypted = await decryptWsPayload(msg);
+  return decrypted || decryptWsMessageFields(msg);
+};
+
+const hasRenderableMessageText = (msg) =>
+  String(msg?.content || msg?.translatedContent || msg?.originalContent || '').trim() !== '';
 
 const uploadUrl = import.meta.env.VITE_BASE_API + '/app/upload';
 const headers = { 'box-token': getToken() };
@@ -547,6 +694,54 @@ const normalizeMessageForCache = (sessionId, msg) => {
   };
 };
 
+const encryptMessageCacheRow = async (row) => {
+  const key = await getLocalCacheCryptoKey();
+  if (!key || !row) return row;
+  const sensitive = {};
+  IDB_CACHE_ENCRYPT_FIELDS.forEach((field) => {
+    if (row[field] != null && row[field] !== '') sensitive[field] = row[field];
+  });
+  if (!Object.keys(sensitive).length) return row;
+  try {
+    const encrypted = await encryptJsonWithKey(key, sensitive);
+    if (!encrypted) return row;
+    const next = { ...row };
+    IDB_CACHE_ENCRYPT_FIELDS.forEach((field) => {
+      if (field in next) next[field] = '';
+    });
+    next.enc = 1;
+    next.alg = 'AES-256-GCM';
+    next.encryptedFields = Object.keys(sensitive);
+    next.cacheIv = encrypted.iv;
+    next.cacheCiphertext = encrypted.ciphertext;
+    return next;
+  } catch (error) {
+    console.warn('[imService] encrypt IndexedDB row failed:', error);
+    return row;
+  }
+};
+
+const decryptMessageCacheRow = async (row) => {
+  if (!row || Number(row.enc) !== 1 || row.alg !== 'AES-256-GCM' || !row.cacheIv || !row.cacheCiphertext) {
+    return row;
+  }
+  const key = await getLocalCacheCryptoKey();
+  if (!key) return row;
+  try {
+    const decrypted = await decryptJsonWithKey(key, {
+      iv: row.cacheIv,
+      ciphertext: row.cacheCiphertext,
+    });
+    return { ...row, ...(decrypted || {}) };
+  } catch (error) {
+    console.warn('[imService] decrypt IndexedDB row failed:', error);
+    return row;
+  }
+};
+
+const normalizeMessageForCacheEncrypted = async (sessionId, msg) =>
+  encryptMessageCacheRow(normalizeMessageForCache(sessionId, msg));
+
 const getMessageMergeKey = (msg) => {
   if (!msg) return '';
   if (msg.id != null) return `id:${msg.id}`;
@@ -625,6 +820,7 @@ const syncCachedSessionFailedState = async (sessionId) => {
 
 const removePendingSentContext = (contextId) => {
   if (!contextId) return;
+  wsContentIvByContextId.delete(String(contextId));
   let idx = pendingSentContextIds.indexOf(contextId);
   while (idx !== -1) {
     pendingSentContextIds.splice(idx, 1);
@@ -725,7 +921,13 @@ const confirmPendingMessageFromServer = async (contextId, sessionId = activeSess
     const records = res.data?.records || res.data || [];
     const matched = findServerMessageForPending(pendingMsg, records);
     if (!matched) return false;
-    const decoratedMsg = await decorateIncomingMessage(matched);
+    const decryptedMsg = await decryptMessageForRender(matched);
+    const renderMsg = hasRenderableMessageText(decryptedMsg) ? decryptedMsg : {
+      ...matched,
+      content: pendingMsg.content,
+      translatedContent: pendingMsg.translatedContent || '',
+    };
+    const decoratedMsg = await decorateIncomingMessage(renderMsg);
     const displayMsg = {
       ...decoratedMsg,
       contextId: decoratedMsg.contextId || contextId,
@@ -756,7 +958,13 @@ const confirmLocalMessageFromServerMessage = async (serverMsg, sessionId = activ
 
   const localMsg = messages.value[localIndex];
   const localContextId = localMsg.contextId || serverMsg.contextId || serverMsg.messageId || '';
-  const decoratedMsg = await decorateIncomingMessage(serverMsg);
+  const decryptedMsg = await decryptMessageForRender({ ...serverMsg, contextId: serverMsg.contextId || localContextId });
+  const renderMsg = hasRenderableMessageText(decryptedMsg) ? decryptedMsg : {
+    ...serverMsg,
+    content: localMsg.content,
+    translatedContent: localMsg.translatedContent || '',
+  };
+  const decoratedMsg = await decorateIncomingMessage(renderMsg);
   const displayMsg = {
     ...decoratedMsg,
     contextId: decoratedMsg.contextId || localContextId,
@@ -786,7 +994,13 @@ const confirmCachedMessageFromServerMessage = async (serverMsg, sessionId) => {
 
   const localMsg = cached[localIndex];
   const localContextId = localMsg.contextId || serverMsg.contextId || serverMsg.messageId || '';
-  const decoratedMsg = await decorateIncomingMessage(serverMsg);
+  const decryptedMsg = await decryptMessageForRender({ ...serverMsg, contextId: serverMsg.contextId || localContextId });
+  const renderMsg = hasRenderableMessageText(decryptedMsg) ? decryptedMsg : {
+    ...serverMsg,
+    content: localMsg.content,
+    translatedContent: localMsg.translatedContent || '',
+  };
+  const decoratedMsg = await decorateIncomingMessage(renderMsg);
   const displayMsg = {
     ...decoratedMsg,
     contextId: decoratedMsg.contextId || localContextId,
@@ -951,6 +1165,10 @@ const resolveSenderNames = async (list) => {
   const serviceIdArr = multipartServiceId?.includes(',') ? multipartServiceId.split(',').filter(Boolean):[multipartServiceId].filter(Boolean);
   // 2. 过滤出存在于 serviceIdArr 中的元素
   let matchedIds = ids.filter(id => serviceIdArr.includes(id));
+  console.log('ids',ids);
+  console.log('sserviceIdArr', serviceIdArr);
+  
+  console.log('matchedIds',matchedIds);
   
   if (!matchedIds.length) return;
   try {
@@ -1085,7 +1303,7 @@ const idbGetSessionMessages = async (sessionId) => {
   if (!sid) return [];
   try {
     const db = await openMsgDb();
-    const rows = await new Promise((resolve, reject) => {
+    const rawRows = await new Promise((resolve, reject) => {
       const tx = db.transaction(['messages'], 'readonly');
       const store = tx.objectStore('messages');
       const index = store.index('bySessionTime');
@@ -1095,7 +1313,7 @@ const idbGetSessionMessages = async (sessionId) => {
       req.onsuccess = (e) => {
         const cursor = e.target.result;
         if (!cursor || rows.length >= IDB_SESSION_MESSAGE_LIMIT) {
-          resolve(rows.reverse().map(mapCachedMessageRow));
+          resolve(rows.reverse());
           return;
         }
         rows.push(cursor.value);
@@ -1104,7 +1322,8 @@ const idbGetSessionMessages = async (sessionId) => {
       req.onerror = () => reject(req.error || new Error('cursor failed'));
       tx.oncomplete = () => db.close();
     });
-    return rows;
+    const rows = await Promise.all(rawRows.map(decryptMessageCacheRow));
+    return rows.map(mapCachedMessageRow);
   } catch (e) {
     return [];
   }
@@ -1114,11 +1333,11 @@ const idbUpsertMessage = async (sessionId, msg) => {
   const sid = normalizeSessionId(sessionId);
   if (!sid) return;
   try {
+    const row = await normalizeMessageForCacheEncrypted(sid, msg);
     const db = await openMsgDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(['messages'], 'readwrite');
       const store = tx.objectStore('messages');
-      const row = normalizeMessageForCache(sid, msg);
       store.put(row);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('put failed'));
@@ -1132,6 +1351,7 @@ const idbReplaceSessionMessages = async (sessionId, msgs) => {
   if (!sid) return;
   try {
     const limitedMessages = trimMessagesForRender(msgs || []);
+    const rows = await Promise.all(limitedMessages.map(m => normalizeMessageForCacheEncrypted(sid, m)));
     const db = await openMsgDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(['messages'], 'readwrite');
@@ -1145,9 +1365,7 @@ const idbReplaceSessionMessages = async (sessionId, msgs) => {
           cursor.delete();
           cursor.continue();
         } else {
-          limitedMessages.forEach(m => {
-            store.put(normalizeMessageForCache(sid, m));
-          });
+          rows.forEach(row => store.put(row));
         }
       };
       delReq.onerror = () => reject(delReq.error || new Error('cursor failed'));
@@ -1943,7 +2161,8 @@ const decorateIncomingMessage = async (msg) => {
 };
 
 const decorateMessagesForDisplay = async (list) => {
-  const decorated = await Promise.all(list.map(item => decorateIncomingMessage(item)));
+  const decrypted = await Promise.all(list.map(async (item) => (await decryptMessageForRender(item)) || item));
+  const decorated = await Promise.all(decrypted.map(item => decorateIncomingMessage(item)));
   await resolveSenderNames(decorated);
   return decorated;
 };
@@ -2013,7 +2232,7 @@ const updateSidebarLastMsg = (content, type) => {
   }
 };
 
-const sendMsg = (content, type = '0', options = {}) => {
+const sendMsg = async (content, type = '0', options = {}) => {
   if (!content || !activeSession.value) return;
 
   if (type === '0' && getSendBlockChinese() && hasChinese(content)) {
@@ -2021,28 +2240,8 @@ const sendMsg = (content, type = '0', options = {}) => {
     return;
   }
   const uuid = generateUUID();
-  let contextId = `${activeSession.value.id}-${uuid}`;
-  
-  let sendFailed = false;
-  let sendPending = false;
-  if (ws.value && ws.value.readyState === WebSocket.OPEN) {
-    const payload = {
-      content: content,
-      messageType: String(type),
-      privateSessionId: activeSession.value.id,
-      contextId: contextId
-    };
-    try {
-      ws.value.send(JSON.stringify(payload));
-      pendingSentContextIds.push(contextId);
-      sendPending = true;
-    } catch (e) {
-      console.error('发送消息异常:', e);
-      sendFailed = true;
-    }
-  } else {
-    sendFailed = true;
-  }
+  const contextId = `${activeSession.value.id}-${uuid}`;
+  const canSendByWs = ws.value && ws.value.readyState === WebSocket.OPEN;
 
   const temp = {
     tempId: Date.now(),
@@ -2051,21 +2250,42 @@ const sendMsg = (content, type = '0', options = {}) => {
     messageType: type,
     sendId: currentUserId.value,
     createTime: new Date().toLocaleString().replace(/\//g, '-'),
-    contextId: contextId,
-    sendFailed: sendFailed,
-    sendPending: sendPending
+    contextId,
+    sendFailed: !canSendByWs,
+    sendPending: !!canSendByWs
   };
+
   messages.value.push(temp);
   applyRenderedMessageLimit();
   idbUpsertMessage(activeSession.value.id, temp);
-  if (sendPending) {
-    startSendPendingTimer(contextId, activeSession.value.id);
-  }
   syncSessionFailedState(activeSession.value.id, messages.value);
   updateSidebarLastMsg(content, type);
   messageText.value = '';
   resetPendingTranslation();
   nextTick(scrollToBottom);
+
+  if (!canSendByWs) return;
+
+  const payload = {
+    content,
+    messageType: String(type),
+    privateSessionId: activeSession.value.id,
+    contextId
+  };
+
+  try {
+    pendingSentContextIds.push(contextId);
+    await sendWsPayload(payload);
+    startSendPendingTimer(contextId, activeSession.value.id);
+  } catch (e) {
+    console.error('send message failed', e);
+    removePendingSentContext(contextId);
+    clearSendPendingState(contextId);
+    temp.sendFailed = true;
+    temp.sendPending = false;
+    await idbUpsertMessage(activeSession.value.id, temp);
+    syncSessionFailedState(activeSession.value.id, messages.value);
+  }
 };
 
 const handleRetryMessage = async (msg) => {
@@ -2098,7 +2318,7 @@ const handleRetryMessage = async (msg) => {
   let sendFailed = false;
   if (ws.value && ws.value.readyState === WebSocket.OPEN) {
     try {
-      ws.value.send(JSON.stringify(payload));
+      await sendWsPayload(payload);
       if (!pendingSentContextIds.includes(retryMsg.contextId)) {
         pendingSentContextIds.push(retryMsg.contextId);
       }
@@ -2446,9 +2666,14 @@ const onWSMessage = async (msgData) => {
           const pendingCtx = realMsg.contextId;
           const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx && m.sendPending && !m.sendFailed);
           if (reIdx !== -1) {
-            removePendingSentContext(pendingCtx);
-            clearSendPendingState(pendingCtx);
-            const decoratedMsg = await decorateIncomingMessage(realMsg);
+            const localPendingMsg = messages.value[reIdx];
+            const decryptedMsg = await decryptMessageForRender({ ...realMsg, contextId: realMsg.contextId || pendingCtx });
+            const renderMsg = hasRenderableMessageText(decryptedMsg) ? decryptedMsg : {
+              ...realMsg,
+              content: localPendingMsg.content,
+              translatedContent: localPendingMsg.translatedContent || '',
+            };
+            const decoratedMsg = await decorateIncomingMessage(renderMsg);
             const displayMsg = {
               ...decoratedMsg,
               contextId: decoratedMsg.contextId || pendingCtx,
@@ -2457,6 +2682,8 @@ const onWSMessage = async (msgData) => {
               showRetryPopover: false
             };
             messages.value.splice(reIdx, 1, displayMsg);
+            removePendingSentContext(pendingCtx);
+            clearSendPendingState(pendingCtx);
             syncSessionFailedState(incomingSid, messages.value);
             await idbUpsertMessage(incomingSid, displayMsg);
             break;
@@ -2464,15 +2691,21 @@ const onWSMessage = async (msgData) => {
         }
         if (selfMessage && pendingSentContextIds.length > 0) {
           const pendingCtx = pendingSentContextIds.shift(); // FIFO 出队
-          clearSendPendingState(pendingCtx);
-          const displayMsg = await decorateIncomingMessage(realMsg);
+          const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx);
+          const localPendingMsg = reIdx !== -1 ? messages.value[reIdx] : null;
+          const decryptedMsg = await decryptMessageForRender({ ...realMsg, contextId: realMsg.contextId || pendingCtx });
+          const renderMsg = hasRenderableMessageText(decryptedMsg) ? decryptedMsg : {
+            ...realMsg,
+            content: localPendingMsg?.content || realMsg.content,
+            translatedContent: localPendingMsg?.translatedContent || realMsg.translatedContent || '',
+          };
+          const displayMsg = await decorateIncomingMessage(renderMsg);
           displayMsg.contextId = displayMsg.contextId || pendingCtx;
           displayMsg.sendFailed = false;
           displayMsg.sendPending = false;
           displayMsg.showRetryPopover = false;
           // displayMsg.readList = true;
           // await 后再次查找，防止 splice 位置偏移
-          const reIdx = messages.value.findIndex(m => m.contextId === pendingCtx);
           if (reIdx !== -1) {
             messages.value.splice(reIdx, 1, displayMsg); // 原地替换 temp
             syncSessionFailedState(incomingSid, messages.value);
@@ -2483,6 +2716,8 @@ const onWSMessage = async (msgData) => {
             syncSessionFailedState(incomingSid, messages.value);
             nextTick(scrollToBottom);
           }
+          removePendingSentContext(pendingCtx);
+          clearSendPendingState(pendingCtx);
           await idbUpsertMessage(incomingSid, displayMsg);
           break; // 跳出 switch，不再走接收消息逻辑
         }
@@ -2490,7 +2725,9 @@ const onWSMessage = async (msgData) => {
         // ── 情形二：对方发来的真实新消息 ──
         // 先检查（await 前），再 await，再二次检查（防止并发竞态双 push）
         if (!hasRenderedMessage(realMsg, incomingSid)) {
-          const displayMsg = await decorateIncomingMessage(realMsg);
+          const decryptedMsg = await decryptMessageForRender(realMsg);
+          if (!hasRenderableMessageText(decryptedMsg)) break;
+          const displayMsg = await decorateIncomingMessage(decryptedMsg);
           markMessageRead(displayMsg);
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
           if (!hasRenderedMessage(realMsg, incomingSid)) {
@@ -2534,13 +2771,14 @@ const initWebSocket = () => {
     clearReconnectTimer();
     wsStatus.value = 'connected';
     startHeartbeat();
+    void getWsEncryptState({ force: true });
   };
   ws.value.onerror=(error, data)=>{
    if (ws.value !== socket) return;
    markWebSocketDisconnected();
    
   }
-  ws.value.onmessage = (e) => {
+  ws.value.onmessage = async (e) => {
     if (ws.value !== socket) return;
     let fullRes;
     try {
@@ -2553,14 +2791,20 @@ const initWebSocket = () => {
       markHeartbeatAlive();
       return;
     }
-    const pluginUnavailablePayload = getPluginUnavailablePayload(fullRes);
+    const rawPayload = fullRes.data || fullRes;
+    const payload = await decryptWsPayload(rawPayload);
+    if (!payload) {
+      markHeartbeatAlive();
+      return;
+    }
+    const pluginUnavailablePayload = getPluginUnavailablePayload(payload);
     if (pluginUnavailablePayload) {
       markHeartbeatAlive();
       void onWSMessage(pluginUnavailablePayload);
       return;
     }
     markHeartbeatAlive();
-    onWSMessage(fullRes.data || fullRes);
+    onWSMessage(payload);
   };
   ws.value.onclose = (event) => {
     if (ws.value !== socket) return;
@@ -2574,6 +2818,7 @@ const closeWebSocket = () => {
   isExpectedClose = true; // 标记为主动关闭，阻止 onclose 触发重连
   clearReconnectTimer();
   stopHeartbeat();
+  resetWsEncryptState();
   if (ws.value) ws.value.close();
 };
 
@@ -2725,7 +2970,7 @@ const handleScroll = async (e) => {
 const getHistoryMessageId = (msg) => String(msg?.id || msg?.messageId || '').trim();
 const getHistoryContextId = (msg) => String(msg?.contextId || '').trim();
 const getHistoryCreateTime = (msg) => String(msg?.createTime || msg?.sendTime || msg?.time || '').trim();
-const getHistoryContent = (msg) => String(msg?.content || msg?.message || msg?.text || '').trim();
+const getHistoryContent = (msg) => String(msg?.content || msg?.message || msg?.text || msg?.translatedContent || msg?.originalContent || '').trim();
 
 const isSameHistoryMessage = (msg, target) => {
   const targetId = getHistoryMessageId(target);
