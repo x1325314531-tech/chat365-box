@@ -1,0 +1,18 @@
+.conversationCreate {
+  &__container {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  &__detail {
+    flex: 1;
+  }
+}
+
+:global(.conversation-create__dialog-h5) {
+  height: 95vh;
+  height: 95dvh;
+  width: 95vw;
+  width: 95dvw;
+}

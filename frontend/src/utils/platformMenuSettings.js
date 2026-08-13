@@ -12,6 +12,7 @@ function logPlatformMenuSettings(action, payload) {
  */
 export const defaultPlatformMenuSettings = [
   { id: 'liveChat', name: 'TalkNow', path: '/home/livechat', visible: true, isPlatformTarget: false },
+  { id: 'groupChat', name: 'GroupChat', path: '/home/groupchat', visible: true, isPlatformTarget: false },
   { id: 'whatsApp', name: 'WhatsApp', path: '/home/whatsapp', visible: true, isPlatformTarget: true },
   { id: 'telegram', name: 'Telegram', path: '/home/telegram', visible: true, isPlatformTarget: true },
   { id: 'faceBook', name: 'Facebook', path: '/home/facebook', visible: true, isPlatformTarget: true },

@@ -1,0 +1,258 @@
+<!-- eslint-disable import/extensions -->
+<template>
+  <div :class="$style.SearchUserAdvanced">
+    <div :class="$style['SearchUserAdvanced__filter-row']">
+      <div
+        :class="$style['SearchUserAdvanced__filter-select']"
+        @click="setIsGenderOpen(!isGenderOpen)"
+      >
+        <span :class="$style['SearchUserAdvanced__filter-label']"> {{ t('Search.filter.gender') }}： </span>
+        <span :class="$style['SearchUserAdvanced__filter-value']">
+          {{ getGenderText(userAdvanced?.gender || t('Search.filter.gender.any')) }}
+        </span>
+        <span :class="[$style.SearchUserAdvanced__arrow, { [$style['SearchUserAdvanced__arrow--up']]: isGenderOpen }]">
+          ▼
+        </span>
+      </div>
+      <div
+        v-if="isGenderOpen"
+        ref="genderRef"
+        :class="$style.SearchUserAdvanced__dropdown"
+      >
+        <div
+          v-for="item in genderList"
+          :key="item.value"
+          :class="$style.SearchUserAdvanced__option"
+          @click="handleGenderChange(item.value)"
+        >
+          {{ item.label }}
+        </div>
+      </div>
+    </div>
+    <div
+      ref="ageRef"
+      :class="$style['SearchUserAdvanced__filter-row']"
+    >
+      <div
+        :class="$style['SearchUserAdvanced__filter-select']"
+        @click="setIsAgeOpen(!isAgeOpen)"
+      >
+        <span :class="$style['SearchUserAdvanced__filter-label']"> {{ t('Search.filter.age') }}： </span>
+        <span :class="$style['SearchUserAdvanced__filter-value']">
+          {{ `${minAge || '0'}-${maxAge || '99'} ${t('Search.filter.age.yearsOld')}` }}
+        </span>
+        <span :class="[$style.SearchUserAdvanced__arrow, { [$style['SearchUserAdvanced__arrow--up']]: isAgeOpen }]">
+          ▼
+        </span>
+      </div>
+      <div
+        v-if="isAgeOpen"
+        :class="$style.SearchUserAdvanced__dropdown"
+      >
+        <div :class="$style['SearchUserAdvanced__age-inputs']">
+          <input
+            type="number"
+            min="0"
+            max="99"
+            :value="tempAge.min ?? ''"
+            placeholder="0"
+            :class="$style['SearchUserAdvanced__age-input']"
+            @input="e => handleAgeInputChange('min', (e.target as HTMLInputElement).value)"
+          >
+          <span>-</span>
+          <input
+            type="number"
+            min="0"
+            max="99"
+            :value="tempAge.max ?? ''"
+            placeholder="99"
+            :class="$style['SearchUserAdvanced__age-input']"
+            @input="e => handleAgeInputChange('max', (e.target as HTMLInputElement).value)"
+          >
+          <span>{{ t('Search.filter.age.yearsOld') }}</span>
+          <TUIButton
+            :class="$style['SearchUserAdvanced__confirm-button']"
+            @click="handleAgeConfirm"
+          >
+            {{ t('Search.action.confirm') }}
+          </TUIButton>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script lang="ts" setup>
+import { ref, watch, onMounted, onUnmounted, computed } from 'vue';
+import { Gender } from 'tuikit-atomicx-vue3/chat';
+import { TUIButton, useUIKit } from '@tencentcloud/uikit-base-component-vue3';
+import { SearchType } from '../../../../types/search';
+
+interface IUserAdvancedProps {
+  advancedParams?: Map<SearchType, any>;
+  onAdvancedParamsChange?: (params: Map<SearchType, any>) => void;
+}
+
+const props = defineProps<IUserAdvancedProps>();
+
+const { t } = useUIKit();
+
+const birthdayToAge = (birthday: number) => {
+  const today = new Date();
+  const birthDate = new Date(Math.floor(birthday / 10000), Math.floor((birthday % 10000) / 100) - 1, birthday % 100);
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+    age -= 1;
+  }
+  return age;
+};
+
+const ageToBirthday = (age: number | undefined) => {
+  if (age === undefined || age === null) {
+    return undefined;
+  }
+  const today = new Date();
+  const year = today.getFullYear() - age;
+  return year * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+};
+
+const userAdvanced = ref<any>({});
+const isGenderOpen = ref(false);
+const isAgeOpen = ref(false);
+const tempAge = ref<{ min: number | undefined; max: number | undefined }>({
+  min: undefined,
+  max: undefined,
+});
+const genderRef = ref<HTMLDivElement>();
+const ageRef = ref<HTMLDivElement>();
+
+const genderList = [
+  {
+    value: '不限',
+    label: t('Search.filter.gender.any'),
+  },
+  {
+    value: Gender.Male,
+    label: t('Search.filter.gender.male'),
+  },
+  {
+    value: Gender.Female,
+    label: t('Search.filter.gender.female'),
+  },
+];
+
+const handleClickOutside = (event: MouseEvent) => {
+  if (genderRef.value && !genderRef.value.contains(event.target as Node)) {
+    isGenderOpen.value = false;
+  }
+  if (ageRef.value && !ageRef.value.contains(event.target as Node)) {
+    isAgeOpen.value = false;
+  }
+};
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleClickOutside);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('mousedown', handleClickOutside);
+});
+
+watch(
+  () => props.advancedParams,
+  (newParams) => {
+    const userParams = newParams?.get(SearchType.USER) || {};
+    userAdvanced.value = {
+      ...userAdvanced.value,
+      ...userParams,
+    };
+    tempAge.value = {
+      min: userParams?.maxBirthday ? birthdayToAge(userParams?.maxBirthday) : undefined,
+      max: userParams?.minBirthday ? birthdayToAge(userParams?.minBirthday) : undefined,
+    };
+  },
+  { immediate: true },
+);
+
+const handleGenderChange = (gender: string) => {
+  if (props.onAdvancedParamsChange) {
+    const newParams = new Map(props.advancedParams || []);
+    newParams.set(SearchType.USER, {
+      ...userAdvanced.value,
+      gender: gender === '不限' ? undefined : gender,
+    });
+    props.onAdvancedParamsChange(newParams);
+  }
+  isGenderOpen.value = false;
+};
+
+const handleAgeChange = (age: { min: number | undefined; max: number | undefined }) => {
+  if (props.onAdvancedParamsChange) {
+    const newParams = new Map(props.advancedParams || []);
+    newParams.set(SearchType.USER, {
+      ...userAdvanced.value,
+      minBirthday: ageToBirthday(age.max),
+      maxBirthday: ageToBirthday(age.min),
+    });
+    props.onAdvancedParamsChange(newParams);
+  }
+  isAgeOpen.value = false;
+};
+
+const handleAgeInputChange = (type: 'min' | 'max', value: string) => {
+  if (value === '') {
+    tempAge.value = {
+      ...tempAge.value,
+      [type]: undefined,
+    };
+  } else {
+    const numValue = Math.max(0, Math.min(99, parseInt(value, 10) || 0));
+    tempAge.value = {
+      ...tempAge.value,
+      [type]: numValue,
+    };
+  }
+};
+
+const handleAgeConfirm = () => {
+  const { min, max } = tempAge.value;
+  handleAgeChange({ min, max });
+};
+
+const setIsGenderOpen = (value: boolean) => {
+  isGenderOpen.value = value;
+  if (value) {
+    isAgeOpen.value = false;
+  }
+};
+
+const setIsAgeOpen = (value: boolean) => {
+  isAgeOpen.value = value;
+  if (value) {
+    isGenderOpen.value = false;
+  }
+};
+
+const minAge = computed(() =>
+  userAdvanced.value?.maxBirthday ? birthdayToAge(userAdvanced.value.maxBirthday) : undefined,
+);
+const maxAge = computed(() =>
+  userAdvanced.value?.minBirthday ? birthdayToAge(userAdvanced.value.minBirthday) : undefined,
+);
+
+const getGenderText = (gender: string) => {
+  switch (gender) {
+    case Gender.Male:
+      return t('Search.filter.gender.male');
+    case Gender.Female:
+      return t('Search.filter.gender.female');
+    default:
+      return t('Search.filter.gender.any');
+  }
+};
+</script>
+
+<style lang="scss" module>
+@use './UserAdvanced.scss';
+</style>

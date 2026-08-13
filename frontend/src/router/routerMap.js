@@ -101,6 +101,11 @@ const constantRouterMap = [
         path: 'livechat',
         name: 'LiveChat',
         component: () => import('@/views/liveChat/imService.vue')
+      },
+      {
+        path: 'groupchat',
+        name: 'GroupChat',
+        component: () => import('@/views/groupChat/groupChat.vue')
       }
     ]
   }

@@ -1,0 +1,10 @@
+@use '../../../../styles/mixins' as mixins;
+@use '../detail-layout' as detail;
+
+@include detail.panel('contact-search-user-info');
+@include detail.form('contact-search-user-info');
+@include detail.status('contact-search-user-info');
+
+.contact-search-user-info__intro {
+  @include mixins.multi-line-ellipsis(3);
+}

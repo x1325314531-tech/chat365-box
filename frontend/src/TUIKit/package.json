@@ -1,0 +1,141 @@
+{
+  "name": "@tencentcloud/chat-uikit-vue3",
+  "version": "6.1.2",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./MessageList": {
+      "types": "./dist/components/MessageList/index.d.ts",
+      "import": "./dist/components/MessageList/index.js"
+    },
+    "./MessageListH5": {
+      "types": "./dist/components/MessageListH5/index.d.ts",
+      "import": "./dist/components/MessageListH5/index.js"
+    },
+    "./MessageInput": {
+      "types": "./dist/components/MessageInput/index.d.ts",
+      "import": "./dist/components/MessageInput/index.js"
+    },
+    "./MessageInputH5": {
+      "types": "./dist/components/MessageInputH5/index.d.ts",
+      "import": "./dist/components/MessageInputH5/index.js"
+    },
+    "./ConversationList": {
+      "types": "./dist/components/ConversationList/index.d.ts",
+      "import": "./dist/components/ConversationList/index.js"
+    },
+    "./ConversationListH5": {
+      "types": "./dist/components/ConversationListH5/index.d.ts",
+      "import": "./dist/components/ConversationListH5/index.js"
+    },
+    "./ContactList": {
+      "types": "./dist/components/ContactList/index.d.ts",
+      "import": "./dist/components/ContactList/index.js"
+    },
+    "./ContactListH5": {
+      "types": "./dist/components/ContactListH5/index.d.ts",
+      "import": "./dist/components/ContactListH5/index.js"
+    },
+    "./Search": {
+      "types": "./dist/components/Search/index.d.ts",
+      "import": "./dist/components/Search/index.js"
+    },
+    "./SearchH5": {
+      "types": "./dist/components/SearchH5/index.d.ts",
+      "import": "./dist/components/SearchH5/index.js"
+    },
+    "./ChatSetting": {
+      "types": "./dist/components/ChatSetting/index.d.ts",
+      "import": "./dist/components/ChatSetting/index.js"
+    },
+    "./ChatSettingH5": {
+      "types": "./dist/components/ChatSettingH5/index.d.ts",
+      "import": "./dist/components/ChatSettingH5/index.js"
+    },
+    "./Chat": {
+      "types": "./dist/components/Chat/index.d.ts",
+      "import": "./dist/components/Chat/index.js"
+    },
+    "./ChatHeader": {
+      "types": "./dist/components/ChatHeader/index.d.ts",
+      "import": "./dist/components/ChatHeader/index.js"
+    },
+    "./ChatHeaderH5": {
+      "types": "./dist/components/ChatHeaderH5/index.d.ts",
+      "import": "./dist/components/ChatHeaderH5/index.js"
+    }
+  },
+  "license": "MIT",
+  "sideEffects": [
+    "*.css",
+    "*.scss",
+    "*.sass",
+    "*/locales/*",
+    "*/i18n/*",
+    "*/index.js",
+    "*/index.ts"
+  ],
+  "homepage": "https://cloud.tencent.com/document/product/269",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tencent-RTC/TUIKit_Vue3.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.31.0",
+    "@tiptap/extension-image": "^2.11.5",
+    "@tiptap/extension-mention": "^2.11.5",
+    "@tiptap/extension-placeholder": "^2.11.5",
+    "@tiptap/pm": "^2.11.5",
+    "@tiptap/starter-kit": "^2.11.5",
+    "@tiptap/suggestion": "^2.11.5",
+    "@tiptap/vue-3": "^2.11.5",
+    "classnames": "^2.5.1",
+    "date-fns": "^4.1.0",
+    "reka-ui": "^2.1.1"
+  },
+  "devDependencies": {
+    "@originjs/vite-plugin-commonjs": "^1.0.3",
+    "@tencentcloud/eslint-config-hybrid": "~0.0.1",
+    "@tsconfig/node22": "^22.0.0",
+    "@types/node": "^22.13.4",
+    "@typescript-eslint/eslint-plugin": "^8.25.0",
+    "@typescript-eslint/parser": "^8.25.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/eslint-config-typescript": "^14.4.0",
+    "@vue/tsconfig": "^0.7.0",
+    "eslint": "^8.57.0",
+    "glob": "^11.0.0",
+    "jiti": "^2.4.2",
+    "npm-run-all2": "^7.0.2",
+    "sass-embedded": "^1.100.0",
+    "typescript": "~5.7.3",
+    "vite": "^6.1.0",
+    "vite-plugin-css-injected-by-js": "^3.5.2",
+    "vite-plugin-dts": "^3.7.3",
+    "vite-plugin-lib-inject-css": "^2.1.1",
+    "vite-plugin-vue-devtools": "^7.7.2",
+    "vue-eslint-parser": "^9.4.3",
+    "vue-tsc": "^2.2.2"
+  },
+  "peerDependencies": {
+    "@tencentcloud/chat-uikit-engine-lite": "~1.0.7",
+    "@tencentcloud/lite-chat": "^1.6.15",
+    "@tencentcloud/roomkit-web-vue3": "^6.1.5",
+    "@tencentcloud/tui-core-lite": "~1.0.1",
+    "@tencentcloud/uikit-base-component-vue3": "^1.4.9",
+    "@tencentcloud/universal-api": "^2.4.1",
+    "tuikit-atomicx-vue3": "^6.5.4",
+    "vue": "^3.4.0"
+  }
+}

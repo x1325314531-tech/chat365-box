@@ -1,0 +1,54 @@
+.message-input {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-color-operate);
+  height: 173px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  gap: 4px;
+  text-align: start;
+  border-top: 1px solid var(--stroke-color-secondary);
+
+  &__toolbar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    color: var(--text-color-secondary);
+    gap: 2px;
+    margin-left: -6px;
+  }
+
+  &__wrapper {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 10px;
+  }
+
+  &__editorRow {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+
+  &__leftInline,
+  &__rightInline {
+    display: flex;
+    align-items: center;
+  }
+
+  &__actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+
+  &__footerToolbar {
+    display: flex;
+    justify-content: end;
+  }
+}

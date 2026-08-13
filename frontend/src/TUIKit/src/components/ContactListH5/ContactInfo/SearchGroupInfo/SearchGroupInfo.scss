@@ -1,0 +1,14 @@
+@use '../../../../styles/mixins' as mixins;
+@use '../detail-layout' as detail;
+
+@include detail.panel('contact-search-group-info');
+@include detail.form('contact-search-group-info');
+@include detail.status('contact-search-group-info');
+
+.contact-search-group-info {
+  overflow-y: visible;
+}
+
+.contact-search-group-info__intro {
+  @include mixins.multi-line-ellipsis(3);
+}

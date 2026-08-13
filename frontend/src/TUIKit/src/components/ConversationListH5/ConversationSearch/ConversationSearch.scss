@@ -1,0 +1,61 @@
+.conversationSearch {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-color-operate);
+  color: var(--text-color-primary);
+
+  &__bar {
+  }
+
+  &--active {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    top: 0;
+    left: 0;
+    z-index: 11;
+
+    .SearchBar {
+      padding-left: 20px;
+      padding-right: 20px;
+    }
+  }
+
+  &__box {
+    height: 100%;
+  }
+
+  &__advanced {
+    width: 960px !important;
+    height: 600px;
+
+    &--h5 {
+      width: 100vw !important;
+      height: 100dvh !important;
+      max-width: 100% !important;
+      max-height: 100dvh !important;
+      border-radius: 0 !important;
+      padding: 0 !important;
+
+      :global(.tui-dialog-body) {
+        flex: 1;
+        min-height: 0;
+        padding: 0 !important;
+      }
+
+      :global(.tui-dialog-footer) {
+        display: none;
+      }
+    }
+  }
+}
+
+.searchBtn {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 20px;
+}

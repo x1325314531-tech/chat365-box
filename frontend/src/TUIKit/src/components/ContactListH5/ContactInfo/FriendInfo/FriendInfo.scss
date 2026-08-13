@@ -1,0 +1,31 @@
+@use '../../../../styles/mixins' as mixins;
+@use '../detail-layout' as detail;
+
+@include detail.panel('contact-friend-info');
+
+.remark-edit {
+  max-width: 100%;
+  word-break: break-word;
+
+  @include mixins.text-ellipsis();
+}
+
+.remark-edit-icon {
+  min-width: 16px;
+  cursor: pointer;
+  color: var(--text-color-tertiary);
+}
+
+.contact-friend-info__remark-editor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+
+.contact-friend-info__signature {
+  max-width: 100%;
+  color: var(--text-color-secondary);
+
+  @include mixins.multi-line-ellipsis(3);
+}

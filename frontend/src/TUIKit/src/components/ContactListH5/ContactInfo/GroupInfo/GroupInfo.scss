@@ -1,0 +1,8 @@
+@use '../../../../styles/mixins' as mixins;
+@use '../detail-layout' as detail;
+
+@include detail.panel('contact-group-info');
+
+.contact-group-info__intro {
+  @include mixins.multi-line-ellipsis(3);
+}

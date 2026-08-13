@@ -1,0 +1,33 @@
+.conversationActions {
+  position: relative;
+  display: flex;
+
+  &__popup-icon {
+    display: flex;
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+
+  &__popup-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  &__item {
+    font-size: 14px;
+    line-height: 19px;
+    padding: 8px 10px;
+    cursor: pointer;
+    font-weight: 400;
+    box-sizing: border-box;
+    color: var(--text-color-primary);
+
+    &:hover {
+      background-color: var(--dropdown-color-active);
+    }
+
+    &--delete {
+      color: var(--text-color-error);
+    }
+  }
+}

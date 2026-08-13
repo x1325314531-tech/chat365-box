@@ -101,6 +101,7 @@ import talkNowIcon from  '@/assets/svgs/talknow.svg';
 import messengerIcon from '@/assets/svgs/messenger.svg';
 import instagram from '@/assets/svgs/instagram.svg';
 import lineIcon from '@/assets/svgs/line.svg';
+import groupChatIcon from '@/assets/svgs/group-chat.svg';
 import { ipc } from '@/utils/ipcRenderer';
 import {del} from "@/utils/request";
 import { ElMessageBox } from 'element-plus';
@@ -145,6 +146,7 @@ const platformMenuIconMap = {
   zalo: zaloIcon,
   line: lineIcon,
   browser: browserIcon,
+  groupChat: groupChatIcon,
 };
 const menuItems = ref([]);
 
