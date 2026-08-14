@@ -170,22 +170,44 @@
                   </template>
                 </div>
 
-                <el-image
-                  v-else-if="msg.messageType == '1'"
-                  :src="msg.content"
-                  :preview-src-list="getMessageMeta(msg).previewSrcList"
-                  class="img-content"
-                  fit="cover"
-                >
-                  <template #placeholder>
-                    <div class="image-slot is-loading">
-                      <Loading class="image-loading-icon" />
+                <div v-else-if="msg.messageType == '1'" class="image-message-content">
+                  <el-image
+                    :src="msg.content"
+                    :preview-src-list="getMessageMeta(msg).previewSrcList"
+                    class="img-content"
+                    fit="cover"
+                  >
+                    <template #placeholder>
+                      <div class="image-slot is-loading">
+                        <Loading class="image-loading-icon" />
+                      </div>
+                    </template>
+                    <template #error>
+                      <div class="image-slot"><i class="el-icon-picture"></i></div>
+                    </template>
+                  </el-image>
+                  <div class="image-translate-panel">
+                    <button
+                      type="button"
+                      class="image-translate-btn"
+                      :class="{ 'is-loading': getImageTranslationState(msg).status === 'loading' }"
+                      :disabled="getImageTranslationState(msg).status === 'loading'"
+                      title="图片翻译"
+                      @click.stop="handleTranslateImageMessage(msg)"
+                    >
+                      <svg class="image-translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/>
+                      </svg>
+                      <span>{{ getImageTranslationState(msg).status === 'loading' ? '翻译中...' : '图片翻译' }}</span>
+                    </button>
+                    <div v-if="getImageTranslationState(msg).status === 'success'" class="image-translate-result">
+                      {{ getImageTranslationState(msg).text }}
                     </div>
-                  </template>
-                  <template #error>
-                    <div class="image-slot"><i class="el-icon-picture"></i></div>
-                  </template>
-                </el-image>
+                    <div v-else-if="getImageTranslationState(msg).status === 'error'" class="image-translate-error">
+                      {{ getImageTranslationState(msg).msg || '图片翻译失败' }}
+                    </div>
+                  </div>
+                </div>
 
                 <div
                   v-else-if="msg.messageType == '6'"
@@ -543,7 +565,7 @@ const {
   sendFromNormalPreviewPanel, sendFromAiPolishPanel,
   closeNormalPreviewPanel, closeAiPolishPanel,
   retryAiPolishZhLine, handleAiPolishShowZhChange,
-  sendMsg, handleRetryMessage
+  sendMsg, handleRetryMessage, handleTranslateImageMessage, getImageTranslationState
 } = ctx.methods;
 
 const messageList = ref(null);
@@ -1535,6 +1557,101 @@ onBeforeUnmount(() => {
   display: block;
   overflow: hidden;
   background: #f3f5f7;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble:has(.image-message-content) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-message-content {
+  max-width: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .image-message-content {
+  align-items: flex-end;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .image-message-content .img-content {
+  border: 10px solid #409eff;
+  border-radius: 8px;
+  background: #409eff;
+  box-sizing: content-box;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-message-content .image-translate-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 240px;
+}
+
+.im-main .message-container .message-wrapper.is-self .msg-content-box .msg-bubble .image-message-content .image-translate-panel {
+  align-items: flex-end;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(64, 158, 255, 0.12);
+  color: #1677ff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-btn:hover {
+  background: rgba(64, 158, 255, 0.2);
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-btn:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-btn.is-loading .image-translate-icon {
+  animation: image-loading-spin 0.9s linear infinite;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-result,
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-error {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-result {
+  background: #f5f8ff;
+  color: #303133;
+}
+
+.im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-translate-error {
+  background: #fff1f0;
+  color: #f56c6c;
 }
 
 .im-main .message-container .message-wrapper .msg-content-box .msg-bubble .image-slot {

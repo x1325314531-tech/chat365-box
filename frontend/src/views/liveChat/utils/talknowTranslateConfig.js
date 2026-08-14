@@ -1,4 +1,4 @@
-import { ipc } from '@/utils/ipcRenderer';
+import { Renderer, ipc } from '@/utils/ipcRenderer';
 
 /**
  * TalkNow 平台标识常量
@@ -182,6 +182,259 @@ export async function invokeAiTranslatePolishAndSuggest({ sessionKey, content, h
   // 合并建议和主翻译结果，过滤空值
   const candidateList = [...suggestions, main].filter((text) => typeof text === 'string' && text.trim());
   return candidateList.map((t) => t.trim());
+}
+
+const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(reader.error || new Error('读取图片失败'));
+  reader.readAsDataURL(blob);
+});
+
+const getElectronIpcInvoke = () => {
+  let electronFromRequire = null;
+  try {
+    electronFromRequire = window?.require?.('electron');
+  } catch (_) {
+    electronFromRequire = null;
+  }
+  const candidates = [
+    ipc,
+    Renderer?.ipcRenderer,
+    window?.electronAPI?.ipcRenderer,
+    window?.electron?.ipcRenderer,
+    window?.ipcRenderer,
+    electronFromRequire?.ipcRenderer,
+  ];
+  const matched = candidates.find((item) => typeof item?.invoke === 'function');
+  return matched ? matched.invoke.bind(matched) : null;
+};
+
+const getElectronTranslateImage = () => {
+  const candidates = [
+    window?.electronAPI?.translateImage,
+    window?.electron?.translateImage,
+    Renderer?.translateImage,
+  ];
+  return candidates.find((fn) => typeof fn === 'function') || null;
+};
+
+const normalizeAccountInfoPayload = (res) => {
+  const raw = res?.data ?? res;
+  if (Array.isArray(raw)) return raw[0] || null;
+  if (Array.isArray(raw?.records)) return raw.records[0] || null;
+  if (Array.isArray(raw?.list)) return raw.list[0] || null;
+  if (raw?.data && typeof raw.data === 'object') return normalizeAccountInfoPayload(raw.data);
+  return raw && typeof raw === 'object' ? raw : null;
+};
+
+const toIpcSafeValue = (value, seen = new WeakSet()) => {
+  if (value === null || value === undefined) return value;
+  if (typeof value !== 'object') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Blob || value instanceof File || value instanceof ArrayBuffer) return undefined;
+  if (seen.has(value)) return undefined;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => toIpcSafeValue(item, seen))
+      .filter((item) => item !== undefined);
+  }
+  const plain = {};
+  Object.keys(value).forEach((key) => {
+    const item = toIpcSafeValue(value[key], seen);
+    if (item !== undefined && typeof item !== 'function' && typeof item !== 'symbol') {
+      plain[key] = item;
+    }
+  });
+  return plain;
+};
+
+const normalizeTranslateConfigForIpc = (config) => {
+  const safeConfig = toIpcSafeValue(config) || {};
+  return {
+    sendSettings: safeConfig.sendSettings || {},
+    receiveSettings: safeConfig.receiveSettings || {},
+    uiState: safeConfig.uiState || {},
+  };
+};
+
+const collectTranslatedTextCandidates = (value, candidates = [], seen = new Set()) => {
+  if (value === null || value === undefined || seen.has(value)) return candidates;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!text) return candidates;
+    if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
+      try {
+        collectTranslatedTextCandidates(JSON.parse(text), candidates, seen);
+      } catch (_) {
+        candidates.push(text);
+      }
+    } else {
+      candidates.push(text);
+    }
+    return candidates;
+  }
+  if (typeof value !== 'object') return candidates;
+  seen.add(value);
+
+  const preferredKeys = [
+    'translatedContent',
+    'sumDst',
+    'translatedText',
+    'translation',
+    'targetText',
+    'target',
+    'text',
+    'result',
+    'content',
+  ];
+  preferredKeys.forEach((key) => {
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      collectTranslatedTextCandidates(value[key], candidates, seen);
+    }
+  });
+  ['data', 'raw', 'resultData', 'payload'].forEach((key) => {
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      collectTranslatedTextCandidates(value[key], candidates, seen);
+    }
+  });
+  return candidates;
+};
+
+export async function fetchTalknowAccountInfoForFeature() {
+  const invoke = getElectronIpcInvoke();
+  if (!invoke) return null;
+  const controllerNames = [
+    'controller.accountInfoCtr.getAccountInfo',
+    'controller.accountInfoCtr.getCurrentAccountInfo',
+    'controller.userCtr.getUserInfo',
+  ];
+  for (const controllerName of controllerNames) {
+    try {
+      const res = await invoke(controllerName, { platform: TALKNOW_PLATFORM });
+      const account = normalizeAccountInfoPayload(res);
+      if (account) return account;
+    } catch (error) {
+      console.warn(`[talknowTranslateConfig] ${controllerName} failed:`, error);
+    }
+  }
+  return null;
+}
+
+export const extractTalknowImageTranslatedText = (res) => {
+  const candidates = collectTranslatedTextCandidates(res);
+  for (const item of candidates) {
+    const text = String(item || '').trim();
+    if (text && !/^data:image\//i.test(text)) return text;
+  }
+  return '';
+};
+
+export async function getTalknowImageDataUrlForTranslate(imageUrl) {
+  const url = String(imageUrl || '').trim();
+  if (!url) throw new Error('图片地址为空');
+  if (/^data:image\//i.test(url)) return url;
+  const response = await fetch(url, { credentials: 'include', cache: 'no-store' });
+  if (!response.ok) throw new Error(`获取图片失败: ${response.status}`);
+  return blobToDataUrl(await response.blob());
+}
+
+export async function getTalknowImageDataUrlForTranslateWithSession(imageUrl) {
+  try {
+    return await getTalknowImageDataUrlForTranslate(imageUrl);
+  } catch (fetchError) {
+    const invoke = getElectronIpcInvoke();
+    if (!invoke) throw fetchError;
+    const url = String(imageUrl || '').trim();
+    const channels = ['session-image-to-data-url', 'session-media-to-data-url'];
+    for (const channel of channels) {
+      try {
+        const res = await invoke(channel, { url, imageUrl: url, mediaUrl: url, src: url });
+        const dataUrl = res?.dataUrl || res?.data?.dataUrl || res?.data || res;
+        if (typeof dataUrl === 'string' && /^data:image\//i.test(dataUrl)) return dataUrl;
+      } catch (error) {
+        console.warn(`[talknowTranslateConfig] ${channel} failed:`, error);
+      }
+    }
+    throw fetchError;
+  }
+}
+
+export async function invokeTalknowImageTranslate(params = {}) {
+  const invoke = getElectronIpcInvoke();
+  const bridgeTranslateImage = getElectronTranslateImage();
+  const safeTranslateConfig = normalizeTranslateConfigForIpc(params.translateConfigNew);
+  const receiveSettings = safeTranslateConfig.receiveSettings || {};
+  const from = params.from || params.fromLang || receiveSettings.rec_LanguageSource || 'auto';
+  const target = params.target || params.toLang || params.targetLang || receiveSettings.rec_LanguageTarget || 'zh';
+  const payload = {
+    imageUrl: String(params.imageUrl || ''),
+    imageData: String(params.imageData || ''),
+    imagePath: String(params.imagePath || ''),
+    messageId: String(params.messageId || ''),
+    sessionKey: String(params.sessionKey || ''),
+    translateConfigNew: safeTranslateConfig,
+    platform: TALKNOW_PLATFORM,
+    from,
+    target,
+    fromLang: from,
+    toLang: target,
+    targetLang: target,
+  };
+  const hasImagePayload = Boolean(payload.imageData || payload.imagePath || payload.imageUrl);
+
+  let lastErrorMessage = '';
+
+  if (invoke && hasImagePayload) {
+    const channels = ['controller.translateWorkCtr.translateImage', 'translate-image'];
+    for (const channel of channels) {
+      try {
+        const res = await invoke(channel, payload);
+        if (res?.success === false) {
+          lastErrorMessage = res?.msg || res?.message || lastErrorMessage;
+          console.warn(`[talknowTranslateConfig] ${channel} failed:`, lastErrorMessage || res);
+          continue;
+        }
+        const text = extractTalknowImageTranslatedText(res);
+        if (text) return text;
+        lastErrorMessage = '图片翻译无返回';
+        console.warn(`[talknowTranslateConfig] ${channel} returned empty text:`, res);
+      } catch (error) {
+        lastErrorMessage = error?.message || lastErrorMessage;
+        console.warn(`[talknowTranslateConfig] ${channel} error:`, error);
+      }
+    }
+  }
+
+  if (bridgeTranslateImage && hasImagePayload) {
+    try {
+      const res = await bridgeTranslateImage(payload);
+      if (res?.success === false) {
+        lastErrorMessage = res?.msg || res?.message || lastErrorMessage;
+      } else {
+        const text = extractTalknowImageTranslatedText(res);
+        if (text) return text;
+        lastErrorMessage = '图片翻译无返回';
+      }
+    } catch (error) {
+      lastErrorMessage = error?.message || lastErrorMessage;
+      console.warn('[talknowTranslateConfig] bridge translateImage error:', error);
+    }
+  }
+
+  throw new Error(lastErrorMessage || '图片翻译能力未就绪');
+}
+
+export async function translateTalknowImageMessage({ imageUrl, messageId, sessionKey, translateConfigNew }) {
+  const imageData = await getTalknowImageDataUrlForTranslateWithSession(imageUrl);
+  return invokeTalknowImageTranslate({
+    imageUrl,
+    imageData,
+    messageId,
+    sessionKey,
+    translateConfigNew,
+  });
 }
 
 /**
