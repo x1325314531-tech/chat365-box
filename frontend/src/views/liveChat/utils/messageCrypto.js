@@ -6,6 +6,7 @@ export const WS_STATIC_AES_KEY_BASE64 = 'Q2hhdDM2NV9XU19BRVNfMjU2X0dDTV9LZXlfMDA
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 let wsCryptoKeyPromise = null;
+const AES_GCM_TAG_BYTES = 16;
 
 export const getCryptoSubtle = () => window.crypto?.subtle || null;
 
@@ -104,8 +105,10 @@ export const packWsEncryptedContent = ({ iv, ciphertext }) => {
 
 export const unpackWsEncryptedContent = (content) => {
   try {
+    const value = String(content || '').trim();
+    if (!value || /\s/.test(value) || !/^[A-Za-z0-9+/=_-]+$/.test(value)) return null;
     const packed = base64ToBytes(content);
-    if (packed.byteLength <= AES_GCM_IV_BYTES) return null;
+    if (packed.byteLength < AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES) return null;
     const ivBytes = packed.slice(0, AES_GCM_IV_BYTES);
     const ciphertextBytes = packed.slice(AES_GCM_IV_BYTES);
     return {

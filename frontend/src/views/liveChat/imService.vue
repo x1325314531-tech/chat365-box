@@ -2,19 +2,25 @@
   <div class="im-service-layout">
     <div class="im-service-main" :style="{ order: 0 }">
       <div class="im-service-container" :class="{ 'is-placed-top': effectivePluginListPlacedTop }">
+
         <PluginList 
-          :plugins="plugins" 
+          v-model:active-type="activeIndex"
+          :type-list="typeList"
+          :plugins="currentChatList"
           :activePluginId="activePluginId" 
-          :loading="pluginPagination.loading" 
-          :has-more="pluginPagination.hasMore"
+          :loading="currentListLoading"
+          :has-more="currentListHasMore"
+          :empty-text="currentEmptyText"
           :force-placed-top="forcePluginListPlacedTop"
           @refresh="handleRefresh" 
           @load-more="handleLoadMorePlugins"
           @select-plugin="handleSelectPlugin"
           @layout-change="handlePluginLayoutChange"
+          @select-type="handleSelectType"
         />
-        <div class="im-service-body">
+        <div class="im-service-body" >
           <SessionList 
+            v-show="!isGroupChatActive"
             :sessions="sessions" 
             :activeSession="activeSession" 
             :failed-session-ids="failedSessionIds"
@@ -22,6 +28,13 @@
             @select-session="handleSelectSession" 
             @edit-remark="handleEditRemark" 
           />
+          <GroupManagement
+            v-if="isGroupChatActive"
+            :group-id="activeGroupId"
+            :group="activeGroup"
+            @back="handleGroupManagementBack"
+          />
+
           <ChatWindow />
         </div>
       </div>
@@ -76,6 +89,7 @@
 import { provide, reactive, ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import PluginList from './components/PluginList.vue';
 import SessionList from './components/SessionList.vue';
+import GroupManagement from './components/GroupManagement.vue';
 import ChatWindow from './components/ChatWindow.vue';
 import RightSidebar from './components/rightSidebar.vue';
 import HistoryDrawer from './components/HistoryDrawer.vue';
@@ -86,6 +100,7 @@ import {
   disallowUpload, canUpload, revokeMessage, getPluginList,
   getAccountProfilesByIds, aiAgentChatTranslate, getPluginPageList
 } from '@/api/box/imService';
+import { getGroupChatList } from '@/api/box/groupChat';
 import { getToken } from '@/utils/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Search, Refresh, Loading, Picture, FolderAdd, MoreFilled } from '@element-plus/icons-vue'
@@ -121,6 +136,7 @@ import {
   unpackWsEncryptedContent,
   decryptWsPackedContent,
   decryptEncryptedMessageFields,
+  base64ToBytes,
 } from './utils/messageCrypto';
 // 状态变量
 const loading =ref(false)
@@ -128,6 +144,8 @@ const keyword = ref('');
 const statusFilter = ref('all');
 const sessions = ref([]);
 const plugins = ref([]);
+const groupChatList = ref([]);
+const groupChatLoading = ref(false);
 const activePluginId = ref(null);
 const messages = ref([]);
 const activeSession = ref(null);
@@ -168,7 +186,29 @@ const HISTORY_DRAWER_WIDTH = 480;
 // 获取用户信息 (兼容原有逻辑)
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const currentUserId = ref(userInfo.accountId || '114');
-
+const activeIndex = ref(1);
+const typeList = ref([
+   {
+    name:'插件',
+    id:1
+   },
+   {
+    name:'群聊',
+    id:2
+   }
+]);
+const PLUGIN_TYPE = 1;
+const GROUP_CHAT_TYPE = 2;
+const isGroupChatActive = computed(() => Number(activeIndex.value) === GROUP_CHAT_TYPE);
+const currentChatList = computed(() => isGroupChatActive.value ? groupChatList.value : plugins.value);
+const currentListLoading = computed(() => isGroupChatActive.value ? groupChatLoading.value : pluginPagination.loading);
+const currentListHasMore = computed(() => isGroupChatActive.value ? false : pluginPagination.hasMore);
+const currentEmptyText = computed(() => isGroupChatActive.value ? '暂无群聊' : '暂无插件');
+const activeGroup = computed(() => {
+  if (!isGroupChatActive.value) return null;
+  return groupChatList.value.find((item) => String(item.id) === String(activePluginId.value)) || null;
+});
+const activeGroupId = computed(() => activeGroup.value?.groupId || activeGroup.value?.id || '');
 const IDB_CACHE_ENCRYPT_FIELDS = ['content', 'translatedContent', 'originalContent', 'url', 'fileUrl', 'mediaUrl'];
 let wsEncryptState = {
   keyId: '',
@@ -194,7 +234,18 @@ const getLocalCacheCryptoKey = async () => {
   });
   return localCacheCryptoKeyPromise;
 };
-
+const handleSelectType = async (val) => {
+  activeIndex.value = val;
+  if (Number(activeIndex.value) === GROUP_CHAT_TYPE) {
+    await loadGroupChatList({ selectFirst: true });
+    return;
+  }
+  const initialPlugin = await loadPlugins();
+  const selectedPlugin = plugins.value.find((item) => String(item.id) === String(activePluginId.value)) || initialPlugin;
+  if (selectedPlugin) {
+    await handleSelectPlugin(selectedPlugin);
+  }
+};
 const getWsEncryptState = async ({ force = false } = {}) => {
   if (!force && wsEncryptState.key) return wsEncryptState;
   if (!force && wsEncryptState.loading) return wsEncryptState.loading;
@@ -225,6 +276,15 @@ const resetWsEncryptState = () => {
 const isEncryptedWsEnvelope = (payload) => Number(payload?.enc) === 1 && payload?.alg === 'AES-256-GCM';
 const getWsPayloadContextId = (payload) => String(payload?.contextId || payload?.messageId || '').trim();
 const decryptWsMessageFields = (msg) => decryptEncryptedMessageFields(msg);
+const isLikelyAesGcmCiphertext = (value) => {
+  try {
+    const text = String(value || '').trim();
+    if (!text || /\s/.test(text) || !/^[A-Za-z0-9+/=_-]+$/.test(text)) return false;
+    return base64ToBytes(text).byteLength >= 16;
+  } catch (_) {
+    return false;
+  }
+};
 const encryptWsPayload = async (payload) => {
   if (!payload || payload.messageType === '-1') return payload;
   const state = await getWsEncryptState();
@@ -264,7 +324,8 @@ const decryptWsPayload = async (payload) => {
   const contextId = getWsPayloadContextId(currentPayload);
   const packedContent = unpackWsEncryptedContent(currentPayload?.content);
   const localIv = contextId ? wsContentIvByContextId.get(contextId) : '';
-  if (!isEnvelope && !packedContent && !localIv) return currentPayload;
+  const canDecryptWithLocalIv = !!localIv && isLikelyAesGcmCiphertext(currentPayload?.ciphertext || currentPayload?.content);
+  if (!isEnvelope && !packedContent && !canDecryptWithLocalIv) return currentPayload;
   const state = await getWsEncryptState();
   if (!state?.key) return currentPayload;
   try {
@@ -1693,12 +1754,39 @@ const enableUploadForNewSessions = async (pluginKey, sessionList = []) => {
 };
 
 // 业务方法
+const decryptSessionLastContent = async (session) => {
+  if (!session?.lastContent) return session;
+  if (['1', '2', '4', '6'].includes(String(session?.lastMessageType))) return session;
+  try {
+    const decrypted = await decryptMessageForRender({
+      ...session,
+      content: session.lastContent,
+      messageType: session.lastMessageType,
+    });
+    const lastContent = String(
+      decrypted?.content ||
+      decrypted?.translatedContent ||
+      decrypted?.originalContent ||
+      ''
+    ).trim();
+    return lastContent ? { ...session, lastContent } : session;
+  } catch (error) {
+    console.warn('[imService] decrypt latest session content failed:', error);
+    return session;
+  }
+};
+
+const normalizeLatestSession = async (session) => {
+  const withOnline = applyCachedVisitorOnlineStatus(session);
+  return decryptSessionLastContent(withOnline);
+};
+
 const loadSessions = async (params = {}) => {
   if (!getToken()) return; // 账号已退出，不发起请求
   loading.value = true;
   try {
     const res = await getLatestSessionList(params);
-    const nextSessions = (res.data || []).map(applyCachedVisitorOnlineStatus);
+    const nextSessions = await Promise.all((res.data || []).map(normalizeLatestSession));
     const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
     await enableUploadForNewSessions(pluginKey, nextSessions);
     sessions.value = nextSessions;
@@ -1771,19 +1859,175 @@ const loadPlugins = async ({ reset = false } = {}) => {
     pluginPagination.loading = false;
   }
 };
+const normalizeGroupLatestMessage = (item = {}) => {
+  const candidates = [
+    item.lastContent,
+    item.lastMessageContent,
+    item.lastMsgContent,
+    item.last_message_content,
+    item.latestContent,
+    item.latestMessage,
+    item.latestMsg,
+    item.lastMsg,
+    item.lastMessage,
+    item.last_message,
+    item.lastChatMessage,
+    item.newMessage,
+    item.messageContent,
+    item.preview,
+    item.summary,
+    item.content,
+    item.message,
+    item.msg,
+  ];
+  for (const candidate of candidates) {
+    if (candidate == null) continue;
+    if (typeof candidate === 'object') {
+      const text = String(
+        candidate.content ??
+        candidate.text ??
+        candidate.message ??
+        candidate.body ??
+        candidate.msg ??
+        candidate.messageContent ??
+        ''
+      ).trim();
+      if (text) return text;
+      continue;
+    }
+    const text = String(candidate).trim();
+    if (text.startsWith('{') && text.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(text);
+        const parsedText = normalizeGroupLatestMessage(parsed);
+        if (parsedText) return parsedText;
+      } catch (_) {}
+    }
+    if (text) return text;
+  }
+  return '';
+};
 
+const getGroupLatestMessageType = (item = {}) => {
+  const nested = item.lastMessage && typeof item.lastMessage === 'object' ? item.lastMessage : {};
+  return item.lastMessageType ??
+    item.messageType ??
+    item.msgType ??
+    item.last_msg_type ??
+    item.latestMessageType ??
+    nested.messageType ??
+    nested.msgType;
+};
+
+const formatGroupLatestMessage = (content, type) => {
+  const messageType = String(type ?? '');
+  if (messageType === '1') return '[图片]';
+  if (messageType === '2') return '[语音]';
+  if (messageType === '4') return '[视频]';
+  if (messageType === '6') return '[文件]';
+  return String(content || '').trim();
+};
+
+const getGroupChatItemKey = (item = {}) => String(
+  item.groupId ?? item.group_id ?? item.chatGroupId ?? item.id ?? ''
+).trim();
+
+const mergeGroupChatItemWithLocalLatest = (item, oldMap) => {
+  const key = getGroupChatItemKey(item);
+  const oldItem = oldMap.get(key);
+  const oldLatest = normalizeGroupLatestMessage(oldItem);
+  const oldType = getGroupLatestMessageType(oldItem);
+  if (normalizeGroupLatestMessage(item) || !oldLatest) return item;
+  return {
+    ...item,
+    latestMessage: formatGroupLatestMessage(oldLatest, oldType),
+    lastContent: formatGroupLatestMessage(oldLatest, oldType),
+    lastMessageContent: formatGroupLatestMessage(oldLatest, oldType),
+    lastMessageType: item.lastMessageType ?? item.messageType ?? item.msgType ?? oldType,
+  };
+};
+
+const normalizeGroupChatItem = (item = {}) => {
+  const id = item.id ?? item.groupId ?? item.group_id ?? item.chatGroupId;
+  const groupId = item.groupId ?? item.group_id ?? item.chatGroupId ?? item.id;
+  const configInfo = item.configInfo || {
+    merchantLogo: item.avatar || item.avatarUrl || item.logo || item.headImg || item.groupAvatar,
+  };
+  const latestMessageType = getGroupLatestMessageType(item);
+  const latestMessage = formatGroupLatestMessage(normalizeGroupLatestMessage(item), latestMessageType);
+  return {
+    ...item,
+    id,
+    groupId,
+    fromType: item.fromType ?? item.from_type ?? GROUP_CHAT_TYPE,
+    unreadCount: Number(item.unread ?? item.unreadCount ?? item.unread_count ?? 0),
+    latestMessage,
+    lastContent: latestMessage,
+    lastMessageContent: latestMessage,
+    lastMessageType: latestMessageType,
+    configName: item.configName || item.groupName || item.name || item.title,
+    name: item.groupName || item.name || item.title || item.configName,
+    platform: item.platform || item.typeName || item.source || 'Group Chat',
+    configInfo,
+  };
+};
+
+const getResponseList = (res) => {
+  const data = res?.data ?? res;
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.records)) return data.records;
+  if (Array.isArray(data?.list)) return data.list;
+  if (Array.isArray(data?.rows)) return data.rows;
+  return [];
+};
+
+const loadGroupChatList = async ({ selectFirst = false } = {}) => {
+  if (!getToken()) return [];
+  groupChatLoading.value = true;
+  try {
+    const res = await getGroupChatList();
+    const oldMap = new Map(groupChatList.value.map((item) => [getGroupChatItemKey(item), item]));
+    const list = getResponseList(res)
+      .map(normalizeGroupChatItem)
+      .map((item) => mergeGroupChatItemWithLocalLatest(item, oldMap))
+      .filter((item) => item.id != null);
+    groupChatList.value = list;
+    if (!list.length) {
+      activePluginId.value = null;
+      fromType.value = '';
+      fromId.value = '';
+      sessions.value = [];
+      clearActiveConversation();
+      return list;
+    }
+    if (selectFirst) {
+      const selected = list.find((item) => String(item.id) === String(activePluginId.value)) || list[0];
+      await handleSelectPlugin(selected);
+    }
+    return list;
+  } catch (e) {
+    console.error('获取群聊列表失败:', e);
+    return [];
+  } finally {
+    groupChatLoading.value = false;
+  }
+};
 const handleSelectPlugin = async (item) => {
   activePluginId.value = item.id;
   fromType.value = item.fromType;
-  fromId.value = item.id;
+  fromId.value = isGroupChatActive.value ? (item.groupId || item.id) : item.id;
   // movePluginToFront(item.id);
-  const nextSessions = await loadSessions({ fromType: item.fromType || '1', fromId: item.id || 15 });
+  const nextSessions = await loadSessions({ fromType: item.fromType || '1', fromId: fromId.value || 15 });
   if (nextSessions && nextSessions.length > 0) {
     await handleSelectSession(nextSessions[0]);
     return;
   }
   sessions.value = [];
   clearActiveConversation();
+};
+
+const handleGroupManagementBack = () => {
+  void handleSelectType(PLUGIN_TYPE);
 };
 
 const handleEditRemark = (session) => {
@@ -2079,6 +2323,10 @@ const handleTranslateImageMessage = async (msg) => {
 };
 
 const handleRefresh = async () => { 
+  if (isGroupChatActive.value) {
+    await loadGroupChatList({ selectFirst: true });
+    return;
+  }
   const initialPlugin = await loadPlugins({ reset: true });
   if (initialPlugin) {
     const initialSessions = await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
@@ -2091,6 +2339,7 @@ const handleRefresh = async () => {
 };
 
 const handleLoadMorePlugins = () => {
+  if (isGroupChatActive.value) return;
   void loadPlugins();
 };
 
@@ -2298,12 +2547,24 @@ const handlePreviewDblClick = () => {
 };
 
 const updateSidebarLastMsg = (content, type) => {
+  const latestMessage = formatGroupLatestMessage(content, type);
   const current = sessions.value.find(s => String(s.id) === String(activeSession.value.id));
   if (current) {
     current.lastContent = content;
     current.lastMessageType = type;
     current.lastTime = new Date().toISOString();
   }
+  if (!isGroupChatActive.value) return;
+  const currentGroupKey = String(activeGroupId.value || activePluginId.value || '');
+  if (!currentGroupKey) return;
+  const currentGroup = groupChatList.value.find((item) =>
+    String(item.id) === currentGroupKey || String(item.groupId) === currentGroupKey
+  );
+  if (!currentGroup) return;
+  currentGroup.latestMessage = latestMessage;
+  currentGroup.lastContent = latestMessage;
+  currentGroup.lastMessageContent = latestMessage;
+  currentGroup.lastMessageType = type;
 };
 
 const sendMsg = async (content, type = '0', options = {}) => {
@@ -2699,6 +2960,9 @@ const onWSMessage = async (msgData) => {
 
     case 'CHAT_MSG':
     default: {
+      if (action === 'CHAT_MSG' && isGroupChatActive.value) {
+        void loadGroupChatList();
+      }
       // 3. 核心解包：针对普通新消息，若是含有内层 data 对象，自动解包获取真实的消息主体
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
@@ -2755,6 +3019,10 @@ const onWSMessage = async (msgData) => {
               sendPending: false,
               showRetryPopover: false
             };
+            updateSidebarLastMsg(
+              displayMsg.content || displayMsg.translatedContent || realMsg.content,
+              displayMsg.messageType ?? realMsg.messageType
+            );
             messages.value.splice(reIdx, 1, displayMsg);
             removePendingSentContext(pendingCtx);
             clearSendPendingState(pendingCtx);
@@ -2778,6 +3046,10 @@ const onWSMessage = async (msgData) => {
           displayMsg.sendFailed = false;
           displayMsg.sendPending = false;
           displayMsg.showRetryPopover = false;
+          updateSidebarLastMsg(
+            displayMsg.content || displayMsg.translatedContent || realMsg.content,
+            displayMsg.messageType ?? realMsg.messageType
+          );
           // displayMsg.readList = true;
           // await 后再次查找，防止 splice 位置偏移
           if (reIdx !== -1) {
@@ -2802,6 +3074,10 @@ const onWSMessage = async (msgData) => {
           const decryptedMsg = await decryptMessageForRender(realMsg);
           if (!hasRenderableMessageText(decryptedMsg)) break;
           const displayMsg = await decorateIncomingMessage(decryptedMsg);
+          updateSidebarLastMsg(
+            displayMsg.content || displayMsg.translatedContent || realMsg.content,
+            displayMsg.messageType ?? realMsg.messageType
+          );
           markMessageRead(displayMsg);
           // await 后二次确认，防止两次 onmessage 同时通过第一次检查
           if (!hasRenderedMessage(realMsg, incomingSid)) {
@@ -3178,6 +3454,7 @@ const imContext = {
     activeSession, fileSwitch, translateSettingForm, translateConfigNew, languageOptions,
     messages, pagination, userInfo, typingPreview, previewTranslatedText,
     isEditingPreview, uploadingImage, messageText, translatingInput,
+    isGroupChatActive,
     imageTranslationMap,
     failedSessionIds,
     wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,

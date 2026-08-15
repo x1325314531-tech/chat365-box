@@ -23,7 +23,14 @@
         </el-button>
       </div>
     </div>
-
+    <el-tabs v-if="typeList.length > 0" v-model="activeIndex" class="type-tabs" stretch>
+      <el-tab-pane
+        v-for="item in typeList"
+        :key="item.id"
+        :label="item.name"
+        :name="item.id"
+      />
+    </el-tabs>
     <div
       v-if="sortedPlugins.length > 0"
       class="conversation-list"
@@ -55,7 +62,7 @@
         >
           <el-badge
             :value="getPluginMeta(item).unreadCount"
-            :hidden="getPluginMeta(item).unreadCount <= 0"
+            :hidden="!openSidebar || getPluginMeta(item).unreadCount <= 0"
             :max="99"
             class="plugin-avatar-badge"
             type="danger"
@@ -82,6 +89,13 @@
           <div class="subtitle-phone">{{ getPluginMeta(item).phone }}</div>
           <div class="subtitle-desc">{{ getPluginMeta(item).platform }}</div>
         </div>
+        <el-badge
+          v-if="!openSidebar && getPluginMeta(item).unreadCount > 0"
+          :value="getPluginMeta(item).unreadCount"
+          :max="99"
+          class="card-unread-badge"
+          type="danger"
+        />
       </div>
       <div class="plugin-load-status">
         <span v-if="loading">加载中...</span>
@@ -89,7 +103,7 @@
       </div>
     </div>
 
-    <div v-else class="plugin-empty">暂无插件</div>
+    <div v-else class="plugin-empty">{{ emptyText }}</div>
 
     <div class="footer" :class="{ 'footer-shrink': openSidebar }">
       <div class="place-top-btn" :class="{ 'shrunk-btn': openSidebar }" @click="sessionPlacedTop">
@@ -101,6 +115,14 @@
 
   <div v-else class="sidebar-top">
     <div class="top-main-actions">
+      <el-tabs v-if="typeList.length > 0" v-model="activeIndex" class="type-tabs type-tabs--top" stretch>
+        <el-tab-pane
+          v-for="item in typeList"
+          :key="item.id"
+          :label="item.name"
+          :name="item.id"
+        />
+      </el-tabs>
       <el-button
         :loading="loading"
         size="default"
@@ -184,7 +206,7 @@
         <span v-else-if="!hasMore">已加载全部</span>
       </div>
     </div>
-    <div v-else class="plugin-empty plugin-empty--horizontal">暂无插件</div>
+    <div v-else class="plugin-empty plugin-empty--horizontal">{{ emptyText }}</div>
 
     <div v-if="!forcePlacedTop" class="top-stacked-actions">
       <div class="top-outline-btn" @click="placedLeft">
@@ -221,9 +243,29 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  typeList: {
+    type: Array,
+    default: () => [],
+  },
+  activeType: {
+    type: [String, Number],
+    default: 1,
+  },
+  emptyText: {
+    type: String,
+    default: '暂无插件',
+  },
 });
 
-const emit = defineEmits(['refresh', 'load-more', 'select-plugin', 'layout-change', 'reorder']);
+const emit = defineEmits([
+  'refresh',
+  'load-more',
+  'select-plugin',
+  'layout-change',
+  'reorder',
+  'select-type',
+  'update:activeType',
+]);
 
 const openSidebar = ref(false);
 const isPlacedTop = ref(false);
@@ -233,6 +275,7 @@ const conversationListRef = ref(null);
 // ========== 拖拽相关状态（参考 AsideCard.vue） ==========
 const dragFromIndex = ref(null);
 const dragOverIndex = ref(null);
+
 const AVATAR_DRAG_THRESHOLD_PX = 8;
 let suppressCardClickOnce = false;
 
@@ -256,7 +299,13 @@ const avatarDrag = ref(createAvatarDragState());
 
 // 本地可排序的插件列表（props.plugins 不可直接 mutate）
 const sortedPlugins = reactive([]);
-
+const activeIndex = computed({
+  get: () => props.activeType ?? props.typeList[0]?.id ?? 1,
+  set: (val) => {
+    emit('update:activeType', val);
+    emit('select-type', val);
+  },
+});
 watch(
   () => props.plugins,
   (newVal) => {
@@ -288,7 +337,6 @@ watch(
   },
   { immediate: true, deep: true }
 );
-
 // ========== 拖拽轴与尺寸计算 ==========
 function getDragAxis() {
   return effectivePlacedTop.value ? 'x' : 'y';
@@ -509,19 +557,119 @@ const getPluginConfig = (item) => {
   }
 };
 
+const GROUP_CHAT_FROM_TYPE = 2;
+
+const isGroupChatItem = (item) => Number(item?.fromType ?? item?.from_type) === GROUP_CHAT_FROM_TYPE ||
+  item?.groupId != null || item?.group_id != null || item?.chatGroupId != null ||
+  item?.platform === 'Group Chat';
+
+const normalizeLatestMessageText = (value) => {
+  if (value == null) return '';
+  if (typeof value === 'object') {
+    return String(
+      value.content ??
+      value.text ??
+      value.message ??
+      value.body ??
+      value.msg ??
+      value.messageContent ??
+      ''
+    ).trim();
+  }
+  const text = String(value).trim();
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      return normalizeLatestMessageText(JSON.parse(text));
+    } catch (_) {}
+  }
+  return text;
+};
+
+const getLatestMessageText = (item, config = {}) => {
+  const candidates = [
+    item?.lastContent,
+    item?.lastMessageContent,
+    item?.lastMsgContent,
+    item?.last_message_content,
+    item?.latestContent,
+    item?.latestMessage,
+    item?.latestMsg,
+    item?.lastMsg,
+    item?.lastMessage,
+    item?.last_message,
+    item?.lastChatMessage,
+    item?.newMessage,
+    item?.messageContent,
+    item?.preview,
+    item?.summary,
+    item?.content,
+    item?.message,
+    item?.msg,
+    config.lastContent,
+    config.lastMessageContent,
+    config.lastMsgContent,
+    config.last_message_content,
+    config.latestContent,
+    config.latestMessage,
+    config.latestMsg,
+    config.lastMsg,
+    config.lastMessage,
+    config.last_message,
+    config.lastChatMessage,
+    config.newMessage,
+    config.messageContent,
+    config.preview,
+    config.summary,
+  ];
+  for (const candidate of candidates) {
+    const text = normalizeLatestMessageText(candidate);
+    if (text) return text;
+  }
+  return '';
+};
+
+const getLatestMessageType = (item, config = {}) => {
+  const nested = item?.lastMessage && typeof item.lastMessage === 'object' ? item.lastMessage : {};
+  return item?.lastMessageType ??
+    item?.messageType ??
+    item?.msgType ??
+    item?.last_msg_type ??
+    item?.latestMessageType ??
+    nested.messageType ??
+    nested.msgType ??
+    config.lastMessageType ??
+    config.messageType ??
+    config.msgType ??
+    config.last_msg_type ??
+    config.latestMessageType;
+};
+
+const formatLatestMessage = (content, type) => {
+  const messageType = String(type ?? '');
+  if (messageType === '1') return '[图片]';
+  if (messageType === '2') return '[语音]';
+  if (messageType === '4') return '[视频]';
+  if (messageType === '6') return '[文件]';
+  return String(content || '').trim();
+};
+
 const pluginMetaMap = computed(() => {
   const map = new Map();
   sortedPlugins.forEach((item) => {
     const config = getPluginConfig(item);
     const onlineValue = item.onlineStatus ?? item.online_status ?? item.online ??
       config.onlineStatus ?? config.online_status ?? config.online;
+    const unreadCount = Number(item?.unread ?? item?.unreadCount ?? item?.unread_count ?? 0);
+    const latestMessage = formatLatestMessage(getLatestMessageText(item, config), getLatestMessageType(item, config));
+    const phone = item.phone || item.phoneNumber || item.mobile || item.account ||
+      config.phone || config.phoneNumber || config.mobile || config.account || '--';
     map.set(item, {
       displayName: item.configName || item.name || '插件',
-      phone: item.phone || item.phoneNumber || item.mobile || item.account ||
-        config.phone || config.phoneNumber || config.mobile || config.account || '--',
+      phone: isGroupChatItem(item) ? (latestMessage || '--') : phone,
+      latestMessage,
       platform: item.platform || config.platform || 'TalkNow',
       avatar: config.merchantLogo || defaultAvatar,
-      unreadCount: Number(item?.unreadCount || 0),
+      unreadCount,
       online: onlineValue === true || onlineValue === 1 || onlineValue === '1' ||
         onlineValue === 'true' || onlineValue === 'online'
     });
@@ -529,12 +677,18 @@ const pluginMetaMap = computed(() => {
   return map;
 });
 
+const fallbackLatestMessage = (item) => {
+  const config = getPluginConfig(item);
+  return formatLatestMessage(getLatestMessageText(item, config), getLatestMessageType(item, config));
+};
+
 const getPluginMeta = (item) => pluginMetaMap.value.get(item) || {
   displayName: item?.configName || item?.name || '插件',
-  phone: '--',
+  phone: isGroupChatItem(item) ? (fallbackLatestMessage(item) || '--') : '--',
+  latestMessage: fallbackLatestMessage(item),
   platform: 'TalkNow',
   avatar: defaultAvatar,
-  unreadCount: Number(item?.unreadCount || 0),
+  unreadCount: Number(item?.unread ?? item?.unreadCount ?? item?.unread_count ?? 0),
   online: false
 };
 
@@ -556,7 +710,7 @@ const getPluginAvatar = (item) => {
   return config.merchantLogo || defaultAvatar;
 };
 
-const getPluginUnreadCount = (item) => Number(item?.unreadCount || 0);
+const getPluginUnreadCount = (item) => Number(item?.unread ?? item?.unreadCount ?? item?.unread_count ?? 0);
 
 const isPluginOnline = (item) => {
   const config = getPluginConfig(item);
@@ -669,6 +823,80 @@ const isPluginOnline = (item) => {
   justify-content: center;
 }
 
+.type-tabs {
+  flex-shrink: 0;
+  margin-bottom: 8px;
+  background: rgba(255, 255, 255, 0.45);
+  border-radius: 12px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 
+    inset 0 1px 1px rgba(255, 255, 255, 0.8),
+    0 4px 12px rgba(148, 163, 184, 0.06);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.type-tabs--top {
+  width: 92px;
+  margin-bottom: 0;
+}
+
+:deep(.type-tabs .el-tabs__header) {
+  margin: 0;
+  border: none;
+}
+
+:deep(.type-tabs .el-tabs__nav-wrap) {
+  padding: 0;
+}
+
+:deep(.type-tabs .el-tabs__nav-wrap::after) {
+  display: none;
+}
+
+:deep(.type-tabs .el-tabs__active-bar) {
+  display: none;
+}
+
+:deep(.type-tabs .el-tabs__nav) {
+  display: flex;
+  gap: 4px;
+  border: none !important;
+  width: 100%;
+}
+
+:deep(.type-tabs .el-tabs__item) {
+  flex: 1;
+  height: 30px;
+  line-height: 28px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #64748b;
+  text-align: center;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  border: 1px solid transparent;
+  padding: 0 8px;
+  user-select: none;
+}
+
+:deep(.type-tabs .el-tabs__item.is-active) {
+  background: #ffffff;
+  color: #00b66f;
+  font-weight: 600;
+  box-shadow: 
+    0 2px 8px rgba(0, 0, 0, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.02),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.9);
+  transform: scale(1.02);
+}
+
+:deep(.type-tabs .el-tabs__item:not(.is-active):hover) {
+  background: rgba(255, 255, 255, 0.6);
+  color: #1e293b;
+}
+
 .conversation-list {
   flex-grow: 1;
   overflow-y: auto;
@@ -712,10 +940,25 @@ const isPluginOnline = (item) => {
   display: flex;
   flex-direction: row;
   align-items: flex-start;
-  padding: 12px;
+  padding: 12px 44px 12px 12px;
   transition: all 0.2s ease;
   background-color: transparent;
   border-bottom: 1px solid #d3d9df;
+}
+
+.card-unread-badge {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+
+:deep(.card-unread-badge .el-badge__content) {
+  position: static;
+  transform: none;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(245, 108, 108, 0.2);
 }
 
 .conversation-card:hover {
@@ -839,6 +1082,13 @@ const isPluginOnline = (item) => {
   font-size: 13px;
   color: #afb1b4;
   margin-bottom: 2px;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
 }
 
 .subtitle-desc {

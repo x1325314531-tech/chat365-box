@@ -4,12 +4,12 @@
       <div class="chat-header">
         <div class="header-user">
           <span class="title">正在与 {{activeSession.remark ? activeSession.remark:activeSession.user1Id }} 对话</span>
-          <span v-if="visitorServiceStatus === 'disconnected' || !activeSession.online" class="sub-title offline">已离线</span>
-          <span v-else-if="activeSession.user2Id" class="sub-title">已接线</span>
-          <span v-else class="sub-title wait">等待接线...</span>
+          <span v-if="!isGroupChatActive && (visitorServiceStatus === 'disconnected' || !activeSession.online)" class="sub-title offline">已离线</span>
+          <span v-else-if="!isGroupChatActive && activeSession.user2Id" class="sub-title">已接线</span>
+          <span v-else-if="!isGroupChatActive" class="sub-title wait">等待接线...</span>
         </div>
         <div class="header-ops">
-          <div class="header-file">
+          <div v-if="!isGroupChatActive" class="header-file">
 
             <div class="file-label">是否允许插件端发图片</div>
             <div class="file-switch">
@@ -89,7 +89,7 @@
             </template>
             </el-popover>
           </div> -->
-          <el-button v-if="!activeSession.user2Id" type="primary" size="small" round @click="handleAccept">接入会话
+          <el-button v-if="!isGroupChatActive && !activeSession.user2Id" type="primary" size="small" round @click="handleAccept">接入会话
           </el-button>
           <el-button :icon="Refresh" size="small" circle @click="handleSelectSession(activeSession)"
           ></el-button>
@@ -426,7 +426,7 @@
           </el-upload>
         </div>
         <div class="footer-input">
-          <div v-if="!activeSession.user2Id" class="input-lock-mask">
+          <div v-if="!isGroupChatActive && !activeSession.user2Id" class="input-lock-mask">
             <el-button type="success" round size="large" @click="handleAccept">立即接线以发送消息</el-button>
           </div>
           <textarea v-model="messageText" placeholder="请输入消息内容..." @input="handleMessageInputChange" @keydown.enter.prevent="sendTextMessage"
@@ -439,8 +439,8 @@
             <span>{{translateSettingForm.fyType===6 ? '润色中':'翻译中'}}...</span>
           </div>
         </div>
-        <div class="footer-bottom">
-          <span class="status-indicator" :class="serviceConnectionStatus" :title="serviceConnectionTooltip">{{
+        <div class="footer-bottom" :class="{ 'is-group-chat': isGroupChatActive }">
+          <span v-if="!isGroupChatActive" class="status-indicator" :class="serviceConnectionStatus" :title="serviceConnectionTooltip">{{
               serviceConnectionText
             }}</span>
           <el-button type="primary" size="large" :disabled="sendButtonDisabled" :title="sendButtonTitle" @click="sendTextMessage">发送
@@ -526,6 +526,7 @@ const {
   activeSession, fileSwitch, translateSettingForm, translateConfigNew, languageOptions,
   messages, pagination, userInfo, typingPreview, previewTranslatedText,
   isEditingPreview, uploadingImage, messageText, translatingInput,
+  isGroupChatActive,
   normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
   aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines,
   wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
@@ -2159,6 +2160,10 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.im-main .chat-footer .footer-bottom.is-group-chat {
+  justify-content: flex-end;
 }
 
 .im-main .chat-footer .footer-bottom .status-indicator {
