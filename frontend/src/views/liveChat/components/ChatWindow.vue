@@ -146,6 +146,33 @@
                 <div v-else-if="getMessageMeta(msg).isSelf && msg.sendPending" class="msg-send-pending-container" title="发送中">
                   <span class="send-loading-spinner" aria-hidden="true"></span>
                 </div>
+                <!-- 群聊“对方已读”回执气泡左侧展示已读人姓名与数量圆圈，点击展开谁已读 -->
+                <el-popover
+                  v-if="getMessageMeta(msg).showReadReceipt"
+                  placement="left"
+                  trigger="click"
+                  :width="280"
+                  popper-class="msg-read-receipt-popover"
+                >
+                  <template #reference>
+                    <div class="msg-read-receipt" :title="`${getMessageMeta(msg).readCount}人已读`">
+                      <span class="read-count-circle" aria-hidden="true">{{ getMessageMeta(msg).readCount }}</span>
+                    </div>
+                  </template>
+                  <div class="read-receipt-panel">
+                    <div class="read-receipt-panel-title">已读 {{ getMessageMeta(msg).readCount }} 人</div>
+                    <div class="read-receipt-list">
+                      <div
+                        v-for="reader in getMessageMeta(msg).readAccounts"
+                        :key="reader.accountId"
+                        class="read-receipt-item"
+                      >
+                        <span class="reader-avatar is-customer">{{ getReaderAvatarLabel(reader) }}</span>
+                        <span class="reader-name" :title="getReaderDisplayName(reader)">{{ getReaderDisplayName(reader) }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </el-popover>
                 <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
                 <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{'is-revoked': msg.messageStatus == 2}">
                   <template v-if="msg.translatedContent">
@@ -270,6 +297,15 @@
               <div class="msg-meta">
                 {{ formatMsgTime(msg.createTime) }}
                 <span v-if="msg.messageStatus == 2" class="revoke-text">({{ getMessageMeta(msg).revokeName }} 已撤回)</span>
+                <span
+                  v-else-if="getMessageMeta(msg).showAllReadStatus"
+                  class="msg-status is-read group-all-read-status"
+                  title="所有人已读"
+                >
+                  <svg class="status-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                    <path d="M6.5 11.2 2.8 7.5l.9-.9 2.8 2.8 7.6-7.6.9.9z" fill="currentColor"></path>
+                  </svg>
+                </span>
                 <span
                   v-else-if="getMessageMeta(msg).showStatus"
                   class="msg-status"
@@ -529,6 +565,7 @@ const {
   isGroupChatActive,
   normalPreviewVisible, normalPreviewText, aiPolishVisible, aiPolishOptions,
   aiPolishSelectedIndex, aiPolishShowZh, aiPolishZhLines,
+  senderNameMap,
   wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
   remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers
 } = toRefs(ctx.state);
@@ -558,7 +595,7 @@ const {
   handlenfileSwitch, handlenfileSwitchRefresh, handleTranslateToggle,
   saveTranslateConfig, handleAccept, handleSelectSession, handleScroll,
   handleContextMenu, isSelf, getMsgAvatarTheme, getMsgAvatarTitle,
-  getMsgAvatarLabel, formatMsgTime, handlePreviewDblClick, sendFromPreview,
+  getMsgAvatarLabel, formatMsgTime, isAllGroupMembersRead, handlePreviewDblClick, sendFromPreview,
   handleUploadStart, handleUploadSuccess, handleUploadError,
   handleMessageInputChange, sendTextMessage, handleRevoke,
   handleConfirmTranslateSetting, submitRemark,
@@ -616,7 +653,15 @@ const recordingDurationText = computed(() => {
 // 规划化已读列表
 const normalizeReadList = (readList) => {
   if (Array.isArray(readList)) {
-    return readList.map((item) => String(item).trim()).filter(Boolean);
+    return readList
+      .map((item) => {
+        // 兼容对象条目（{accountId, accountName} 等），否则按字符串/数字处理
+        if (item && typeof item === 'object') {
+          return String(item.accountId ?? item.id ?? item.userId ?? item.readAccountId ?? '').trim();
+        }
+        return String(item).trim();
+      })
+      .filter(Boolean);
   }
   if (typeof readList === 'string') {
     return readList.split(',').map((item) => item.trim()).filter(Boolean);
@@ -816,6 +861,96 @@ const toggleRetryPopover = (msg) => {
 };
 
 const shouldShowMessageStatus = (msg) => Boolean(getMessageStatusText(msg));
+
+// ========== 群聊“对方已读”回执（企业微信风格） ==========
+/** 规范化单个已读人条目为 { accountId, accountName }，兼容对象/纯 id 两种形态 */
+const normalizeReaderEntry = (item) => {
+  if (item && typeof item === 'object') {
+    const id = String(
+      item.accountId ?? item.id ?? item.userId ?? item.readAccountId ?? ''
+    ).trim();
+    const name = String(
+      item.accountName ?? item.name ?? item.nickname ?? item.userName ?? item.readAccountName ?? ''
+    ).trim();
+    return { accountId: id, accountName: name };
+  }
+  return { accountId: String(item ?? '').trim(), accountName: '' };
+};
+
+const buildReadNameMap = (readList) => {
+  const nameMap = new Map();
+  if (!Array.isArray(readList)) return nameMap;
+  readList.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const entry = normalizeReaderEntry(item);
+    if (entry.accountId && entry.accountName) {
+      nameMap.set(entry.accountId, entry.accountName);
+    }
+  });
+  return nameMap;
+};
+
+const getSessionRecvId = () => {
+  const session = activeSession.value;
+  if (!session) return '';
+  return String(session.recvId ?? session.user1Id ?? '').trim();
+};
+
+/** 群聊已读列表需排除：当前客服账号、群会话虚拟 recvId/user1Id（如「用户测试三」） */
+const shouldExcludeReadAccount = (reader) => {
+  const accountId = String(reader?.accountId ?? '').trim();
+  if (!accountId) return true;
+  const currentAccountId = String(userInfo.value?.accountId || '').trim();
+  if (accountId === currentAccountId) return true;
+  const recvId = getSessionRecvId();
+  return Boolean(recvId && accountId === recvId);
+};
+
+// 获取消息的已读人明细：优先 READ_MSG 累计的 readAccounts，兜底从 readList 推导 id 并补齐 readAccountName
+const getMessageReadAccounts = (msg) => {
+  const nameMap = buildReadNameMap(msg?.readList);
+  let accounts = [];
+  if (Array.isArray(msg?.readAccounts) && msg.readAccounts.length) {
+    accounts = msg.readAccounts.map(normalizeReaderEntry).filter((r) => r.accountId);
+  } else {
+    accounts = getMessageReadList(msg)
+      .map((id) => ({ accountId: String(id), accountName: nameMap.get(String(id)) || '' }));
+  }
+  return accounts
+    .map((reader) => ({
+      ...reader,
+      accountName: reader.accountName || nameMap.get(reader.accountId) || senderNameMap.value?.[reader.accountId] || '',
+    }))
+    .filter((reader) => !shouldExcludeReadAccount(reader));
+};
+
+const getReaderDisplayName = (reader) => {
+  const name = String(
+    reader?.accountName || senderNameMap.value?.[reader?.accountId] || ''
+  ).trim();
+  if (name) return name;
+  const accountId = String(reader?.accountId ?? '').trim();
+  return accountId ? `用户${accountId}` : '';
+};
+
+// 已读人头像：与群聊消息头像一致（绿色圆形 + 首字母）
+const getReaderAvatarLabel = (reader) => {
+  const name = getReaderDisplayName(reader);
+  if (!name || name.startsWith('用户')) {
+    const accountId = String(reader?.accountId || '').trim();
+    return accountId ? accountId.slice(0, 1).toUpperCase() : 'U';
+  }
+  return name.length <= 2 ? name : name.substring(0, 1).toUpperCase();
+};
+
+// 气泡左侧已读摘要（当前仅用于 meta，界面已隐藏姓名摘要）
+const getReadNamesText = (accounts, count) => {
+  const names = (accounts || []).map((r) => getReaderDisplayName(r)).filter((name) => name && !name.startsWith('用户'));
+  if (!names.length) return `${count}人已读`;
+  const shown = names.slice(0, 2).join('、');
+  if (count > 2) return `${shown} 等${count}人 已读`;
+  return `${shown} 已读`;
+};
 const getChatAudioKey = (msg) =>
   String(msg?.id || msg?.messageId || msg?.contextId || msg?.tempId || `${msg?.createTime || ''}:${msg?.content || ''}`);
 
@@ -1047,7 +1182,13 @@ const messageMetaMap = computed(() => {
   visibleMessages.value.forEach((msg) => {
     const selfMessage = isSelf(msg);
     const messageRead = isMessageRead(msg);
-    const statusText = msg?.sendFailed || msg?.sendPending
+    // 群聊“对方已读”回执：仅自己发送的群消息、无失败/发送中、存在已读人时展示
+    const readAccounts = selfMessage && isGroupChatActive.value && !msg?.sendFailed && !msg?.sendPending
+      ? getMessageReadAccounts(msg)
+      : [];
+    const showReadReceipt = readAccounts.length > 0;
+    const showAllReadStatus = showReadReceipt && isAllGroupMembersRead(readAccounts);
+    const statusText = msg?.sendFailed || msg?.sendPending || showReadReceipt
       ? ''
       : (selfMessage ? (messageRead ? '已读' : '发送') : '');
     const avatarTitle = getMsgAvatarTitle(msg);
@@ -1078,7 +1219,12 @@ const messageMetaMap = computed(() => {
       revokeName: selfMessage ? (userInfo.value?.name || '我') : (activeSession.value?.remark || avatarTitle || '对方'),
       showStatus: Boolean(statusText),
       statusText,
-      statusClass: messageRead ? 'is-read' : 'is-unread'
+      statusClass: messageRead ? 'is-read' : 'is-unread',
+      showReadReceipt,
+      showAllReadStatus,
+      readAccounts,
+      readCount: readAccounts.length,
+      readNamesText: showReadReceipt ? getReadNamesText(readAccounts, readAccounts.length) : ''
     });
   });
   return map;
@@ -1105,7 +1251,12 @@ const getMessageMeta = (msg) => messageMetaMap.value.get(msg) || {
   revokeName: '',
   showStatus: false,
   statusText: '',
-  statusClass: 'is-unread'
+  statusClass: 'is-unread',
+  showReadReceipt: false,
+  showAllReadStatus: false,
+  readAccounts: [],
+  readCount: 0,
+  readNamesText: ''
 };
 
 onMounted(() => {
@@ -1951,6 +2102,10 @@ onBeforeUnmount(() => {
   margin-left: 2px;
 }
 
+.im-main .message-container .message-wrapper .msg-content-box .msg-meta .group-all-read-status {
+  margin-left: 6px;
+}
+
 /* 底部输入区 */
 .im-main .chat-footer {
   background: #fff;
@@ -2311,6 +2466,47 @@ onBeforeUnmount(() => {
   to { transform: rotate(360deg); }
 }
 
+/* 群聊“对方已读”回执：气泡左侧的数量圆圈 + 已读人姓名 */
+.msg-read-receipt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 10px;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.read-count-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #c8cdd6;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  transition: background-color 0.15s ease;
+}
+
+.msg-read-receipt:hover .read-count-circle {
+  background: #a9b0bd;
+}
+
+.read-names {
+  font-size: 12px;
+  color: #8f959e;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .retry-popover {
   position: relative;
   background: #ffffff;
@@ -2409,5 +2605,59 @@ onBeforeUnmount(() => {
 .translate-popover .popover-content .preview-checkbox .el-checkbox__label {
   font-size: 13px;
   color: #666;
+}
+</style>
+
+<style>
+/* 群聊“对方已读”回执弹层（el-popover teleport 到 body，需全局样式） */
+.msg-read-receipt-popover.el-popover {
+  padding: 10px 4px 8px;
+}
+
+.msg-read-receipt-popover .read-receipt-panel-title {
+  padding: 0 12px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+  border-bottom: 1px solid #f0f1f4;
+  margin-bottom: 6px;
+}
+
+.msg-read-receipt-popover .read-receipt-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.msg-read-receipt-popover .read-receipt-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.msg-read-receipt-popover .reader-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.msg-read-receipt-popover .reader-avatar.is-customer {
+  background: #67c23a !important;
+}
+
+.msg-read-receipt-popover .reader-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #1f2329;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

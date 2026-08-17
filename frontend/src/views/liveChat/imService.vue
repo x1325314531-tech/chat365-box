@@ -173,6 +173,8 @@ const sendPendingConfirmAttempts = new Map();
 const processingIncomingMessageKeys = new Set();
 const readSessionTimers = new Map();
 const READ_SESSION_DEBOUNCE_MS = 800;
+// 群聊会话 ID -> 群标识（groupId），用于将 WS 消息定位到具体群聊
+const groupSessionKeyBySessionId = new Map();
 const failedSessionIds = ref(new Set());
 let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
 // 按插件记录已经见过的会话。首次加载只建立基线；后续新增会话自动开启文件上传权限。
@@ -652,6 +654,13 @@ const clearReadSessionTimers = () => {
   readSessionTimers.clear();
 };
 
+const clearReadSessionTimer = (sessionId) => {
+  const sid = String(sessionId || '');
+  const timer = readSessionTimers.get(sid);
+  if (timer) clearTimeout(timer);
+  readSessionTimers.delete(sid);
+};
+
 const contextMenuVisible = ref(false);
 const contextMenuPosition = reactive({ top: 0, left: 0 });
 const contextMenuMsg = ref(null);
@@ -736,10 +745,25 @@ const getSessionDisplayName = (session) => {
   return session.remark || session.user1Id;
 };
 
+// IndexedDB 不能直接保存 Vue reactive/proxy 对象，这里统一转成可结构化克隆的纯 JSON。
+const toIdbSafeJson = (value, fallback = null) => {
+  if (value == null) return fallback;
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch (error) {
+    return fallback;
+  }
+};
+
 const normalizeMessageForCache = (sessionId, msg) => {
   const sid = normalizeSessionId(sessionId);
   const idPart = msg.id != null ? `id:${msg.id}` : `temp:${msg.tempId || Date.now()}`;
   const sortTime = toSortTime(msg.createTime) || Date.now();
+  const safeReadList = toIdbSafeJson(msg.readList, null);
+  const safeReadAccounts = toIdbSafeJson(msg.readAccounts, null);
+  const safeReadCount = Number(
+    msg.readCount ?? (Array.isArray(safeReadAccounts) ? safeReadAccounts.length : 0)
+  ) || 0;
   return {
     key: `${sid}:${idPart}`,
     sessionId: sid,
@@ -754,7 +778,11 @@ const normalizeMessageForCache = (sessionId, msg) => {
     contextId: msg.contextId || null,
     messageStatus: msg.messageStatus || 0,
     sendFailed: msg.sendFailed || false,
-    sendPending: msg.sendPending || false
+    sendPending: msg.sendPending || false,
+    // 已读回执状态（READ_MSG 累计的已读人明细与数量，重启后可从缓存恢复）
+    readList: safeReadList,
+    readAccounts: safeReadAccounts,
+    readCount: safeReadCount
   };
 };
 
@@ -1183,7 +1211,15 @@ const getSessionRecvId = (msg) => {
 
 const normalizeReadList = (readList) => {
   if (Array.isArray(readList)) {
-    return readList.map((item) => String(item).trim()).filter(Boolean);
+    return readList
+      .map((item) => {
+        // 兼容对象条目（{accountId, accountName} 等），否则按字符串/数字处理
+        if (item && typeof item === 'object') {
+          return String(item.accountId ?? item.id ?? item.userId ?? item.readAccountId ?? '').trim();
+        }
+        return String(item).trim();
+      })
+      .filter(Boolean);
   }
   if (typeof readList === 'string') {
     return readList.split(',').map((item) => item.trim()).filter(Boolean);
@@ -1193,6 +1229,8 @@ const normalizeReadList = (readList) => {
 
 const markMessageRead = (msg) => {
   if (!msg) return;
+  // 群聊已读明细由 READ_MSG 维护，不使用 recvId 写入 readList（避免展示群虚拟账号如「用户测试三」）
+  if (isGroupChatActive.value) return;
   const recvId = String(msg.recvId || getSessionRecvId(msg) || '').trim();
   if (!recvId) return;
   if (!msg.recvId) msg.recvId = recvId;
@@ -1203,6 +1241,105 @@ const markMessageRead = (msg) => {
   }
 
   msg.readList = Array.isArray(msg.readList) ? readList : readList.join(',');
+};
+
+/** 规范化单个已读人条目为 { accountId, accountName }，兼容对象/纯 id 两种形态 */
+const normalizeReaderEntry = (item) => {
+  if (item && typeof item === 'object') {
+    const id = String(
+      item.accountId ?? item.id ?? item.userId ?? item.readAccountId ?? ''
+    ).trim();
+    const name = String(
+      item.accountName ?? item.name ?? item.nickname ?? item.userName ?? item.readAccountName ?? ''
+    ).trim();
+    return { accountId: id, accountName: name };
+  }
+  return { accountId: String(item ?? '').trim(), accountName: '' };
+};
+
+/**
+ * 记录“对方已读”（READ_MSG）：维护 msg.readAccounts 明细（去重）与 readCount，
+ * 并同步 readList 保证原有已读判断逻辑（isMessageRead 等）一致生效，同时落库 IndexedDB。
+ */
+/** 群聊已读列表需排除：当前客服账号、群会话虚拟 recvId/user1Id */
+const isExcludedReadAccount = (accountId) => {
+  const aid = String(accountId ?? '').trim();
+  if (!aid) return true;
+  if (aid === String(currentUserId.value ?? '')) return true;
+  const session = activeSession.value;
+  if (!session) return false;
+  const recvId = String(session.recvId ?? session.user1Id ?? '').trim();
+  return Boolean(recvId && aid === recvId);
+};
+
+const splitServiceIds = (raw) => {
+  if (raw == null || raw === '') return [];
+  if (Array.isArray(raw)) return raw.map((id) => String(id).trim()).filter(Boolean);
+  return String(raw).split(/[,，\s]+/).map((id) => id.trim()).filter(Boolean);
+};
+
+/** 群聊中应回执已读的成员（multipartServiceId 去掉当前账号与群虚拟账号） */
+const getGroupExpectedReaderIds = () => {
+  if (!isGroupChatActive.value) return [];
+  const currentIds = new Set([
+    String(currentUserId.value ?? ''),
+    String(userInfo.accountId ?? ''),
+    String(userInfo.id ?? ''),
+  ].filter(Boolean));
+  return splitServiceIds(activeSession.value?.multipartServiceId)
+    .filter((id) => !currentIds.has(id) && !isExcludedReadAccount(id));
+};
+
+/** 是否群聊全员已读（已读人覆盖全部应读成员） */
+const isAllGroupMembersRead = (readAccounts = []) => {
+  const expectedIds = getGroupExpectedReaderIds();
+  if (!expectedIds.length) return false;
+  const readIdSet = new Set(
+    (readAccounts || []).map((r) => String(r?.accountId ?? '')).filter(Boolean)
+  );
+  return expectedIds.every((id) => readIdSet.has(String(id)));
+};
+
+const appendMessageReader = (msg, accountId, accountName) => {
+  if (!msg) return;
+  const aid = String(accountId ?? '').trim();
+  if (!aid || isExcludedReadAccount(aid)) return;
+  const name = String(accountName ?? '').trim();
+
+  // 优先从 readList 补齐历史已读 id，保证 readAccounts 覆盖全部已读人
+  if (!Array.isArray(msg.readAccounts) || !msg.readAccounts.length) {
+    const listIds = normalizeReadList(msg.readList);
+    const objectEntries = (Array.isArray(msg.readList) ? msg.readList : []).filter(
+      (item) => item && typeof item === 'object'
+    );
+    const knownNames = new Map(
+      objectEntries.map((item) => {
+        const entry = normalizeReaderEntry(item);
+        return [entry.accountId, entry.accountName];
+      }).filter(([id]) => id)
+    );
+    msg.readAccounts = listIds
+      .filter((id) => id && !isExcludedReadAccount(id))
+      .map((id) => ({ accountId: id, accountName: knownNames.get(id) || '' }));
+  }
+
+  const existing = msg.readAccounts.find((r) => String(r?.accountId ?? '') === aid);
+  if (existing) {
+    if (name) existing.accountName = name;
+  } else {
+    msg.readAccounts.push({ accountId: aid, accountName: name });
+  }
+  msg.readAccounts = msg.readAccounts.filter((r) => !isExcludedReadAccount(r?.accountId));
+  msg.readCount = msg.readAccounts.length;
+
+  // 同步 readList，保留 readAccountName 便于缓存恢复与展示兜底
+  msg.readList = msg.readAccounts.map((r) => ({
+    readAccountId: r.accountId,
+    readAccountName: r.accountName || '',
+  }));
+
+  const sid = activeSession.value?.id != null ? String(activeSession.value.id) : '';
+  if (sid) idbUpsertMessage(sid, msg);
 };
 
 const needsSenderProfileLookup = (msg) => {
@@ -1294,6 +1431,137 @@ const getMsgAvatarTheme = (msg) => {
   return 'is-other';
 
 };
+
+const mergeReadReceiptFromCache = (cached, server) => {
+  const toAccounts = (list) =>
+    (Array.isArray(list) ? list : [])
+      .map(normalizeReaderEntry)
+      .filter((r) => r.accountId && !isExcludedReadAccount(r.accountId));
+
+  const cachedAccounts = toAccounts(cached?.readAccounts);
+  const serverAccounts = toAccounts(server?.readAccounts);
+  const cachedHasNames = cachedAccounts.some((r) => r.accountName);
+  const serverHasNames = serverAccounts.some((r) => r.accountName);
+
+  let accounts = [];
+  if (cachedAccounts.length && cachedHasNames) accounts = cachedAccounts;
+  else if (serverAccounts.length && serverHasNames) accounts = serverAccounts;
+  else if (cachedAccounts.length) accounts = cachedAccounts;
+  else if (serverAccounts.length) accounts = serverAccounts;
+  else {
+    const listIds = [
+      ...new Set([
+        ...normalizeReadList(cached?.readList),
+        ...normalizeReadList(server?.readList),
+      ]),
+    ].filter((id) => id && !isExcludedReadAccount(id));
+    const nameMap = buildReadNameMapFromList(cached?.readList, server?.readList);
+    accounts = listIds.map((id) => ({
+      accountId: id,
+      accountName: nameMap.get(id) || '',
+    }));
+  }
+
+  if (!accounts.length) {
+    return {
+      readList: cached?.readList ?? server?.readList ?? null,
+      readAccounts: null,
+      readCount: 0,
+    };
+  }
+
+  return {
+    readAccounts: accounts,
+    readCount: accounts.length,
+    readList: accounts.map((r) => ({
+      readAccountId: r.accountId,
+      readAccountName: r.accountName || '',
+    })),
+  };
+};
+
+const buildReadNameMapFromList = (...readLists) => {
+  const nameMap = new Map();
+  readLists.forEach((readList) => {
+    if (!Array.isArray(readList)) return;
+    readList.forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const entry = normalizeReaderEntry(item);
+      if (entry.accountId && entry.accountName) nameMap.set(entry.accountId, entry.accountName);
+    });
+  });
+  return nameMap;
+};
+
+const hydrateReadAccountNames = async (list) => {
+  if (!isGroupChatActive.value || !Array.isArray(list) || !list.length) return;
+
+  const missingIds = new Set();
+  list.forEach((msg) => {
+    if (!isSelf(msg)) return;
+    const accounts = Array.isArray(msg.readAccounts) ? msg.readAccounts : [];
+    if (accounts.length) {
+      accounts.forEach((r) => {
+        const id = String(r?.accountId ?? '').trim();
+        if (id && !String(r?.accountName ?? '').trim() && !senderNameMap.value[id]) {
+          missingIds.add(id);
+        }
+      });
+      return;
+    }
+    normalizeReadList(msg.readList).forEach((id) => {
+      if (id && !isExcludedReadAccount(id) && !senderNameMap.value[id]) {
+        missingIds.add(id);
+      }
+    });
+  });
+  if (!missingIds.size) return;
+
+  try {
+    const res = await getAccountProfilesByIds([...missingIds]);
+    const profiles = Array.isArray(res.data) ? res.data : (res.data?.records || []);
+    const nextMap = { ...senderNameMap.value };
+    profiles.forEach((p) => {
+      const id = String(p.accountId ?? p.id ?? '');
+      const name = pickProfileName(p);
+      if (id && name) nextMap[id] = name;
+    });
+    senderNameMap.value = nextMap;
+
+    list.forEach((msg) => {
+      if (!isSelf(msg)) return;
+      let updated = false;
+      if (Array.isArray(msg.readAccounts) && msg.readAccounts.length) {
+        msg.readAccounts.forEach((r) => {
+          const id = String(r?.accountId ?? '');
+          if (id && !String(r?.accountName ?? '').trim() && nextMap[id]) {
+            r.accountName = nextMap[id];
+            updated = true;
+          }
+        });
+      } else {
+        const ids = normalizeReadList(msg.readList).filter((id) => !isExcludedReadAccount(id));
+        if (ids.length) {
+          msg.readAccounts = ids.map((id) => ({
+            accountId: id,
+            accountName: nextMap[id] || '',
+          }));
+          msg.readCount = msg.readAccounts.length;
+          updated = true;
+        }
+      }
+      if (updated && Array.isArray(msg.readAccounts) && msg.readAccounts.length) {
+        msg.readList = msg.readAccounts.map((r) => ({
+          readAccountId: r.accountId,
+          readAccountName: r.accountName || '',
+        }));
+      }
+    });
+  } catch (e) {
+    console.warn('查询已读人资料失败', e);
+  }
+};
+
 const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
   const cachedMap = new Map();
   const cachedTranslatedMap = new Map();
@@ -1305,18 +1573,21 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
     }
   });
   const merged = (serverMessages || []).map(item => {
-    if (!isTextMessage(item)) return item;
     let cached = cachedMap.get(getMessageMergeKey(item));
     if (!cached && isSelf(item)) {
       const translatedKey = `${item.sendId || ''}:${item.content || ''}`;
       cached = cachedTranslatedMap.get(translatedKey);
     }
     if (!cached) return item;
-    return {
-      ...item,
-      content: cached.content || item.content,
-      translatedContent: cached.translatedContent || item.translatedContent || ''
-    };
+    const readReceipt = mergeReadReceiptFromCache(cached, item);
+    const base = isTextMessage(item)
+      ? {
+        ...item,
+        content: cached.content || item.content,
+        translatedContent: cached.translatedContent || item.translatedContent || '',
+      }
+      : { ...item };
+    return { ...base, ...readReceipt };
   });
   const isRepresentedByServer = (cached) =>
     merged.some((item) => {
@@ -1345,7 +1616,11 @@ const mapCachedMessageRow = (r) => ({
   contextId: r.contextId,
   messageStatus: r.messageStatus,
   sendFailed: r.sendFailed || false,
-  sendPending: r.sendPending || false
+  sendPending: r.sendPending || false,
+  // 已读回执状态（与 normalizeMessageForCache 对应）
+  readList: r.readList ?? null,
+  readAccounts: r.readAccounts || null,
+  readCount: r.readCount ?? 0
 });
 
 const isPinnedLocalMessage = (msg) => msg?.sendPending === true || msg?.sendFailed === true;
@@ -1787,6 +2062,13 @@ const loadSessions = async (params = {}) => {
   try {
     const res = await getLatestSessionList(params);
     const nextSessions = await Promise.all((res.data || []).map(normalizeLatestSession));
+    // 群聊会话：记录 会话ID -> 群标识，用于将 WS 消息定位到具体群聊
+    if (Number(params.fromType) === GROUP_CHAT_TYPE && params.fromId != null) {
+      const groupKey = String(params.fromId);
+      nextSessions.forEach((session) => {
+        if (session?.id != null) groupSessionKeyBySessionId.set(String(session.id), groupKey);
+      });
+    }
     const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
     await enableUploadForNewSessions(pluginKey, nextSessions);
     sessions.value = nextSessions;
@@ -2012,6 +2294,72 @@ const loadGroupChatList = async ({ selectFirst = false } = {}) => {
     groupChatLoading.value = false;
   }
 };
+
+// ========== 群聊消息已读/未读与列表更新 ==========
+/** 从 WS 报文中提取群标识（兼容最外层与内层 data 对象） */
+const getMessageGroupKey = (msgData) => {
+  const data = msgData?.data && typeof msgData.data === 'object' ? msgData.data : {};
+  return String(
+    msgData?.groupId ??
+    msgData?.group_id ??
+    msgData?.chatGroupId ??
+    data?.groupId ??
+    data?.group_id ??
+    data?.chatGroupId ??
+    ''
+  ).trim();
+};
+
+const findGroupChatItem = (groupKey) =>
+  groupChatList.value.find((item) =>
+    String(item.id) === groupKey || String(item.groupId) === groupKey
+  ) || null;
+
+/** 未选中群聊收到新消息：本地立即更新最后一条消息并置顶，未读红点 +1（自己发的消息不计未读） */
+const patchGroupByNewMessage = (groupKey, realMsg, selfMessage) => {
+  const target = findGroupChatItem(groupKey);
+  if (!target) return false;
+  const latestMessage = formatGroupLatestMessage(normalizeGroupLatestMessage(realMsg), realMsg.messageType);
+  const next = {
+    ...target,
+    latestMessage,
+    lastContent: latestMessage,
+    lastMessageContent: latestMessage,
+    lastMessageType: realMsg.messageType,
+    lastTime: realMsg.createTime,
+  };
+  if (!selfMessage) {
+    const nextUnread = Number(target.unreadCount ?? target.unread ?? 0) + 1;
+    next.unreadCount = nextUnread;
+    next.unread = nextUnread;
+  }
+  groupChatList.value = [
+    next,
+    ...groupChatList.value.filter((item) => item !== target),
+  ];
+  return true;
+};
+
+/**
+ * 选中群聊收到新消息：立即调用已读接口 /app/im/chat/read/${sessionId}
+ * → 刷新 /app/chat/group/myList 同步权威未读数 → 兜底清空该群未读红点。
+ */
+const handleActiveGroupMessageRead = async (sessionId, selfMessage, groupKey) => {
+  const sid = String(sessionId || '');
+  try {
+    if (sid && !selfMessage) {
+      await readSession(sid);
+    }
+  } catch (error) {
+    console.warn('[imService] 群聊已读接口调用失败:', error);
+  }
+  await loadGroupChatList();
+  const target = findGroupChatItem(groupKey);
+  if (target) {
+    target.unreadCount = 0;
+    target.unread = 0;
+  }
+};
 const handleSelectPlugin = async (item) => {
   activePluginId.value = item.id;
   fromType.value = item.fromType;
@@ -2020,6 +2368,26 @@ const handleSelectPlugin = async (item) => {
   const nextSessions = await loadSessions({ fromType: item.fromType || '1', fromId: fromId.value || 15 });
   if (nextSessions && nextSessions.length > 0) {
     await handleSelectSession(nextSessions[0]);
+    // 群聊：点击后调用已读接口消灭红点。
+    // 无需强制刷新 myList —— 已读接口成功后服务器未读数已归零，本地乐观 +1 的未读数直接清零即可，
+    // 下次刷新（切 Tab / 手动刷新）时与服务器保持一致。
+    if (isGroupChatActive.value) {
+      const groupKey = String(item.groupId || item.id || '');
+      const target = findGroupChatItem(groupKey);
+      if (target && Number(target.unreadCount ?? target.unread ?? 0) > 0) {
+        const session = nextSessions[0];
+        // handleSelectSession 中 session.user2Unread > 0 时已触发过已读接口，避免重复调用
+        if (Number(session?.user2Unread || 0) <= 0 && session?.id != null) {
+          try {
+            await readSession(session.id);
+          } catch (error) {
+            console.warn('[imService] 点击群聊后调用已读接口失败:', error);
+          }
+        }
+        target.unreadCount = 0;
+        target.unread = 0;
+      }
+    }
     return;
   }
   sessions.value = [];
@@ -2110,6 +2478,7 @@ const handleSelectSession = async (session) => {
     messages.value = trimMessagesForRender(cached);
     syncSessionFailedState(session.id, cached);
     resolveSenderNames(cached);
+    await hydrateReadAccountNames(messages.value);
     nextTick(scrollToBottom);
   }
 
@@ -2127,6 +2496,7 @@ const handleSelectSession = async (session) => {
   const orderedMessages = [...records].reverse();
   const mergedMessages = mergeServerMessagesWithCache(orderedMessages, cached);
   messages.value = trimMessagesForRender(await decorateMessagesForDisplay(mergedMessages));
+  await hydrateReadAccountNames(messages.value);
   syncSessionFailedState(session.id, messages.value);
   await idbReplaceSessionMessages(session && session.id, messages.value);
   nextTick(scrollToBottom);
@@ -2565,6 +2935,7 @@ const updateSidebarLastMsg = (content, type) => {
   currentGroup.lastContent = latestMessage;
   currentGroup.lastMessageContent = latestMessage;
   currentGroup.lastMessageType = type;
+  currentGroup.lastTime = new Date().toISOString();
 };
 
 const sendMsg = async (content, type = '0', options = {}) => {
@@ -2907,6 +3278,28 @@ const onWSMessage = async (msgData) => {
       }
       break;
 
+    case 'READ_MSG': {
+      // 对方已读回执：{ sessionId, readAccountId, readAccountName, readMsgId }
+      // readMsgId 对应已发送消息的 id/messageId/contextId；逐条事件累计出“谁已读”明细
+      const readData = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
+      const readMsgId = String(readData?.readMsgId ?? msgData?.readMsgId ?? '').trim();
+      const readAccountId = String(readData?.readAccountId ?? msgData?.readAccountId ?? '').trim();
+      const readAccountName = String(readData?.readAccountName ?? msgData?.readAccountName ?? '').trim();
+      if (!readMsgId || !readAccountId) break;
+      const targetMsg = messages.value.find((m) => {
+        const candidates = [m?.id, m?.messageId, m?.contextId]
+          .map((v) => (v === null || v === undefined ? '' : String(v)));
+        return candidates.includes(readMsgId);
+      });
+      if (targetMsg && isSelf(targetMsg)) {
+        if (readAccountName) {
+          senderNameMap.value = { ...senderNameMap.value, [readAccountId]: readAccountName };
+        }
+        appendMessageReader(targetMsg, readAccountId, readAccountName);
+      }
+      break;
+    }
+
     case 'REVOKE': {
       const sid = incomingSid || activeSid;
       // 兼容最外层与内层 data 对象的 contextId, id, messageId 提取进行精准撤回
@@ -2960,16 +3353,37 @@ const onWSMessage = async (msgData) => {
 
     case 'CHAT_MSG':
     default: {
-      if (action === 'CHAT_MSG' && isGroupChatActive.value) {
-        void loadGroupChatList();
-      }
+    
       // 3. 核心解包：针对普通新消息，若是含有内层 data 对象，自动解包获取真实的消息主体
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
-      
+
       const incomingPluginId = getMessagePluginId(msgData);
       const currentPluginMessage = isCurrentPluginMessage(incomingPluginId);
-      
+
+      // ── 群聊消息处理：定位所属群聊（报文 groupId 优先，其次按已加载的群会话 ID 映射） ──
+      const groupKey = getMessageGroupKey(msgData) ||
+        (incomingSid ? (groupSessionKeyBySessionId.get(incomingSid) || '') : '');
+      const isActiveGroupSessionMessage = isGroupChatActive.value &&
+        !!activeSid && incomingSid === activeSid;
+      if (groupKey && !isActiveGroupSessionMessage) {
+        // 未选中群聊收到新消息：本地立即更新最后一条消息并置顶，未读红点 +1
+        if (!patchGroupByNewMessage(groupKey, realMsg, selfMessage)) {
+          // 本地列表没有该群（例如列表尚未加载）：刷新群聊列表兜底
+          await loadGroupChatList();
+        }
+        break;
+      }
+      if (isActiveGroupSessionMessage) {
+        // 选中当前群聊会话收到消息：立即触发已读接口 → 刷新 myList → 清空该群未读红点
+        clearReadSessionTimer(incomingSid);
+        void handleActiveGroupMessageRead(
+          incomingSid,
+          selfMessage,
+          groupKey || activeGroupId.value || activePluginId.value
+        );
+      }
+
       const sessionPatch = {
         lastContent: realMsg.content,
         lastTime: realMsg.createTime,
@@ -3087,7 +3501,10 @@ const onWSMessage = async (msgData) => {
             await resolveSenderNames([displayMsg]);
             await idbUpsertMessage(incomingSid, displayMsg);
             nextTick(scrollToBottom);
-            scheduleReadSession(incomingSid);
+            // 群聊模式已读在分支顶部立即触发（handleActiveGroupMessageRead），此处仅插件会话走防抖
+            if (!isGroupChatActive.value) {
+              scheduleReadSession(incomingSid);
+            }
           }
         }
         } finally {
@@ -3456,6 +3873,7 @@ const imContext = {
     isEditingPreview, uploadingImage, messageText, translatingInput,
     isGroupChatActive,
     imageTranslationMap,
+    senderNameMap,
     failedSessionIds,
     wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
     remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers,
@@ -3466,7 +3884,7 @@ const imContext = {
     handlenfileSwitch, handlenfileSwitchRefresh, handleTranslateToggle,
     saveTranslateConfig, handleAccept, handleSelectSession, handleScroll,
     handleContextMenu, isSelf, getMsgAvatarTheme, getMsgAvatarTitle,
-    getMsgAvatarLabel, formatMsgTime, handlePreviewDblClick, sendFromPreview,
+    getMsgAvatarLabel, formatMsgTime, isAllGroupMembersRead, handlePreviewDblClick, sendFromPreview,
     handleUploadStart, handleUploadSuccess, handleUploadError,
     handleMessageInputChange, sendTextMessage, handleRevoke,
     handleConfirmTranslateSetting, submitRemark,

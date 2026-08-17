@@ -306,32 +306,82 @@ const activeIndex = computed({
     emit('select-type', val);
   },
 });
+// 会话最新消息签名：仅当签名变化（收到新消息）时才允许群聊置顶，
+// 避免覆盖用户手动拖拽的顺序。
+const getLatestMessageSignature = (item = {}) => {
+  const nested = item.lastMessage && typeof item.lastMessage === 'object' ? item.lastMessage : {};
+  const raw = item.lastContent ?? item.lastMessageContent ?? item.lastMsgContent ??
+    item.last_message_content ?? item.latestContent ?? item.latestMessage ?? item.latestMsg ??
+    item.lastMsg ?? item.lastMessage ?? item.last_message ?? item.lastChatMessage ??
+    item.newMessage ?? item.messageContent ?? item.preview ?? item.summary ??
+    item.content ?? item.message ?? item.msg ?? nested.content ?? '';
+  const text = raw != null && typeof raw === 'object' ? JSON.stringify(raw) : String(raw ?? '').trim();
+  const type = item.lastMessageType ?? item.messageType ?? item.msgType ?? item.last_msg_type ??
+    item.latestMessageType ?? nested.messageType ?? nested.msgType ?? '';
+  const time = item.lastTime ?? item.last_time ?? item.updateTime ?? '';
+  return `${text}|${type}|${time}`;
+};
+const latestMessageSignatureMap = new Map();
+
 watch(
   () => props.plugins,
   (newVal) => {
-    // 保留本地拖拽顺序，同时同步未读数、在线状态等实时字段。
+    // 保留本地拖拽顺序，同时同步未读数、在线状态等实时字段；
+    // 群聊收到新消息（最新消息签名变化）时自动置顶。
     if (sortedPlugins.length === 0) {
-      sortedPlugins.splice(0, sortedPlugins.length, ...newVal.map((p) => ({ ...p })));
+      sortedPlugins.splice(0, sortedPlugins.length, ...newVal.map((p) => {
+        const copy = { ...p };
+        latestMessageSignatureMap.set(String(p.id), getLatestMessageSignature(p));
+        return copy;
+      }));
       return;
     }
 
     const pluginMap = new Map(newVal.map((plugin) => [String(plugin.id), plugin]));
 
+    // 第一遍：删除已不存在的项
     for (let index = sortedPlugins.length - 1; index >= 0; index -= 1) {
       const current = sortedPlugins[index];
-      const latest = pluginMap.get(String(current.id));
-      if (!latest) {
+      if (!pluginMap.has(String(current.id))) {
         sortedPlugins.splice(index, 1);
-        continue;
+        latestMessageSignatureMap.delete(String(current.id));
       }
-      Object.assign(current, latest);
-      pluginMap.delete(String(current.id));
     }
 
+    // 第二遍：同步字段，并收集收到新消息的群聊
+    const bumpedItems = [];
+    sortedPlugins.forEach((current) => {
+      const latest = pluginMap.get(String(current.id));
+      if (!latest) return;
+      const signature = getLatestMessageSignature(latest);
+      const previous = latestMessageSignatureMap.get(String(latest.id));
+      const isGroupChat = Number(latest?.fromType ?? latest?.from_type) === 2 ||
+        latest?.groupId != null || latest?.group_id != null || latest?.chatGroupId != null ||
+        latest?.platform === 'Group Chat';
+      const hasNewMessage = previous != null && previous !== signature;
+      Object.assign(current, latest);
+      latestMessageSignatureMap.set(String(latest.id), signature);
+      if (hasNewMessage && isGroupChat && sortedPlugins.indexOf(current) > 0) {
+        bumpedItems.push(current);
+      }
+    });
+
+    // 第三遍：将收到新消息的群聊置顶（保持相对顺序）
+    bumpedItems.forEach((item) => {
+      const index = sortedPlugins.indexOf(item);
+      if (index > 0) {
+        sortedPlugins.splice(index, 1);
+        sortedPlugins.unshift(item);
+      }
+    });
+
+    // 追加新出现的项
     newVal.forEach((plugin) => {
-      if (pluginMap.has(String(plugin.id))) {
-        sortedPlugins.push({ ...plugin });
-        pluginMap.delete(String(plugin.id));
+      const key = String(plugin.id);
+      if (pluginMap.has(key) && !sortedPlugins.some((item) => String(item.id) === key)) {
+        const copy = { ...plugin };
+        sortedPlugins.push(copy);
+        latestMessageSignatureMap.set(key, getLatestMessageSignature(plugin));
       }
     });
   },
