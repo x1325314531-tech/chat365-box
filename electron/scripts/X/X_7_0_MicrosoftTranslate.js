@@ -1,0 +1,143 @@
+/**
+ * X 帖子翻译 Provider：microsoft（主进程 IPC）/ system（本系统接口）。
+ * 手动重试：先微软，失败再系统 Google 译中文。
+ */
+(() => {
+  if (window.__chat365_x_post_translate_provider__) return;
+
+  const PROVIDER_MICROSOFT = 'microsoft';
+  const PROVIDER_SYSTEM = 'system';
+  const FALLBACK_TARGET_LANG = 'zh';
+  const FALLBACK_TRANSLATE_PLATFORM = 'Google';
+
+  const translateOneByMicrosoft = async (ctx, content, toLang) => {
+    const text = String(content || '').trim();
+    if (!text) return '';
+    const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.microsoftTranslateBatch', {
+      texts: [text],
+      toLang,
+    });
+    if (!res?.success) {
+      throw new Error(res?.msg || 'Microsoft 翻译失败');
+    }
+    const translations = res?.data?.translations;
+    if (!Array.isArray(translations)) {
+      throw new Error('Microsoft 翻译响应格式异常');
+    }
+    return String(translations[0] || '').trim();
+  };
+
+  const translateOneBySystemGoogleZh = async (ctx, content) => {
+    const text = String(content || '').trim();
+    if (!text) return '';
+    try {
+      const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.normalTranslate', {
+        content: text,
+        scene: 'receive',
+        toLang: FALLBACK_TARGET_LANG,
+        translatePlatform: FALLBACK_TRANSLATE_PLATFORM,
+      });
+      if (!res?.success) return '';
+      return String(res?.data?.translatedContent || '').trim();
+    } catch (_) {
+      return '';
+    }
+  };
+
+  const createSystemProvider = (ctx) => ({
+    name: PROVIDER_SYSTEM,
+    translateBatch: async (texts) => {
+      const list = Array.isArray(texts) ? texts : [];
+      const results = [];
+      for (const text of list) {
+        results.push(await translateOneBySystemGoogleZh(ctx, text));
+      }
+      return results;
+    },
+  });
+
+  const createMicrosoftProvider = (ctx) => ({
+    name: PROVIDER_MICROSOFT,
+    translateBatch: async (texts, { toLang } = {}) => {
+      const list = (Array.isArray(texts) ? texts : [])
+        .map((text) => String(text || ''))
+        .filter((text) => text.trim());
+      if (!list.length) return [];
+
+      const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.microsoftTranslateBatch', {
+        texts: list,
+        toLang,
+      });
+      if (!res?.success) {
+        throw new Error(res?.msg || 'Microsoft 翻译失败');
+      }
+
+      const translations = res?.data?.translations;
+      if (!Array.isArray(translations)) {
+        throw new Error('Microsoft 翻译响应格式异常');
+      }
+      return translations.map((item) => String(item || '').trim());
+    },
+  });
+
+  const registry = (window.__chat365_x_post_translate_provider__ = {
+    PROVIDER_MICROSOFT,
+    PROVIDER_SYSTEM,
+    FALLBACK_TARGET_LANG,
+    FALLBACK_TRANSLATE_PLATFORM,
+    currentProvider: PROVIDER_MICROSOFT,
+    providers: {},
+    ctx: null,
+    bindContext(ctx) {
+      this.ctx = ctx;
+      this.providers[PROVIDER_MICROSOFT] = createMicrosoftProvider(ctx);
+      this.providers[PROVIDER_SYSTEM] = createSystemProvider(ctx);
+    },
+    setProvider(name) {
+      const next = String(name || '').trim().toLowerCase();
+      if (!this.providers[next]) return false;
+      this.currentProvider = next;
+      return true;
+    },
+    getProviderName() {
+      return this.currentProvider || PROVIDER_MICROSOFT;
+    },
+    async translateBatch(texts, options = {}) {
+      const provider = this.providers[this.getProviderName()] || this.providers[PROVIDER_MICROSOFT];
+      if (!provider?.translateBatch) {
+        throw new Error('帖子翻译 Provider 未就绪');
+      }
+      return provider.translateBatch(texts, options);
+    },
+    /** 手动重试：先微软，失败再系统 Google 统一译中文 */
+    async retryTranslateOne(content, { toLang } = {}) {
+      const ctx = this.ctx;
+      if (!ctx) throw new Error('帖子翻译 Provider 未就绪');
+
+      let lastError = '';
+      try {
+        const translated = await translateOneByMicrosoft(ctx, content, toLang);
+        if (translated) {
+          return { success: true, translated, provider: PROVIDER_MICROSOFT };
+        }
+        lastError = 'Microsoft 翻译结果为空';
+      } catch (error) {
+        lastError = String(error?.message || 'Microsoft 翻译失败').trim();
+      }
+
+      const fallbackTranslated = await translateOneBySystemGoogleZh(ctx, content);
+      if (fallbackTranslated) {
+        return { success: true, translated: fallbackTranslated, provider: PROVIDER_SYSTEM };
+      }
+
+      return {
+        success: false,
+        translated: '',
+        msg: lastError ? `${lastError}；系统 Google 翻译也失败` : '微软与系统 Google 翻译均失败',
+      };
+    },
+  });
+
+  const ctx = window.__chat365_x_ctx;
+  if (ctx) registry.bindContext(ctx);
+})();
