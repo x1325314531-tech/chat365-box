@@ -69,6 +69,7 @@
     ctx.showTypeSelector?.();
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
+    ctx.setupPostTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupScriptGuideAutoReply?.();
     ctx.setupXProfileSync?.();
@@ -88,6 +89,8 @@
       ctx.emitXUrlToShell?.();
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
+      ctx.setupPostTranslationUi?.();
+      ctx.renderXPostTranslations?.().catch?.(() => {});
       ctx.syncXProfileStatus?.();
     }, 500);
   });

@@ -7,6 +7,7 @@ const { app, BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
 const { translateText, translateImage: translateImageMedia, translateVoice: translateVoiceMedia } = require('../remote/media');
+const microsoftEdgeTranslate = require('../remote/microsoftEdgeTranslate');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const {
   getDefaultConfigTranslate,
@@ -168,8 +169,14 @@ class TranslateWorkCtrController {
     const sourcePreview = buildSourceTextPreview(sourceNorm);
     if (scene === 'receive') {
       const receive = config?.receiveSettings || {};
-      const fromLang = this._normalizeLangCode(receive.rec_LanguageSource, 'auto');
-      const toLang = this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
+      const fromLang =
+        args.fromLang != null && String(args.fromLang).trim() !== ''
+          ? this._normalizeLangCode(args.fromLang, 'auto')
+          : this._normalizeLangCode(receive.rec_LanguageSource, 'auto');
+      const toLang =
+        args.toLang != null && String(args.toLang).trim() !== ''
+          ? this._normalizeLangCode(args.toLang, 'zh')
+          : this._normalizeLangCode(receive.rec_LanguageTarget, 'zh');
       if (!sourceNorm) return { success: false, msg: 'content 为空' };
       const translateMsgCacheKey = buildReceiveCacheKey(sourceNorm, toLang);
       const now = Date.now();
@@ -188,7 +195,7 @@ class TranslateWorkCtrController {
       let translatePromise = receiveTranslateInFlightMap.get(translateMsgCacheKey);
       if (!translatePromise) {
         translatePromise = (async () => {
-          const result = await translateText(content.trim(), fromLang, toLang);
+          const result = await translateText(content.trim(), fromLang, toLang, args.translatePlatform);
           if (!result?.success) throw new Error(result?.msg || 'translate failed');
           const rawTranslated = typeof result.data === 'string' ? result.data : (result.data?.translatedContent || result.data?.translation || result.data?.text || '');
           const translatedText = String(rawTranslated || '').trim();
@@ -456,6 +463,29 @@ class TranslateWorkCtrController {
       Log.warn('[translateWorkCtr.saveReceiveTranslateCache] failed:', error?.message || error);
       return { success: false, msg: error?.message || String(error) };
     }
+  }
+
+  /**
+   * X 帖子批量翻译：走 Microsoft Edge 翻译接口（主进程请求，规避页面 CORS）。
+   * @param {{ texts?: string[], toLang?: string }} args
+   */
+  async microsoftTranslateBatch(args = {}) {
+    const texts = Array.isArray(args.texts) ? args.texts : [];
+    const toLang = args.toLang != null ? String(args.toLang).trim() : 'zh';
+    if (!texts.length) {
+      return { success: true, data: { translations: [] } };
+    }
+    const result = await microsoftEdgeTranslate.translateBatch(texts, { toLang });
+    if (!result?.success) {
+      return { success: false, msg: result?.msg || 'Microsoft 翻译失败' };
+    }
+    return {
+      success: true,
+      data: {
+        translations: Array.isArray(result.data) ? result.data : [],
+        toLang: microsoftEdgeTranslate.mapToMicrosoftLang(toLang),
+      },
+    };
   }
 
   async echo(args = {}) {
