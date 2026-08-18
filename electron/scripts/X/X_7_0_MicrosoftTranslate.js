@@ -9,21 +9,57 @@
   const PROVIDER_SYSTEM = 'system';
   const FALLBACK_TARGET_LANG = 'zh';
   const FALLBACK_TRANSLATE_PLATFORM = 'Google';
+  const REMOTE_TRANSLATE_BY_MICROSOFT_EDGE = 1;
+  const REMOTE_TRANSLATE_BY_GOOGLE_CHROME = 2;
+  const REMOTE_TRANSLATE_BY_MICROSOFT_OR_GOOGLE = 3;
+  const REMOTE_TRANSLATE_CHANNEL = REMOTE_TRANSLATE_BY_MICROSOFT_OR_GOOGLE;
+
+  const REMOTE_TRANSLATE_METHODS = {
+    [REMOTE_TRANSLATE_BY_MICROSOFT_EDGE]: 'controller.translateWorkCtr.translateBatchByMicrosoftEdge',
+    [REMOTE_TRANSLATE_BY_GOOGLE_CHROME]: 'controller.translateWorkCtr.translateBatchByGoogleChrome',
+    [REMOTE_TRANSLATE_BY_MICROSOFT_OR_GOOGLE]: 'controller.translateWorkCtr.translateBatchByMicrosoftOrGoogle',
+  };
+  const REMOTE_TRANSLATE_NAMES = {
+    [REMOTE_TRANSLATE_BY_MICROSOFT_EDGE]: 'Microsoft Edge',
+    [REMOTE_TRANSLATE_BY_GOOGLE_CHROME]: 'Google Chrome',
+    [REMOTE_TRANSLATE_BY_MICROSOFT_OR_GOOGLE]: 'Microsoft or Google',
+  };
+
+  const getRemoteTranslateMethod = () => (
+    REMOTE_TRANSLATE_METHODS[REMOTE_TRANSLATE_CHANNEL]
+    || REMOTE_TRANSLATE_METHODS[REMOTE_TRANSLATE_BY_MICROSOFT_EDGE]
+  );
+
+  const getRemoteTranslateProviderName = () => (
+    REMOTE_TRANSLATE_NAMES[REMOTE_TRANSLATE_CHANNEL]
+    || REMOTE_TRANSLATE_NAMES[REMOTE_TRANSLATE_BY_MICROSOFT_EDGE]
+  );
+
+  const invokeRemoteTranslateBatch = async (ctx, texts, { toLang } = {}) => {
+    const list = (Array.isArray(texts) ? texts : [])
+      .map((text) => String(text || ''))
+      .filter((text) => text.trim());
+    if (!list.length) return [];
+
+    const res = await ctx.invokeWithPlatform(getRemoteTranslateMethod(), {
+      texts: list,
+      toLang,
+    });
+    if (!res?.success) {
+      throw new Error(res?.msg || `${getRemoteTranslateProviderName()} 翻译失败`);
+    }
+
+    const translations = res?.data?.translations;
+    if (!Array.isArray(translations)) {
+      throw new Error(`${getRemoteTranslateProviderName()} 翻译响应格式异常`);
+    }
+    return translations.map((item) => String(item || '').trim());
+  };
 
   const translateOneByMicrosoft = async (ctx, content, toLang) => {
     const text = String(content || '').trim();
     if (!text) return '';
-    const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.microsoftTranslateBatch', {
-      texts: [text],
-      toLang,
-    });
-    if (!res?.success) {
-      throw new Error(res?.msg || 'Microsoft 翻译失败');
-    }
-    const translations = res?.data?.translations;
-    if (!Array.isArray(translations)) {
-      throw new Error('Microsoft 翻译响应格式异常');
-    }
+    const translations = await invokeRemoteTranslateBatch(ctx, [text], { toLang });
     return String(translations[0] || '').trim();
   };
 
@@ -59,24 +95,7 @@
   const createMicrosoftProvider = (ctx) => ({
     name: PROVIDER_MICROSOFT,
     translateBatch: async (texts, { toLang } = {}) => {
-      const list = (Array.isArray(texts) ? texts : [])
-        .map((text) => String(text || ''))
-        .filter((text) => text.trim());
-      if (!list.length) return [];
-
-      const res = await ctx.invokeWithPlatform('controller.translateWorkCtr.microsoftTranslateBatch', {
-        texts: list,
-        toLang,
-      });
-      if (!res?.success) {
-        throw new Error(res?.msg || 'Microsoft 翻译失败');
-      }
-
-      const translations = res?.data?.translations;
-      if (!Array.isArray(translations)) {
-        throw new Error('Microsoft 翻译响应格式异常');
-      }
-      return translations.map((item) => String(item || '').trim());
+      return invokeRemoteTranslateBatch(ctx, texts, { toLang });
     },
   });
 

@@ -1,7 +1,10 @@
 'use strict';
 
 const path = require('path');
+const dayjs = require('dayjs');
 const { app: electronApp } = require('electron');
+
+const formatLogDayKey = () => dayjs().format('YYYYMMDD');
 
 /**
  * 默认配置（V4 loader 传入 appInfo，含 baseDir）
@@ -59,6 +62,19 @@ module.exports = (appInfo) => {
     coreLogName: 'ee-core.log',
     errorLogName: 'ee-error.log'
   }
+
+  config.customLogger = {
+    microsoftTranslateLogger: {
+      file: `translate-microsoft-${formatLogDayKey()}.log`,
+      level: 'INFO',
+      consoleLevel: 'NONE',
+    },
+    googleTranslateLogger: {
+      file: `translate-google-${formatLogDayKey()}.log`,
+      level: 'INFO',
+      consoleLevel: 'NONE',
+    },
+  };
 
   /**
    * V4 远程模式配置

@@ -7,7 +7,8 @@ const { app, BrowserWindow } = require('electron');
 const { agentChat, agentChatTranslate } = require('../remote/ai');
 const { logger: Log } = require('ee-core/log');
 const { translateText, translateImage: translateImageMedia, translateVoice: translateVoiceMedia } = require('../remote/media');
-const microsoftEdgeTranslate = require('../remote/microsoftEdgeTranslate');
+const translateByMicrosoftEdge = require('../remote/translateByMicrosoftEdge');
+const translateByGoogleChrome = require('../remote/translateByGoogleChrome');
 const { getConfigJsonStorage } = require('../lib/config-json-storage');
 const {
   getDefaultConfigTranslate,
@@ -469,13 +470,13 @@ class TranslateWorkCtrController {
    * X 帖子批量翻译：走 Microsoft Edge 翻译接口（主进程请求，规避页面 CORS）。
    * @param {{ texts?: string[], toLang?: string }} args
    */
-  async microsoftTranslateBatch(args = {}) {
+  async translateBatchByMicrosoftEdge(args = {}) {
     const texts = Array.isArray(args.texts) ? args.texts : [];
     const toLang = args.toLang != null ? String(args.toLang).trim() : 'zh';
     if (!texts.length) {
       return { success: true, data: { translations: [] } };
     }
-    const result = await microsoftEdgeTranslate.translateBatch(texts, { toLang });
+    const result = await translateByMicrosoftEdge.translateBatch(texts, { toLang });
     if (!result?.success) {
       return { success: false, msg: result?.msg || 'Microsoft 翻译失败' };
     }
@@ -483,9 +484,47 @@ class TranslateWorkCtrController {
       success: true,
       data: {
         translations: Array.isArray(result.data) ? result.data : [],
-        toLang: microsoftEdgeTranslate.mapToMicrosoftLang(toLang),
+        toLang: translateByMicrosoftEdge.mapToMicrosoftLang(toLang),
       },
     };
+  }
+
+  /**
+   * 批量翻译：走 Google Chrome translateHtml 接口（主进程请求，规避页面 CORS）。
+   * @param {{ texts?: string[], fromLang?: string, toLang?: string }} args
+   */
+  async translateBatchByGoogleChrome(args = {}) {
+    const texts = Array.isArray(args.texts) ? args.texts : [];
+    const fromLang = args.fromLang != null ? String(args.fromLang).trim() : '';
+    const toLang = args.toLang != null ? String(args.toLang).trim() : 'zh';
+    if (!texts.length) {
+      return { success: true, data: { translations: [] } };
+    }
+    const result = await translateByGoogleChrome.translateBatch(texts, { fromLang, toLang });
+    if (!result?.success) {
+      return { success: false, msg: result?.msg || 'Google 翻译失败' };
+    }
+    return {
+      success: true,
+      data: {
+        translations: Array.isArray(result.data) ? result.data : [],
+        toLang: translateByGoogleChrome.mapToGoogleLang(toLang),
+      },
+    };
+  }
+
+  /**
+   * 批量翻译：先 Microsoft Edge，失败再 Google Chrome。
+   * @param {{ texts?: string[], fromLang?: string, toLang?: string }} args
+   */
+  async translateBatchByMicrosoftOrGoogle(args = {}) {
+    try {
+      const microsoftResult = await this.translateBatchByMicrosoftEdge(args);
+      if (microsoftResult?.success) return microsoftResult;
+    } catch (_) {
+      // Microsoft 异常时改走 Google
+    }
+    return this.translateBatchByGoogleChrome(args);
   }
 
   async echo(args = {}) {
