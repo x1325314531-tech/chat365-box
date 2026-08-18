@@ -3,7 +3,9 @@
     <template v-if="activeSession">
       <div class="chat-header">
         <div class="header-user">
-          <span class="title">正在与 {{activeSession.remark ? activeSession.remark:activeSession.user1Id }} 对话</span>
+          <span class="title" v-if="isGroupChatActive"> {{activeSession.remark ? activeSession.remark:activeSession.user1Id }}</span>
+          <span class="title" v-else>正在与 {{activeSession.remark ? activeSession.remark:activeSession.user1Id }} 对话</span>
+          <!-- 插件 -->
           <span v-if="!isGroupChatActive && (visitorServiceStatus === 'disconnected' || !activeSession.online)" class="sub-title offline">已离线</span>
           <span v-else-if="!isGroupChatActive && activeSession.user2Id" class="sub-title">已接线</span>
           <span v-else-if="!isGroupChatActive" class="sub-title wait">等待接线...</span>
@@ -126,6 +128,10 @@
             <span>{{ msg.content }}</span>
           </div>
 
+          <div v-else-if="isGroupChatActive && msg.messageStatus == 2" class="msg-system-text">
+            <span>{{ formatMsgTime(msg.createTime) }} ({{ getMessageMeta(msg).revokeName }} 已撤回)</span>
+          </div>
+
           <template v-else>
             <div class="msg-avatar" :class="getMessageMeta(msg).avatarTheme" :title="getMessageMeta(msg).avatarTitle">{{ getMessageMeta(msg).avatarLabel }}</div>
             <div class="msg-content-box">
@@ -160,16 +166,47 @@
                     </div>
                   </template>
                   <div class="read-receipt-panel">
-                    <div class="read-receipt-panel-title">已读 {{ getMessageMeta(msg).readCount }} 人</div>
-                    <div class="read-receipt-list">
+                    <div class="read-receipt-tabs">
                       <div
-                        v-for="reader in getMessageMeta(msg).readAccounts"
-                        :key="reader.accountId"
-                        class="read-receipt-item"
+                        class="receipt-tab-item"
+                        :class="{ 'is-active': getReceiptTab(getMessageMeta(msg).key) === 'read' }"
+                        @click="setReceiptTab(getMessageMeta(msg).key, 'read')"
                       >
-                        <span class="reader-avatar is-customer">{{ getReaderAvatarLabel(reader) }}</span>
-                        <span class="reader-name" :title="getReaderDisplayName(reader)">{{ getReaderDisplayName(reader) }}</span>
+                        <span class="tab-count">{{ getMessageMeta(msg).readCount }}</span>
+                        <span class="tab-label">已读</span>
                       </div>
+                      <div
+                        class="receipt-tab-item"
+                        :class="{ 'is-active': getReceiptTab(getMessageMeta(msg).key) === 'unread' }"
+                        @click="setReceiptTab(getMessageMeta(msg).key, 'unread')"
+                      >
+                        <span class="tab-count">{{ getMessageMeta(msg).unreadCount }}</span>
+                        <span class="tab-label">未读</span>
+                      </div>
+                    </div>
+                    <div class="read-receipt-list">
+                      <template v-if="getReceiptTab(getMessageMeta(msg).key) === 'read'">
+                        <div
+                          v-for="reader in getMessageMeta(msg).readAccounts"
+                          :key="reader.accountId"
+                          class="read-receipt-item"
+                        >
+                          <span class="reader-avatar is-customer">{{ getReaderAvatarLabel(reader) }}</span>
+                          <span class="reader-name" :title="getReaderDisplayName(reader)">{{ getReaderDisplayName(reader) }}</span>
+                        </div>
+                        <div v-if="!getMessageMeta(msg).readAccounts.length" class="empty-receipt-hint">暂无已读人员</div>
+                      </template>
+                      <template v-else>
+                        <div
+                          v-for="reader in getMessageMeta(msg).unreadAccounts"
+                          :key="reader.accountId"
+                          class="read-receipt-item"
+                        >
+                          <span class="reader-avatar is-customer">{{ getReaderAvatarLabel(reader) }}</span>
+                          <span class="reader-name" :title="getReaderDisplayName(reader)">{{ getReaderDisplayName(reader) }}</span>
+                        </div>
+                        <div v-if="!getMessageMeta(msg).unreadAccounts.length" class="empty-receipt-hint">所有人已读</div>
+                      </template>
                     </div>
                   </div>
                 </el-popover>
@@ -926,6 +963,33 @@ const getMessageReadAccounts = (msg) => {
     }))
     .filter((reader) => !shouldExcludeReadAccount(reader));
 };
+const activeReceiptTabMap = ref({});
+const getReceiptTab = (msgKey) => activeReceiptTabMap.value[msgKey] || 'read';
+const setReceiptTab = (msgKey, tab) => {
+  activeReceiptTabMap.value = { ...activeReceiptTabMap.value, [msgKey]: tab };
+};
+
+// 获取群聊消息未读人明细（预期应读全员排除已读人）
+const getMessageUnreadAccounts = (msg, readAccounts = []) => {
+  if (!isGroupChatActive.value) return [];
+  const currentIds = new Set([
+    String(userInfo.value?.accountId || ''),
+    String(userInfo.value?.id || ''),
+  ].filter(Boolean));
+  const rawService = activeSession.value?.multipartServiceId;
+  let allIds = [];
+  if (Array.isArray(rawService)) {
+    allIds = rawService.map((id) => String(id).trim()).filter(Boolean);
+  } else if (rawService != null && rawService !== '') {
+    allIds = String(rawService).split(/[,，\s]+/).map((id) => id.trim()).filter(Boolean);
+  }
+  const readIdSet = new Set((readAccounts || []).map((r) => String(r?.accountId ?? '')).filter(Boolean));
+  const unreadIds = allIds.filter((id) => !currentIds.has(id) && !readIdSet.has(id) && !shouldExcludeReadAccount({ accountId: id }));
+  return unreadIds.map((id) => ({
+    accountId: id,
+    accountName: senderNameMap.value?.[id] || '',
+  }));
+};
 
 const getReaderDisplayName = (reader) => {
   const name = String(
@@ -1189,6 +1253,9 @@ const messageMetaMap = computed(() => {
     const readAccounts = selfMessage && isGroupChatActive.value && !msg?.sendFailed && !msg?.sendPending
       ? getMessageReadAccounts(msg)
       : [];
+    const unreadAccounts = selfMessage && isGroupChatActive.value && !msg?.sendFailed && !msg?.sendPending
+      ? getMessageUnreadAccounts(msg, readAccounts)
+      : [];
     const showReadReceipt = readAccounts.length > 0;
     const showAllReadStatus = showReadReceipt && isAllGroupMembersRead(readAccounts);
     const statusText = msg?.sendFailed || msg?.sendPending || showReadReceipt
@@ -1219,7 +1286,9 @@ const messageMetaMap = computed(() => {
       fileName: fileNameParts.displayBaseName,
       fileExtName: fileNameParts.ext,
       fileFullName: fileNameParts.fullName,
-      revokeName: selfMessage ? (userInfo.value?.name || '我') : (activeSession.value?.remark || avatarTitle || '对方'),
+      revokeName: selfMessage
+        ? (userInfo.value?.name || userInfo.value?.nickname || '我')
+        : (senderNameMap.value?.[String(msg?.sendId || '')] || msg?.sendName || msg?.accountName || (!isGroupChatActive.value ? activeSession.value?.remark : '') || (avatarTitle !== 'U' && avatarTitle !== 'ME' ? avatarTitle : '') || '对方'),
       showStatus: Boolean(statusText),
       statusText,
       statusClass: messageRead ? 'is-read' : 'is-unread',
@@ -1227,6 +1296,8 @@ const messageMetaMap = computed(() => {
       showAllReadStatus,
       readAccounts,
       readCount: readAccounts.length,
+      unreadAccounts,
+      unreadCount: unreadAccounts.length,
       readNamesText: showReadReceipt ? getReadNamesText(readAccounts, readAccounts.length) : ''
     });
   });
@@ -1544,8 +1615,8 @@ onBeforeUnmount(() => {
 
 .im-main .message-container .message-wrapper.is-system .msg-system-text span {
   background: rgba(0, 0, 0, 0.1);
-  color: #fff;
-  font-size: 11px;
+  color: #999;
+  font-size: 13px;
   padding: 2px 12px;
   border-radius: 20px;
 }
@@ -2612,30 +2683,82 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 群聊“对方已读”回执弹层（el-popover teleport 到 body，需全局样式） */
+/* 群聊“对方已读/未读”回执弹层（el-popover teleport 到 body，需全局样式） */
 .msg-read-receipt-popover.el-popover {
-  padding: 10px 4px 8px;
+  padding: 12px 0 8px;
+  border-radius: 8px;
 }
 
-.msg-read-receipt-popover .read-receipt-panel-title {
-  padding: 0 12px 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f2329;
-  border-bottom: 1px solid #f0f1f4;
+.msg-read-receipt-popover .read-receipt-tabs {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #f0f0f0;
+  padding: 0 12px 10px;
   margin-bottom: 6px;
+}
+
+.msg-read-receipt-popover .receipt-tab-item {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+  padding: 4px 0;
+  position: relative;
+  transition: color 0.2s ease;
+}
+
+.msg-read-receipt-popover .receipt-tab-item .tab-count {
+  font-size: 18px;
+  font-weight: 700;
+  color: #8c8c8c;
+  line-height: 1;
+  transition: color 0.2s ease;
+}
+
+.msg-read-receipt-popover .receipt-tab-item .tab-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #8c8c8c;
+  line-height: 1;
+  transition: color 0.2s ease;
+}
+
+.msg-read-receipt-popover .receipt-tab-item.is-active .tab-count,
+.msg-read-receipt-popover .receipt-tab-item.is-active .tab-label {
+  color: #1890ff;
+}
+
+.msg-read-receipt-popover .receipt-tab-item.is-active::after {
+  content: '';
+  position: absolute;
+  bottom: -10px;
+  left: 20%;
+  width: 60%;
+  height: 2px;
+  background-color: #1890ff;
+  border-radius: 1px;
 }
 
 .msg-read-receipt-popover .read-receipt-list {
   max-height: 260px;
   overflow-y: auto;
+  padding: 0 4px;
 }
 
 .msg-read-receipt-popover .read-receipt-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  transition: background-color 0.15s ease;
+}
+
+.msg-read-receipt-popover .read-receipt-item:hover {
+  background-color: #f7f8fa;
 }
 
 .msg-read-receipt-popover .reader-avatar {
@@ -2646,7 +2769,8 @@ onBeforeUnmount(() => {
   height: 36px;
   border-radius: 50%;
   color: #fff;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
@@ -2657,10 +2781,17 @@ onBeforeUnmount(() => {
 .msg-read-receipt-popover .reader-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14px;
   color: #1f2329;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.msg-read-receipt-popover .empty-receipt-hint {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #8c8c8c;
 }
 </style>

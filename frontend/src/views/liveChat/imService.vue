@@ -100,7 +100,7 @@ import {
   disallowUpload, canUpload, revokeMessage, getPluginList,
   getAccountProfilesByIds, aiAgentChatTranslate, getPluginPageList
 } from '@/api/box/imService';
-import { getGroupChatList } from '@/api/box/groupChat';
+import { getGroupChatList, getGroupChatDetail } from '@/api/box/groupChat';
 import { getToken } from '@/utils/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Search, Refresh, Loading, Picture, FolderAdd, MoreFilled } from '@element-plus/icons-vue'
@@ -2365,10 +2365,40 @@ const handleActiveGroupMessageRead = async (sessionId, selfMessage, groupKey) =>
     target.unread = 0;
   }
 };
+/**
+ * 根据群聊 groupId 请求 /app/chat/group/${groupId} 获取群成员详情，
+ * 将成员的 id -> 成员真实姓名注入 senderNameMap 字典
+ */
+const loadGroupMemberProfiles = async (groupId) => {
+  if (!groupId) return;
+  try {
+    const res = await getGroupChatDetail(groupId);
+    const detail = res?.data || res || {};
+    const members = detail.members || detail.memberList || detail.groupMembers || detail.groupMemberList ||
+      detail.users || detail.userList || detail.groupUserList || [];
+    if (Array.isArray(members) && members.length) {
+      const nextMap = { ...senderNameMap.value };
+      members.forEach((m) => {
+        const id = String(m.id ?? m.userId ?? m.memberId ?? m.accountId ?? '').trim();
+        const name = String(m.nickName || m.nickname || m.userName || m.accountName || m.name || m.account || m.phone || '').trim();
+        if (id && name) {
+          nextMap[id] = name;
+        }
+      });
+      senderNameMap.value = nextMap;
+    }
+  } catch (error) {
+    console.warn('[imService] 获取群成员详情补齐姓名失败:', error);
+  }
+};
+
 const handleSelectPlugin = async (item) => {
   activePluginId.value = item.id;
   fromType.value = item.fromType;
   fromId.value = isGroupChatActive.value ? (item.groupId || item.id) : item.id;
+  if (isGroupChatActive.value) {
+    void loadGroupMemberProfiles(item.groupId || item.id);
+  }
   // movePluginToFront(item.id);
   const nextSessions = await loadSessions({ fromType: item.fromType || '1', fromId: fromId.value || 15 });
   if (nextSessions && nextSessions.length > 0) {
@@ -2464,6 +2494,10 @@ const handleSelectSession = async (session) => {
   visitorServiceStatus.value = getCachedVisitorServiceStatus(session.user1Id);
   messages.value = [];
   senderNameMap.value = {};
+  if (isGroupChatActive.value) {
+    const groupId = activeGroupId.value || activePluginId.value || session?.groupId || session?.fromId;
+    if (groupId) void loadGroupMemberProfiles(groupId);
+  }
   pagination.pageNum = 1;
   pagination.hasMore = true;
   pagination.loading = false;
