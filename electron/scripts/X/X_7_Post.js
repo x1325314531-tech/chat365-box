@@ -19,6 +19,8 @@
   const TRANS_DONE_ATTR = 'data-chat365-x-post-trans-done';
   const TRANS_CLASS = '__chat365_x_post_translate__';
   const TRANS_TEXT_CLASS = '__chat365_x_post_translate_text__';
+  const TRANS_PROVIDER_MICROSOFT_CLASS = '__chat365_x_post_translate_ms__';
+  const TRANS_PROVIDER_GOOGLE_CLASS = '__chat365_x_post_translate_gg__';
   const RETRY_CLASS = '__chat365_x_post_translate_retry__';
   const RETRY_BTN_CLASS = '__chat365_x_post_translate_retry_btn__';
   const BATCH_SIZE = 20;
@@ -62,6 +64,46 @@
   let translateEpoch = 0;
   let langHydratePromise = null;
   let batchRunning = false;
+
+  const inferProviderFromChannel = () => {
+    if (typeof providerRegistry?.inferUiProvider === 'function') {
+      return providerRegistry.inferUiProvider();
+    }
+    const name = String(providerRegistry?.getProviderName?.() || '').trim().toLowerCase();
+    if (name === 'system' || name === 'google') return 'google';
+    return 'microsoft';
+  };
+
+  const normalizeTranslateProvider = (value) => {
+    const v = String(value || '').trim().toLowerCase();
+    if (v === 'google' || v === 'google_chrome' || v === 'system') return 'google';
+    if (v === 'microsoft' || v === 'microsoft_edge') return 'microsoft';
+    return inferProviderFromChannel();
+  };
+
+  const getCachedTranslation = (messageKey) => {
+    const entry = translationResultCache.get(messageKey);
+    if (!entry) return null;
+    if (typeof entry === 'string') {
+      return { text: entry.trim(), provider: inferProviderFromChannel() };
+    }
+    return {
+      text: String(entry.text || '').trim(),
+      provider: normalizeTranslateProvider(entry.provider),
+    };
+  };
+
+  const setCachedTranslation = (messageKey, text, provider) => {
+    translationResultCache.set(messageKey, {
+      text: String(text || '').trim(),
+      provider: normalizeTranslateProvider(provider),
+    });
+  };
+
+  const getTranslationProviderClass = (provider) =>
+    normalizeTranslateProvider(provider) === 'google'
+      ? TRANS_PROVIDER_GOOGLE_CLASS
+      : TRANS_PROVIDER_MICROSOFT_CLASS;
 
   const normalizeLangCode = (code, fallback = 'zh') => {
     if (!code) return fallback;
@@ -164,14 +206,20 @@
         width: 100%;
         margin-top: 8px;
         padding-top: 8px;
-        border-top: 1px dashed rgba(22, 163, 74, 0.45);
         font-size: 15px;
         line-height: 1.45;
-        color: #16a34a;
         font-weight: 500;
         word-break: break-word;
         white-space: pre-wrap;
         box-sizing: border-box;
+      }
+      .${TRANS_PROVIDER_MICROSOFT_CLASS} {
+        color: #16a34a;
+        border-top: 1px dashed rgba(22, 163, 74, 0.45);
+      }
+      .${TRANS_PROVIDER_GOOGLE_CLASS} {
+        color: #2563eb;
+        border-top: 1px dashed rgba(37, 99, 235, 0.45);
       }
       .${TRANS_TEXT_CLASS} {
         display: block;
@@ -281,13 +329,13 @@
     await renderPostTranslations({ articles: [article], forceRetranslate: true });
   };
 
-  const insertTranslationBlock = (article, host, translatedText, messageKey) => {
+  const insertTranslationBlock = (article, host, translatedText, messageKey, provider = 'microsoft') => {
     const wrapper = document.createElement('div');
     wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
     wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
 
     const line = document.createElement('div');
-    line.className = TRANS_CLASS;
+    line.className = `${TRANS_CLASS} ${getTranslationProviderClass(provider)}`;
     const textEl = document.createElement('span');
     textEl.className = TRANS_TEXT_CLASS;
     textEl.textContent = translatedText;
@@ -336,9 +384,7 @@
     if (!article || !document.contains(article)) return;
     if (!isPostFeedPage()) return;
 
-    const cfg = await fetchTranslateConfigNew();
-    if (!isReceiveAutoTranslateEnabled(cfg)) return;
-
+    // 手动点击「翻译」按钮时不检查自动翻译开关，直接执行
     const sourceText = getTweetSourceText(article);
     if (!sourceText) return;
     if (typeof ctx.shouldSkipTranslateContent === 'function' && ctx.shouldSkipTranslateContent(sourceText)) {
@@ -364,11 +410,11 @@
 
       const translated = String(result?.translated || '').trim();
       if (result?.success && translated) {
-        translationResultCache.set(messageKey, translated);
+        setCachedTranslation(messageKey, translated, result.provider);
         completedTranslationKeys.add(messageKey);
         article.setAttribute(TRANS_KEY_ATTR, messageKey);
         article.setAttribute(TRANS_DONE_ATTR, '1');
-        insertTranslationBlock(article, host, translated, messageKey);
+        insertTranslationBlock(article, host, translated, messageKey, result.provider);
         return;
       }
 
@@ -409,10 +455,16 @@
 
       if (forceSet && !forceSet.has(messageKey)) return;
       if (!forceSet && completedTranslationKeys.has(messageKey) && translationResultCache.has(messageKey)) {
-        const cached = String(translationResultCache.get(messageKey) || '').trim();
-        if (cached) {
+        const cached = getCachedTranslation(messageKey);
+        if (cached?.text) {
           article.setAttribute(TRANS_DONE_ATTR, '1');
-          insertTranslationBlock(article, resolveTweetTranslationHost(article), cached, messageKey);
+          insertTranslationBlock(
+            article,
+            resolveTweetTranslationHost(article),
+            cached.text,
+            messageKey,
+            cached.provider,
+          );
         }
         return;
       }
@@ -422,7 +474,8 @@
     return jobs;
   };
 
-  const applyTranslationResults = (jobs, translatedList, myEpoch) => {
+  const applyTranslationResults = (jobs, translatedList, myEpoch, provider = 'microsoft') => {
+    const normalizedProvider = normalizeTranslateProvider(provider);
     jobs.forEach((job, index) => {
       const { article, messageKey } = job;
       if (myEpoch !== translateEpoch) return;
@@ -436,10 +489,10 @@
         return;
       }
 
-      translationResultCache.set(messageKey, translated);
+      setCachedTranslation(messageKey, translated, normalizedProvider);
       completedTranslationKeys.add(messageKey);
       article.setAttribute(TRANS_DONE_ATTR, '1');
-      insertTranslationBlock(article, host, translated, messageKey);
+      insertTranslationBlock(article, host, translated, messageKey, normalizedProvider);
     });
   };
 
@@ -462,10 +515,17 @@
         chunk.forEach((job) => translationPendingKeys.add(job.messageKey));
 
         let translatedList = [];
+        let batchProvider = inferProviderFromChannel();
         try {
-          translatedList = await (providerRegistry?.translateBatch?.(chunk.map((job) => job.sourceText), {
+          const batchResult = await (providerRegistry?.translateBatch?.(chunk.map((job) => job.sourceText), {
             toLang: currentTargetLang,
-          }) || Promise.resolve([]));
+          }) || Promise.resolve({ translations: [], provider: batchProvider }));
+          translatedList = Array.isArray(batchResult)
+            ? batchResult
+            : Array.isArray(batchResult?.translations)
+              ? batchResult.translations
+              : [];
+          batchProvider = normalizeTranslateProvider(batchResult?.provider || batchProvider);
         } catch (error) {
           const reason = String(error?.message || '翻译异常').trim();
           console.error('[X_7_Post] batch translate failed:', error);
@@ -479,7 +539,7 @@
           continue;
         }
 
-        applyTranslationResults(chunk, translatedList, myEpoch);
+        applyTranslationResults(chunk, translatedList, myEpoch, batchProvider);
         chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
       }
     } finally {

@@ -13,7 +13,7 @@ const getMicrosoftTranslateLog = () => {
   return microsoftTranslateLog;
 };
 
-const MICROSOFT_TRANSLATE_BASE_URL = 'https://edge.microsoft.com/translate/translatetext';
+const MICROSOFT_TRANSLATE_BASE_URL = 'https://edge.microsoft1.com/translate/translatetext';
 
 /** 把系统语言码转成微软接口语言码 */
 const mapToMicrosoftLang = (code, fallback = 'zh-Hans') => {

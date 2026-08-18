@@ -62,6 +62,7 @@
     ctx.showTypeSelector?.();//?.()存在且是可调用的，不存在跳过
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
+    ctx.setupPostTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.renderHeaderTranslateHint?.(false);
     ctx.getContent_UnreadChatId?.();

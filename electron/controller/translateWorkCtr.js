@@ -484,6 +484,7 @@ class TranslateWorkCtrController {
       success: true,
       data: {
         translations: Array.isArray(result.data) ? result.data : [],
+        provider: 'microsoft',
         toLang: translateByMicrosoftEdge.mapToMicrosoftLang(toLang),
       },
     };
@@ -508,6 +509,7 @@ class TranslateWorkCtrController {
       success: true,
       data: {
         translations: Array.isArray(result.data) ? result.data : [],
+        provider: 'google',
         toLang: translateByGoogleChrome.mapToGoogleLang(toLang),
       },
     };
