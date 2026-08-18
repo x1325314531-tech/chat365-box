@@ -8,6 +8,8 @@
   if (window._state_fb_?.postTranslateBound) return;
   (window._state_fb_ = window._state_fb_ || {}).postTranslateBound = true;
 
+  console.log("start translate facebook post");
+
   /* ---------- 内联 Provider（独立于 X 的 Provider，FB 页面不注入 X 脚本）---------- */
   const REMOTE_TRANSLATE_BY_MICROSOFT_EDGE = 1;
   const REMOTE_TRANSLATE_BY_GOOGLE_CHROME = 2;
@@ -43,7 +45,11 @@
       .map((t) => String(t || ''))
       .filter((t) => t.trim());
     if (!list.length) return { translations: [], provider: inferProviderFromChannel() };
-    const res = await ctx.invokeWithPlatform(getRemoteTranslateMethod(), { texts: list, toLang });
+    const res = await withTimeout(
+      ctx.invokeWithPlatform(getRemoteTranslateMethod(), { texts: list, toLang }),
+      TRANSLATE_IPC_TIMEOUT_MS,
+      'FB translate IPC',
+    );
     if (!res?.success) throw new Error(res?.msg || 'FB 帖子翻译失败');
     const translations = res?.data?.translations;
     if (!Array.isArray(translations)) throw new Error('FB 帖子翻译响应格式异常');
@@ -98,8 +104,42 @@
   let lastToLang = currentTargetLang;
   let translateEpoch = 0;
   let langHydratePromise = null;
+  const TRANSLATE_IPC_TIMEOUT_MS = 25000;
+  const BATCH_LOCK_MAX_MS = 40000;
   let batchRunning = false;
   let commentBatchRunning = false;
+  let batchRunningSince = 0;
+  let commentBatchRunningSince = 0;
+
+  const withTimeout = (promise, ms, label) => {
+    let timer = 0;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error(`${label} timeout ${ms}ms`)), ms);
+      }),
+    ]).finally(() => window.clearTimeout(timer));
+  };
+
+  const acquireBatchLock = (kind) => {
+    const now = Date.now();
+    if (kind === 'comment') {
+      if (commentBatchRunning && now - commentBatchRunningSince < BATCH_LOCK_MAX_MS) return false;
+      if (commentBatchRunning) {
+        console.warn('[FaceBook_7_Post] comment batch lock stuck, reset');
+      }
+      commentBatchRunning = true;
+      commentBatchRunningSince = now;
+      return true;
+    }
+    if (batchRunning && now - batchRunningSince < BATCH_LOCK_MAX_MS) return false;
+    if (batchRunning) {
+      console.warn('[FaceBook_7_Post] post batch lock stuck, reset');
+    }
+    batchRunning = true;
+    batchRunningSince = now;
+    return true;
+  };
 
   const getCachedTranslation = (messageKey) => {
     const entry = translationResultCache.get(messageKey);
@@ -135,6 +175,13 @@
     return `fb_post_${uid}`;
   };
 
+  const unwrapTranslateConfig = (latest) => {
+    if (!latest || typeof latest !== 'object') return null;
+    if (latest.receiveSettings) return latest;
+    if (latest.data && typeof latest.data === 'object' && latest.data.receiveSettings) return latest.data;
+    return latest;
+  };
+
   const fetchTranslateConfigNew = async ({ force = false } = {}) => {
     const sessionKey = getSessionKey();
     if (!force && translateConfigNewCache && sessionKey === translateConfigNewCacheSessionKey) {
@@ -142,11 +189,16 @@
     }
     try {
       const opts = { platform: ctx.getPlatform(), sessionKey };
-      const latest =
-        typeof window.electronAPI?.getTranslateConfigNew === 'function'
-          ? await window.electronAPI.getTranslateConfigNew(opts)
-          : await ctx.invokeWithPlatform('controller.translateConfigCtr.getTranslateConfigNew', opts);
-      translateConfigNewCache = latest && typeof latest === 'object' ? latest : null;
+      const latest = unwrapTranslateConfig(
+        await withTimeout(
+          typeof window.electronAPI?.getTranslateConfigNew === 'function'
+            ? window.electronAPI.getTranslateConfigNew(opts)
+            : ctx.invokeWithPlatform('controller.translateConfigCtr.getTranslateConfigNew', opts),
+          5000,
+          'FB getTranslateConfigNew',
+        ),
+      );
+      translateConfigNewCache = latest;
       translateConfigNewCacheSessionKey = sessionKey;
       return translateConfigNewCache;
     } catch (_) {
@@ -165,9 +217,14 @@
   };
 
   const isReceiveAutoTranslateEnabled = (cfg) => {
+    if (!cfg || typeof cfg !== 'object') return true;
     const raw = cfg?.receiveSettings?.rec_auto_translate;
-    if (raw === true) return true;
-    if (typeof raw === 'string') return raw.toLowerCase() === 'true';
+    if (raw == null) return true;
+    if (raw === true || raw === 1) return true;
+    if (typeof raw === 'string') {
+      const v = raw.trim().toLowerCase();
+      return v === 'true' || v === '1' || v === 'yes' || v === 'on';
+    }
     return false;
   };
 
@@ -200,6 +257,11 @@
     if (first === 'messages') return '';
     // 搜索页 /search/top /search/posts 等
     if (first === 'search') return 'search';
+    if (first === 'watch') return 'watch';
+    if (first === 'reel' || first === 'reels') return 'reel';
+    if (first === 'photo.php' || first === 'photo') return 'photo';
+    if (first === 'story.php' || first === 'stories') return 'story';
+    if (first === 'home.php' || first === 'home' || first === 'feed') return 'timeline';
     // 帖子详情 /:username/posts/:id 或 /permalink.php
     if (segments[1] === 'posts' || segments[1] === 'videos') return 'detail';
     if (first === 'permalink.php') return 'detail';
@@ -210,7 +272,12 @@
     return '';
   };
 
-  const isPostFeedPage = () => !!getPostFeedPageKind();
+  const isPostFeedPage = () => {
+    if (getPostFeedPageKind()) return true;
+    const first = (getPathSegments()[0] || '').toLowerCase();
+    if (first === 'messages' || first === 'login' || first === 'signup') return false;
+    return !!document.querySelector('[data-ad-rendering-role="story_message"]');
+  };
 
   /* ---------- 样式 ---------- */
 
@@ -581,9 +648,8 @@
     const jobs = collectPendingPostJobs({ forceKeys, articles, forceRetranslate });
     if (!jobs.length) return;
     const isForcedSingle = !!(articles && forceRetranslate);
-    if (batchRunning && !isForcedSingle) return;
-
-    batchRunning = true;
+    const holdLock = isForcedSingle || acquireBatchLock('post');
+    if (!holdLock) return;
     const myEpoch = translateEpoch;
     try {
       for (let offset = 0; offset < jobs.length; offset += BATCH_SIZE) {
@@ -614,7 +680,7 @@
         chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
       }
     } finally {
-      batchRunning = false;
+      if (!isForcedSingle) batchRunning = false;
     }
   };
 
@@ -626,11 +692,12 @@
   /* ---------- 评论翻译（评论弹窗，三页通用）---------- */
 
   const findCommentPopupTitleNode = () => {
-    const candidates = document.querySelectorAll('h2 [dir="auto"], h2 span[dir="auto"], span[dir="auto"]');
+    const candidates = document.querySelectorAll(
+      'h2 [dir="auto"], h2 span[dir="auto"], [role="heading"] [dir="auto"]',
+    );
     const matches = [];
     for (const el of candidates) {
       const text = String(el.textContent || '').trim();
-      // 仅匹配弹窗标题「XXX's Post」，排除正文内「Photos from XXX's post」等
       if (/^[^'"]+(?:'|\u2019s)\s*Post$/i.test(text)) matches.push(el);
     }
     for (const el of matches) {
@@ -679,24 +746,14 @@
     return null;
   };
 
-  /** 取 Close 与评论的最小公共祖先，作为弹窗内容区（比 role=dialog 更可靠） */
+  /** 取 Close 与首条评论的公共祖先作为弹窗内容区；禁止读 innerHTML（信息流变大后会卡死页面） */
   const findPopupRootFromClose = () => {
     const closeBtn = findPopupCloseButton();
-    if (!closeBtn) return null;
-
-    const comments = document.querySelectorAll('[role="article"][aria-label^="Comment by"]');
-    let best = null;
-    let bestLen = Infinity;
-    comments.forEach((comment) => {
-      const lca = findLowestCommonAncestor(closeBtn, comment);
-      if (!lca || lca === document.documentElement) return;
-      const len = lca === document.body ? Infinity : (lca.innerHTML?.length ?? Infinity);
-      if (len < bestLen) {
-        bestLen = len;
-        best = lca;
-      }
-    });
-    return best;
+    const firstComment = document.querySelector('[role="article"][aria-label^="Comment by"]');
+    if (!closeBtn || !firstComment) return null;
+    const lca = findLowestCommonAncestor(closeBtn, firstComment);
+    if (!lca || lca === document.documentElement || lca === document.body) return null;
+    return lca;
   };
 
   /** 评论弹窗根节点：兼容 role=dialog 包裹 / 评论不在 dialog 内等情况 */
@@ -706,37 +763,27 @@
     }
 
     const rootFromClose = findPopupRootFromClose();
-    if (rootFromClose) return rootFromClose;
-
-    const closeBtn = findPopupCloseButton();
-    const firstComment = document.querySelector('[role="article"][aria-label^="Comment by"]');
-    if (closeBtn && firstComment) {
-      const lca = findLowestCommonAncestor(closeBtn, firstComment);
-      if (lca?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return lca;
-    }
+    if (rootFromClose?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return rootFromClose;
 
     const writeComment = findWriteCommentNode();
+    const closeBtn = findPopupCloseButton();
     if (closeBtn && writeComment) {
       const lca = findLowestCommonAncestor(closeBtn, writeComment);
       if (lca?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return lca;
-    }
-
-    const titleNode = findCommentPopupTitleNode();
-    if (titleNode) {
-      let node = titleNode.parentElement;
-      for (let i = 0; i < 35 && node; i += 1) {
-        if (node.querySelector('[role="article"][aria-label^="Comment by"]')) return node;
-        node = node.parentElement;
-      }
     }
 
     return null;
   };
 
   const isCommentPopupOpen = () => {
-    if (findCommentPopupRoot()) return true;
+    if (document.querySelector(
+      '[role="dialog"] [role="article"][aria-label^="Comment by"], [aria-modal="true"] [role="article"][aria-label^="Comment by"]',
+    )) return true;
     const hasComments = document.querySelector('[role="article"][aria-label^="Comment by"]');
-    return !!(findCommentPopupTitleNode() && findPopupCloseButton() && hasComments);
+    if (!hasComments) return false;
+    const hasClose = document.querySelector('[aria-label="Close"]');
+    if (!hasClose) return false;
+    return !!(findWriteCommentNode() || findCommentPopupTitleNode());
   };
 
   const getCommentArticles = () => {
@@ -766,16 +813,28 @@
     return articles;
   };
 
+  /**
+   * 评论正文节点：只用语义属性，不依赖 Facebook 会变的哈希 CSS 类（如 .xjkvuk6）。
+   * 优先 span/div[dir=auto][lang]（作者名没有 lang），再退回带 text-align 的正文 div。
+   */
   const getCommentTextNode = (article) => {
-    const bodyRoot = article.querySelector('.xjkvuk6') || article;
-    const styled = bodyRoot.querySelector('div[dir="auto"][style*="text-align"]');
-    if (styled) return styled;
-    const langSpan = bodyRoot.querySelector('span[dir="auto"][lang]');
-    if (langSpan) {
-      return langSpan.querySelector('div[dir="auto"]') || langSpan;
+    if (!article) return null;
+
+    const langNode = article.querySelector('span[dir="auto"][lang], div[dir="auto"][lang]');
+    if (langNode) {
+      const styledInLang = langNode.querySelector('div[dir="auto"][style*="text-align"]');
+      if (styledInLang) return styledInLang;
+      return langNode.querySelector('div[dir="auto"]') || langNode;
     }
-    const dirAutos = Array.from(bodyRoot.querySelectorAll('div[dir="auto"]'));
-    return dirAutos[dirAutos.length - 1] || null;
+
+    const styled = article.querySelector('div[dir="auto"][style*="text-align"]');
+    if (styled) return styled;
+
+    const dirAutos = Array.from(article.querySelectorAll('div[dir="auto"]')).filter((el) => {
+      const text = String(el.textContent || '').trim();
+      return !!text && !/^See\s+(more|less)$/i.test(text);
+    });
+    return dirAutos[0] || null;
   };
 
   const isMeaninglessCommentAlt = (alt) => {
@@ -959,9 +1018,8 @@
     const jobs = collectPendingCommentJobs({ articles, forceRetranslate });
     if (!jobs.length) return;
     const isForcedSingle = !!(articles && forceRetranslate);
-    if (commentBatchRunning && !isForcedSingle) return;
-
-    commentBatchRunning = true;
+    const holdLock = isForcedSingle || acquireBatchLock('comment');
+    if (!holdLock) return;
     const myEpoch = translateEpoch;
     try {
       for (let offset = 0; offset < jobs.length; offset += BATCH_SIZE) {
@@ -1000,7 +1058,7 @@
         chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
       }
     } finally {
-      commentBatchRunning = false;
+      if (!isForcedSingle) commentBatchRunning = false;
       if (isCommentPopupOpen()) {
         const pending = collectPendingCommentJobs();
         if (pending.length) renderCommentTranslations().catch(() => {});
@@ -1060,11 +1118,16 @@
   };
 
   const setupPostTranslationUi = () => {
-    if (window._state_fb_?.postTranslationUiStarted) return;
+    const kick = window._state_fb_?.kickPostTranslate;
+    if (window._state_fb_?.postTranslationUiStarted) {
+      kick?.();
+      return;
+    }
     (window._state_fb_ = window._state_fb_ || {}).postTranslationUiStarted = true;
 
     let scheduled = false;
     let lastHref = String(window.location.href || '');
+    let lastBody = document.body;
 
     const run = () => {
       ensurePostTranslationStyle();
@@ -1072,11 +1135,19 @@
         if (isPostFeedPage() || isCommentPopupOpen()) renderPostTranslations().catch(() => {});
         if (isCommentPopupOpen()) renderCommentTranslations().catch(() => {});
       };
-      if (langHydratePromise) {
-        langHydratePromise.then(doRender).catch(doRender);
-      } else {
+      const hydrate = langHydratePromise;
+      if (!hydrate) {
         doRender();
+        return;
       }
+      let settled = false;
+      const go = () => {
+        if (settled) return;
+        settled = true;
+        doRender();
+      };
+      hydrate.then(go).catch(go);
+      window.setTimeout(go, 2000);
     };
 
     const scheduleRun = () => {
@@ -1085,47 +1156,52 @@
       window.setTimeout(() => {
         scheduled = false;
         run();
-      }, 500);
+      }, 400);
     };
 
-    run();
+    const observer = new MutationObserver(() => scheduleRun());
+    const observeRoot = () => {
+      const root = document.documentElement || document.body;
+      if (!root) return;
+      try {
+        observer.disconnect();
+      } catch (_) {}
+      observer.observe(root, { childList: true, subtree: true });
+      lastBody = document.body;
+    };
+    observeRoot();
 
-    const observer = new MutationObserver((mutations) => {
-      let shouldRun = false;
-      for (const mutation of mutations) {
-        const targetEl = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
-        if (targetEl?.closest?.(`[${TRANS_BLOCK_ATTR}="1"]`)) continue;
-        if (
-          targetEl?.closest?.('[data-ad-rendering-role="story_message"]') ||
-          targetEl?.closest?.('[role="article"][aria-label^="Comment by"]') ||
-          targetEl?.closest?.('[role="dialog"]') ||
-          targetEl?.closest?.('[aria-modal="true"]') ||
-          targetEl?.closest?.('[data-commentid]') ||
-          mutation.addedNodes?.length
-        ) {
-          shouldRun = true;
-          break;
-        }
-      }
-      if (shouldRun) scheduleRun();
-    });
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['data-ad-rendering-role', 'data-commentid', 'class', 'aria-label', 'aria-modal'],
-    });
+    const kickoff = () => {
+      if (document.body && document.body !== lastBody) observeRoot();
+      scheduleRun();
+    };
+    window._state_fb_.kickPostTranslate = kickoff;
+
+    run();
+    [600, 1500, 3000, 6000, 10000].forEach((ms) => window.setTimeout(kickoff, ms));
 
     ctx.addEventListenerOnRouteChange?.(() => {
       const nextHref = String(window.location.href || '');
       if (nextHref === lastHref) return;
       lastHref = nextHref;
+      observeRoot();
       scheduleRun();
+    });
+
+    window.addEventListener('pageshow', kickoff);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) kickoff();
     });
 
     setupShowMoreRetranslateListener();
     setupCommentPopupOpenListener();
+
+    if (!window._state_fb_?.postTranslateBackupTimer) {
+      window._state_fb_.postTranslateBackupTimer = window.setInterval(() => {
+        if (document.hidden) return;
+        kickoff();
+      }, 2500);
+    }
   };
 
   const setupCommentPopupOpenListener = () => {
@@ -1179,4 +1255,10 @@
   ctx.retranslateFbPost = retranslatePostArticle;
   ctx.isFbCommentPopupOpen = isCommentPopupOpen;
   ctx.getFbPostTranslateChannel = () => REMOTE_TRANSLATE_CHANNEL;
+
+  try {
+    setupPostTranslationUi();
+  } catch (error) {
+    console.error('[FaceBook_7_Post] setupPostTranslationUi failed:', error);
+  }
 })();
