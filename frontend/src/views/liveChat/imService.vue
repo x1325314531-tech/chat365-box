@@ -1261,11 +1261,16 @@ const normalizeReaderEntry = (item) => {
  * 记录“对方已读”（READ_MSG）：维护 msg.readAccounts 明细（去重）与 readCount，
  * 并同步 readList 保证原有已读判断逻辑（isMessageRead 等）一致生效，同时落库 IndexedDB。
  */
-/** 群聊已读列表需排除：当前客服账号、群会话虚拟 recvId/user1Id */
+/** 群聊已读列表需排除：当前客服账号；单聊模式排除对方虚拟 recvId/user1Id */
 const isExcludedReadAccount = (accountId) => {
   const aid = String(accountId ?? '').trim();
   if (!aid) return true;
   if (aid === String(currentUserId.value ?? '')) return true;
+  const currentAccountId = String(userInfo.value?.accountId || userInfo.value?.id || '').trim();
+  if (currentAccountId && aid === currentAccountId) return true;
+  if (isGroupChatActive.value) {
+    return false;
+  }
   const session = activeSession.value;
   if (!session) return false;
   const recvId = String(session.recvId ?? session.user1Id ?? '').trim();

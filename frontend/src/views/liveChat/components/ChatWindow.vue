@@ -896,12 +896,15 @@ const getSessionRecvId = () => {
   return String(session.recvId ?? session.user1Id ?? '').trim();
 };
 
-/** 群聊已读列表需排除：当前客服账号、群会话虚拟 recvId/user1Id（如「用户测试三」） */
+/** 群聊已读列表需排除：当前客服账号；单聊模式排除对方虚拟 recvId/user1Id */
 const shouldExcludeReadAccount = (reader) => {
   const accountId = String(reader?.accountId ?? '').trim();
   if (!accountId) return true;
-  const currentAccountId = String(userInfo.value?.accountId || '').trim();
+  const currentAccountId = String(userInfo.value?.accountId || userInfo.value?.id || '').trim();
   if (accountId === currentAccountId) return true;
+  if (isGroupChatActive.value) {
+    return false;
+  }
   const recvId = getSessionRecvId();
   return Boolean(recvId && accountId === recvId);
 };
