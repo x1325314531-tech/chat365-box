@@ -62,6 +62,7 @@
     ctx.showTypeSelector?.();//?.()存在且是可调用的，不存在跳过
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
+    ctx.setupPostTranslationUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.renderHeaderTranslateHint?.(false);
     ctx.getContent_UnreadChatId?.();
@@ -69,17 +70,12 @@
   }; 
 
   const startServicesWhenPageReady = () => {
-    if (document.readyState === 'complete') {
-      window.setTimeout(startServices, 2000);
-      return; 
+    startServices();
+    window.setTimeout(startServices, 800);
+    window.setTimeout(startServices, 2500);
+    if (document.readyState !== 'complete') {
+      window.addEventListener('load', () => window.setTimeout(startServices, 300), { once: true });
     }
-    window.addEventListener(
-      'load',
-      () => {
-        window.setTimeout(startServices, 2000);
-      },
-      { once: true }
-    );
   };
   startServicesWhenPageReady();
 
