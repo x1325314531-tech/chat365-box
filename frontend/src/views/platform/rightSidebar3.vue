@@ -78,7 +78,16 @@ const isTiktok = computed(() => normalizedPlatform.value === 'tiktok');
 const isMessenger = computed(() => normalizedPlatform.value === 'messenger');
 const isInstagram = computed(() => normalizedPlatform.value === 'instagram');
 const isLine = computed(() => normalizedPlatform.value === 'line');
-const emits = defineEmits(['open-drawer', 'open-messenger-inbox', 'script-guide-tip', 'force-script-guide-reply']);
+const showNav = computed(() => isFacebook.value || isX.value || isTiktok.value || isInstagram.value);
+const emits = defineEmits(['open-drawer', 'open-messenger-inbox', 'script-guide-tip', 'force-script-guide-reply', 'go-back', 'go-forward']);
+
+const handleGoBack = () => {
+  emits('go-back');
+};
+
+const handleGoForward = () => {
+  emits('go-forward');
+};
 
 const aiConfig = ref(null);
 const aiTranslateConfig = ref(null);
@@ -540,6 +549,19 @@ defineExpose({
         </div>
         <span class="label">Messages </span>
       </div>
+
+      <div
+        v-if="showNav"
+        class="nav-group"
+        title="后退 / 前进"
+      >
+        <div class="nav-combo">
+          <button type="button" class="nav-btn" @click.stop="handleGoBack">‹</button>
+          <button type="button" class="nav-btn" @click.stop="handleGoForward">›</button>
+        </div>
+        <span class="combo-label">导航</span>
+      </div>
+
       <!-- AI 润色按钮 -->
       <div
         class="menu-item ai-item"
@@ -620,6 +642,70 @@ defineExpose({
   flex-direction: column;
   align-items: center;
   gap: 20px;
+}
+
+.nav-group {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-combo {
+  width: 48px;
+  height: 40px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 0;
+  background: #f0f2f5;
+  transition: all 0.2s ease;
+}
+
+.nav-group:hover .nav-combo {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(91, 110, 245, 0.28);
+}
+
+.nav-combo .nav-btn {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: #303133;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.nav-combo .nav-btn:first-child {
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.nav-combo .nav-btn:hover {
+  background: #5b6ef5;
+  color: #fff;
+}
+
+.nav-combo .nav-btn:active {
+  background: #4a5dd4;
+  transform: scale(0.96);
+}
+
+.nav-group:hover .nav-combo .nav-btn:first-child {
+  border-right-color: rgba(255, 255, 255, 0.2);
+}
+
+.nav-group:active .nav-combo {
+  transform: translateY(0) scale(0.96);
+  box-shadow: 0 3px 10px rgba(91, 110, 245, 0.22);
+}
+
+.combo-label {
+  font-size: 12px;
+  color: #606266;
+  text-align: center;
 }
 
 .menu-item {

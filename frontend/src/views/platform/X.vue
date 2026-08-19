@@ -42,6 +42,8 @@
         :script-guide-pending-keys="pendingScriptGuideReplyKeys"
         @open-drawer="handleOpenDrawer"
         @open-messenger-inbox="handleOpenXMessages"
+        @go-back="handleGoBack"
+        @go-forward="handleGoForward"
       />
 
       <div
@@ -342,6 +344,34 @@ const syncXThreadFromActiveWebviewForPersona = async () => {
   if (!tid) return;
   currentConversationId.value = tid;
   xChatIdFromUrl.value = tid;
+};
+
+/** 当前激活 X 会话：webContents 原生后退 */
+const handleGoBack = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ipc.invoke('controller.window.showDialogTip', { text: '请先在左侧选择一个 X 会话', time: 2000 }).catch(() => {});
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  const res = await ipc.invoke('controller.browserCtr.goBack', { cardId });
+  if (!res?.success) {
+    ipc.invoke('controller.window.showDialogTip', { text: res?.msg || '无法后退', time: 2000 }).catch(() => {});
+  }
+};
+
+/** 当前激活 X 会话：webContents 原生前进 */
+const handleGoForward = async () => {
+  const activeCard = await getActiveCard();
+  if (!activeCard) {
+    ipc.invoke('controller.window.showDialogTip', { text: '请先在左侧选择一个 X 会话', time: 2000 }).catch(() => {});
+    return;
+  }
+  const cardId = String(activeCard.card_id || activeCard.cardId || '').trim();
+  const res = await ipc.invoke('controller.browserCtr.goForward', { cardId });
+  if (!res?.success) {
+    ipc.invoke('controller.window.showDialogTip', { text: res?.msg || '无法前进', time: 2000 }).catch(() => {});
+  }
 };
 
 const handleOpenXMessages = async () => {

@@ -54,19 +54,20 @@
 
   let servicesStarted = false;
   const startServices = () => {
-    if (servicesStarted) return;
-    servicesStarted = true;
-    ctx.runLocationMonitorOnPageReady?.();//?.()存在且是可调用的，不存在跳过
-    ctx.runProfileSyncOnPageReady?.();
-    ctx.runControllerEchoTestOnce?.();
-    ctx.showTypeSelector?.();//?.()存在且是可调用的，不存在跳过
-    ctx.applyDefaultFyTypeFromPlatform?.();
-    ctx.setupMessageTranslationUi?.();
+    if (!servicesStarted) {
+      servicesStarted = true;
+      ctx.runLocationMonitorOnPageReady?.();
+      ctx.runProfileSyncOnPageReady?.();
+      ctx.runControllerEchoTestOnce?.();
+      ctx.showTypeSelector?.();
+      ctx.applyDefaultFyTypeFromPlatform?.();
+      ctx.setupMessageTranslationUi?.();
+      ctx.setupFriendListPersonaSync?.();
+      ctx.renderHeaderTranslateHint?.(false);
+      ctx.getContent_UnreadChatId?.();
+      ctx.setupScriptGuideAutoReply?.();
+    }
     ctx.setupPostTranslationUi?.();
-    ctx.setupFriendListPersonaSync?.();
-    ctx.renderHeaderTranslateHint?.(false);
-    ctx.getContent_UnreadChatId?.();
-    ctx.setupScriptGuideAutoReply?.();
   }; 
 
   const startServicesWhenPageReady = () => {
