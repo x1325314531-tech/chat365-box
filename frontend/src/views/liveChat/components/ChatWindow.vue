@@ -946,15 +946,17 @@ const shouldExcludeReadAccount = (reader) => {
   return Boolean(recvId && accountId === recvId);
 };
 
-// 获取消息的已读人明细：优先 READ_MSG 累计的 readAccounts，兜底从 readList 推导 id 并补齐 readAccountName
+// 获取消息的已读人明细：优先 READ_MSG 累计的 readAccounts，兜底从 readList/readUserIds 推导 id 并补齐 readAccountName
 const getMessageReadAccounts = (msg) => {
-  const nameMap = buildReadNameMap(msg?.readList);
+  const rawList = msg?.readList || msg?.readUserIds || msg?.reads || [];
+  const nameMap = buildReadNameMap(rawList);
   let accounts = [];
   if (Array.isArray(msg?.readAccounts) && msg.readAccounts.length) {
     accounts = msg.readAccounts.map(normalizeReaderEntry).filter((r) => r.accountId);
   } else {
-    accounts = getMessageReadList(msg)
-      .map((id) => ({ accountId: String(id), accountName: nameMap.get(String(id)) || '' }));
+    const listFromMap = getMessageReadList(msg);
+    const combinedIds = [...new Set([...normalizeReadList(rawList), ...listFromMap])];
+    accounts = combinedIds.map((id) => ({ accountId: String(id), accountName: nameMap.get(String(id)) || '' }));
   }
   return accounts
     .map((reader) => ({

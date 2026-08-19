@@ -1311,10 +1311,11 @@ const appendMessageReader = (msg, accountId, accountName) => {
   if (!aid || isExcludedReadAccount(aid)) return;
   const name = String(accountName ?? '').trim();
 
-  // 优先从 readList 补齐历史已读 id，保证 readAccounts 覆盖全部已读人
+  // 优先从 readList / readAccounts / readUserIds 补齐历史已读 id，保证 readAccounts 覆盖全部已读人
   if (!Array.isArray(msg.readAccounts) || !msg.readAccounts.length) {
-    const listIds = normalizeReadList(msg.readList);
-    const objectEntries = (Array.isArray(msg.readList) ? msg.readList : []).filter(
+    const rawList = msg.readList || msg.readUserIds || msg.reads || [];
+    const listIds = normalizeReadList(rawList);
+    const objectEntries = (Array.isArray(rawList) ? rawList : []).filter(
       (item) => item && typeof item === 'object'
     );
     const knownNames = new Map(
@@ -1325,7 +1326,7 @@ const appendMessageReader = (msg, accountId, accountName) => {
     );
     msg.readAccounts = listIds
       .filter((id) => id && !isExcludedReadAccount(id))
-      .map((id) => ({ accountId: id, accountName: knownNames.get(id) || '' }));
+      .map((id) => ({ accountId: id, accountName: knownNames.get(id) || senderNameMap.value?.[id] || '' }));
   }
 
   const existing = msg.readAccounts.find((r) => String(r?.accountId ?? '') === aid);
@@ -1334,7 +1335,12 @@ const appendMessageReader = (msg, accountId, accountName) => {
   } else {
     msg.readAccounts.push({ accountId: aid, accountName: name });
   }
-  msg.readAccounts = msg.readAccounts.filter((r) => !isExcludedReadAccount(r?.accountId));
+  msg.readAccounts = msg.readAccounts
+    .filter((r) => !isExcludedReadAccount(r?.accountId))
+    .map((r) => ({
+      ...r,
+      accountName: r.accountName || senderNameMap.value?.[r.accountId] || '',
+    }));
   msg.readCount = msg.readAccounts.length;
 
   // 同步 readList，保留 readAccountName 便于缓存恢复与展示兜底
@@ -1342,6 +1348,9 @@ const appendMessageReader = (msg, accountId, accountName) => {
     readAccountId: r.accountId,
     readAccountName: r.accountName || '',
   }));
+
+  // 触发响应式重算
+  msg.readAccounts = [...msg.readAccounts];
 
   const sid = activeSession.value?.id != null ? String(activeSession.value.id) : '';
   if (sid) idbUpsertMessage(sid, msg);
@@ -3305,36 +3314,69 @@ const onWSMessage = async (msgData) => {
       handleInputtingMessage(msgData);
       break;
 
-    case 'READ_CLEAR':
-      // 客服已读
-      if (activeSid && readId === activeSid) {
+    case 'READ_CLEAR': {
+      // 客服已读 / 对方已读会话
+      const readData = (msgData.data && typeof msgData.data === 'object') ? msgData.data : {};
+      const targetSid = incomingSid || readId || String(readData?.sessionId || readData?.messageSessionId || '');
+      if (activeSid && (!targetSid || targetSid === activeSid)) {
+        const readAccountId = String(
+          readData?.readAccountId ?? readData?.accountId ?? readData?.userId ?? readData?.sendId ?? readData?.fromId ??
+          msgData?.readAccountId ?? msgData?.accountId ?? msgData?.userId ?? ''
+        ).trim();
+        const readAccountName = String(
+          readData?.readAccountName ?? readData?.accountName ?? readData?.nickname ?? readData?.name ??
+          msgData?.readAccountName ?? msgData?.accountName ?? ''
+        ).trim();
 
         messages.value.forEach(m => {
           if (isSelf(m)) {
-            markMessageRead(m);
+            if (isGroupChatActive.value) {
+              if (readAccountId) {
+                appendMessageReader(m, readAccountId, readAccountName);
+              }
+            } else {
+              markMessageRead(m);
+            }
           }
         });
       }
       break;
+    }
 
     case 'READ_MSG': {
       // 对方已读回执：{ sessionId, readAccountId, readAccountName, readMsgId }
       // readMsgId 对应已发送消息的 id/messageId/contextId；逐条事件累计出“谁已读”明细
       const readData = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
-      const readMsgId = String(readData?.readMsgId ?? msgData?.readMsgId ?? '').trim();
-      const readAccountId = String(readData?.readAccountId ?? msgData?.readAccountId ?? '').trim();
-      const readAccountName = String(readData?.readAccountName ?? msgData?.readAccountName ?? '').trim();
-      if (!readMsgId || !readAccountId) break;
-      const targetMsg = messages.value.find((m) => {
-        const candidates = [m?.id, m?.messageId, m?.contextId]
-          .map((v) => (v === null || v === undefined ? '' : String(v)));
-        return candidates.includes(readMsgId);
-      });
-      if (targetMsg && isSelf(targetMsg)) {
-        if (readAccountName) {
-          senderNameMap.value = { ...senderNameMap.value, [readAccountId]: readAccountName };
+      const readMsgId = String(readData?.readMsgId ?? readData?.msgId ?? readData?.id ?? readData?.messageId ?? msgData?.readMsgId ?? '').trim();
+      const readAccountId = String(
+        readData?.readAccountId ?? readData?.accountId ?? readData?.userId ?? readData?.sendId ?? readData?.fromId ??
+        msgData?.readAccountId ?? msgData?.accountId ?? msgData?.userId ?? ''
+      ).trim();
+      const readAccountName = String(
+        readData?.readAccountName ?? readData?.accountName ?? readData?.nickname ?? readData?.name ??
+        msgData?.readAccountName ?? msgData?.accountName ?? ''
+      ).trim();
+      if (!readAccountId) break;
+
+      if (readAccountName) {
+        senderNameMap.value = { ...senderNameMap.value, [readAccountId]: readAccountName };
+      }
+      if (readMsgId) {
+        const targetMsg = messages.value.find((m) => {
+          const candidates = [m?.id, m?.messageId, m?.contextId]
+            .map((v) => (v === null || v === undefined ? '' : String(v)));
+          return candidates.includes(readMsgId);
+        });
+        if (targetMsg && isSelf(targetMsg)) {
+          appendMessageReader(targetMsg, readAccountId, readAccountName);
         }
-        appendMessageReader(targetMsg, readAccountId, readAccountName);
+      } else {
+        // 若缺少特定消息 ID，但有已读人员，代表对当前会话中自己发送的消息全量标记已读
+        messages.value.forEach((m) => {
+          if (isSelf(m)) {
+            appendMessageReader(m, readAccountId, readAccountName);
+          }
+        });
       }
       break;
     }
