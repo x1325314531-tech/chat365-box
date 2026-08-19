@@ -56,6 +56,7 @@ const isTiktok = computed(() => normalizedPlatform.value === 'tiktok');
 const isMessenger = computed(() => normalizedPlatform.value === 'messenger');
 const isInstagram = computed(() => normalizedPlatform.value === 'instagram');
 const isLine = computed(() => normalizedPlatform.value === 'line');
+const showNav = computed(() => isFacebook.value || isX.value || isTiktok.value || isInstagram.value);
 const emits = defineEmits(['open-drawer', 'open-messenger-inbox', 'go-back', 'go-forward']);
 
 const handleGoBack = () => {
@@ -351,7 +352,7 @@ defineExpose({
       </div>
 
       <div
-        v-if="isFacebook"
+        v-if="showNav"
         class="nav-group"
         title="后退 / 前进"
       >

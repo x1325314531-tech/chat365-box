@@ -1,6 +1,7 @@
 /**
- * X 帖子翻译：For You / Following / 用户主页 / 帖子详情。
+ * X 帖子及个人简介翻译：For You / Following / 搜索页（含各标签页）/ 话题页 / 用户主页 / 帖子详情。
  * 识别 article[data-testid="tweet"] 内 data-testid="tweetText"，批量翻译并插入译文。
+ * 个人简介优先识别 data-testid="UserDescription"，并以 UserProfileSchema-test JSON-LD 兜底。
  */
 (() => {
   const ctx = window.__chat365_x_ctx;
@@ -23,6 +24,12 @@
   const TRANS_PROVIDER_GOOGLE_CLASS = '__chat365_x_post_translate_gg__';
   const RETRY_CLASS = '__chat365_x_post_translate_retry__';
   const RETRY_BTN_CLASS = '__chat365_x_post_translate_retry_btn__';
+  const PROFILE_BIO_BLOCK_ATTR = 'data-chat365-x-profile-bio-trans-block'; // 个人主页简介译文块属性
+  const PROFILE_BIO_KEY_ATTR = 'data-chat365-x-profile-bio-trans-key'; // 个人主页简介翻译键属性
+  const USER_LIST_BIO_BLOCK_ATTR = 'data-chat365-x-user-list-bio-trans-block'; // People 简介译文块属性
+  const USER_LIST_BIO_KEY_ATTR = 'data-chat365-x-user-list-bio-trans-key'; // People 简介翻译键属性
+  const NESTED_TWEET_BLOCK_ATTR = 'data-chat365-x-nested-tweet-trans-block'; // 嵌套帖子译文块属性
+  const NESTED_TWEET_KEY_ATTR = 'data-chat365-x-nested-tweet-trans-key'; // 嵌套帖子翻译键属性
   const BATCH_SIZE = 20;
 
   const X_RESERVED_FIRST_SEGMENTS = new Set([
@@ -64,6 +71,8 @@
   let translateEpoch = 0;
   let langHydratePromise = null;
   let batchRunning = false;
+  let userListBioBatchRunning = false; // People 简介批量翻译运行状态
+  let nestedTweetBatchRunning = false; // 嵌套帖子批量翻译运行状态
 
   const inferProviderFromChannel = () => {
     if (typeof providerRegistry?.inferUiProvider === 'function') {
@@ -187,9 +196,15 @@
     if (isDirectMessagePage()) return '';
     const segments = getPathSegments();
     if (!segments.length) return 'timeline';
-    if (segments[0] === 'home') return 'timeline';
+    const first = String(segments[0] || '').toLowerCase();
+    if (first === 'home') return 'timeline';
+    // /search?q=...：Top / Latest / People / Media / Lists 等标签共用该路径；
+    // 只有实际存在 article[data-testid="tweet"] 的标签会产生翻译任务。
+    if (first === 'search') return 'search';
+    // /hashtag/:tag 与搜索结果使用相同的 tweet / tweetText 语义结构。
+    if (first === 'hashtag') return 'search';
     if (isStatusDetailPath(segments)) return 'detail';
-    if (segments.length === 1 && !X_RESERVED_FIRST_SEGMENTS.has(segments[0].toLowerCase())) {
+    if (segments.length === 1 && !X_RESERVED_FIRST_SEGMENTS.has(first)) {
       return 'profile';
     }
     return '';
@@ -547,8 +562,937 @@
     }
   };
 
+  /* ---------- 引用/转发中的嵌套帖子翻译 ---------- */
+
+  // 从指定 tweetText 节点提取纯文本，并保留表情图片的 alt 文本。
+  const getNestedTweetSourceText = (textNode) => {
+    if (!textNode) return '';
+    const clone = textNode.cloneNode(true);
+    clone
+      .querySelectorAll(
+        `[${NESTED_TWEET_BLOCK_ATTR}="1"], [aria-hidden="true"], svg`,
+      )
+      .forEach((node) => node.remove());
+    clone.querySelectorAll('img[alt]').forEach((image) => {
+      const alt = String(image.getAttribute('alt') || '').trim();
+      image.replaceWith(alt ? document.createTextNode(alt) : '');
+    });
+    return String(clone.textContent || '')
+      .replace(/\u200b/g, '')
+      .replace(/\s+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  };
+
+  // 获取主帖内的引用 tweetText 和 Article 文章预览，作为递进的嵌套内容。
+  const getNestedTweetTargets = (article) => {
+    if (!article || !document.contains(article)) return [];
+    const textNodes = Array.from(
+      article.querySelectorAll('[data-testid="tweetText"]'),
+    ).filter((node) => node.closest('article[data-testid="tweet"]') === article);
+
+    const targets = textNodes.slice(1).map((textNode) => ({
+      article,
+      kind: 'quoted_tweet',
+      textNode,
+      container: textNode.parentElement || textNode,
+      sourceText: getNestedTweetSourceText(textNode),
+    }));
+
+    const covers = Array.from(
+      article.querySelectorAll('[data-testid="article-cover-image"]'),
+    ).filter((node) => node.closest('article[data-testid="tweet"]') === article);
+    covers.forEach((cover) => {
+      const card = cover.closest('[role="link"]');
+      if (!card || !article.contains(card)) return;
+
+      const textNodesAfterCover = Array.from(
+        card.querySelectorAll('div[dir="auto"]'),
+      ).filter((node) => {
+        if (!(cover.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+          return false;
+        }
+        if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+        if (String(node.style?.display || '').toLowerCase() === 'none') return false;
+        if (node.closest('[data-testid="User-Name"]')) return false;
+        return normalizeProfileBioText(node.textContent).length >= 2;
+      });
+      if (!textNodesAfterCover.length) return;
+
+      const sourceText = textNodesAfterCover
+        .map((node) => normalizeProfileBioText(node.textContent))
+        .filter(Boolean)
+        .join('\n');
+      if (!sourceText) return;
+
+      const textNode = textNodesAfterCover[textNodesAfterCover.length - 1];
+      targets.push({
+        article,
+        kind: 'article_preview',
+        textNode,
+        container: textNode.parentElement || textNode,
+        sourceText,
+      });
+    });
+
+    return targets.map((target, nestedIndex) => ({
+      ...target,
+      nestedIndex,
+    }));
+  };
+
+  // 生成嵌套帖子的稳定翻译键。
+  const buildNestedTweetTranslationKey = (target, toLang) => {
+    const statusId = getTweetStatusId(target.article);
+    const parentKey = statusId || `${getPostFeedPageKind()}|${target.nestedIndex}`;
+    return `${getSessionKey()}|nested_tweet|${target.kind}|${parentKey}|${target.nestedIndex}|${toLang}|${target.sourceText}`;
+  };
+
+  // 删除单个嵌套帖子已有的译文块。
+  const removeNestedTweetTranslation = (target) => {
+    target?.container
+      ?.querySelectorAll?.(`[${NESTED_TWEET_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
+  };
+
+  // 在嵌套帖子正文下方插入译文。
+  const insertNestedTweetTranslation = (
+    target,
+    translatedText,
+    messageKey,
+    provider = 'microsoft',
+  ) => {
+    if (!target?.textNode || !document.contains(target.textNode)) return;
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(NESTED_TWEET_BLOCK_ATTR, '1');
+    wrapper.setAttribute(NESTED_TWEET_KEY_ATTR, messageKey);
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${getTranslationProviderClass(provider)}`;
+    const textEl = document.createElement('span');
+    textEl.className = TRANS_TEXT_CLASS;
+    textEl.textContent = translatedText;
+    line.appendChild(textEl);
+    wrapper.appendChild(line);
+    target.textNode.insertAdjacentElement('afterend', wrapper);
+  };
+
+  // 在嵌套帖子正文下方插入翻译重试按钮。
+  const insertNestedTweetRetry = (target, messageKey, reasonText = '') => {
+    if (!target?.textNode || !document.contains(target.textNode)) return;
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(NESTED_TWEET_BLOCK_ATTR, '1');
+    wrapper.setAttribute(NESTED_TWEET_KEY_ATTR, messageKey);
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${RETRY_CLASS}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = RETRY_BTN_CLASS;
+    btn.textContent = '翻译';
+    btn.title = reasonText ? `${reasonText}，点击重试` : '点击重试';
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retryTranslateNestedTweet(target.article, target.nestedIndex).catch(() => {});
+    });
+    line.appendChild(btn);
+    wrapper.appendChild(line);
+    target.textNode.insertAdjacentElement('afterend', wrapper);
+  };
+
+  // 按索引重新定位并手动重试单个嵌套帖子。
+  const retryTranslateNestedTweet = async (article, nestedIndex) => {
+    const target = getNestedTweetTargets(article)[nestedIndex];
+    if (!target?.sourceText) return;
+    const messageKey = buildNestedTweetTranslationKey(target, currentTargetLang);
+    if (translationPendingKeys.has(messageKey)) return;
+
+    removeNestedTweetTranslation(target);
+    translationPendingKeys.add(messageKey);
+    const myEpoch = translateEpoch;
+    try {
+      const result = await providerRegistry?.retryTranslateOne?.(
+        target.sourceText,
+        { toLang: currentTargetLang },
+      );
+      if (myEpoch !== translateEpoch) return;
+
+      const latestTarget = getNestedTweetTargets(article)[nestedIndex];
+      if (!latestTarget) return;
+      const translated = String(result?.translated || '').trim();
+      if (result?.success && translated) {
+        setCachedTranslation(messageKey, translated, result.provider);
+        completedTranslationKeys.add(messageKey);
+        insertNestedTweetTranslation(
+          latestTarget,
+          translated,
+          messageKey,
+          result.provider,
+        );
+        return;
+      }
+      insertNestedTweetRetry(
+        latestTarget,
+        messageKey,
+        result?.msg || '翻译失败',
+      );
+    } catch (error) {
+      if (myEpoch !== translateEpoch) return;
+      insertNestedTweetRetry(
+        getNestedTweetTargets(article)[nestedIndex],
+        messageKey,
+        String(error?.message || '翻译异常'),
+      );
+    } finally {
+      translationPendingKeys.delete(messageKey);
+    }
+  };
+
+  // 收集页面中尚未翻译的所有嵌套帖子任务。
+  const collectPendingNestedTweetJobs = ({ forceRetranslate = false } = {}) => {
+    const jobs = [];
+    for (const article of getTweetArticles()) {
+      for (const target of getNestedTweetTargets(article)) {
+        if (!target.sourceText) continue;
+        if (
+          typeof ctx.shouldSkipTranslateContent === 'function' &&
+          ctx.shouldSkipTranslateContent(target.sourceText)
+        ) {
+          continue;
+        }
+
+        const messageKey = buildNestedTweetTranslationKey(
+          target,
+          currentTargetLang,
+        );
+        const oldBlock = target.container.querySelector(
+          `[${NESTED_TWEET_BLOCK_ATTR}="1"]`,
+        );
+        const oldKey = String(
+          oldBlock?.getAttribute(NESTED_TWEET_KEY_ATTR) || '',
+        ).trim();
+
+        if (forceRetranslate || (oldBlock && oldKey !== messageKey)) {
+          oldBlock?.remove();
+          completedTranslationKeys.delete(oldKey);
+          translationResultCache.delete(oldKey);
+          translationPendingKeys.delete(oldKey);
+        } else if (oldBlock && oldKey === messageKey) {
+          continue;
+        }
+
+        const cached = getCachedTranslation(messageKey);
+        if (
+          !forceRetranslate &&
+          completedTranslationKeys.has(messageKey) &&
+          cached?.text
+        ) {
+          insertNestedTweetTranslation(
+            target,
+            cached.text,
+            messageKey,
+            cached.provider,
+          );
+          continue;
+        }
+        if (translationPendingKeys.has(messageKey)) continue;
+        jobs.push({ ...target, messageKey });
+      }
+    }
+    return jobs;
+  };
+
+  // 批量翻译并渲染引用/转发中的嵌套帖子。
+  const renderNestedTweetTranslations = async ({ forceRetranslate = false } = {}) => {
+    if (!isPostFeedPage()) return;
+    const jobs = collectPendingNestedTweetJobs({ forceRetranslate });
+    if (!jobs.length) return;
+
+    const cfg = await fetchTranslateConfigNew();
+    if (!isReceiveAutoTranslateEnabled(cfg)) return;
+    if (nestedTweetBatchRunning) return;
+
+    nestedTweetBatchRunning = true;
+    const myEpoch = translateEpoch;
+    try {
+      for (let offset = 0; offset < jobs.length; offset += BATCH_SIZE) {
+        if (myEpoch !== translateEpoch) break;
+        const chunk = jobs.slice(offset, offset + BATCH_SIZE);
+        chunk.forEach((job) => translationPendingKeys.add(job.messageKey));
+        try {
+          const result = await (providerRegistry?.translateBatch?.(
+            chunk.map((job) => job.sourceText),
+            { toLang: currentTargetLang },
+          ) || Promise.resolve({ translations: [], provider: inferProviderFromChannel() }));
+          const translations = Array.isArray(result)
+            ? result
+            : Array.isArray(result?.translations)
+              ? result.translations
+              : [];
+          const provider = normalizeTranslateProvider(
+            result?.provider || inferProviderFromChannel(),
+          );
+
+          chunk.forEach((job, index) => {
+            if (myEpoch !== translateEpoch || !document.contains(job.article)) return;
+            const currentTarget = getNestedTweetTargets(job.article)[job.nestedIndex];
+            if (!currentTarget) return;
+            if (
+              currentTarget.container.querySelector(
+                `[${NESTED_TWEET_BLOCK_ATTR}="1"]`,
+              )
+            ) {
+              return;
+            }
+            const translated = String(translations[index] || '').trim();
+            if (!translated) {
+              insertNestedTweetRetry(currentTarget, job.messageKey, '译文为空');
+              return;
+            }
+            setCachedTranslation(job.messageKey, translated, provider);
+            completedTranslationKeys.add(job.messageKey);
+            insertNestedTweetTranslation(
+              currentTarget,
+              translated,
+              job.messageKey,
+              provider,
+            );
+          });
+        } catch (error) {
+          const reason = String(error?.message || '翻译异常');
+          chunk.forEach((job) => {
+            if (!document.contains(job.article)) return;
+            insertNestedTweetRetry(
+              getNestedTweetTargets(job.article)[job.nestedIndex],
+              job.messageKey,
+              reason,
+            );
+          });
+        } finally {
+          chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
+        }
+      }
+    } finally {
+      nestedTweetBatchRunning = false;
+    }
+  };
+
+  /* ---------- X 个人主页简介翻译 ---------- */
+
+  // 从个人主页 JSON-LD 中读取简介文本。
+  const getProfileDescriptionFromSchema = () => {
+    const scripts = document.querySelectorAll(
+      'script[type="application/ld+json"][data-testid="UserProfileSchema-test"]',
+    );
+    for (const script of scripts) {
+      try {
+        const schema = JSON.parse(String(script.textContent || ''));
+        const description = String(schema?.mainEntity?.description || '').trim();
+        if (description) return description;
+      } catch (_) {}
+    }
+    return '';
+  };
+
+  // 规范化简介文本中的空白和换行。
+  const normalizeProfileBioText = (text) =>
+    String(text || '')
+      .replace(/\u200b/g, '')
+      .replace(/\s+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+  // 从简介节点中提取不含译文块的原文。
+  const getProfileBioSourceTextFromNode = (node) => {
+    if (!node) return '';
+    const clone = node.cloneNode(true);
+    clone
+      .querySelectorAll(
+        `[${PROFILE_BIO_BLOCK_ATTR}="1"], [aria-hidden="true"], svg`,
+      )
+      .forEach((item) => item.remove());
+    return normalizeProfileBioText(clone.textContent);
+  };
+
+  // 定位个人主页中可见的简介文本节点。
+  const findProfileBioTextNode = () => {
+    if (getPostFeedPageKind() !== 'profile') return null;
+
+    const direct = document.querySelector('[data-testid="UserDescription"]');
+    if (direct && getProfileBioSourceTextFromNode(direct)) return direct;
+
+    // data-testid 变化时，以页面 JSON-LD 中的 description 精确匹配可见简介。
+    const schemaDescription = getProfileDescriptionFromSchema();
+    if (!schemaDescription) return null;
+    const candidates = document.querySelectorAll(
+      'main span[dir="auto"], main div[dir="auto"]',
+    );
+    for (const candidate of candidates) {
+      if (candidate.closest('article[data-testid="tweet"]')) continue;
+      if (normalizeProfileBioText(candidate.textContent) !== schemaDescription) continue;
+      const exactChild = Array.from(candidate.children || []).some(
+        (child) => normalizeProfileBioText(child.textContent) === schemaDescription,
+      );
+      if (!exactChild) return candidate;
+    }
+    return null;
+  };
+
+  // 组装个人主页简介的节点、容器和原文。
+  const findProfileBioTarget = () => {
+    const textNode = findProfileBioTextNode();
+    if (!textNode || !document.contains(textNode)) return null;
+    const sourceText = getProfileBioSourceTextFromNode(textNode);
+    if (!sourceText) return null;
+    return {
+      textNode,
+      container: textNode.parentElement || textNode,
+      sourceText,
+    };
+  };
+
+  // 生成个人主页简介的稳定翻译键。
+  const buildProfileBioTranslationKey = (sourceText, toLang) => {
+    const username = String(getPathSegments()[0] || 'profile').toLowerCase();
+    return `${getSessionKey()}|profile_bio|${username}|${toLang}|${sourceText}`;
+  };
+
+  // 删除个人主页简介已有的译文块。
+  const removeProfileBioTranslation = (target) => {
+    target?.container
+      ?.querySelectorAll?.(`[${PROFILE_BIO_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
+  };
+
+  // 在个人主页简介下方插入译文。
+  const insertProfileBioTranslation = (
+    target,
+    translatedText,
+    messageKey,
+    provider = 'microsoft',
+  ) => {
+    if (!target?.container || !document.contains(target.container)) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(PROFILE_BIO_BLOCK_ATTR, '1');
+    wrapper.setAttribute(PROFILE_BIO_KEY_ATTR, messageKey);
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${getTranslationProviderClass(provider)}`;
+    const textEl = document.createElement('span');
+    textEl.className = TRANS_TEXT_CLASS;
+    textEl.textContent = translatedText;
+    line.appendChild(textEl);
+    wrapper.appendChild(line);
+    target.textNode.insertAdjacentElement('afterend', wrapper);
+  };
+
+  // 在个人主页简介下方插入翻译重试按钮。
+  const insertProfileBioRetry = (target, messageKey, reasonText = '') => {
+    if (!target?.container || !document.contains(target.container)) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(PROFILE_BIO_BLOCK_ATTR, '1');
+    wrapper.setAttribute(PROFILE_BIO_KEY_ATTR, messageKey);
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${RETRY_CLASS}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = RETRY_BTN_CLASS;
+    btn.textContent = '翻译';
+    btn.title = reasonText ? `${reasonText}，点击重试` : '点击重试';
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retryTranslateProfileBio().catch(() => {});
+    });
+    line.appendChild(btn);
+    wrapper.appendChild(line);
+    target.textNode.insertAdjacentElement('afterend', wrapper);
+  };
+
+  // 手动重试翻译个人主页简介。
+  const retryTranslateProfileBio = async () => {
+    const target = findProfileBioTarget();
+    if (!target) return;
+    const messageKey = buildProfileBioTranslationKey(
+      target.sourceText,
+      currentTargetLang,
+    );
+    if (translationPendingKeys.has(messageKey)) return;
+
+    removeProfileBioTranslation(target);
+    translationPendingKeys.add(messageKey);
+    const myEpoch = translateEpoch;
+    try {
+      const result = await providerRegistry?.retryTranslateOne?.(
+        target.sourceText,
+        { toLang: currentTargetLang },
+      );
+      if (myEpoch !== translateEpoch) return;
+
+      const latestTarget = findProfileBioTarget();
+      if (!latestTarget) return;
+      const translated = String(result?.translated || '').trim();
+      if (result?.success && translated) {
+        setCachedTranslation(messageKey, translated, result.provider);
+        completedTranslationKeys.add(messageKey);
+        insertProfileBioTranslation(
+          latestTarget,
+          translated,
+          messageKey,
+          result.provider,
+        );
+        return;
+      }
+      insertProfileBioRetry(
+        latestTarget,
+        messageKey,
+        result?.msg || '翻译失败',
+      );
+    } catch (error) {
+      if (myEpoch !== translateEpoch) return;
+      insertProfileBioRetry(
+        findProfileBioTarget(),
+        messageKey,
+        String(error?.message || '翻译异常'),
+      );
+    } finally {
+      translationPendingKeys.delete(messageKey);
+    }
+  };
+
+  // 自动渲染个人主页简介译文。
+  const renderProfileBioTranslation = async ({ forceRetranslate = false } = {}) => {
+    const target = findProfileBioTarget();
+    if (!target) return;
+    if (
+      typeof ctx.shouldSkipTranslateContent === 'function' &&
+      ctx.shouldSkipTranslateContent(target.sourceText)
+    ) {
+      return;
+    }
+
+    const cfg = await fetchTranslateConfigNew();
+    if (!isReceiveAutoTranslateEnabled(cfg)) return;
+
+    const latestTarget = findProfileBioTarget();
+    if (!latestTarget) return;
+    const messageKey = buildProfileBioTranslationKey(
+      latestTarget.sourceText,
+      currentTargetLang,
+    );
+    const oldBlock = latestTarget.container.querySelector(
+      `[${PROFILE_BIO_BLOCK_ATTR}="1"]`,
+    );
+    const oldKey = String(
+      oldBlock?.getAttribute(PROFILE_BIO_KEY_ATTR) || '',
+    ).trim();
+
+    if (forceRetranslate || (oldBlock && oldKey !== messageKey)) {
+      oldBlock?.remove();
+      completedTranslationKeys.delete(oldKey);
+      translationResultCache.delete(oldKey);
+      translationPendingKeys.delete(oldKey);
+    } else if (oldBlock && oldKey === messageKey) {
+      return;
+    }
+
+    const cached = getCachedTranslation(messageKey);
+    if (
+      !forceRetranslate &&
+      completedTranslationKeys.has(messageKey) &&
+      cached?.text
+    ) {
+      insertProfileBioTranslation(
+        latestTarget,
+        cached.text,
+        messageKey,
+        cached.provider,
+      );
+      return;
+    }
+    if (translationPendingKeys.has(messageKey)) return;
+
+    translationPendingKeys.add(messageKey);
+    const myEpoch = translateEpoch;
+    try {
+      const result = await (providerRegistry?.translateBatch?.(
+        [latestTarget.sourceText],
+        { toLang: currentTargetLang },
+      ) || Promise.resolve({ translations: [], provider: inferProviderFromChannel() }));
+      if (myEpoch !== translateEpoch) return;
+
+      const currentTarget = findProfileBioTarget();
+      if (!currentTarget) return;
+      if (
+        currentTarget.container.querySelector(
+          `[${PROFILE_BIO_BLOCK_ATTR}="1"]`,
+        )
+      ) {
+        return;
+      }
+
+      const translations = Array.isArray(result)
+        ? result
+        : Array.isArray(result?.translations)
+          ? result.translations
+          : [];
+      const translated = String(translations[0] || '').trim();
+      const provider = normalizeTranslateProvider(
+        result?.provider || inferProviderFromChannel(),
+      );
+      if (!translated) {
+        insertProfileBioRetry(currentTarget, messageKey, '译文为空');
+        return;
+      }
+
+      setCachedTranslation(messageKey, translated, provider);
+      completedTranslationKeys.add(messageKey);
+      insertProfileBioTranslation(
+        currentTarget,
+        translated,
+        messageKey,
+        provider,
+      );
+    } catch (error) {
+      if (myEpoch !== translateEpoch) return;
+      insertProfileBioRetry(
+        findProfileBioTarget(),
+        messageKey,
+        String(error?.message || '翻译异常'),
+      );
+    } finally {
+      translationPendingKeys.delete(messageKey);
+    }
+  };
+
+  /* ---------- 搜索 People 标签：用户列表简介翻译 ---------- */
+
+  // 获取搜索页 People 标签中的全部用户卡片。
+  const getSearchUserCells = () => {
+    if (getPostFeedPageKind() !== 'search') return [];
+    return Array.from(document.querySelectorAll('[data-testid="UserCell"]')).filter(
+      (cell) => document.contains(cell),
+    );
+  };
+
+  // 判断 dir=auto 节点是否为用户卡片的可见简介。
+  const isUserListBioCandidate = (node, cell) => {
+    if (!node || !cell) return false;
+    if (node.closest('[data-testid="UserCell"]') !== cell) return false;
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+    if (String(node.style?.display || '').toLowerCase() === 'none') return false;
+
+    // UserCell 本身是 button；只排除 Follow 等卡片内部的嵌套按钮。
+    const closestButton = node.closest('button');
+    if (closestButton && closestButton !== cell) return false;
+
+    const text = normalizeProfileBioText(node.textContent);
+    if (text.length < 2) return false;
+    if (/^@[\w_]+$/i.test(text)) return false;
+    if (/^(Follow|Following|Follows you|Subscribe|Message)$/i.test(text)) return false;
+    // 只保留最内层文本节点，避免父子节点重复收集同一段简介。
+    return !Array.from(node.children || []).some(
+      (child) =>
+        child.matches?.('[dir="auto"]') &&
+        normalizeProfileBioText(child.textContent) === text,
+    );
+  };
+
+  // 定位单个用户卡片中的简介文本节点。
+  const findUserListBioTextNode = (cell) => {
+    if (!cell) return null;
+
+    const direct = cell.querySelector('[data-testid="UserDescription"]');
+    if (direct && getProfileBioSourceTextFromNode(direct)) return direct;
+
+    // People 结果当前结构没有 UserName/UserDescription data-testid：
+    // 姓名与账号使用 dir=ltr，简介是 UserCell 内唯一可见的 dir=auto；
+    // aria-describedby 对应的 Follow 辅助说明也是 dir=auto，但 display:none。
+    const candidates = Array.from(
+      cell.querySelectorAll('span[dir="auto"], div[dir="auto"]'),
+    ).filter((node) => isUserListBioCandidate(node, cell));
+    return candidates[candidates.length - 1] || null;
+  };
+
+  // 从用户卡片链接中提取用户名。
+  const getUserListUsername = (cell) => {
+    const links = cell?.querySelectorAll?.('a[href]') || [];
+    for (const link of links) {
+      try {
+        const url = new URL(String(link.getAttribute('href') || ''), window.location.origin);
+        const segments = url.pathname.split('/').filter(Boolean);
+        if (segments.length !== 1) continue;
+        const username = String(segments[0] || '').trim();
+        if (!username || X_RESERVED_FIRST_SEGMENTS.has(username.toLowerCase())) continue;
+        return username.toLowerCase();
+      } catch (_) {}
+    }
+    return '';
+  };
+
+  // 组装用户列表简介的节点、容器和原文。
+  const findUserListBioTarget = (cell) => {
+    const textNode = findUserListBioTextNode(cell);
+    if (!textNode || !document.contains(textNode)) return null;
+    const sourceText = getProfileBioSourceTextFromNode(textNode);
+    if (!sourceText) return null;
+    return {
+      cell,
+      textNode,
+      container: textNode.parentElement || textNode,
+      username: getUserListUsername(cell),
+      sourceText,
+    };
+  };
+
+  // 生成用户列表简介的稳定翻译键。
+  const buildUserListBioTranslationKey = (target, toLang) => {
+    const identity = target.username || target.sourceText.slice(0, 120);
+    return `${getSessionKey()}|user_list_bio|${identity}|${toLang}|${target.sourceText}`;
+  };
+
+  // 删除单个用户卡片中已有的简介译文。
+  const removeUserListBioTranslation = (target) => {
+    target?.container
+      ?.querySelectorAll?.(`[${USER_LIST_BIO_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
+  };
+
+  // 在用户卡片简介下方插入译文。
+  const insertUserListBioTranslation = (
+    target,
+    translatedText,
+    messageKey,
+    provider = 'microsoft',
+  ) => {
+    if (!target?.container || !document.contains(target.container)) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(USER_LIST_BIO_BLOCK_ATTR, '1');
+    wrapper.setAttribute(USER_LIST_BIO_KEY_ATTR, messageKey);
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${getTranslationProviderClass(provider)}`;
+    const textEl = document.createElement('span');
+    textEl.className = TRANS_TEXT_CLASS;
+    textEl.textContent = translatedText;
+    line.appendChild(textEl);
+    wrapper.appendChild(line);
+    target.textNode.insertAdjacentElement('afterend', wrapper);
+  };
+
+  // 在用户卡片简介下方插入翻译重试按钮。
+  const insertUserListBioRetry = (target, messageKey, reasonText = '') => {
+    if (!target?.container || !document.contains(target.container)) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(USER_LIST_BIO_BLOCK_ATTR, '1');
+    wrapper.setAttribute(USER_LIST_BIO_KEY_ATTR, messageKey);
+    const line = document.createElement('div');
+    line.className = `${TRANS_CLASS} ${RETRY_CLASS}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = RETRY_BTN_CLASS;
+    btn.textContent = '翻译';
+    btn.title = reasonText ? `${reasonText}，点击重试` : '点击重试';
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retryTranslateUserListBio(target.cell).catch(() => {});
+    });
+    line.appendChild(btn);
+    wrapper.appendChild(line);
+    target.textNode.insertAdjacentElement('afterend', wrapper);
+  };
+
+  // 手动重试翻译单个用户卡片简介。
+  const retryTranslateUserListBio = async (cell) => {
+    const target = findUserListBioTarget(cell);
+    if (!target) return;
+    const messageKey = buildUserListBioTranslationKey(target, currentTargetLang);
+    if (translationPendingKeys.has(messageKey)) return;
+
+    removeUserListBioTranslation(target);
+    translationPendingKeys.add(messageKey);
+    const myEpoch = translateEpoch;
+    try {
+      const result = await providerRegistry?.retryTranslateOne?.(
+        target.sourceText,
+        { toLang: currentTargetLang },
+      );
+      if (myEpoch !== translateEpoch) return;
+
+      const latestTarget = findUserListBioTarget(cell);
+      if (!latestTarget) return;
+      const translated = String(result?.translated || '').trim();
+      if (result?.success && translated) {
+        setCachedTranslation(messageKey, translated, result.provider);
+        completedTranslationKeys.add(messageKey);
+        insertUserListBioTranslation(
+          latestTarget,
+          translated,
+          messageKey,
+          result.provider,
+        );
+        return;
+      }
+      insertUserListBioRetry(
+        latestTarget,
+        messageKey,
+        result?.msg || '翻译失败',
+      );
+    } catch (error) {
+      if (myEpoch !== translateEpoch) return;
+      insertUserListBioRetry(
+        findUserListBioTarget(cell),
+        messageKey,
+        String(error?.message || '翻译异常'),
+      );
+    } finally {
+      translationPendingKeys.delete(messageKey);
+    }
+  };
+
+  // 收集当前尚未翻译的用户列表简介任务。
+  const collectPendingUserListBioJobs = ({ forceRetranslate = false } = {}) => {
+    const jobs = [];
+    for (const cell of getSearchUserCells()) {
+      const target = findUserListBioTarget(cell);
+      if (!target) continue;
+      if (
+        typeof ctx.shouldSkipTranslateContent === 'function' &&
+        ctx.shouldSkipTranslateContent(target.sourceText)
+      ) {
+        continue;
+      }
+
+      const messageKey = buildUserListBioTranslationKey(
+        target,
+        currentTargetLang,
+      );
+      const oldBlock = target.container.querySelector(
+        `[${USER_LIST_BIO_BLOCK_ATTR}="1"]`,
+      );
+      const oldKey = String(
+        oldBlock?.getAttribute(USER_LIST_BIO_KEY_ATTR) || '',
+      ).trim();
+
+      if (forceRetranslate || (oldBlock && oldKey !== messageKey)) {
+        oldBlock?.remove();
+        completedTranslationKeys.delete(oldKey);
+        translationResultCache.delete(oldKey);
+        translationPendingKeys.delete(oldKey);
+      } else if (oldBlock && oldKey === messageKey) {
+        continue;
+      }
+
+      const cached = getCachedTranslation(messageKey);
+      if (
+        !forceRetranslate &&
+        completedTranslationKeys.has(messageKey) &&
+        cached?.text
+      ) {
+        insertUserListBioTranslation(
+          target,
+          cached.text,
+          messageKey,
+          cached.provider,
+        );
+        continue;
+      }
+      if (translationPendingKeys.has(messageKey)) continue;
+      jobs.push({ ...target, messageKey });
+    }
+    return jobs;
+  };
+
+  // 批量翻译并渲染 People 用户列表简介。
+  const renderUserListBioTranslations = async ({ forceRetranslate = false } = {}) => {
+    if (getPostFeedPageKind() !== 'search') return;
+    const jobs = collectPendingUserListBioJobs({ forceRetranslate });
+    if (!jobs.length) return;
+
+    const cfg = await fetchTranslateConfigNew();
+    if (!isReceiveAutoTranslateEnabled(cfg)) return;
+    if (userListBioBatchRunning) return;
+
+    userListBioBatchRunning = true;
+    const myEpoch = translateEpoch;
+    try {
+      for (let offset = 0; offset < jobs.length; offset += BATCH_SIZE) {
+        if (myEpoch !== translateEpoch) break;
+        const chunk = jobs.slice(offset, offset + BATCH_SIZE);
+        chunk.forEach((job) => translationPendingKeys.add(job.messageKey));
+
+        try {
+          const result = await (providerRegistry?.translateBatch?.(
+            chunk.map((job) => job.sourceText),
+            { toLang: currentTargetLang },
+          ) || Promise.resolve({ translations: [], provider: inferProviderFromChannel() }));
+          const translations = Array.isArray(result)
+            ? result
+            : Array.isArray(result?.translations)
+              ? result.translations
+              : [];
+          const provider = normalizeTranslateProvider(
+            result?.provider || inferProviderFromChannel(),
+          );
+
+          chunk.forEach((job, index) => {
+            if (myEpoch !== translateEpoch || !document.contains(job.cell)) return;
+            const currentTarget = findUserListBioTarget(job.cell);
+            if (!currentTarget) return;
+            if (
+              currentTarget.container.querySelector(
+                `[${USER_LIST_BIO_BLOCK_ATTR}="1"]`,
+              )
+            ) {
+              return;
+            }
+
+            const translated = String(translations[index] || '').trim();
+            if (!translated) {
+              insertUserListBioRetry(currentTarget, job.messageKey, '译文为空');
+              return;
+            }
+            setCachedTranslation(job.messageKey, translated, provider);
+            completedTranslationKeys.add(job.messageKey);
+            insertUserListBioTranslation(
+              currentTarget,
+              translated,
+              job.messageKey,
+              provider,
+            );
+          });
+        } catch (error) {
+          const reason = String(error?.message || '翻译异常');
+          chunk.forEach((job) => {
+            if (!document.contains(job.cell)) return;
+            insertUserListBioRetry(
+              findUserListBioTarget(job.cell),
+              job.messageKey,
+              reason,
+            );
+          });
+        } finally {
+          chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
+        }
+      }
+    } finally {
+      userListBioBatchRunning = false;
+    }
+  };
+
   const clearRenderedPostTranslations = () => {
     document.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+    document
+      .querySelectorAll(`[${NESTED_TWEET_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
+    document
+      .querySelectorAll(`[${PROFILE_BIO_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
+    document
+      .querySelectorAll(`[${USER_LIST_BIO_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
     document.querySelectorAll(`[${TRANS_DONE_ATTR}="1"]`).forEach((node) => node.removeAttribute(TRANS_DONE_ATTR));
   };
 
@@ -562,6 +1506,9 @@
     translationPendingKeys.clear();
     clearRenderedPostTranslations();
     renderPostTranslations().catch(() => {});
+    renderNestedTweetTranslations({ forceRetranslate: true }).catch(() => {});
+    renderProfileBioTranslation({ forceRetranslate: true }).catch(() => {});
+    renderUserListBioTranslations({ forceRetranslate: true }).catch(() => {});
   };
 
   const setupPostTranslationUi = () => {
@@ -574,12 +1521,18 @@
     const run = () => {
       if (!isPostFeedPage()) return;
       ensurePostTranslationStyle();
+      const renderAll = () => {
+        renderPostTranslations().catch(() => {});
+        renderNestedTweetTranslations().catch(() => {});
+        renderProfileBioTranslation().catch(() => {});
+        renderUserListBioTranslations().catch(() => {});
+      };
       if (langHydratePromise) {
         langHydratePromise
-          .then(() => renderPostTranslations())
-          .catch(() => renderPostTranslations());
+          .then(renderAll)
+          .catch(renderAll);
       } else {
-        renderPostTranslations().catch(() => {});
+        renderAll();
       }
     };
 
@@ -667,7 +1620,22 @@
   ctx.getXPostFeedPageKind = getPostFeedPageKind;
   ctx.setupPostTranslationUi = setupPostTranslationUi;
   ctx.renderXPostTranslations = renderPostTranslations;
+  ctx.renderXNestedTweetTranslations = renderNestedTweetTranslations;
+  ctx.renderXProfileBioTranslation = renderProfileBioTranslation;
+  ctx.renderXUserListBioTranslations = renderUserListBioTranslations;
   ctx.retryTranslateXPostTweet = retryTranslateTweetArticle;
+  ctx.retryTranslateXNestedTweet = retryTranslateNestedTweet;
+  ctx.retryTranslateXProfileBio = retryTranslateProfileBio;
+  ctx.retryTranslateXUserListBio = retryTranslateUserListBio;
+  ctx.getXProfileBioSourceText = () => findProfileBioTarget()?.sourceText || '';
+  ctx.getXNestedTweetSourceTexts = () =>
+    getTweetArticles().flatMap((article) =>
+      getNestedTweetTargets(article).map((target) => target.sourceText),
+    );
+  ctx.getXUserListBioSourceTexts = () =>
+    getSearchUserCells()
+      .map((cell) => findUserListBioTarget(cell)?.sourceText || '')
+      .filter(Boolean);
   ctx.retranslateXPostTweet = retranslateTweetArticle;
   ctx.setXPostTranslateProvider = (name) => providerRegistry?.setProvider?.(name) || false;
   ctx.getXPostTranslateProvider = () => providerRegistry?.getProviderName?.() || 'microsoft';
