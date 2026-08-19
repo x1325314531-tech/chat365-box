@@ -211,7 +211,7 @@ const activeGroup = computed(() => {
   return groupChatList.value.find((item) => String(item.id) === String(activePluginId.value)) || null;
 });
 const activeGroupId = computed(() => activeGroup.value?.groupId || activeGroup.value?.id || '');
-const IDB_CACHE_ENCRYPT_FIELDS = ['content', 'translatedContent', 'originalContent', 'url', 'fileUrl', 'mediaUrl'];
+const IDB_CACHE_ENCRYPT_FIELDS = ['content', 'translatedContent', 'originalContent', 'url', 'fileUrl', 'mediaUrl', 'fileName'];
 let wsEncryptState = {
   keyId: '',
   key: null,
@@ -783,6 +783,7 @@ const normalizeMessageForCache = (sessionId, msg) => {
     messageStatus: msg.messageStatus || 0,
     sendFailed: msg.sendFailed || false,
     sendPending: msg.sendPending || false,
+    fileName: String(msg.fileName || msg.name || '').trim() || '',
     // 已读回执状态（READ_MSG 累计的已读人明细与数量，重启后可从缓存恢复）
     readList: safeReadList,
     readAccounts: safeReadAccounts,
@@ -1027,6 +1028,7 @@ const confirmPendingMessageFromServer = async (contextId, sessionId = activeSess
     const displayMsg = {
       ...decoratedMsg,
       contextId: decoratedMsg.contextId || contextId,
+      fileName: decoratedMsg.fileName || pendingMsg.fileName || '',
       sendFailed: false,
       sendPending: false,
       showRetryPopover: false
@@ -1064,6 +1066,7 @@ const confirmLocalMessageFromServerMessage = async (serverMsg, sessionId = activ
   const displayMsg = {
     ...decoratedMsg,
     contextId: decoratedMsg.contextId || localContextId,
+    fileName: decoratedMsg.fileName || localMsg.fileName || '',
     sendFailed: false,
     sendPending: false,
     showRetryPopover: false
@@ -1100,6 +1103,7 @@ const confirmCachedMessageFromServerMessage = async (serverMsg, sessionId) => {
   const displayMsg = {
     ...decoratedMsg,
     contextId: decoratedMsg.contextId || localContextId,
+    fileName: decoratedMsg.fileName || localMsg.fileName || '',
     sendFailed: false,
     sendPending: false,
     showRetryPopover: false
@@ -1598,6 +1602,8 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
     }
     if (!cached) return item;
     const readReceipt = mergeReadReceiptFromCache(cached, item);
+    const cachedFileName = String(cached.fileName || cached.name || '').trim();
+    const itemFileName = String(item.fileName || item.name || '').trim();
     const base = isTextMessage(item)
       ? {
         ...item,
@@ -1605,7 +1611,11 @@ const mergeServerMessagesWithCache = (serverMessages, cachedMessages) => {
         translatedContent: cached.translatedContent || item.translatedContent || '',
       }
       : { ...item };
-    return { ...base, ...readReceipt };
+    return {
+      ...base,
+      ...readReceipt,
+      fileName: cachedFileName || itemFileName,
+    };
   });
   const isRepresentedByServer = (cached) =>
     merged.some((item) => {
@@ -1635,6 +1645,7 @@ const mapCachedMessageRow = (r) => ({
   messageStatus: r.messageStatus,
   sendFailed: r.sendFailed || false,
   sendPending: r.sendPending || false,
+  fileName: r.fileName || r.name || '',
   // 已读回执状态（与 normalizeMessageForCache 对应）
   readList: r.readList ?? null,
   readAccounts: r.readAccounts || null,
@@ -3516,6 +3527,7 @@ const onWSMessage = async (msgData) => {
             const displayMsg = {
               ...decoratedMsg,
               contextId: decoratedMsg.contextId || pendingCtx,
+              fileName: decoratedMsg.fileName || localPendingMsg.fileName || '',
               sendFailed: false,
               sendPending: false,
               showRetryPopover: false
@@ -3544,6 +3556,7 @@ const onWSMessage = async (msgData) => {
           };
           const displayMsg = await decorateIncomingMessage(renderMsg);
           displayMsg.contextId = displayMsg.contextId || pendingCtx;
+          displayMsg.fileName = displayMsg.fileName || localPendingMsg?.fileName || '';
           displayMsg.sendFailed = false;
           displayMsg.sendPending = false;
           displayMsg.showRetryPopover = false;

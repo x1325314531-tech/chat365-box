@@ -331,7 +331,7 @@ const yearOptions = Array.from({ length: 12 }, (_, index) => now.getFullYear() -
 const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
 const currentUserId = ref(userInfo.accountId || '114');
 const isSelf = (msg) => String(msg?.sendId || '') === String(currentUserId.value);
-const ENCRYPTED_CONTENT_FIELDS = ['content', 'translatedContent', 'originalContent'];
+const ENCRYPTED_CONTENT_FIELDS = ['content', 'translatedContent', 'originalContent', 'fileName'];
 const decryptHistoryItem = (item) => decryptEncryptedMessageFields(item, ENCRYPTED_CONTENT_FIELDS);
 const decryptHistoryList = async (list) => Promise.all((list || []).map(decryptHistoryItem));
 const sessionId = computed(() => String(props.activeSession?.id || '').trim());
@@ -499,6 +499,7 @@ const mapCachedMessageRow = (row) => ({
   sendFailed: row.sendFailed || false,
   sendPending: row.sendPending || false,
   sessionId: row.sessionId,
+  fileName: row.fileName || row.name || '',
 });
 
 const getLocalTextMessageDedupeKey = (item) => {
@@ -602,6 +603,59 @@ const getLocalSessionTextMessages = async (currentSessionId) => {
     console.warn('[HistoryDrawer] load local text history failed:', error);
     return [];
   }
+};
+
+const getLocalFileNameMap = async (currentSessionId) => {
+  const sid = String(currentSessionId || '').trim();
+  const nameMap = new Map();
+  if (!sid) return nameMap;
+  try {
+    const db = await openLocalMessageDb();
+    const rawRows = await new Promise((resolve, reject) => {
+      const tx = db.transaction(['messages'], 'readonly');
+      const store = tx.objectStore('messages');
+      const index = store.index('bySessionTime');
+      const range = window.IDBKeyRange.bound([sid, 0], [sid, Number.MAX_SAFE_INTEGER]);
+      const rows = [];
+      const req = index.openCursor(range, 'prev');
+      req.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (!cursor || rows.length >= IDB_SESSION_MESSAGE_LIMIT) {
+          resolve(rows);
+          return;
+        }
+        rows.push(cursor.value);
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error || new Error('cursor failed'));
+      tx.oncomplete = () => db.close();
+    });
+    const decryptedRows = await Promise.all(rawRows.map(decryptMessageCacheRow));
+    decryptedRows.forEach((row) => {
+      const fileName = String(row?.fileName || row?.name || '').trim();
+      if (!fileName) return;
+      [row?.id, row?.messageId, row?.contextId].forEach((key) => {
+        const id = String(key ?? '').trim();
+        if (id) nameMap.set(id, fileName);
+      });
+    });
+  } catch (error) {
+    console.warn('[HistoryDrawer] load local file names failed:', error);
+  }
+  return nameMap;
+};
+
+const mergeLocalFileNames = async (list, currentSessionId) => {
+  if (!Array.isArray(list) || !list.length) return list || [];
+  const nameMap = await getLocalFileNameMap(currentSessionId);
+  if (!nameMap.size) return list;
+  return list.map((item) => {
+    if (String(item?.fileName || item?.name || '').trim()) return item;
+    const matchedName = [item?.id, item?.messageId, item?.contextId]
+      .map((key) => nameMap.get(String(key ?? '').trim()))
+      .find(Boolean);
+    return matchedName ? { ...item, fileName: matchedName } : item;
+  });
 };
 
 const rebuildHistorySearchIndex = (list = []) => {
@@ -876,15 +930,30 @@ const isVideoMessage = (item) => getMessageType(item) === '4';
 // 判断是否是文件消息
 const isFileMessage = (item) => getMessageType(item) === '6';
 
+// 获取原始文件名：优先消息字段，避免 URL 上的哈希文件名
+const getOriginalFileName = (item) => {
+  const rawName = String(
+    item?.fileName ||
+    item?.originalFileName ||
+    item?.originFileName ||
+    item?.name ||
+    item?.file_name ||
+    ''
+  ).trim();
+  return rawName;
+};
+
 // 获取文件名
 const getFileName = (item) => {
+  const originalName = getOriginalFileName(item);
+  if (originalName) return originalName;
   const raw = getMediaUrl(item) || getContent(item);
   return getFileNameByUrl(raw);
 };
 
 // 获取文件图标
 const getFileIcon = (item) => {
-  const raw = getMediaUrl(item) || getContent(item);
+  const raw = getOriginalFileName(item) || getMediaUrl(item) || getContent(item);
   return getFileSvgDataUrl(raw, {
     ext: getFileExt(raw),
     type: getFileTypeByUrl(raw),
@@ -1208,9 +1277,11 @@ const handleSearch = async () => {
     const list = normalizeList(res);
     const decryptedList = await decryptHistoryList(list);
     if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
-    records.value = decryptedList;
-    rebuildHistorySearchIndex(decryptedList);
-    void resolveSenderNames(decryptedList);
+    const mergedList = await mergeLocalFileNames(decryptedList, requestSessionId);
+    if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
+    records.value = mergedList;
+    rebuildHistorySearchIndex(mergedList);
+    void resolveSenderNames(mergedList);
   } catch (error) {
     if (requestSeq !== historySearchSeq || requestSessionId !== sessionId.value) return;
     console.error('[HistoryDrawer] search history failed:', error);
