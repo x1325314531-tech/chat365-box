@@ -1459,12 +1459,12 @@
    *     <span dir="auto">
    *       <span role="list" aria-label="Highlighted details">...</span>
    *
-   * 不依赖 Facebook 动态 CSS 类名，也不依赖 URL；只使用语义属性和相邻兄弟关系。
+   * aria-label 会随 Facebook 界面语言变化，因此不能依赖具体文案；
+   * 这里只使用 role、列表项、小图标和相邻兄弟关系进行定位。
    */
   const findProfileBioTarget = () => {
-    const detailLists = document.querySelectorAll(
-      '[role="list"][aria-label="Highlighted details"]',
-    );
+    const detailLists = document.querySelectorAll('[role="list"]');
+    const candidates = [];
 
     for (const detailList of detailLists) {
       if (
@@ -1474,6 +1474,8 @@
       ) {
         continue;
       }
+      const listItems = detailList.querySelectorAll('[role="listitem"]');
+      if (!listItems.length) continue;
 
       let node = detailList;
       for (let depth = 0; depth < 8 && node; depth += 1) {
@@ -1495,15 +1497,39 @@
             textNode &&
             sourceText.length >= 4 &&
             !textNode.querySelector('[role="list"]') &&
-            !/^\d[\d,.]*[KMB]?\s*followers?\b/i.test(sourceText)
+            !textNode.querySelector('a, button, [role="button"], [role="link"]') &&
+            !/^\d[\d,.万千亿]*[KMB]?\s*(followers?|following|粉丝|位粉丝|关注者|关注中)(?:\s|$|[·•])/i.test(
+              sourceText,
+            )
           ) {
-            return { container: bioRow, textNode, sourceText };
+            const ariaLabel = String(
+              detailList.getAttribute('aria-label') || '',
+            ).trim();
+            const hasSmallIcon = Boolean(
+              detailList.querySelector(
+                'img[height="12"], img[width="12"], svg[height="12"], svg[width="12"]',
+              ),
+            );
+            let score = 100 - depth * 5;
+            if (ariaLabel) score += 20;
+            if (listItems.length <= 6) score += 10;
+            if (hasSmallIcon) score += 30;
+            if (textNode.querySelector('br')) score += 15;
+            if (sourceText.length >= 20) score += 10;
+            candidates.push({
+              container: bioRow,
+              textNode,
+              sourceText,
+              score,
+            });
+            break;
           }
         }
         node = parent;
       }
     }
-    return null;
+    candidates.sort((left, right) => right.score - left.score);
+    return candidates[0] || null;
   };
 
   const buildProfileBioTranslationKey = (sourceText, toLang) => {
