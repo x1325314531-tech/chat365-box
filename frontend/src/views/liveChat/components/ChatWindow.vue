@@ -650,6 +650,7 @@ const isRecordingVoice = ref(false);
 const uploadingVoice = ref(false);
 const uploadingVideo = ref(false);
 const uploadingFile = ref(false);
+const pendingUploadFileName = ref('');
 const recordingSeconds = ref(0);
 const playingAudioKey = ref('');
 const audioDurationMap = ref({});
@@ -793,7 +794,7 @@ const showDownloadCompleteNotification = (filePath) => {
 };
 
 const downloadChatFile = async (msg) => {
-  const url = String(msg?.content || '').trim();
+  const url = String(msg?.content || msg?.url || '').trim();
   if (!url) {
     ElMessage.warning('文件地址为空');
     return;
@@ -830,18 +831,21 @@ const handleVideoUploadError = () => {
   handleUploadError('4');
 };
 
-const handleFileUploadStart = () => {
+const handleFileUploadStart = (file) => {
   uploadingFile.value = true;
+  pendingUploadFileName.value = file?.name || '';
   return handleUploadStart('6');
 };
 
 const handleFileUploadSuccess = (res) => {
   uploadingFile.value = false;
-  handleUploadSuccess(res, '6');
+  handleUploadSuccess(res, '6', { fileName: pendingUploadFileName.value });
+  pendingUploadFileName.value = '';
 };
 
 const handleFileUploadError = () => {
   uploadingFile.value = false;
+  pendingUploadFileName.value = '';
   handleUploadError('6');
 };
 

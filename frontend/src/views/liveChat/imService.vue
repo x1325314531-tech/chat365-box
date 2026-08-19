@@ -295,13 +295,17 @@ const encryptWsPayload = async (payload) => {
     content,
     originalContent,
     translatedContent,
+    fileName,
     ...publicPayload
   } = payload;
-  const encrypted = await encryptJsonWithKey(state.key, {
+  const encryptedData = {
     content,
     originalContent,
     translatedContent,
-  });
+  };
+  // 文件类消息将文件名一起纳入加密，确保接收方解密后可还原 msg.fileName
+  if (fileName) encryptedData.fileName = fileName;
+  const encrypted = await encryptJsonWithKey(state.key, encryptedData);
   if (!encrypted) return payload;
   const contextId = getWsPayloadContextId(payload);
   if (contextId) {
@@ -3005,6 +3009,7 @@ const sendMsg = async (content, type = '0', options = {}) => {
     sendId: currentUserId.value,
     createTime: new Date().toLocaleString().replace(/\//g, '-'),
     contextId,
+    fileName: options.fileName || '',
     sendFailed: !canSendByWs,
     sendPending: !!canSendByWs
   };
@@ -3024,7 +3029,8 @@ const sendMsg = async (content, type = '0', options = {}) => {
     content,
     messageType: String(type),
     privateSessionId: activeSession.value.id,
-    contextId
+    contextId,
+    ...(options.fileName ? { fileName: options.fileName } : {}),
   };
 
   try {
@@ -3113,11 +3119,11 @@ const handleUploadStart = (type) => {
   if (type === '1') uploadingImage.value = true;
 };
 
-const handleUploadSuccess = (res, type) => {
+const handleUploadSuccess = (res, type, options = {}) => {
   if (type === '1') uploadingImage.value = false;
   if (res.code === 200) {
     const url = res.data?.cdnUrl || res.data;
-    sendMsg(url, type);
+    sendMsg(url, type, options);
   } else {
     ElMessage.error('上传失败: ' + (res.msg || '未知错误'));
   }
