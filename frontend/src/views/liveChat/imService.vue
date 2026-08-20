@@ -138,6 +138,13 @@ import {
   decryptEncryptedMessageFields,
   base64ToBytes,
 } from './utils/messageCrypto';
+import {
+  getIncomingMessageKey,
+  getMessageAction,
+  isSameRenderedMessage,
+} from './utils/messageHelpers';
+import { TYPING_CLEAR_REASONS } from './utils/typingPreviewHelpers';
+import { useTypingPreview } from './composables/useTypingPreview';
 // 状态变量
 const loading =ref(false)
 const keyword = ref('');
@@ -181,7 +188,6 @@ let sessionListLoadSeq = 0; // 防止刷新/切插件时旧的 latest 会话列�
 // 按插件记录已经见过的会话。首次加载只建立基线；后续新增会话自动开启文件上传权限。
 const knownSessionIdsByPlugin = new Map();
 const enablingUploadSessionIds = new Set();
-const typingSessionSnapshotById = new Map();
 // 窗口最大化状态追踪
 const isMaximized = ref(false);
 const RIGHT_SIDEBAR_WIDTH = 70;
@@ -421,16 +427,6 @@ const pendingOriginalText = ref('');
 const pendingTranslatedText = ref('');
 const uploadingImage = ref(false);
 const imageTranslationMap = ref({});
-const typingPreview = reactive({
-  sessionId: '',
-  content: '',
-  translatedContent: '',
-  visible: false,
-  translating: false
-});
-let typingHideTimer = null;
-let typingTranslateTimer = null;
-let typingTranslateVersion = 0;
 
 const pagination = reactive({
   pageNum: 1,
@@ -642,11 +638,6 @@ const getMessagePluginId = (payload) => {
 
 const isCurrentPluginMessage = (pluginId) => {
   return !pluginId || String(pluginId) === String(activePluginId.value || '');
-};
-
-const getMessageAction = (msgData) => {
-  const actionData = msgData?.data && typeof msgData.data === 'object' ? msgData.data : {};
-  return String(msgData?.action || actionData?.action || '').trim();
 };
 
 const moveSessionToFrontWithPatch = (sessionId, patch = {}, pluginId = activePluginId.value) => {
@@ -869,31 +860,6 @@ const getMessageMergeKey = (msg) => {
   if (!msg) return '';
   if (msg.id != null) return `id:${msg.id}`;
   return `fallback:${msg.sendId || ''}:${msg.messageType || 0}:${msg.createTime || ''}:${msg.content || ''}`;
-};
-
-const getIncomingMessageKey = (msg, sessionId = '') => {
-  if (!msg) return '';
-  const sid = sessionId || msg.messageSessionId || msg.privateSessionId || msg.sessionId || '';
-  if (msg.id != null) return `${sid}:id:${msg.id}`;
-  if (msg.contextId) return `${sid}:context:${msg.contextId}`;
-  if (msg.messageId) return `${sid}:message:${msg.messageId}`;
-  return `${sid}:fallback:${msg.sendId || ''}:${msg.messageType || 0}:${msg.createTime || ''}:${msg.content || ''}`;
-};
-
-const normalizeMessageContent = (content) => String(content || '').trim();
-
-const isSameRenderedMessage = (incoming, rendered) => {
-  if (!incoming || !rendered) return false;
-  if (incoming.id != null && rendered.id === incoming.id) return true;
-  if (incoming.messageId && (rendered.messageId === incoming.messageId || rendered.contextId === incoming.messageId)) return true;
-  if (incoming.contextId && rendered.contextId === incoming.contextId) return true;
-  const sameSendId = String(rendered.sendId || '') === String(incoming.sendId || '');
-  const sameType = String(rendered.messageType ?? 0) === String(incoming.messageType ?? 0);
-  const sameContent = normalizeMessageContent(rendered.content) === normalizeMessageContent(incoming.content);
-  if (!sameSendId || !sameType || !sameContent) return false;
-  const incomingTime = toSortTime(incoming.createTime) || 0;
-  const renderedTime = toSortTime(rendered.createTime) || 0;
-  return incomingTime && renderedTime && Math.abs(incomingTime - renderedTime) <= 60000;
 };
 
 const hasRenderedMessage = (msg, sessionId = '') => {
@@ -2527,7 +2493,11 @@ const submitRemark = async () => {
 
 const scrollToBottom = () => {
   const el = domRefs.messageList?.value;
-  if (el) el.scrollTop = el.scrollHeight;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+  requestAnimationFrame(() => {
+    el.scrollTop = el.scrollHeight;
+  });
 };
 
 const clearActiveConversation = () => {
@@ -2825,85 +2795,6 @@ const handlePluginLayoutChange = (placedTop) => {
   isPluginListPlacedTop.value = !!placedTop;
 };
 
-const getTypingSessionId = (sessionId = '') => String(sessionId || typingPreview.sessionId || '').trim();
-
-const restoreTypingSessionSnapshot = (sessionId = '') => {
-  const sid = getTypingSessionId(sessionId);
-  if (!sid) return;
-  const snapshot = typingSessionSnapshotById.get(sid);
-  if (!snapshot) return;
-  const target = sessions.value.find(s => String(s.id) === sid);
-  if (target && String(target.lastContent || '') === String(snapshot.previewContent || '')) {
-    target.lastContent = snapshot.lastContent;
-    target.lastMessageType = snapshot.lastMessageType;
-    target.lastTime = snapshot.lastTime;
-  }
-  typingSessionSnapshotById.delete(sid);
-};
-
-const applyTypingSessionPreview = (sessionId, content) => {
-  const sid = getTypingSessionId(sessionId);
-  if (!sid) return;
-  const target = sessions.value.find(s => String(s.id) === sid);
-  if (!target) return;
-  if (!typingSessionSnapshotById.has(sid)) {
-    typingSessionSnapshotById.set(sid, {
-      lastContent: target.lastContent,
-      lastMessageType: target.lastMessageType,
-      lastTime: target.lastTime,
-      previewContent: content,
-    });
-  } else {
-    typingSessionSnapshotById.get(sid).previewContent = content;
-  }
-  target.lastContent = content;
-  target.lastMessageType = 0;
-  target.lastTime = new Date().toISOString();
-};
-
-const discardTypingSessionSnapshot = (sessionId = '') => {
-  const sid = getTypingSessionId(sessionId);
-  if (!sid) return;
-  typingSessionSnapshotById.delete(sid);
-};
-
-const clearTypingPreview = (sessionId = '') => {
-  if (sessionId && typingPreview.sessionId && String(sessionId) !== String(typingPreview.sessionId)) return;
-  const sid = getTypingSessionId(sessionId);
-  restoreTypingSessionSnapshot(sid);
-  if (typingHideTimer) clearTimeout(typingHideTimer);
-  if (typingTranslateTimer) clearTimeout(typingTranslateTimer);
-  typingTranslateVersion += 1;
-  typingPreview.sessionId = '';
-  typingPreview.content = '';
-  typingPreview.translatedContent = '';
-  typingPreview.visible = false;
-  typingPreview.translating = false;
-};
-
-const getActionSessionId = (msgData) => {
-  const actionData = msgData && typeof msgData.data === 'object' ? msgData.data : {};
-  return String(
-    msgData?.messageSessionId ||
-    msgData?.privateSessionId ||
-    msgData?.sessionId ||
-    actionData.messageSessionId ||
-    actionData.privateSessionId ||
-    actionData.sessionId ||
-    ''
-  );
-};
-
-const getInputtingContent = (msgData) => {
-  const actionData = msgData && msgData.data;
-  if (typeof actionData === 'string') return actionData;
-  if (actionData && typeof actionData === 'object') {
-    return actionData.content || actionData.text || actionData.message || actionData.inputtingContent ||
-      (typeof actionData.data === 'string' ? actionData.data : '');
-  }
-  return msgData?.content || msgData?.text || msgData?.message || msgData?.inputtingContent || '';
-};
-
 const translateTypingContent = async (content, version) => {
   if (!translateSettingForm.translateToggle || !translateSettingForm.receiveTranslate) return '';
   const receiveSettings= translateConfigNew.value.receiveSettings
@@ -2932,7 +2823,7 @@ const data= {
     };
   
     const res = await aiAgentChatTranslate(data);
-    if (version !== typingTranslateVersion) return '';
+    if (version !== undefined && typingPreview.content !== content) return '';
     return extractTranslatedText(res);
   } catch (e) {
     console.error('Inputting translation failed:', e);
@@ -2940,41 +2831,17 @@ const data= {
   }
 };
 
-const handleInputtingMessage = (msgData) => {
-  const activeSid = activeSession.value ? String(activeSession.value.id) : '';
-  if (!activeSid) return;
-
-  const actionSid = getActionSessionId(msgData);
-  if (actionSid && actionSid !== activeSid) return;
-
-  const content = String(getInputtingContent(msgData) || '').trim();
-  if (!content) {
-    clearTypingPreview(actionSid || activeSid);
-    return;
-  }
-
-  typingPreview.sessionId = actionSid || activeSid;
-  typingPreview.content = content;
-  typingPreview.translatedContent = '';
-  typingPreview.visible = true;
-  typingPreview.translating = false;
-  applyTypingSessionPreview(typingPreview.sessionId, content);
-
-  if (typingHideTimer) clearTimeout(typingHideTimer);
-  typingHideTimer = setTimeout(() => clearTypingPreview(typingPreview.sessionId), 5000);
-  nextTick(scrollToBottom);
-
-  if (typingTranslateTimer) clearTimeout(typingTranslateTimer);
-  const version = ++typingTranslateVersion;
-  typingTranslateTimer = setTimeout(async () => {
-    typingPreview.translating = true;
-    const translatedContent = await translateTypingContent(content, version);
-    if (version !== typingTranslateVersion || typingPreview.content !== content) return;
-    typingPreview.translatedContent = translatedContent;
-    typingPreview.translating = false;
-    nextTick(scrollToBottom);
-  }, 300);
-};
+const {
+  typingPreview,
+  clearTypingPreview,
+  discardTypingSessionSnapshot,
+  handleInputtingMessage,
+} = useTypingPreview({
+  sessions,
+  activeSession,
+  translateTypingContent,
+  scrollToBottom,
+});
 
 const decorateIncomingMessage = async (msg) => {
   if (!isTextMessage(msg)) return msg;
@@ -3525,6 +3392,9 @@ const onWSMessage = async (msgData) => {
     case 'SESSION_SYNC': {  //同步消息会话
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
+      if (incomingSid) {
+        clearTypingPreview(incomingSid, TYPING_CLEAR_REASONS.REAL_MESSAGE);
+      }
       const sessionUpdated = moveSessionToFrontWithPatch(incomingSid, {
         lastContent: realMsg.content,
         lastTime: realMsg.createTime,
@@ -3595,7 +3465,7 @@ const onWSMessage = async (msgData) => {
       }
 
       if (currentPluginMessage && activeSid && incomingSid === activeSid) {
-        clearTypingPreview(activeSid);
+        clearTypingPreview(activeSid, TYPING_CLEAR_REASONS.REAL_MESSAGE);
 
         const incomingMessageKey = getIncomingMessageKey(realMsg, incomingSid || activeSid);
         if (incomingMessageKey && processingIncomingMessageKeys.has(incomingMessageKey)) break;
