@@ -7,4 +7,5 @@ module.exports = {
   ...require('./media'),
   ...require('./fans'),
   ...require('./ai'),
+  ...require('./aiReplayByPost'),
 };
