@@ -70,6 +70,7 @@
     ctx.applyDefaultFyTypeFromPlatform?.();
     ctx.setupMessageTranslationUi?.();
     ctx.setupPostTranslationUi?.();
+    ctx.setupPostReplyUi?.();
     ctx.setupFriendListPersonaSync?.();
     ctx.setupScriptGuideAutoReply?.();
     ctx.setupXProfileSync?.();
@@ -90,6 +91,7 @@
       ctx.showTypeSelector?.();
       ctx.setupMessageTranslationUi?.();
       ctx.setupPostTranslationUi?.();
+      ctx.setupPostReplyUi?.();
       ctx.renderXPostTranslations?.().catch?.(() => {});
       ctx.syncXProfileStatus?.();
     }, 500);

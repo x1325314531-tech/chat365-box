@@ -74,6 +74,11 @@ module.exports = (appInfo) => {
       level: 'INFO',
       consoleLevel: 'NONE',
     },
+    aiReplyLogger: {
+      file: `ai-reply-${formatLogDayKey()}.log`,
+      level: 'INFO',
+      consoleLevel: 'NONE',
+    },
   };
 
   /**
