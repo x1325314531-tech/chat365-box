@@ -177,9 +177,11 @@ const READ_SESSION_DEBOUNCE_MS = 800;
 const groupSessionKeyBySessionId = new Map();
 const failedSessionIds = ref(new Set());
 let sessionSelectSeq = 0; // 防止切插件/清空时旧会话消息异步回写
+let sessionListLoadSeq = 0; // 防止刷新/切插件时旧的 latest 会话列表覆盖当前插件
 // 按插件记录已经见过的会话。首次加载只建立基线；后续新增会话自动开启文件上传权限。
 const knownSessionIdsByPlugin = new Map();
 const enablingUploadSessionIds = new Set();
+const typingSessionSnapshotById = new Map();
 // 窗口最大化状态追踪
 const isMaximized = ref(false);
 const RIGHT_SIDEBAR_WIDTH = 70;
@@ -211,6 +213,25 @@ const activeGroup = computed(() => {
   return groupChatList.value.find((item) => String(item.id) === String(activePluginId.value)) || null;
 });
 const activeGroupId = computed(() => activeGroup.value?.groupId || activeGroup.value?.id || '');
+
+/** 插件 Tab 禁止用 fromType=2 拉会话（否则会把群聊「群A01」填进插件会话列表） */
+const resolveSessionListParams = (item = null) => {
+  if (isGroupChatActive.value) {
+    const group = item || activeGroup.value;
+    return {
+      fromType: GROUP_CHAT_TYPE,
+      fromId: group?.groupId || group?.id || fromId.value,
+    };
+  }
+  const plugin = item
+    || plugins.value.find((entry) => String(entry.id) === String(activePluginId.value))
+    || null;
+  const rawType = plugin?.fromType ?? plugin?.from_type ?? fromType.value ?? PLUGIN_TYPE;
+  return {
+    fromType: Number(rawType) === GROUP_CHAT_TYPE ? PLUGIN_TYPE : (rawType || PLUGIN_TYPE),
+    fromId: plugin?.id ?? activePluginId.value,
+  };
+};
 const IDB_CACHE_ENCRYPT_FIELDS = ['content', 'translatedContent', 'originalContent', 'url', 'fileUrl', 'mediaUrl', 'fileName'];
 let wsEncryptState = {
   keyId: '',
@@ -621,6 +642,11 @@ const getMessagePluginId = (payload) => {
 
 const isCurrentPluginMessage = (pluginId) => {
   return !pluginId || String(pluginId) === String(activePluginId.value || '');
+};
+
+const getMessageAction = (msgData) => {
+  const actionData = msgData?.data && typeof msgData.data === 'object' ? msgData.data : {};
+  return String(msgData?.action || actionData?.action || '').trim();
 };
 
 const moveSessionToFrontWithPatch = (sessionId, patch = {}, pluginId = activePluginId.value) => {
@@ -2087,10 +2113,13 @@ const normalizeLatestSession = async (session) => {
 
 const loadSessions = async (params = {}) => {
   if (!getToken()) return; // 账号已退出，不发起请求
+  const loadSeq = ++sessionListLoadSeq;
   loading.value = true;
   try {
     const res = await getLatestSessionList(params);
+    if (loadSeq !== sessionListLoadSeq) return;
     const nextSessions = await Promise.all((res.data || []).map(normalizeLatestSession));
+    if (loadSeq !== sessionListLoadSeq) return;
     // 群聊会话：记录 会话ID -> 群标识，用于将 WS 消息定位到具体群聊
     if (Number(params.fromType) === GROUP_CHAT_TYPE && params.fromId != null) {
       const groupKey = String(params.fromId);
@@ -2100,11 +2129,14 @@ const loadSessions = async (params = {}) => {
     }
     const pluginKey = params.fromId || activePluginId.value || fromId.value || 'default';
     await enableUploadForNewSessions(pluginKey, nextSessions);
+    if (loadSeq !== sessionListLoadSeq) return;
     sessions.value = nextSessions;
     syncActivePluginUnreadCount();
     return sessions.value;
   } finally {
-    loading.value = false;
+    if (loadSeq === sessionListLoadSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -2153,14 +2185,19 @@ const loadPlugins = async ({ reset = false } = {}) => {
       clearActiveConversation();
       return null;
     }
-    const initialPlugin = reset || !activePluginId.value
-      ? nextPlugins[0]
-      : nextPlugins.find((item) => String(item.id) === String(activePluginId.value)) || nextPlugins[0];
-    if (reset || !activePluginId.value) {
+    const currentPlugin = nextPlugins.find((item) => String(item.id) === String(activePluginId.value));
+    // 刷新插件列表时保留当前选中项，避免被重置成列表第一项（其 fromType 可能是群聊）
+    const initialPlugin = currentPlugin || nextPlugins[0];
+    if (!activePluginId.value || !currentPlugin) {
       activePluginId.value = initialPlugin.id;
-      fromType.value = initialPlugin.fromType;
-      fromId.value = initialPlugin.id;
-      movePluginToFront(initialPlugin.id);
+      const query = resolveSessionListParams(initialPlugin);
+      fromType.value = query.fromType;
+      fromId.value = query.fromId;
+      if (reset) movePluginToFront(initialPlugin.id);
+    } else {
+      const query = resolveSessionListParams(initialPlugin);
+      fromType.value = query.fromType;
+      fromId.value = query.fromId;
     }
     return initialPlugin;
   } catch (e) {
@@ -2417,21 +2454,24 @@ const loadGroupMemberProfiles = async (groupId) => {
 };
 
 const handleSelectPlugin = async (item) => {
-  activePluginId.value = item.id;
-  fromType.value = item.fromType;
-  fromId.value = isGroupChatActive.value ? (item.groupId || item.id) : item.id;
+  const sourceList = isGroupChatActive.value ? groupChatList.value : plugins.value;
+  const canonical = (sourceList || []).find((entry) => String(entry.id) === String(item?.id)) || item;
+  if (!canonical) return;
+  activePluginId.value = canonical.id;
+  const query = resolveSessionListParams(canonical);
+  fromType.value = query.fromType;
+  fromId.value = query.fromId;
   if (isGroupChatActive.value) {
-    void loadGroupMemberProfiles(item.groupId || item.id);
+    void loadGroupMemberProfiles(canonical.groupId || canonical.id);
   }
-  // movePluginToFront(item.id);
-  const nextSessions = await loadSessions({ fromType: item.fromType || '1', fromId: fromId.value || 15 });
+  const nextSessions = await loadSessions(query);
   if (nextSessions && nextSessions.length > 0) {
     await handleSelectSession(nextSessions[0]);
     // 群聊：点击后调用已读接口消灭红点。
     // 无需强制刷新 myList —— 已读接口成功后服务器未读数已归零，本地乐观 +1 的未读数直接清零即可，
     // 下次刷新（切 Tab / 手动刷新）时与服务器保持一致。
     if (isGroupChatActive.value) {
-      const groupKey = String(item.groupId || item.id || '');
+      const groupKey = String(canonical.groupId || canonical.id || '');
       const target = findGroupChatItem(groupKey);
       if (target && Number(target.unreadCount ?? target.unread ?? 0) > 0) {
         const session = nextSessions[0];
@@ -2757,17 +2797,22 @@ const handleTranslateImageMessage = async (msg) => {
 
 const handleRefresh = async () => { 
   if (isGroupChatActive.value) {
-    await loadGroupChatList({ selectFirst: true });
+    await loadGroupChatList({ selectFirst: false });
     return;
   }
   const initialPlugin = await loadPlugins({ reset: true });
-  if (initialPlugin) {
-    const initialSessions = await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
-    if (initialSessions && initialSessions.length > 0) {
+  if (!initialPlugin) return;
+  // 以刷新结束时当前选中插件为准，避免刷新过程中切换插件后仍拉旧插件会话
+  const targetPlugin = plugins.value.find((item) => String(item.id) === String(activePluginId.value)) || initialPlugin;
+  const initialSessions = await loadSessions(resolveSessionListParams(targetPlugin));
+  if (initialSessions && initialSessions.length > 0) {
+    const keepCurrent = activeSession.value
+      && initialSessions.some((session) => String(session.id) === String(activeSession.value.id));
+    if (!keepCurrent) {
       await handleSelectSession(initialSessions[0]);
-    } else {
-      clearActiveConversation();
     }
+  } else if (String(activePluginId.value) === String(targetPlugin.id)) {
+    clearActiveConversation();
   }
 };
 
@@ -2779,8 +2824,53 @@ const handleLoadMorePlugins = () => {
 const handlePluginLayoutChange = (placedTop) => {
   isPluginListPlacedTop.value = !!placedTop;
 };
+
+const getTypingSessionId = (sessionId = '') => String(sessionId || typingPreview.sessionId || '').trim();
+
+const restoreTypingSessionSnapshot = (sessionId = '') => {
+  const sid = getTypingSessionId(sessionId);
+  if (!sid) return;
+  const snapshot = typingSessionSnapshotById.get(sid);
+  if (!snapshot) return;
+  const target = sessions.value.find(s => String(s.id) === sid);
+  if (target && String(target.lastContent || '') === String(snapshot.previewContent || '')) {
+    target.lastContent = snapshot.lastContent;
+    target.lastMessageType = snapshot.lastMessageType;
+    target.lastTime = snapshot.lastTime;
+  }
+  typingSessionSnapshotById.delete(sid);
+};
+
+const applyTypingSessionPreview = (sessionId, content) => {
+  const sid = getTypingSessionId(sessionId);
+  if (!sid) return;
+  const target = sessions.value.find(s => String(s.id) === sid);
+  if (!target) return;
+  if (!typingSessionSnapshotById.has(sid)) {
+    typingSessionSnapshotById.set(sid, {
+      lastContent: target.lastContent,
+      lastMessageType: target.lastMessageType,
+      lastTime: target.lastTime,
+      previewContent: content,
+    });
+  } else {
+    typingSessionSnapshotById.get(sid).previewContent = content;
+  }
+  target.lastContent = content;
+  target.lastMessageType = 0;
+  target.lastTime = new Date().toISOString();
+};
+
+const discardTypingSessionSnapshot = (sessionId = '') => {
+  const sid = getTypingSessionId(sessionId);
+  if (!sid) return;
+  typingSessionSnapshotById.delete(sid);
+};
+
 const clearTypingPreview = (sessionId = '') => {
   if (sessionId && typingPreview.sessionId && String(sessionId) !== String(typingPreview.sessionId)) return;
+  const sid = getTypingSessionId(sessionId);
+  restoreTypingSessionSnapshot(sid);
   if (typingHideTimer) clearTimeout(typingHideTimer);
   if (typingTranslateTimer) clearTimeout(typingTranslateTimer);
   typingTranslateVersion += 1;
@@ -2868,6 +2958,7 @@ const handleInputtingMessage = (msgData) => {
   typingPreview.translatedContent = '';
   typingPreview.visible = true;
   typingPreview.translating = false;
+  applyTypingSessionPreview(typingPreview.sessionId, content);
 
   if (typingHideTimer) clearTimeout(typingHideTimer);
   typingHideTimer = setTimeout(() => clearTypingPreview(typingPreview.sessionId), 5000);
@@ -2983,6 +3074,7 @@ const updateSidebarLastMsg = (content, type) => {
   const latestMessage = formatGroupLatestMessage(content, type);
   const current = sessions.value.find(s => String(s.id) === String(activeSession.value.id));
   if (current) {
+    discardTypingSessionSnapshot(current.id);
     current.lastContent = content;
     current.lastMessageType = type;
     current.lastTime = new Date().toISOString();
@@ -3312,7 +3404,7 @@ const onWSMessage = async (msgData) => {
   }
 
   const activeSid = activeSession.value ? String(activeSession.value.id) : null;
-  const action = msgData.action;
+  const action = getMessageAction(msgData);
 
   // 2. 兼容提取：不论是在最外层还是嵌套在 data 内层中，提取最精准的 incomingSid
   const incomingSid = String(
@@ -3418,7 +3510,7 @@ const onWSMessage = async (msgData) => {
 
     case 'VISITOR_ONLINE':
       updateActiveVisitorServiceStatus(msgData);
-      await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      await loadSessions(resolveSessionListParams());
       break;
 
     case 'VISITOR_OFFLINE':
@@ -3427,7 +3519,7 @@ const onWSMessage = async (msgData) => {
 
     case 'SESSION_TAKEN':
       // 进线 与 客服接线（重新加载会话列表）
-      await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+      await loadSessions(resolveSessionListParams());
       break;
     
     case 'SESSION_SYNC': {  //同步消息会话
@@ -3439,7 +3531,7 @@ const onWSMessage = async (msgData) => {
         lastMessageType: realMsg.messageType
       });
       if (!sessionUpdated) {
-        await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+        await loadSessions(resolveSessionListParams());
       }
       if (activeSid && incomingSid === activeSid) {
         await confirmLocalMessageFromServerMessage(realMsg, incomingSid);
@@ -3499,7 +3591,7 @@ const onWSMessage = async (msgData) => {
         adjustPluginUnreadCount(incomingPluginId, 1);
       }
       if (currentPluginMessage && !sessionUpdated) {
-        await loadSessions({ fromType: fromType.value || '1', fromId: activePluginId.value || 15 });
+        await loadSessions(resolveSessionListParams());
       }
 
       if (currentPluginMessage && activeSid && incomingSid === activeSid) {
@@ -3918,7 +4010,7 @@ onMounted(async () => {
   });
   const initialPlugin = await loadPlugins({ reset: true });
   if (initialPlugin) {
-    const initialSessions = await loadSessions({ fromType: initialPlugin.fromType, fromId: initialPlugin.id });
+    const initialSessions = await loadSessions(resolveSessionListParams(initialPlugin));
     if (initialSessions && initialSessions.length > 0) {
       await handleSelectSession(initialSessions[0]);
     } else {

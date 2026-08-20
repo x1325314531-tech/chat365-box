@@ -323,17 +323,31 @@ const getLatestMessageSignature = (item = {}) => {
 };
 const latestMessageSignatureMap = new Map();
 
+const rebuildSortedPlugins = (list = []) => {
+  latestMessageSignatureMap.clear();
+  sortedPlugins.splice(0, sortedPlugins.length, ...(list || []).map((plugin) => {
+    const copy = { ...plugin };
+    latestMessageSignatureMap.set(String(plugin.id), getLatestMessageSignature(plugin));
+    return copy;
+  }));
+};
+
+watch(
+  () => props.activeType,
+  (type, previousType) => {
+    if (previousType == null || String(type) === String(previousType)) return;
+    // 插件/群聊 Tab 切换时列表完全不同，禁止按 id 合并，否则会把群聊 fromType=2 写进插件卡片
+    rebuildSortedPlugins(props.plugins);
+  }
+);
+
 watch(
   () => props.plugins,
   (newVal) => {
     // 保留本地拖拽顺序，同时同步未读数、在线状态等实时字段；
     // 群聊收到新消息（最新消息签名变化）时自动置顶。
     if (sortedPlugins.length === 0) {
-      sortedPlugins.splice(0, sortedPlugins.length, ...newVal.map((p) => {
-        const copy = { ...p };
-        latestMessageSignatureMap.set(String(p.id), getLatestMessageSignature(p));
-        return copy;
-      }));
+      rebuildSortedPlugins(newVal);
       return;
     }
 
