@@ -155,7 +155,7 @@
 </template>
 
 <script setup>
-import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
+import { inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
 import { EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
@@ -175,13 +175,11 @@ import { useVisibleMessages } from '../../composables/useVisibleMessages';
 import { useChatConnectionStatus } from '../../composables/useChatConnectionStatus';
 import { useChatLanguageDisplay } from '../../composables/useChatLanguageDisplay';
 import { useChatReadReceipts } from '../../composables/useChatReadReceipts';
-import { getChatFileName, getMaskedFileNameParts } from '../../utils/chatFileHelpers';
+import { useChatMessageMeta } from '../../composables/useChatMessageMeta';
 import {
   getDisplayAvatar,
   getDisplayName,
 } from '../../utils/chatMessageDisplayHelpers';
-import { buildFallbackMessageMeta, buildMessageMeta } from '../../utils/chatMessageMetaHelpers';
-import { getReadNamesText } from '../../utils/chatReadReceiptHelpers';
 
 const ctx = inject('imContext');
 // Extract states as refs so they can be mutated/read in template just like local refs
@@ -290,6 +288,16 @@ const {
   senderNameMap,
   userInfo,
 });
+
+const toggleRetryPopover = (msg) => {
+  (messages.value || []).forEach((item) => {
+    if (item !== msg) {
+      item.showRetryPopover = false;
+    }
+  });
+  msg.showRetryPopover = !msg.showRetryPopover;
+};
+
 const getReaderDisplayName = (reader) => {
   return getDisplayName(reader, senderNameMap.value);
 };
@@ -318,54 +326,22 @@ const {
   translateConfigNew,
 });
 
-const isMultipartServiceMessage = (msg) => {
-  const senderId = String(msg?.sendId || '').trim();
-  const multipartServiceId = activeSession.value?.multipartServiceId;
-  if (!senderId || multipartServiceId === null || multipartServiceId === undefined) return false;
-  if (Array.isArray(multipartServiceId)) {
-    return multipartServiceId.some((id) => String(id || '').trim() === senderId);
-  }
-  const raw = String(multipartServiceId).trim();
-  if (!raw) return false;
-  return raw.split(/[,\uFF0C\s]+/).some((id) => id.trim() === senderId) || raw.includes(senderId);
-};
-
-const messageMetaMap = computed(() => {
-  const map = new Map();
-  const metaOptions = {
-    activeSession: activeSession.value,
-    getChatFileName,
-    getMaskedFileNameParts,
-    getMessageReadAccounts,
-    getMessageUnreadAccounts,
-    getMsgAvatarLabel,
-    getMsgAvatarTheme,
-    getMsgAvatarTitle,
-    getReadNamesText,
-    getReaderDisplayName,
-    isAllGroupMembersRead,
-    isGroupChatActive: isGroupChatActive.value,
-    isMessageRead,
-    isMultipartServiceMessage,
-    isSelf,
-    senderNameMap: senderNameMap.value,
-    userInfo: userInfo.value,
-  };
-  visibleMessages.value.forEach((msg) => {
-    map.set(msg, buildMessageMeta(msg, metaOptions));
-  });
-  return map;
-});
-
-const getMessageMeta = (msg) => messageMetaMap.value.get(msg) || buildFallbackMessageMeta(msg, {
-  getChatFileName,
-  getMaskedFileNameParts,
+const { getMessageMeta } = useChatMessageMeta({
+  activeSession,
+  getMessageReadAccounts,
+  getMessageUnreadAccounts,
   getMsgAvatarLabel,
   getMsgAvatarTheme,
   getMsgAvatarTitle,
+  getReaderDisplayName,
+  isAllGroupMembersRead,
+  isGroupChatActive,
+  isMessageRead,
   isSelf,
+  senderNameMap,
+  userInfo,
+  visibleMessages,
 });
-
 onMounted(() => {
   if (ctx.domRefs) {
     ctx.domRefs.messageList = messageListRefHolder;

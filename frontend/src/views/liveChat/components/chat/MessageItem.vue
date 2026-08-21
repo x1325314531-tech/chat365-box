@@ -109,108 +109,40 @@
             </div>
           </el-popover>
           <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
-            <div v-if="msg.messageType == 0 || !msg.messageType" class="text-content" :class="{ 'is-revoked': msg.messageStatus == 2 }">
-              <template v-if="msg.translatedContent">
-                <div class="origin-text"> {{ meta.originText }}</div>
-                <div class="translated-text">
-                  <template v-if="meta.isSelf">
-                    <div class="translate-line">
-                      <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z"/><path d="M9 15L11 9L13 15"/><path d="M9.5 13H12.5"/></svg>
-                      <span class="translate-value">{{ msg.content }}</span>
-                    </div>
-                  </template>
-                  <template v-else>
-                    <div class="translate-line">
-                      <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
-                      <span class="translate-value">{{ msg.translatedContent }}</span>
-                    </div>
-                  </template>
-                </div>
-              </template>
-              <template v-else>
-                {{ msg.content }}
-              </template>
-            </div>
-
-            <div v-else-if="msg.messageType == '1'" class="image-message-content">
-              <el-image :src="msg.content" :preview-src-list="meta.previewSrcList" class="img-content" fit="cover">
-                <template #placeholder>
-                  <div class="image-slot is-loading">
-                    <Loading class="image-loading-icon" />
-                  </div>
-                </template>
-                <template #error>
-                  <div class="image-slot"><i class="el-icon-picture"></i></div>
-                </template>
-              </el-image>
-              <div class="image-translate-panel">
-                <button
-                  type="button"
-                  class="image-translate-btn"
-                  :class="{ 'is-loading': getImageTranslationState(msg).status === 'loading' }"
-                  :disabled="getImageTranslationState(msg).status === 'loading'"
-                  title="图片翻译"
-                  @click.stop="handleTranslateImageMessage(msg)"
-                >
-                  <svg class="image-translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/>
-                  </svg>
-                  <span>{{ getImageTranslationState(msg).status === 'loading' ? '翻译中...' : '图片翻译' }}</span>
-                </button>
-                <div v-if="getImageTranslationState(msg).status === 'success'" class="image-translate-result">
-                  {{ getImageTranslationState(msg).text }}
-                </div>
-                <div v-else-if="getImageTranslationState(msg).status === 'error'" class="image-translate-error">
-                  {{ getImageTranslationState(msg).msg || '图片翻译失败' }}
-                </div>
-              </div>
-            </div>
-
-            <div
+            <TextMessage
+              v-if="msg.messageType == 0 || !msg.messageType"
+              :msg="msg"
+              :meta="meta"
+            />
+            <ImageMessage
+              v-else-if="msg.messageType == '1'"
+              :msg="msg"
+              :meta="meta"
+              :is-self="meta.isSelf"
+              :handle-translate-image-message="handleTranslateImageMessage"
+              :get-image-translation-state="getImageTranslationState"
+            />
+            <FileMessage
               v-else-if="msg.messageType == '6'"
-              class="file-content"
-              role="button"
-              tabindex="0"
-              @click.stop="downloadChatFile(msg)"
-              @keydown.enter.prevent.stop="downloadChatFile(msg)"
-              @keydown.space.prevent.stop="downloadChatFile(msg)"
-            >
-              <div class="file-info">
-                <span class="file-type-icon" aria-hidden="true">
-                  <el-icon><Paperclip /></el-icon>
-                </span>
-                <span class="file-name" :title="meta.fileFullName">
-                  <span class="file-name-main">{{ meta.fileName }}</span>
-                  <span class="file-name-ext">{{ meta.fileExtName }}</span>
-                </span>
-              </div>
-              <el-button link class="file-download-btn" title="下载文件" aria-label="下载文件" @click.stop="downloadChatFile(msg)">
-                <el-icon><Download /></el-icon>
-              </el-button>
-            </div>
-
-            <div v-else-if="msg.messageType == '2'" class="audio-content">
-              <button type="button" class="wechat-audio-bubble" :class="{ 'is-playing': isChatAudioPlaying(msg) }" @click.stop="toggleChatAudioMessage(msg)">
-                <span class="wechat-voice-icon" aria-hidden="true">
-                  <i></i>
-                  <i></i>
-                  <i></i>
-                </span>
-                <span class="audio-duration-text">{{ getChatAudioDurationText(msg) }}</span>
-              </button>
-              <audio
-                v-if="!hasChatAudioDuration(msg)"
-                :src="msg.content"
-                preload="metadata"
-                class="audio-duration-probe"
-                @loadedmetadata="handleChatAudioMetadataLoaded(msg, $event)"
-                @click.stop
-              ></audio>
-            </div>
-
-            <div v-else-if="msg.messageType == '4'" class="video-content">
-              <video :src="msg.content" controls style="max-width: 300px; border-radius: 4px;"/>
-            </div>
+              :msg="msg"
+              :meta="meta"
+              :is-self="meta.isSelf"
+              :download-chat-file="downloadChatFile"
+            />
+            <AudioMessage
+              v-else-if="msg.messageType == '2'"
+              :msg="msg"
+              :is-self="meta.isSelf"
+              :is-chat-audio-playing="isChatAudioPlaying"
+              :toggle-chat-audio-message="toggleChatAudioMessage"
+              :has-chat-audio-duration="hasChatAudioDuration"
+              :get-chat-audio-duration-text="getChatAudioDurationText"
+              :handle-chat-audio-metadata-loaded="handleChatAudioMetadataLoaded"
+            />
+            <VideoMessage
+              v-else-if="msg.messageType == '4'"
+              :msg="msg"
+            />
           </div>
         </div>
         <div class="msg-meta">
@@ -235,7 +167,11 @@
 </template>
 <script setup>
 import { computed } from 'vue';
-import { Download, Loading, Paperclip } from '@element-plus/icons-vue';
+import AudioMessage from './messageTypes/AudioMessage.vue';
+import FileMessage from './messageTypes/FileMessage.vue';
+import ImageMessage from './messageTypes/ImageMessage.vue';
+import TextMessage from './messageTypes/TextMessage.vue';
+import VideoMessage from './messageTypes/VideoMessage.vue';
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -447,376 +383,11 @@ const meta = computed(() => (
   opacity: 0.85;
 }
 
-.img-content {
-  max-width: 240px;
-  border-radius: 4px;
-  display: block;
-  overflow: hidden;
-  background: #f3f5f7;
-}
-
-.msg-bubble:has(.image-message-content) {
+.msg-bubble:has(:deep(.image-message-content)) {
   padding: 0;
   background: transparent;
   box-shadow: none;
   overflow: visible;
-}
-
-.image-message-content {
-  max-width: 240px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-.message-wrapper.is-self .image-message-content {
-  align-items: flex-end;
-}
-
-.message-wrapper.is-self .image-message-content .img-content {
-  border: 10px solid #409eff;
-  border-radius: 8px;
-  background: #409eff;
-  box-sizing: content-box;
-}
-
-.image-translate-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  max-width: 240px;
-}
-
-.message-wrapper.is-self .image-translate-panel {
-  align-items: flex-end;
-}
-
-.image-translate-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  max-width: 100%;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 12px;
-  background: rgba(64, 158, 255, 0.12);
-  color: #1677ff;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.image-translate-btn:hover {
-  background: rgba(64, 158, 255, 0.2);
-}
-
-.image-translate-btn:disabled {
-  cursor: default;
-  opacity: 0.75;
-}
-
-.image-translate-btn.is-loading .image-translate-icon {
-  animation: image-loading-spin 0.9s linear infinite;
-}
-
-.image-translate-icon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-.image-translate-result,
-.image-translate-error {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 7px 9px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.45;
-  word-break: break-word;
-  white-space: pre-wrap;
-}
-
-.image-translate-result {
-  background: #f5f8ff;
-  color: #303133;
-}
-
-.image-translate-error {
-  background: #fff1f0;
-  color: #f56c6c;
-}
-
-.image-slot {
-  width: 240px;
-  height: 160px;
-  max-width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  background: linear-gradient(135deg, #f6f8fa 0%, #eef1f5 100%);
-  color: #a8abb2;
-}
-
-.image-slot.is-loading {
-  position: relative;
-}
-
-.image-slot.is-loading::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
-  transform: translateX(-100%);
-  animation: image-loading-sweep 1.2s ease-in-out infinite;
-}
-
-.image-loading-icon {
-  width: 22px;
-  height: 22px;
-  z-index: 1;
-  animation: image-loading-spin 0.9s linear infinite;
-}
-
-@keyframes image-loading-spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes image-loading-sweep {
-  to { transform: translateX(100%); }
-}
-
-.file-content {
-  display: flex;
-  align-items: center;
-  width: 260px;
-  max-width: 100%;
-  height: 34px;
-  box-sizing: border-box;
-  padding: 0 4px 0 0;
-  cursor: pointer;
-  user-select: none;
-}
-
-.file-info {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-}
-
-.file-type-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  margin-right: 9px;
-  border-radius: 6px;
-  background: #5a8cff;
-  color: #fff;
-  font-size: 16px;
-  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.08);
-}
-
-.file-name {
-  display: inline-flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-  color: #111827;
-  font-size: 14px;
-  line-height: 20px;
-  white-space: nowrap;
-}
-
-.file-name-main {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-name-ext {
-  flex: 0 0 auto;
-  margin-left: 2px;
-  white-space: nowrap;
-}
-
-.message-wrapper.is-self .file-name {
-  color: #fff;
-}
-
-.file-download-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  margin-left: 8px;
-  padding: 0;
-  border: 0;
-  color: #8a96a8;
-  font-size: 21px;
-}
-
-.message-wrapper.is-self .file-download-btn {
-  color: #fff;
-}
-
-.file-content:hover .file-download-btn,
-.file-content:focus-visible .file-download-btn {
-  color: #409eff;
-}
-
-.message-wrapper.is-self .file-content:hover .file-download-btn,
-.message-wrapper.is-self .file-content:focus-visible .file-download-btn {
-  color: #fff;
-}
-
-.video-content video {
-  max-width: 300px;
-  border-radius: 4px;
-}
-
-.audio-content {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 100%;
-}
-
-.wechat-audio-bubble {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 100%;
-  padding: 0 14px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.message-wrapper.is-self .wechat-audio-bubble {
-  justify-content: flex-end;
-}
-
-.message-wrapper.is-other .wechat-audio-bubble {
-  justify-content: flex-start;
-}
-
-.wechat-voice-icon {
-  position: relative;
-  display: block;
-  width: 22px;
-  height: 22px;
-}
-
-.message-wrapper.is-self .wechat-voice-icon {
-  transform: rotate(180deg);
-}
-
-.message-wrapper.is-other .wechat-voice-icon {
-  transform: none;
-}
-
-.wechat-voice-icon::before {
-  display: none;
-}
-
-.wechat-voice-icon i {
-  position: absolute;
-  top: 50%;
-  display: block;
-  transform: translateY(-50%);
-}
-
-.wechat-voice-icon i:nth-child(1) {
-  width: 4px;
-  height: 4px;
-  left: 4px;
-  background: currentColor;
-  border-radius: 50%;
-}
-
-.wechat-voice-icon i:nth-child(2) {
-  width: 8px;
-  height: 10px;
-  left: 4px;
-  border: 2px solid currentColor;
-  border-left: 0;
-  border-top-color: transparent;
-  border-bottom-color: transparent;
-  border-radius: 0 999px 999px 0;
-}
-
-.wechat-voice-icon i:nth-child(3) {
-  width: 12px;
-  height: 16px;
-  left: 4px;
-  border: 2px solid currentColor;
-  border-left: 0;
-  border-top-color: transparent;
-  border-bottom-color: transparent;
-  border-radius: 0 999px 999px 0;
-}
-
-.wechat-audio-bubble.is-playing .wechat-voice-icon i {
-  animation: wechat-voice-blink 1.05s steps(1, end) infinite;
-}
-
-.wechat-audio-bubble.is-playing .wechat-voice-icon i:nth-child(2) {
-  animation-delay: 0.18s;
-}
-
-.wechat-audio-bubble.is-playing .wechat-voice-icon i:nth-child(3) {
-  animation-delay: 0.36s;
-}
-
-.audio-duration-text {
-  position: absolute;
-  top: 50%;
-  color: #333333;
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-  transform: translateY(-50%);
-}
-
-.message-wrapper.is-self .audio-duration-text {
-  right: 35%;
-  margin-right: 8px;
-  color: #fff;
-}
-
-.message-wrapper.is-other .audio-duration-text {
-  left: 35%;
-  margin-left: 8px;
-}
-
-.audio-duration-probe {
-  display: none;
-}
-
-@keyframes wechat-voice-blink {
-  0%, 100% {
-    opacity: 1;
-  }
-  33% {
-    opacity: 0.25;
-  }
-  66% {
-    opacity: 0.65;
-  }
 }
 
 .msg-meta {
