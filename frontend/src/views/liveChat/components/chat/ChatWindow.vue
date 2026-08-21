@@ -172,8 +172,9 @@ import { useChatFileDownload } from '../../composables/useChatFileDownload';
 import { useChatAudioPlayback } from '../../composables/useChatAudioPlayback';
 import { useChatUploadState } from '../../composables/useChatUploadState';
 import { useVisibleMessages } from '../../composables/useVisibleMessages';
+import { useChatConnectionStatus } from '../../composables/useChatConnectionStatus';
+import { useChatLanguageDisplay } from '../../composables/useChatLanguageDisplay';
 import { getChatFileName, getMaskedFileNameParts } from '../../utils/chatFileHelpers';
-import { getLanguageDisplayName } from '../../utils/chatLanguageHelpers';
 import { buildFallbackMessageMeta, buildMessageMeta } from '../../utils/chatMessageMetaHelpers';
 import {
   buildCombinedReadIds,
@@ -197,27 +198,19 @@ const {
   wsStatus, visitorServiceStatus, contextMenuVisible, contextMenuPosition, translateDialogVisible,
   remarkDialogVisible, remarkForm, remarkSaving, uploadUrl, headers
 } = toRefs(ctx.state);
-const isSystemReconnecting = computed(() => wsStatus.value !== 'connected');
-const serviceConnectionStatus = computed(() => {
-  if (isSystemReconnecting.value) return 'reconnecting';
-  if (visitorServiceStatus.value === 'disconnected' || activeSession.value?.online === false) return 'visitor-offline';
-  return 'visitor-online';
+const {
+  serviceConnectionStatus,
+  serviceConnectionText,
+  serviceConnectionTooltip,
+  sendButtonDisabled,
+  sendButtonTitle,
+} = useChatConnectionStatus({
+  activeSession,
+  messageText,
+  translatingInput,
+  visitorServiceStatus,
+  wsStatus,
 });
-const serviceConnectionText = computed(() => {
-  if (serviceConnectionStatus.value === 'reconnecting') return '系统重连中';
-  if (serviceConnectionStatus.value === 'visitor-offline') return '访客已离线';
-  return '访客在线';
-});
-const serviceConnectionTooltip = computed(() => {
-  if (serviceConnectionStatus.value === 'reconnecting') return '当前网络连接异常，正在自动重连';
-  if (serviceConnectionStatus.value === 'visitor-offline') return '插件端已断开连接，等待重新上线后可继续发送';
-  return '访客当前在线';
-});
-const sendButtonDisabled = computed(() => translatingInput.value || !messageText.value.trim() || isSystemReconnecting.value);
-const sendButtonTitle = computed(() => (
-  isSystemReconnecting.value ? '当前网络连接异常，正在自动重连' : ''
-));
-
 // Extract methods directly
 const {
   handlenfileSwitch, handlenfileSwitchRefresh, handleTranslateToggle,
@@ -341,7 +334,7 @@ const toggleRetryPopover = (msg) => {
 
 const shouldShowMessageStatus = (msg) => Boolean(getMessageStatusText(msg));
 
-// ========== 群聊“对方已读”回执（企业微信风格） ==========
+// ========== 群聊“对方已读”回执（企业微信风格）==========
 const getSessionRecvId = () => {
   const session = activeSession.value;
   if (!session) return '';
@@ -439,13 +432,13 @@ const sendEmojiSticker = (emoji) => {
   emojiPickerVisible.value = false;
 };
 
-const receiveLanguageDisplay = computed(() =>
-  getLanguageDisplayName(translateConfigNew.value?.receiveSettings?.rec_LanguageTarget || 'zh', languageOptions.value)
-);
-
-const sendLanguageDisplay = computed(() =>
-  getLanguageDisplayName(translateConfigNew.value?.sendSettings?.send_languageTarget || 'en', languageOptions.value)
-);
+const {
+  receiveLanguageDisplay,
+  sendLanguageDisplay,
+} = useChatLanguageDisplay({
+  languageOptions,
+  translateConfigNew,
+});
 
 const isMultipartServiceMessage = (msg) => {
   const senderId = String(msg?.sendId || '').trim();
