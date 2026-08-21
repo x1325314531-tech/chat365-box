@@ -1,6 +1,7 @@
 /**
  * Facebook 帖子/评论翻译：首页 / 用户主页 / 搜索页 / 评论弹窗（role=dialog）。
- * 帖子：[data-ad-rendering-role="story_message"]；评论：[aria-label^="Comment by"][role="article"]。
+ * 帖子：[data-ad-rendering-role="story_message"]；
+ * 评论：含 comment_id / data-commentid 的 [role="article"]（不依赖界面语言 aria-label）。
  */
 (() => {
   const ctx = window.__chat365_fb_ctx;
@@ -419,7 +420,7 @@
 
   /** 判断 Facebook 多语言“展开/收起”控件文本。 */
   const isPostExpandControlText = (text) =>
-    /^(See\s+(more|less)|展开(全文|更多)?|收起|查看更多|顯示更多|顯示較少)$/i.test(
+    /^(See\s+(more|less)|展开(全文|更多)?|收起|查看更多|顯示更多|顯示較少|Show\s+more|Show\s+less|Voir\s+plus|Ver\s+m[aá]s)$/i.test(
       String(text || '').trim(),
     );
 
@@ -1220,107 +1221,50 @@
 
   /* ---------- 评论翻译（帖子内评论与评论弹窗通用）---------- */
 
-  const findCommentPopupTitleNode = () => {
-    const candidates = document.querySelectorAll(
-      'h2 [dir="auto"], h2 span[dir="auto"], [role="heading"] [dir="auto"]',
-    );
-    const matches = [];
-    for (const el of candidates) {
-      const text = String(el.textContent || '').trim();
-      if (/^[^'"]+(?:'|\u2019s)\s*Post$/i.test(text)) matches.push(el);
-    }
-    for (const el of matches) {
-      let node = el.parentElement;
-      for (let i = 0; i < 12 && node; i += 1) {
-        if (node.querySelector('[aria-label="Close"]')) return el;
-        node = node.parentElement;
-      }
-    }
-    return matches[matches.length - 1] || null;
+  /** 评论文章：用 comment_id / data-commentid，不依赖 “Comment by” 等界面语言。 */
+  const isCommentArticle = (node) => {
+    if (!(node instanceof Element)) return false;
+    if (node.getAttribute('role') !== 'article') return false;
+    // 主帖有 story_message；评论没有
+    if (node.querySelector('[data-ad-rendering-role="story_message"]')) return false;
+    if (node.hasAttribute('data-commentid')) return true;
+    const wrap = node.closest('[data-commentid]');
+    if (wrap && wrap !== node) return true;
+    if (node.querySelector('a[href*="comment_id="]')) return true;
+    return false;
   };
 
-  const findPopupCloseButton = () => {
-    const titleNode = findCommentPopupTitleNode();
-    if (titleNode) {
-      let node = titleNode.parentElement;
-      for (let i = 0; i < 20 && node; i += 1) {
-        const closeInNode = Array.from(node.querySelectorAll('[aria-label="Close"]'))
-          .find((el) => node.contains(el));
-        if (closeInNode) return closeInNode;
-        node = node.parentElement;
-      }
-    }
-    const closeButtons = Array.from(document.querySelectorAll('[aria-label="Close"]'));
-    return closeButtons[closeButtons.length - 1] || null;
-  };
-
-  const findWriteCommentNode = () =>
-    document.querySelector(
-      '[aria-label*="Write a comment" i], [placeholder*="Write a comment" i], [aria-label*="写评论" i]',
-    );
-
-  const findLowestCommonAncestor = (nodeA, nodeB) => {
-    if (!nodeA || !nodeB) return null;
-    const ancestors = new Set();
-    let node = nodeA;
-    while (node) {
-      ancestors.add(node);
-      node = node.parentElement;
-    }
-    node = nodeB;
-    while (node) {
-      if (ancestors.has(node)) return node;
-      node = node.parentElement;
-    }
-    return null;
-  };
-
-  /** 取 Close 与首条评论的公共祖先作为弹窗内容区；禁止读 innerHTML（信息流变大后会卡死页面） */
-  const findPopupRootFromClose = () => {
-    const closeBtn = findPopupCloseButton();
-    const firstComment = document.querySelector('[role="article"][aria-label^="Comment by"]');
-    if (!closeBtn || !firstComment) return null;
-    const lca = findLowestCommonAncestor(closeBtn, firstComment);
-    if (!lca || lca === document.documentElement || lca === document.body) return null;
-    return lca;
-  };
-
-  /** 评论弹窗根节点：兼容 role=dialog 包裹 / 评论不在 dialog 内等情况 */
   const findCommentPopupRoot = () => {
-    for (const el of document.querySelectorAll('[role="dialog"], [aria-modal="true"]')) {
-      if (el.querySelector('[role="article"][aria-label^="Comment by"]')) return el;
-    }
-
-    const rootFromClose = findPopupRootFromClose();
-    if (rootFromClose?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return rootFromClose;
-
-    const writeComment = findWriteCommentNode();
-    const closeBtn = findPopupCloseButton();
-    if (closeBtn && writeComment) {
-      const lca = findLowestCommonAncestor(closeBtn, writeComment);
-      if (lca?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return lca;
-    }
-
-    return null;
-  };
-
-  const isCommentPopupOpen = () => {
-    if (document.querySelector(
-      '[role="dialog"] [role="article"][aria-label^="Comment by"], [aria-modal="true"] [role="article"][aria-label^="Comment by"]',
-    )) return true;
-    const hasComments = document.querySelector('[role="article"][aria-label^="Comment by"]');
-    if (!hasComments) return false;
-    const hasClose = document.querySelector('[aria-label="Close"]');
-    if (!hasClose) return false;
-    return !!(findWriteCommentNode() || findCommentPopupTitleNode());
-  };
-
-  // 同时兼容英文 aria-label 与不依赖界面语言的 data-commentid 结构。
-  const getCommentArticleNodes = (scope = document) => {
-    const nodes = scope.querySelectorAll(
-      '[data-commentid] [role="article"], [role="article"][aria-label^="Comment by"]',
+    const dialogs = Array.from(
+      document.querySelectorAll(
+        '[aria-modal="true"][role="dialog"], [role="dialog"][aria-modal="true"], [role="dialog"]',
+      ),
     );
-    return [...new Set(Array.from(nodes))];
+    return (
+      dialogs.find((dialog) => {
+        if (dialog.querySelector('[role="article"] a[href*="comment_id="]')) {
+          return true;
+        }
+        // 刚打开、评论尚未加载：原帖 + 评论输入框也可判定为评论弹窗
+        return Boolean(
+          dialog.querySelector(
+            '[data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]',
+          ) &&
+            dialog.querySelector(
+              '[role="textbox"][contenteditable="true"], [contenteditable="true"][data-lexical-editor="true"]',
+            ),
+        );
+      }) || null
+    );
+  };
+
+  const isCommentPopupOpen = () => Boolean(findCommentPopupRoot());
+
+  const getCommentArticleNodes = (scope = document) => {
+    const root = scope || document;
+    return Array.from(root.querySelectorAll('[role="article"]')).filter(
+      (node) => root.contains(node) && isCommentArticle(node),
+    );
   };
 
   // 信息流虚拟列表会保留旧评论 DOM，只翻译当前可见评论。
@@ -1338,36 +1282,12 @@
   };
 
   const getCommentArticles = () => {
-    const popupOpen = isCommentPopupOpen();
-    const closeBtn = findPopupCloseButton();
-    const popupRoot = findPopupRootFromClose() || findCommentPopupRoot();
-    const articles = [];
-    const seen = new WeakSet();
-
-    const pushComment = (node) => {
-      if (!node || !document.contains(node) || seen.has(node)) return;
-      seen.add(node);
-      articles.push(node);
-    };
-
-    if (popupOpen && closeBtn && popupRoot) {
-      getCommentArticleNodes(document).forEach((node) => {
-        const lca = findLowestCommonAncestor(closeBtn, node);
-        if (lca === popupRoot) pushComment(node);
-      });
-      if (articles.length) return articles;
+    const popupRoot = findCommentPopupRoot();
+    if (popupRoot) {
+      return getCommentArticleNodes(popupRoot);
     }
-
-    if (popupOpen) {
-      getCommentArticleNodes(popupRoot || document).forEach(pushComment);
-      return articles;
-    }
-
     if (!isPostFeedPage()) return [];
-    getCommentArticleNodes(document)
-      .filter(isVisibleFeedComment)
-      .forEach(pushComment);
-    return articles;
+    return getCommentArticleNodes(document).filter(isVisibleFeedComment);
   };
 
   /**
@@ -1389,7 +1309,7 @@
 
     const dirAutos = Array.from(article.querySelectorAll('div[dir="auto"]')).filter((el) => {
       const text = String(el.textContent || '').trim();
-      return !!text && !/^See\s+(more|less)$/i.test(text);
+      return !!text && !isPostExpandControlText(text);
     });
     return dirAutos[0] || null;
   };
@@ -1685,8 +1605,10 @@
     for (const detailList of detailLists) {
       if (
         detailList.closest(
-          '[data-ad-rendering-role="story_message"], [role="article"][aria-label^="Comment by"], [role="dialog"]',
-        )
+          '[data-ad-rendering-role="story_message"], [role="dialog"], [aria-modal="true"]',
+        ) ||
+        (detailList.closest('[role="article"]') &&
+          isCommentArticle(detailList.closest('[role="article"]')))
       ) {
         continue;
       }
@@ -1979,11 +1901,7 @@
 
       const roleArticle = btn.closest('[role="article"]');
       const commentArticle =
-        roleArticle &&
-        (roleArticle.closest('[data-commentid]') ||
-          String(roleArticle.getAttribute('aria-label') || '').startsWith('Comment by'))
-          ? roleArticle
-          : null;
+        roleArticle && isCommentArticle(roleArticle) ? roleArticle : null;
       if (commentArticle) {
         window.setTimeout(() => {
           retryTranslateCommentArticle(commentArticle).catch(() => {});
@@ -2116,10 +2034,18 @@
         const target = event.target instanceof Element ? event.target : event.target?.parentElement;
         if (!target) return;
         const isCommentEntry = target.closest(
-          '[data-ad-rendering-role="comment_button"], [aria-label*="comment" i][role="button"], [aria-label*="Comment" i][role="link"]',
+          '[data-ad-rendering-role="comment_button"], a[href*="comment_id="], [href*="/comments/"]',
         );
-        const isViewMoreComments = /view more comments/i.test(String(target.textContent || '').trim());
-        if (!isCommentEntry && !isViewMoreComments) return;
+        const entryBtn = target.closest('[role="button"], [role="link"], a');
+        const entryAria = String(entryBtn?.getAttribute?.('aria-label') || '');
+        const entryText = String(entryBtn?.textContent || target.textContent || '').trim();
+        // aria/文案仅作补充；主路径已用 comment_button / comment_id
+        const isCommentByLabel =
+          /comment|评论|留言|回應|coment/i.test(entryAria) ||
+          /^(View more comments|查看更多评论|查看更多留言|檢視更多留言)/i.test(
+            entryText,
+          );
+        if (!isCommentEntry && !isCommentByLabel) return;
         const renderPopup = () => {
           ensurePostTranslationStyle();
           renderPostTranslations().catch(() => {});
