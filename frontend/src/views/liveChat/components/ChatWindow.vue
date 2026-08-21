@@ -155,8 +155,8 @@
 </template>
 
 <script setup>
-import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch, h } from 'vue';
-import { ElMessage, ElNotification } from 'element-plus';
+import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ElMessage } from 'element-plus';
 import { EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
 import 'emoji-mart-vue-fast/css/emoji-mart.css';
@@ -167,10 +167,10 @@ import MessageItem from './MessageItem.vue';
 import ChatFooter from './ChatFooter.vue';
 import ContextMenu from './ContextMenu.vue';
 import TranslateSettingDialog from './TranslateSettingDialog.vue';
-import { ipc } from '@/utils/ipcRenderer';
 import { useVoiceRecording } from '../composables/useVoiceRecording';
-import { getChatFileName, getMaskedDownloadName, getMaskedFileNameParts } from '../utils/chatFileHelpers';
-import { formatAudioDuration, getChatAudioKey, getRawAudioDuration } from '../utils/chatAudioHelpers';
+import { useChatFileDownload } from '../composables/useChatFileDownload';
+import { useChatAudioPlayback } from '../composables/useChatAudioPlayback';
+import { getChatFileName, getMaskedFileNameParts } from '../utils/chatFileHelpers';
 import { getLanguageDisplayName } from '../utils/chatLanguageHelpers';
 import { buildFallbackMessageMeta, buildMessageMeta } from '../utils/chatMessageMetaHelpers';
 import {
@@ -238,9 +238,6 @@ const emojiPickerVisible = ref(false);
 const uploadingVideo = ref(false);
 const uploadingFile = ref(false);
 const pendingUploadFileName = ref('');
-const playingAudioKey = ref('');
-const audioDurationMap = ref({});
-let chatAudioPlayer = null;
 const emojiIndex = new EmojiIndex(data);
 const MESSAGE_RENDER_LIMIT = 240;
 const renderAllLoadedMessages = ref(false);
@@ -278,73 +275,15 @@ const {
   onError: (message) => ElMessage.error(message),
   onWarning: (message) => ElMessage.warning(message),
 });
-const downloadChatFileByLink = (msg, url) => {
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = getMaskedDownloadName(getChatFileName(msg));
-  link.rel = 'noopener noreferrer';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-};
-
-const openDownloadedFileFolder = async (filePath) => {
-  if (!filePath || !ipc?.invoke) return;
-  try {
-    await ipc.invoke('open-downloaded-file-folder', { filePath });
-  } catch (error) {
-    console.warn('[ChatWindow] open downloaded file folder failed:', error);
-  }
-};
-
-const showDownloadCompleteNotification = (filePath) => {
-  let notification = null;
-  notification = ElNotification({
-    title: '文件下载完成',
-    type: 'success',
-    duration: 6000,
-    message: h('div', { class: 'download-complete-notification' }, [
-      h('div', { class: 'download-complete-desc' }, '已保存到“下载”文件夹'),
-      filePath
-        ? h(
-          'button',
-          {
-            type: 'button',
-            class: 'download-complete-open-btn',
-            onClick: () => {
-              openDownloadedFileFolder(filePath);
-              notification?.close?.();
-            },
-          },
-          '打开文件夹'
-        )
-        : null,
-    ]),
-  });
-};
-
-const downloadChatFile = async (msg) => {
-  const url = String(msg?.content || msg?.url || '').trim();
-  if (!url) {
-    ElMessage.warning('文件地址为空');
-    return;
-  }
-  const fileName = getChatFileName(msg);
-  if (ipc?.invoke && /^https?:\/\//i.test(url)) {
-    try {
-      const res = await ipc.invoke('download-chat-file', { url, fileName });
-      if (res?.success) {
-        showDownloadCompleteNotification(res?.filePath);
-        return;
-      }
-      console.warn('[ChatWindow] download-chat-file failed:', res?.error || res);
-    } catch (error) {
-      console.warn('[ChatWindow] download-chat-file error:', error);
-    }
-  }
-  downloadChatFileByLink(msg, url);
-  ElMessage.success('已开始下载');
-};
+const { downloadChatFile } = useChatFileDownload();
+const {
+  getChatAudioDurationText,
+  handleChatAudioMetadataLoaded,
+  hasChatAudioDuration,
+  isChatAudioPlaying,
+  stopChatAudioMessage,
+  toggleChatAudioMessage,
+} = useChatAudioPlayback();
 
 const handleVideoUploadStart = () => {
   uploadingVideo.value = true;
@@ -518,64 +457,6 @@ const getReaderAvatarLabel = (reader) => {
     return accountId ? accountId.slice(0, 1).toUpperCase() : 'U';
   }
   return name.length <= 2 ? name : name.substring(0, 1).toUpperCase();
-};
-
-const getChatAudioDurationText = (msg) => {
-  const rawText = formatAudioDuration(getRawAudioDuration(msg));
-  if (rawText) return rawText;
-  return audioDurationMap.value[getChatAudioKey(msg)] || '--:--';
-};
-
-const hasChatAudioDuration = (msg) => getChatAudioDurationText(msg) !== '--:--';
-
-const setChatAudioDuration = (msg, duration) => {
-  const text = formatAudioDuration(duration);
-  if (!text) return;
-  const key = getChatAudioKey(msg);
-  if (audioDurationMap.value[key] === text) return;
-  audioDurationMap.value[key] = text;
-};
-
-const handleChatAudioMetadataLoaded = (msg, event) => {
-  setChatAudioDuration(msg, event?.target?.duration);
-};
-
-const stopChatAudioMessage = () => {
-  if (chatAudioPlayer) {
-    chatAudioPlayer.pause();
-    chatAudioPlayer.removeAttribute('src');
-    chatAudioPlayer.load();
-    chatAudioPlayer = null;
-  }
-  playingAudioKey.value = '';
-};
-
-const isChatAudioPlaying = (msg) => playingAudioKey.value === getChatAudioKey(msg);
-
-const toggleChatAudioMessage = async (msg) => {
-  const url = String(msg?.content || '').trim();
-  if (!url) return;
-  const key = getChatAudioKey(msg);
-  if (playingAudioKey.value === key && chatAudioPlayer) {
-    stopChatAudioMessage();
-    return;
-  }
-
-  stopChatAudioMessage();
-  const audio = new Audio(url);
-  chatAudioPlayer = audio;
-  playingAudioKey.value = key;
-
-  audio.addEventListener('loadedmetadata', () => setChatAudioDuration(msg, audio.duration), { once: true });
-  audio.addEventListener('ended', stopChatAudioMessage, { once: true });
-  audio.addEventListener('error', stopChatAudioMessage, { once: true });
-
-  try {
-    await audio.play();
-  } catch (error) {
-    console.error('[ChatWindow] play audio failed:', error);
-    stopChatAudioMessage();
-  }
 };
 
 const sendEmojiSticker = (emoji) => {
