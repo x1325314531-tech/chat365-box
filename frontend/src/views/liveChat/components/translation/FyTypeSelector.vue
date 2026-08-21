@@ -34,7 +34,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Chat365FyOptions } from '../utils/talknowTranslateConfig';
+import { Chat365FyOptions } from '../../utils/talknowTranslateConfig';
 
 const props = defineProps({
   modelValue: {

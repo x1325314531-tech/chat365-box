@@ -159,9 +159,9 @@
 import { computed } from 'vue';
 import { Loading, Picture, FolderAdd, Microphone, VideoCamera } from '@element-plus/icons-vue';
 import { Picker } from 'emoji-mart-vue-fast/src';
-import FyTypeSelector from './FyTypeSelector.vue';
-import TranslateNormalPreviewPanel from './TranslateNormalPreviewPanel.vue';
-import TranslateAiPolishPanel from './TranslateAiPolishPanel.vue';
+import FyTypeSelector from '../translation/FyTypeSelector.vue';
+import TranslateNormalPreviewPanel from '../translation/TranslateNormalPreviewPanel.vue';
+import TranslateAiPolishPanel from '../translation/TranslateAiPolishPanel.vue';
 
 const props = defineProps({
   activeSession: { type: Object, default: null },

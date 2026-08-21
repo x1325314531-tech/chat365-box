@@ -259,14 +259,14 @@ import { ElMessage } from 'element-plus';
 import { Close, Refresh, Search } from '@element-plus/icons-vue';
 import { getDictListData, searchHistory, getAccountProfilesByIds } from '@/api/box/imService';
 import { formatDateTime } from '@/utils/formatTime.js';
-import { getFileExt, getFileNameByUrl, getFileSvgDataUrl, getFileTypeByUrl } from '../utils/fileSvg.js';
+import { getFileExt, getFileNameByUrl, getFileSvgDataUrl, getFileTypeByUrl } from '../../utils/fileSvg.js';
 import {
   decryptEncryptedMessageFields,
   decryptJsonWithKey,
   getCryptoSubtle,
   importAesGcmKey,
   randomBase64Key,
-} from '../utils/messageCrypto.js';
+} from '../../utils/messageCrypto.js';
 
 
 const props = defineProps({

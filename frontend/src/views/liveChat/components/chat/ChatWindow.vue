@@ -161,20 +161,20 @@ import { EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
 import 'emoji-mart-vue-fast/css/emoji-mart.css';
 import ChatHeader from './ChatHeader.vue';
-import RemarkDialog from './RemarkDialog.vue';
+import RemarkDialog from '../session/RemarkDialog.vue';
 import MessageList from './MessageList.vue';
 import MessageItem from './MessageItem.vue';
 import ChatFooter from './ChatFooter.vue';
 import ContextMenu from './ContextMenu.vue';
-import TranslateSettingDialog from './TranslateSettingDialog.vue';
-import { useVoiceRecording } from '../composables/useVoiceRecording';
-import { useChatFileDownload } from '../composables/useChatFileDownload';
-import { useChatAudioPlayback } from '../composables/useChatAudioPlayback';
-import { useChatUploadState } from '../composables/useChatUploadState';
-import { useVisibleMessages } from '../composables/useVisibleMessages';
-import { getChatFileName, getMaskedFileNameParts } from '../utils/chatFileHelpers';
-import { getLanguageDisplayName } from '../utils/chatLanguageHelpers';
-import { buildFallbackMessageMeta, buildMessageMeta } from '../utils/chatMessageMetaHelpers';
+import TranslateSettingDialog from '../translation/TranslateSettingDialog.vue';
+import { useVoiceRecording } from '../../composables/useVoiceRecording';
+import { useChatFileDownload } from '../../composables/useChatFileDownload';
+import { useChatAudioPlayback } from '../../composables/useChatAudioPlayback';
+import { useChatUploadState } from '../../composables/useChatUploadState';
+import { useVisibleMessages } from '../../composables/useVisibleMessages';
+import { getChatFileName, getMaskedFileNameParts } from '../../utils/chatFileHelpers';
+import { getLanguageDisplayName } from '../../utils/chatLanguageHelpers';
+import { buildFallbackMessageMeta, buildMessageMeta } from '../../utils/chatMessageMetaHelpers';
 import {
   buildCombinedReadIds,
   buildReadNameMap,
@@ -182,7 +182,7 @@ import {
   hasPeerReadId,
   normalizeReaderEntry,
   normalizeReadList,
-} from '../utils/chatReadReceiptHelpers';
+} from '../../utils/chatReadReceiptHelpers';
 
 const ctx = inject('imContext');
 // Extract states as refs so they can be mutated/read in template just like local refs

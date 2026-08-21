@@ -87,12 +87,12 @@
 
 <script setup>
 import { provide, reactive, ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
-import PluginList from './components/PluginList.vue';
-import SessionList from './components/SessionList.vue';
-import GroupManagement from './components/GroupManagement.vue';
-import ChatWindow from './components/ChatWindow.vue';
-import RightSidebar from './components/rightSidebar.vue';
-import HistoryDrawer from './components/HistoryDrawer.vue';
+import PluginList from './components/plugin/PluginList.vue';
+import SessionList from './components/session/SessionList.vue';
+import GroupManagement from './components/group/GroupManagement.vue';
+import ChatWindow from './components/chat/ChatWindow.vue';
+import RightSidebar from './components/sidebar/rightSidebar.vue';
+import HistoryDrawer from './components/history/HistoryDrawer.vue';
 import drawerRightTranslateSetting from '@/views/drawerRight/drawerRightTranslateSetting/index.vue';
 import { 
   getLatestSessionList, getMessageList, readSession, acceptSession, 
