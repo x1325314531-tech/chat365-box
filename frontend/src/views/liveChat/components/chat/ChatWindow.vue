@@ -174,16 +174,14 @@ import { useChatUploadState } from '../../composables/useChatUploadState';
 import { useVisibleMessages } from '../../composables/useVisibleMessages';
 import { useChatConnectionStatus } from '../../composables/useChatConnectionStatus';
 import { useChatLanguageDisplay } from '../../composables/useChatLanguageDisplay';
+import { useChatReadReceipts } from '../../composables/useChatReadReceipts';
 import { getChatFileName, getMaskedFileNameParts } from '../../utils/chatFileHelpers';
-import { buildFallbackMessageMeta, buildMessageMeta } from '../../utils/chatMessageMetaHelpers';
 import {
-  buildCombinedReadIds,
-  buildReadNameMap,
-  getReadNamesText,
-  hasPeerReadId,
-  normalizeReaderEntry,
-  normalizeReadList,
-} from '../../utils/chatReadReceiptHelpers';
+  getDisplayAvatar,
+  getDisplayName,
+} from '../../utils/chatMessageDisplayHelpers';
+import { buildFallbackMessageMeta, buildMessageMeta } from '../../utils/chatMessageMetaHelpers';
+import { getReadNamesText } from '../../utils/chatReadReceiptHelpers';
 
 const ctx = inject('imContext');
 // Extract states as refs so they can be mutated/read in template just like local refs
@@ -279,147 +277,27 @@ const {
   handleUploadSuccess,
 });
 
-// 获取最后一条已读消息
-const messageReadListMap = computed(() => {
-  const list = Array.isArray(messages.value) ? messages.value : [];
-  const readMap = new Map();
-  let latestPeerReadList = [];
-  const currentAccountId = String(userInfo.value?.accountId || '').trim();
-
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    const msg = list[index];
-    const readList = normalizeReadList(msg?.readList);
-    if (readList.length) {
-      readMap.set(msg, readList);
-      if (hasPeerReadId(readList, currentAccountId)) latestPeerReadList = readList;
-      continue;
-    }
-    readMap.set(
-      msg,
-      msg?.readList === null && index !== list.length - 1 && latestPeerReadList.length
-        ? latestPeerReadList
-        : []
-    );
-  }
-  return readMap;
+const {
+  getMessageReadAccounts,
+  getMessageUnreadAccounts,
+  getReceiptTab,
+  isMessageRead,
+  setReceiptTab,
+} = useChatReadReceipts({
+  activeSession,
+  isGroupChatActive,
+  messages,
+  senderNameMap,
+  userInfo,
 });
-
-// 获取消息已读列表
-const getMessageReadList = (msg) => {
-  return messageReadListMap.value.get(msg) || [];
-};
-// 判断消息是否已读
-const isMessageRead = (msg) => {
-  const readList = getMessageReadList(msg);
-  if (!readList.length) return false;
-  return hasPeerReadId(readList, userInfo.value?.accountId);
-};
-// 获取消息状态文本
-const getMessageStatusText = (msg) => {
-  if (msg.sendFailed) return '';
-  if (msg.sendPending) return '';
-  if (isSelf(msg) && isMessageRead(msg)) return '已读';
-  if (isSelf(msg)) return '发送';
-  return '';
-};
-
-const toggleRetryPopover = (msg) => {
-  (messages.value || []).forEach((m) => {
-    if (m !== msg) {
-      m.showRetryPopover = false;
-    }
-  });
-  msg.showRetryPopover = !msg.showRetryPopover;
-};
-
-const shouldShowMessageStatus = (msg) => Boolean(getMessageStatusText(msg));
-
-// ========== 群聊“对方已读”回执（企业微信风格）==========
-const getSessionRecvId = () => {
-  const session = activeSession.value;
-  if (!session) return '';
-  return String(session.recvId ?? session.user1Id ?? '').trim();
-};
-
-/** 群聊已读列表需要排除当前客服账号；单聊模式排除对方虚拟 recvId/user1Id */
-const shouldExcludeReadAccount = (reader) => {
-  const accountId = String(reader?.accountId ?? '').trim();
-  if (!accountId) return true;
-  const currentAccountId = String(userInfo.value?.accountId || userInfo.value?.id || '').trim();
-  if (accountId === currentAccountId) return true;
-  if (isGroupChatActive.value) {
-    return false;
-  }
-  const recvId = getSessionRecvId();
-  return Boolean(recvId && accountId === recvId);
-};
-
-// 获取消息的已读人明细：优先使用 READ_MSG 累计的 readAccounts，兜底从 readList/readUserIds 推导 id 并补齐 readAccountName
-const getMessageReadAccounts = (msg) => {
-  const rawList = msg?.readList || msg?.readUserIds || msg?.reads || [];
-  const nameMap = buildReadNameMap(rawList);
-  let accounts = [];
-  if (Array.isArray(msg?.readAccounts) && msg.readAccounts.length) {
-    accounts = msg.readAccounts.map(normalizeReaderEntry).filter((r) => r.accountId);
-  } else {
-    const listFromMap = getMessageReadList(msg);
-    const combinedIds = buildCombinedReadIds(rawList, listFromMap);
-    accounts = combinedIds.map((id) => ({ accountId: String(id), accountName: nameMap.get(String(id)) || '' }));
-  }
-  return accounts
-    .map((reader) => ({
-      ...reader,
-      accountName: reader.accountName || nameMap.get(reader.accountId) || senderNameMap.value?.[reader.accountId] || '',
-    }))
-    .filter((reader) => !shouldExcludeReadAccount(reader));
-};
-const activeReceiptTabMap = ref({});
-const getReceiptTab = (msgKey) => activeReceiptTabMap.value[msgKey] || 'read';
-const setReceiptTab = (msgKey, tab) => {
-  activeReceiptTabMap.value = { ...activeReceiptTabMap.value, [msgKey]: tab };
-};
-
-// 获取群聊消息未读人明细（预期应读全员排除已读人）
-const getMessageUnreadAccounts = (msg, readAccounts = []) => {
-  if (!isGroupChatActive.value) return [];
-  const currentIds = new Set([
-    String(userInfo.value?.accountId || ''),
-    String(userInfo.value?.id || ''),
-  ].filter(Boolean));
-  const rawService = activeSession.value?.multipartServiceId;
-  let allIds = [];
-  if (Array.isArray(rawService)) {
-    allIds = rawService.map((id) => String(id).trim()).filter(Boolean);
-  } else if (rawService != null && rawService !== '') {
-    allIds = String(rawService).split(/[,，\s]+/).map((id) => id.trim()).filter(Boolean);
-  }
-  const readIdSet = new Set((readAccounts || []).map((r) => String(r?.accountId ?? '')).filter(Boolean));
-  const unreadIds = allIds.filter((id) => !currentIds.has(id) && !readIdSet.has(id) && !shouldExcludeReadAccount({ accountId: id }));
-  return unreadIds.map((id) => ({
-    accountId: id,
-    accountName: senderNameMap.value?.[id] || '',
-  }));
-};
-
 const getReaderDisplayName = (reader) => {
-  const name = String(
-    reader?.accountName || senderNameMap.value?.[reader?.accountId] || ''
-  ).trim();
-  if (name) return name;
-  const accountId = String(reader?.accountId ?? '').trim();
-  return accountId ? `用户${accountId}` : '';
+  return getDisplayName(reader, senderNameMap.value);
 };
 
 // 已读人头像：与群聊消息头像一致（绿色圆形 + 首字母）
 const getReaderAvatarLabel = (reader) => {
-  const name = getReaderDisplayName(reader);
-  if (!name || name.startsWith('用户')) {
-    const accountId = String(reader?.accountId || '').trim();
-    return accountId ? accountId.slice(0, 1).toUpperCase() : 'U';
-  }
-  return name.length <= 2 ? name : name.substring(0, 1).toUpperCase();
+  return getDisplayAvatar(reader, senderNameMap.value);
 };
-
 const sendEmojiSticker = (emoji) => {
   if (!activeSession.value?.user2Id) {
     ElMessage.warning('请先接入会话');
@@ -449,7 +327,7 @@ const isMultipartServiceMessage = (msg) => {
   }
   const raw = String(multipartServiceId).trim();
   if (!raw) return false;
-  return raw.split(/[,，\s]+/).some((id) => id.trim() === senderId) || raw.includes(senderId);
+  return raw.split(/[,\uFF0C\s]+/).some((id) => id.trim() === senderId) || raw.includes(senderId);
 };
 
 const messageMetaMap = computed(() => {

@@ -1,3 +1,5 @@
+import { getMessageStatusText } from './chatMessageDisplayHelpers';
+
 export const buildMessageKey = (msg, content = String(msg?.content || '')) =>
   msg?.id || msg?.tempId || msg?.contextId || `${msg?.createTime || ''}:${content}`;
 
@@ -29,9 +31,9 @@ export const buildMessageMeta = (msg, options) => {
   const unreadAccounts = canShowGroupReceipt ? getMessageUnreadAccounts(msg, readAccounts) : [];
   const showReadReceipt = readAccounts.length > 0;
   const showAllReadStatus = showReadReceipt && isAllGroupMembersRead(readAccounts);
-  const statusText = msg?.sendFailed || msg?.sendPending || showReadReceipt
+  const statusText = showReadReceipt
     ? ''
-    : (selfMessage ? (messageRead ? '已读' : '发送') : '');
+    : getMessageStatusText(msg, { isSelfMessage: selfMessage, isRead: messageRead });
   const avatarTitle = getMsgAvatarTitle(msg);
   const multipartServiceMessage = isMultipartServiceMessage(msg);
   const content = String(msg?.content || '');
@@ -59,14 +61,14 @@ export const buildMessageMeta = (msg, options) => {
     fileExtName: fileNameParts.ext,
     fileFullName: fileNameParts.fullName,
     revokeName: selfMessage
-      ? (userInfo?.name || userInfo?.nickname || '我')
+      ? (userInfo?.name || userInfo?.nickname || '\u6211')
       : (
         senderNameMap?.[String(msg?.sendId || '')] ||
         msg?.sendName ||
         msg?.accountName ||
         (!isGroupChatActive ? activeSession?.remark : '') ||
         (avatarTitle !== 'U' && avatarTitle !== 'ME' ? avatarTitle : '') ||
-        '对方'
+        '\u5bf9\u65b9'
       ),
     showStatus: Boolean(statusText),
     statusText,
