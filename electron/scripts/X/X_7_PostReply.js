@@ -18,9 +18,6 @@
   let pendingReplySnapshot = null;
   let lastDetailPageUrl = '';
   let renderTimer = 0;
-  let observedDialog = null;
-  let observedDetailRoot = null;
-  let uiWatchTimer = 0;
 
   const ensureStyle = () => {
     if (document.getElementById(STYLE_ID)) return;
@@ -163,11 +160,9 @@
     ).find(
       (node) => !node.closest('[aria-modal="true"][role="dialog"]'),
     );
-    if (!editor || !replyButton) return null;
     const context = findLowestCommonAncestor(editor, replyButton);
-    if (!context) return null;
     const article = getDetailSourceArticle();
-    if (!article) return null;
+    if (!context || !article) return null;
     sourceArticleByContext.set(context, article);
     return context;
   };
@@ -424,52 +419,36 @@
         (record) =>
           target.statusId && record.statusId === target.statusId,
       ) ||
-      records.find(
-        (record) => target.text && record.text === target.text,
-      ) ||
       target
     );
   };
 
-  // 从原帖切到目标帖（含中间楼层）。详情页原帖在列表顶部、目标在下方时必须用 targetIndex 作终点。
   const buildStatusConversationChain = (records, target, original = null) => {
-    if (!records.length) return [];
     const urlStatusId = getUrlStatusId();
+    if (!urlStatusId || !records.length) return [];
+    const urlIndex = records.findIndex(
+      (record) => record.statusId === urlStatusId,
+    );
+    if (urlIndex < 0) return [];
+    const targetIndex = target?.statusId
+      ? records.findIndex((record) => record.statusId === target.statusId)
+      : -1;
+    const prefixEnd =
+      targetIndex >= 0 && targetIndex <= urlIndex ? targetIndex : urlIndex;
     const originalIndex = original
       ? records.findIndex(
           (record) =>
             (original.statusId && record.statusId === original.statusId) ||
-            (original.text && record.text === original.text) ||
             record === original,
         )
-      : urlStatusId
-        ? records.findIndex((record) => record.statusId === urlStatusId)
-        : 0;
-    if (originalIndex < 0) return [];
-
-    const targetIndex = target?.statusId
-      ? records.findIndex((record) => record.statusId === target.statusId)
-      : target?.text
-        ? records.findIndex((record) => record.text === target.text)
-        : -1;
-    const urlIndex = urlStatusId
-      ? records.findIndex((record) => record.statusId === urlStatusId)
-      : -1;
-
-    let endIndex = originalIndex;
-    if (targetIndex >= originalIndex) {
-      endIndex = targetIndex;
-    } else if (urlIndex >= originalIndex) {
-      endIndex = urlIndex;
-    }
-
-    const chain = records.slice(originalIndex, endIndex + 1);
+      : 0;
+    if (original && (originalIndex < 0 || originalIndex > prefixEnd)) return [];
+    const chain = records.slice(Math.max(0, originalIndex), prefixEnd + 1);
     if (
       target &&
       !chain.some(
         (record) =>
-          (target.statusId && record.statusId === target.statusId) ||
-          (target.text && record.text === target.text),
+          target.statusId && record.statusId === target.statusId,
       )
     ) {
       chain.push(target);
@@ -584,13 +563,11 @@
     const original =
       pinnedOriginal ||
       pendingReplySnapshot?.original ||
-      resolvePreferredOriginalRecord(records) ||
       getDetailOriginalRecord(getDetailReplyContext()) ||
       records[0];
     if (!original?.text) throw new Error('未获取到原帖内容');
     const target =
       getReplyTargetRecord(records, fallbackArticle) ||
-      (fallbackArticle && toArticleRecord(fallbackArticle)) ||
       records.find((record) => record.statusId === getUrlStatusId()) ||
       original;
     let chain = buildStatusConversationChain(records, target, original);
@@ -603,22 +580,7 @@
           target.text === original.text
         )
       ) {
-        // 兜底：按列表顺序补上原帖与目标之间的中间楼层
-        const originalIndex = records.findIndex(
-          (record) =>
-            (original.statusId && record.statusId === original.statusId) ||
-            record.text === original.text,
-        );
-        const targetIndex = records.findIndex(
-          (record) =>
-            (target.statusId && record.statusId === target.statusId) ||
-            record.text === target.text,
-        );
-        if (originalIndex >= 0 && targetIndex > originalIndex) {
-          chain = records.slice(originalIndex, targetIndex + 1);
-        } else {
-          chain.push(target);
-        }
+        chain.push(target);
       }
     }
     const thread = toThreadEntries(chain.slice(1), original);
@@ -638,72 +600,7 @@
   };
 
   /**
-   * 弹窗 / 详情页统一解析原帖：
-   * - 详情页（含弹窗）：与嵌入模块一致，content 永远用页面原帖（URL status / 快照）
-   * - 避免 “Replying to @A @B and n others” 只露出部分 @，误把中间帖当原帖
-   */
-  const resolvePreferredOriginalRecord = (records) => {
-    if (hasFreshReplySnapshot() && pendingReplySnapshot?.original?.text) {
-      return pendingReplySnapshot.original;
-    }
-    const urlStatusId = getUrlStatusId();
-    if (urlStatusId) {
-      const fromRecords = records.find(
-        (record) => record.statusId === urlStatusId,
-      );
-      if (fromRecords?.text) return fromRecords;
-      const liveArticle = Array.from(
-        getConversationScope().querySelectorAll(
-          'article[data-testid="tweet"]',
-        ),
-      ).find(
-        (article) =>
-          !article.closest('[aria-modal="true"][role="dialog"]') &&
-          getTweetStatusId(article) === urlStatusId,
-      );
-      const fromLive = toArticleRecord(liveArticle);
-      if (fromLive?.text) return fromLive;
-    }
-    if (
-      ctx.getXPostFeedPageKind?.() === 'detail' ||
-      /\/status\/\d+/i.test(window.location.pathname || '')
-    ) {
-      return (
-        getDetailOriginalRecord(getDetailReplyContext()) ||
-        records[0] ||
-        null
-      );
-    }
-    return null;
-  };
-
-  const isReplyChainTruncated = (context) => {
-    const editor = getEditor(context);
-    if (!editor) return false;
-    const scope = isModalComposer(context) ? context : getConversationScope();
-    const candidates = Array.from(scope.querySelectorAll('button')).filter(
-      (button) => {
-        const relation = button.compareDocumentPosition(editor);
-        if (!(relation & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-        return /@([A-Za-z0-9_]{1,15})/.test(
-          String(button.textContent || ''),
-        );
-      },
-    );
-    const selected = candidates[candidates.length - 1];
-    if (!selected) return false;
-    const text = String(selected.textContent || '');
-    // “and 2 others / 及其他 n 人”等截断提示：可见 @ 不是完整回复链
-    return (
-      /\band\s+\d+\s+/i.test(text) ||
-      /\d+\s+others?\b/i.test(text) ||
-      /及其他\s*\d+/.test(text) ||
-      /等\s*\d+\s*人/.test(text)
-    );
-  };
-
-  /**
-   * 弹窗：优先 URL/快照原帖；完整 @ 链时才用“最后一个 @ = 原帖作者”兜底。
+   * 弹窗：一个 @ 直接用弹窗帖子；多个 @ 时最后一个是原帖作者，从背景页取正文。
    * 详情页嵌入评论框：原帖永远是页面最前面那条帖子。
    */
   const buildAgentReplyContext = (context, fallbackArticle) => {
@@ -712,12 +609,8 @@
       /\/status\/\d+/i.test(
         window.location.pathname || lastDetailPageUrl || '',
       );
-    // 详情页弹窗与嵌入模块走同一套原帖解析，避免 and n others 抓错 content
-    if (isDetailPage) {
-      return buildInlineDetailReplyContext(
-        fallbackArticle,
-        resolvePreferredOriginalRecord(collectConversationRecords()),
-      );
+    if (!isModalComposer(context) && isDetailPage) {
+      return buildInlineDetailReplyContext(fallbackArticle);
     }
 
     const handles = getReplyChainHandles(context);
@@ -727,10 +620,7 @@
       toArticleRecord(fallbackArticle, handles[0]);
     if (!fallbackRecord) throw new Error('未获取到回复目标内容');
 
-    const preferredOriginal = resolvePreferredOriginalRecord(records);
-    const chainTruncated = isReplyChainTruncated(context);
-
-    if (handles.length <= 1 && !preferredOriginal) {
+    if (handles.length <= 1) {
       return {
         replyType: 'content',
         myRole:
@@ -745,51 +635,20 @@
       };
     }
 
-    let original = preferredOriginal;
-    // 仅当 @ 链完整展示时，才用最后一个 handle 推断原帖作者
-    if (!original && handles.length > 1 && !chainTruncated) {
-      original = findBackgroundRecordByUsername(
-        records,
-        handles[handles.length - 1],
-      );
+    const originalHandle = handles[handles.length - 1];
+    const original = findBackgroundRecordByUsername(
+      records,
+      originalHandle,
+    );
+    if (!original) {
+      throw new Error(`未从背景页面获取原帖内容 @${originalHandle}`);
     }
-    if (!original?.text) {
-      if (preferredOriginal?.text) {
-        original = preferredOriginal;
-      } else if (handles.length <= 1) {
-        return {
-          replyType: 'content',
-          myRole:
-            getCurrentUsername() === fallbackRecord.username
-              ? 'op'
-              : 'commenter',
-          content: {
-            text: fallbackRecord.text,
-            author: fallbackRecord.author,
-          },
-          thread: [],
-        };
-      } else {
-        throw new Error(
-          chainTruncated
-            ? '回复链已折叠（and n others），未能定位原帖内容'
-            : `未从背景页面获取原帖内容 @${handles[handles.length - 1]}`,
-        );
-      }
-    }
-    if (!original.username && handles.length > 1 && !chainTruncated) {
-      const originalHandle = handles[handles.length - 1];
-      if (
-        normalizeUsername(original.author?.username) ===
-          normalizeUsername(originalHandle) ||
-        !preferredOriginal
-      ) {
-        original.username = normalizeUsername(originalHandle);
-        original.author = {
-          ...original.author,
-          username: `@${originalHandle}`,
-        };
-      }
+    if (!original.username) {
+      original.username = normalizeUsername(originalHandle);
+      original.author = {
+        ...original.author,
+        username: `@${originalHandle}`,
+      };
     }
 
     let chain = buildStatusConversationChain(
@@ -800,7 +659,7 @@
     if (!chain.length) {
       chain = [original];
       handles
-        .slice(0, chainTruncated ? handles.length : -1)
+        .slice(0, -1)
         .reverse()
         .forEach((handle) => {
           const record = findRecordByUsername(
@@ -1149,46 +1008,20 @@
     try {
       const startedModal = Boolean(getReplyDialog());
       let currentDialog = getReplyDialog() || getDetailReplyContext();
-      const liveRecords = collectLiveConversationRecords();
-
-      // 弹窗与嵌入模块共用同一套原帖：快照 / URL status / 详情页首帖
-      let pinnedOriginal =
-        (hasFreshReplySnapshot() && pendingReplySnapshot?.original?.text
-          ? pendingReplySnapshot.original
-          : null) ||
-        getDetailOriginalRecord(getDetailReplyContext()) ||
-        resolvePreferredOriginalRecord(liveRecords) ||
-        liveRecords[0] ||
-        null;
-
-      // 回复目标：优先点击 Reply 时缓存的评论，其次弹窗内展示的帖子
-      let targetArticle =
-        (hasFreshReplySnapshot() &&
-          pendingReplySnapshot?.target?.article &&
-          document.contains(pendingReplySnapshot.target.article)
-          ? pendingReplySnapshot.target.article
-          : null) ||
-        getSourceArticle(currentDialog);
-
-      if (currentDialog) {
+      let pinnedOriginal = startedModal
+        ? null
+        : getDetailOriginalRecord(currentDialog) ||
+          collectLiveConversationRecords()[0] ||
+          null;
+      if (!startedModal && currentDialog) {
         captureConversationSnapshot(
-          targetArticle,
-          pinnedOriginal?.article || null,
+          getSourceArticle(currentDialog),
+          pinnedOriginal?.article,
         );
-        if (pendingReplySnapshot?.original?.text) {
-          pinnedOriginal = pendingReplySnapshot.original;
-        }
-        if (pendingReplySnapshot?.target?.article) {
-          targetArticle = pendingReplySnapshot.target.article;
-        }
       }
-
       currentDialog = await activateDetailReplyComposer(currentDialog);
       await expandReplyChainTweets(currentDialog);
       await expandSourceTweet(pinnedOriginal?.article || currentDialog);
-      if (targetArticle?.isConnected) {
-        await expandSourceTweet(targetArticle);
-      }
       if (pinnedOriginal?.article?.isConnected) {
         const refreshed = toArticleRecord(
           pinnedOriginal.article,
@@ -1199,23 +1032,13 @@
       currentDialog = startedModal
         ? getReplyDialog() || currentDialog
         : getDetailReplyContext() || currentDialog;
+      const article = getSourceArticle(currentDialog);
       if (!currentDialog) {
         throw new Error('未获取到帖子内容');
       }
-
-      targetArticle =
-        (hasFreshReplySnapshot() &&
-          pendingReplySnapshot?.target?.article &&
-          document.contains(pendingReplySnapshot.target.article)
-          ? pendingReplySnapshot.target.article
-          : null) ||
-        getSourceArticle(currentDialog) ||
-        targetArticle;
-
-      // 弹窗 / 嵌入统一走详情页组装逻辑，保证 content=原帖、thread=原帖→目标完整链
-      const replyContext = pinnedOriginal
-        ? buildInlineDetailReplyContext(targetArticle, pinnedOriginal)
-        : buildAgentReplyContext(currentDialog, targetArticle);
+      const replyContext = startedModal
+        ? buildAgentReplyContext(currentDialog, article)
+        : buildInlineDetailReplyContext(article, pinnedOriginal);
       if (!String(replyContext?.content?.text || '').trim()) {
         throw new Error('未获取到原帖内容');
       }
@@ -1253,7 +1076,7 @@
       const applied = await replaceDraftText(currentDialog, replyText);
       if (!applied) throw new Error('评论内容写入失败，请重试');
 
-      const postKey = getPostKey(targetArticle || getSourceArticle(currentDialog));
+      const postKey = getPostKey(article);
       if (postKey) resultByPostKey.set(postKey, translatedText);
       renderResult(
         currentDialog,
@@ -1277,9 +1100,8 @@
     const replyButton = getSubmitButton(dialog);
     if (!replyButton) return;
 
-    let button = dialog.querySelector(`[${BUTTON_ATTR}="1"]`);
-    if (!button) {
-      button = document.createElement('button');
+    if (!dialog.querySelector(`[${BUTTON_ATTR}="1"]`)) {
+      const button = document.createElement('button');
       button.type = 'button';
       button.setAttribute(BUTTON_ATTR, '1');
       button.textContent = window._state_x_?.postAiReplyRunning ? 'AI..' : 'AI';
@@ -1312,73 +1134,8 @@
     }
   };
 
-  const isDetailStatusPage = () =>
-    /\/status\/\d+/i.test(window.location.pathname || '');
-
-  const getDetailObserveRoot = () =>
-    document.querySelector('[data-testid="primaryColumn"]') || null;
-
-  const disconnectUiObserver = () => {
-    const observer = window._state_x_?.postAiReplyObserver;
-    if (observer) {
-      try {
-        observer.disconnect();
-      } catch (_) {}
-    }
-    observedDialog = null;
-    observedDetailRoot = null;
-  };
-
-  // 只观察回复弹窗 / 详情主列，避免时间线滚动触发整页重绘。
-  const bindUiObservers = (dialog, detailContext) => {
-    if (!window._state_x_) return;
-    let observer = window._state_x_.postAiReplyObserver;
-    if (!observer) {
-      observer = new MutationObserver(scheduleRender);
-      window._state_x_.postAiReplyObserver = observer;
-    }
-
-    const nextDialog =
-      dialog && document.contains(dialog) ? dialog : null;
-    const nextDetailRoot = (() => {
-      if (detailContext && document.contains(detailContext)) {
-        return (
-          detailContext.closest?.('[data-testid="primaryColumn"]') ||
-          detailContext
-        );
-      }
-      if (isDetailStatusPage()) {
-        const root = getDetailObserveRoot();
-        return root && document.contains(root) ? root : null;
-      }
-      return null;
-    })();
-
-    if (
-      observedDialog === nextDialog &&
-      observedDetailRoot === nextDetailRoot
-    ) {
-      return;
-    }
-
-    try {
-      observer.disconnect();
-    } catch (_) {}
-    observedDialog = null;
-    observedDetailRoot = null;
-
-    if (nextDialog) {
-      observer.observe(nextDialog, { childList: true, subtree: true });
-      observedDialog = nextDialog;
-    }
-    if (nextDetailRoot && nextDetailRoot !== nextDialog) {
-      observer.observe(nextDetailRoot, { childList: true, subtree: true });
-      observedDetailRoot = nextDetailRoot;
-    }
-  };
-
   const renderPostReplyUi = () => {
-    if (isDetailStatusPage()) {
+    if (/\/status\/\d+/i.test(window.location.pathname || '')) {
       lastDetailPageUrl = window.location.href;
     }
     ensureStyle();
@@ -1388,35 +1145,11 @@
     if (detailContext && detailContext !== dialog) {
       renderReplyContextUi(detailContext);
     }
-    bindUiObservers(dialog, detailContext);
   };
 
   const scheduleRender = () => {
     window.clearTimeout(renderTimer);
-    renderTimer = window.setTimeout(renderPostReplyUi, 160);
-  };
-
-  // 无弹窗且非详情页时断开 observer；有目标后再挂载。
-  const ensureUiWatcher = () => {
-    if (uiWatchTimer) return;
-    uiWatchTimer = window.setInterval(() => {
-      const dialog = getReplyDialog();
-      const onDetail = isDetailStatusPage();
-      if (dialog || onDetail) {
-        const detailRoot = onDetail ? getDetailObserveRoot() : null;
-        if (
-          observedDialog !== dialog ||
-          (onDetail && observedDetailRoot !== detailRoot) ||
-          (dialog && !dialog.querySelector(`[${BUTTON_ATTR}="1"]`))
-        ) {
-          scheduleRender();
-        }
-        return;
-      }
-      if (observedDialog || observedDetailRoot) {
-        disconnectUiObserver();
-      }
-    }, 800);
+    renderTimer = window.setTimeout(renderPostReplyUi, 80);
   };
 
   const captureReplyTarget = (event) => {
@@ -1425,29 +1158,7 @@
     if (!article || article.closest('[aria-modal="true"][role="dialog"]')) {
       return;
     }
-    // 详情页一并记下原帖，弹窗出现 and n others 时仍能还原 content
-    const originalArticle =
-      getDetailSourceArticle() ||
-      (() => {
-        const urlStatusId = getUrlStatusId();
-        if (!urlStatusId) return null;
-        return (
-          Array.from(
-            getConversationScope().querySelectorAll(
-              'article[data-testid="tweet"]',
-            ),
-          ).find(
-            (item) =>
-              !item.closest('[aria-modal="true"][role="dialog"]') &&
-              getTweetStatusId(item) === urlStatusId,
-          ) || null
-        );
-      })();
-    captureConversationSnapshot(article, originalArticle);
-    // 点击 Reply 后弹窗即将出现：短延迟挂载，替代整页 observer。
-    scheduleRender();
-    window.setTimeout(scheduleRender, 120);
-    window.setTimeout(scheduleRender, 400);
+    captureConversationSnapshot(article);
   };
 
   const setupPostReplyUi = () => {
@@ -1456,7 +1167,13 @@
       document.addEventListener('click', captureReplyTarget, true);
       window._state_x_.postAiReplyTargetCapture = true;
     }
-    ensureUiWatcher();
+    if (window._state_x_?.postAiReplyObserver) return;
+    const observer = new MutationObserver(scheduleRender);
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+    window._state_x_.postAiReplyObserver = observer;
   };
 
   ctx.setupPostReplyUi = setupPostReplyUi;
