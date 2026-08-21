@@ -24,9 +24,9 @@
           </div>
         </div>
         <div class="typing-status">
-          <span>正在输入 </span>
+          <span>{{ typingText }} </span>
           <span class="typing-dots"><i></i><i></i><i></i></span>
-          <span v-if="msg.translating"> 翻译中...</span>
+          <span v-if="msg.translating"> {{ translatingText }}</span>
         </div>
       </div>
     </template>
@@ -36,7 +36,7 @@
     </div>
 
     <div v-else-if="isGroupChatActive && msg.messageStatus == 2" class="msg-system-text">
-      <span>{{ formatMsgTime(msg.createTime) }} ({{ meta.revokeName }} 已撤回)</span>
+      <span>{{ formatMsgTime(msg.createTime) }} ({{ meta.revokeName }} {{ revokedText }})</span>
     </div>
 
     <template v-else>
@@ -46,7 +46,7 @@
         <div class="msg-bubble-wrapper-row">
           <div v-if="meta.isSelf && msg.sendFailed" class="msg-send-failed-container">
             <div v-if="msg.showRetryPopover" class="retry-popover" @click="handleRetryMessage(msg)">
-              点击重试
+              {{ retryText }}
             </div>
             <div class="fail-icon-circle" @click.stop="toggleRetryPopover(msg)">
               <svg class="fail-svg" viewBox="0 0 16 16" width="16" height="16">
@@ -56,58 +56,17 @@
               </svg>
             </div>
           </div>
-          <div v-else-if="meta.isSelf && msg.sendPending" class="msg-send-pending-container" title="发送中">
+          <div v-else-if="meta.isSelf && msg.sendPending" class="msg-send-pending-container" :title="sendingText">
             <span class="send-loading-spinner" aria-hidden="true"></span>
           </div>
-          <el-popover
+          <MessageReadReceiptPopover
             v-if="meta.showReadReceipt"
-            placement="left"
-            trigger="click"
-            :width="280"
-            popper-class="msg-read-receipt-popover"
-          >
-            <template #reference>
-              <div class="msg-read-receipt" :title="`${meta.readCount}人已读`">
-                <span class="read-count-circle" aria-hidden="true">{{ meta.readCount }}</span>
-              </div>
-            </template>
-            <div class="read-receipt-panel">
-              <div class="read-receipt-tabs">
-                <div
-                  class="receipt-tab-item"
-                  :class="{ 'is-active': getReceiptTab(meta.key) === 'read' }"
-                  @click="setReceiptTab(meta.key, 'read')"
-                >
-                  <span class="tab-count">{{ meta.readCount }}</span>
-                  <span class="tab-label">已读</span>
-                </div>
-                <div
-                  class="receipt-tab-item"
-                  :class="{ 'is-active': getReceiptTab(meta.key) === 'unread' }"
-                  @click="setReceiptTab(meta.key, 'unread')"
-                >
-                  <span class="tab-count">{{ meta.unreadCount }}</span>
-                  <span class="tab-label">未读</span>
-                </div>
-              </div>
-              <div class="read-receipt-list">
-                <template v-if="getReceiptTab(meta.key) === 'read'">
-                  <div v-for="reader in meta.readAccounts" :key="reader.accountId" class="read-receipt-item">
-                    <span class="reader-avatar is-customer">{{ getReaderAvatarLabel(reader) }}</span>
-                    <span class="reader-name" :title="getReaderDisplayName(reader)">{{ getReaderDisplayName(reader) }}</span>
-                  </div>
-                  <div v-if="!meta.readAccounts.length" class="empty-receipt-hint">暂无已读人员</div>
-                </template>
-                <template v-else>
-                  <div v-for="reader in meta.unreadAccounts" :key="reader.accountId" class="read-receipt-item">
-                    <span class="reader-avatar is-customer">{{ getReaderAvatarLabel(reader) }}</span>
-                    <span class="reader-name" :title="getReaderDisplayName(reader)">{{ getReaderDisplayName(reader) }}</span>
-                  </div>
-                  <div v-if="!meta.unreadAccounts.length" class="empty-receipt-hint">所有人已读</div>
-                </template>
-              </div>
-            </div>
-          </el-popover>
+            :meta="meta"
+            :get-receipt-tab="getReceiptTab"
+            :set-receipt-tab="setReceiptTab"
+            :get-reader-avatar-label="getReaderAvatarLabel"
+            :get-reader-display-name="getReaderDisplayName"
+          />
           <div class="msg-bubble" :class="{ 'wechat-audio-bubble-wrapper': msg.messageType == '2' }">
             <TextMessage
               v-if="msg.messageType == 0 || !msg.messageType"
@@ -147,8 +106,8 @@
         </div>
         <div class="msg-meta">
           {{ formatMsgTime(msg.createTime) }}
-          <span v-if="msg.messageStatus == 2" class="revoke-text">({{ meta.revokeName }} 已撤回)</span>
-          <span v-else-if="meta.showAllReadStatus" class="msg-status is-read group-all-read-status" title="所有人已读">
+          <span v-if="msg.messageStatus == 2" class="revoke-text">({{ meta.revokeName }} {{ revokedText }})</span>
+          <span v-else-if="meta.showAllReadStatus" class="msg-status is-read group-all-read-status" :title="allReadText">
             <svg class="status-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
               <path d="M6.5 11.2 2.8 7.5l.9-.9 2.8 2.8 7.6-7.6.9.9z" fill="currentColor"></path>
             </svg>
@@ -170,8 +129,16 @@ import { computed } from 'vue';
 import AudioMessage from './messageTypes/AudioMessage.vue';
 import FileMessage from './messageTypes/FileMessage.vue';
 import ImageMessage from './messageTypes/ImageMessage.vue';
+import MessageReadReceiptPopover from './MessageReadReceiptPopover.vue';
 import TextMessage from './messageTypes/TextMessage.vue';
 import VideoMessage from './messageTypes/VideoMessage.vue';
+
+const typingText = '\u6b63\u5728\u8f93\u5165'; // 正在输入
+const translatingText = '\u7ffb\u8bd1\u4e2d...'; // 翻译中...
+const revokedText = '\u5df2\u64a4\u56de'; // 已撤回
+const retryText = '\u70b9\u51fb\u91cd\u8bd5'; // 点击重试
+const sendingText = '\u53d1\u9001\u4e2d'; // 发送中
+const allReadText = '\u6240\u6709\u4eba\u5df2\u8bfb'; // 所有人已读
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -523,37 +490,6 @@ const meta = computed(() => (
   to { transform: rotate(360deg); }
 }
 
-.msg-read-receipt {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-right: 10px;
-  cursor: pointer;
-  user-select: none;
-  flex-shrink: 0;
-}
-
-.read-count-circle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  background: #c8cdd6;
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 16px;
-  transition: background-color 0.15s ease;
-}
-
-.msg-read-receipt:hover .read-count-circle {
-  background: #a9b0bd;
-}
-
 .retry-popover {
   position: relative;
   background: #ffffff;
@@ -600,115 +536,4 @@ const meta = computed(() => (
 }
 </style>
 
-<style>
-.msg-read-receipt-popover.el-popover {
-  padding: 12px 0 8px;
-  border-radius: 8px;
-}
 
-.msg-read-receipt-popover .read-receipt-tabs {
-  display: flex;
-  align-items: center;
-  border-bottom: 1px solid #f0f0f0;
-  padding: 0 12px 10px;
-  margin-bottom: 6px;
-}
-
-.msg-read-receipt-popover .receipt-tab-item {
-  flex: 1;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-  user-select: none;
-  padding: 4px 0;
-  position: relative;
-  transition: color 0.2s ease;
-}
-
-.msg-read-receipt-popover .receipt-tab-item .tab-count {
-  font-size: 18px;
-  font-weight: 700;
-  color: #8c8c8c;
-  line-height: 1;
-  transition: color 0.2s ease;
-}
-
-.msg-read-receipt-popover .receipt-tab-item .tab-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: #8c8c8c;
-  line-height: 1;
-  transition: color 0.2s ease;
-}
-
-.msg-read-receipt-popover .receipt-tab-item.is-active .tab-count,
-.msg-read-receipt-popover .receipt-tab-item.is-active .tab-label {
-  color: #1890ff;
-}
-
-.msg-read-receipt-popover .receipt-tab-item.is-active::after {
-  content: '';
-  position: absolute;
-  bottom: -10px;
-  left: 20%;
-  width: 60%;
-  height: 2px;
-  background-color: #1890ff;
-  border-radius: 1px;
-}
-
-.msg-read-receipt-popover .read-receipt-list {
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 0 4px;
-}
-
-.msg-read-receipt-popover .read-receipt-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 4px;
-  transition: background-color 0.15s ease;
-}
-
-.msg-read-receipt-popover .read-receipt-item:hover {
-  background-color: #f7f8fa;
-}
-
-.msg-read-receipt-popover .reader-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.msg-read-receipt-popover .reader-avatar.is-customer {
-  background: #67c23a !important;
-}
-
-.msg-read-receipt-popover .reader-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  color: #1f2329;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.msg-read-receipt-popover .empty-receipt-hint {
-  padding: 24px 0;
-  text-align: center;
-  font-size: 13px;
-  color: #8c8c8c;
-}
-</style>
