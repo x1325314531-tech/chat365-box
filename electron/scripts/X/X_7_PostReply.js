@@ -31,7 +31,7 @@
         min-height: 36px;
         padding: 0 16px;
         margin-right: 8px;
-        background: rgb(29, 155, 240);
+        background: blue;
         color: #fff;
         cursor: pointer;
         font-size: 14px;
@@ -44,23 +44,22 @@
         flex-direction: row !important;
         align-items: center !important;
         justify-content: flex-end !important;
-      }
-      [${BUTTON_ATTR}="1"]:hover {
-        background: rgb(26, 140, 216);
-      }
-      [${BUTTON_ATTR}="1"]:disabled {
-        cursor: default;
-        opacity: 0.55;
+        position: relative;
+        z-index: 20;
       }
       [${BUTTON_ATTR}="1"] {
         position: relative;
         z-index: 20;
         pointer-events: auto;
       }
-      [${BUTTON_HOST_ATTR}="1"] {
-        position: relative;
-        z-index: 20;
+      [${BUTTON_ATTR}="1"]:hover {
+        background: rgb(41, 8, 189);
       }
+      [${BUTTON_ATTR}="1"]:disabled {
+        cursor: default;
+        opacity: 0.55;
+      }
+      [${RESULT_ATTR}="1"] {
         margin: 6px 12px 2px;
         color: rgb(83, 100, 113);
         font-size: 13px;
