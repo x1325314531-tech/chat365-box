@@ -3392,9 +3392,6 @@ const onWSMessage = async (msgData) => {
     case 'SESSION_SYNC': {  //同步消息会话
       const realMsg = (msgData.data && typeof msgData.data === 'object') ? msgData.data : msgData;
       const selfMessage = isSelf(realMsg);
-      if (incomingSid) {
-        clearTypingPreview(incomingSid, TYPING_CLEAR_REASONS.REAL_MESSAGE);
-      }
       const sessionUpdated = moveSessionToFrontWithPatch(incomingSid, {
         lastContent: realMsg.content,
         lastTime: realMsg.createTime,
@@ -3465,7 +3462,9 @@ const onWSMessage = async (msgData) => {
       }
 
       if (currentPluginMessage && activeSid && incomingSid === activeSid) {
-        clearTypingPreview(activeSid, TYPING_CLEAR_REASONS.REAL_MESSAGE);
+        if (!selfMessage) {
+          clearTypingPreview(activeSid, TYPING_CLEAR_REASONS.REAL_MESSAGE);
+        }
 
         const incomingMessageKey = getIncomingMessageKey(realMsg, incomingSid || activeSid);
         if (incomingMessageKey && processingIncomingMessageKeys.has(incomingMessageKey)) break;

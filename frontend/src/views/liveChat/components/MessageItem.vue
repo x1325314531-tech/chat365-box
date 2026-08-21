@@ -847,24 +847,53 @@ const meta = computed(() => (
 }
 
 .message-wrapper.typing-preview .msg-bubble {
+  display: block;
+  max-width: 100%;
+  padding: 10px 14px;
   background: #ffffff;
   color: #303133;
   border: 1px dashed #d9e7f7;
   border-radius: 12px 12px 12px 2px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
+  box-sizing: border-box;
+}
+
+.message-wrapper.typing-preview .msg-content-box {
+  min-width: 132px;
+  overflow: visible;
+}
+
+.message-wrapper.typing-preview .msg-avatar {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 50%;
+  background: #909399;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
 }
 
 .message-wrapper.typing-preview .typing-status {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 16px;
   margin-top: 5px;
   font-size: 11px;
+  line-height: 16px;
   color: #909399;
+  white-space: nowrap;
+  opacity: 1;
 }
 
 .message-wrapper.typing-preview .typing-dots {
   display: inline-flex;
+  align-items: center;
   gap: 3px;
+  height: 16px;
 }
 
 .message-wrapper.typing-preview .typing-dots i {

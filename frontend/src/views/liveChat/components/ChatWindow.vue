@@ -47,7 +47,7 @@
           v-if="typingPreview.visible"
           :key="`typing-preview-${typingPreview.sessionId || activeSession?.id || 'active'}`"
           :msg="typingPreview"
-          is-typing-preview
+          :is-typing-preview="true"
           :get-message-meta="getMessageMeta"
           :is-group-chat-active="isGroupChatActive"
           :format-msg-time="formatMsgTime"
