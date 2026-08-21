@@ -155,7 +155,7 @@
 </template>
 
 <script setup>
-import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { computed, inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
 import { EmojiIndex } from 'emoji-mart-vue-fast/src';
 import data from 'emoji-mart-vue-fast/data/all.json';
@@ -170,6 +170,8 @@ import TranslateSettingDialog from './TranslateSettingDialog.vue';
 import { useVoiceRecording } from '../composables/useVoiceRecording';
 import { useChatFileDownload } from '../composables/useChatFileDownload';
 import { useChatAudioPlayback } from '../composables/useChatAudioPlayback';
+import { useChatUploadState } from '../composables/useChatUploadState';
+import { useVisibleMessages } from '../composables/useVisibleMessages';
 import { getChatFileName, getMaskedFileNameParts } from '../utils/chatFileHelpers';
 import { getLanguageDisplayName } from '../utils/chatLanguageHelpers';
 import { buildFallbackMessageMeta, buildMessageMeta } from '../utils/chatMessageMetaHelpers';
@@ -235,31 +237,15 @@ const {
 const messageListRefHolder = { value: null };
 const previewInput = ref(null);
 const emojiPickerVisible = ref(false);
-const uploadingVideo = ref(false);
-const uploadingFile = ref(false);
-const pendingUploadFileName = ref('');
 const emojiIndex = new EmojiIndex(data);
-const MESSAGE_RENDER_LIMIT = 240;
-const renderAllLoadedMessages = ref(false);
-
-const visibleMessages = computed(() => {
-  const list = Array.isArray(messages.value) ? messages.value : [];
-  if (renderAllLoadedMessages.value || list.length <= MESSAGE_RENDER_LIMIT) return list;
-  return list.slice(-MESSAGE_RENDER_LIMIT);
+const {
+  handleMessageListScroll,
+  visibleMessages,
+} = useVisibleMessages({
+  activeSession,
+  handleScroll,
+  messages,
 });
-const handleMessageListScroll = (event) => {
-  if (!renderAllLoadedMessages.value && (event?.target?.scrollTop || 0) <= 80) {
-    renderAllLoadedMessages.value = true;
-  }
-  handleScroll(event);
-};
-
-watch(
-  () => activeSession.value?.id,
-  () => {
-    renderAllLoadedMessages.value = false;
-  }
-);
 
 const {
   isRecordingVoice,
@@ -285,38 +271,20 @@ const {
   toggleChatAudioMessage,
 } = useChatAudioPlayback();
 
-const handleVideoUploadStart = () => {
-  uploadingVideo.value = true;
-  return handleUploadStart('4');
-};
-
-const handleVideoUploadSuccess = (res) => {
-  uploadingVideo.value = false;
-  handleUploadSuccess(res, '4');
-};
-
-const handleVideoUploadError = () => {
-  uploadingVideo.value = false;
-  handleUploadError('4');
-};
-
-const handleFileUploadStart = (file) => {
-  uploadingFile.value = true;
-  pendingUploadFileName.value = file?.name || '';
-  return handleUploadStart('6');
-};
-
-const handleFileUploadSuccess = (res) => {
-  uploadingFile.value = false;
-  handleUploadSuccess(res, '6', { fileName: pendingUploadFileName.value });
-  pendingUploadFileName.value = '';
-};
-
-const handleFileUploadError = () => {
-  uploadingFile.value = false;
-  pendingUploadFileName.value = '';
-  handleUploadError('6');
-};
+const {
+  handleFileUploadError,
+  handleFileUploadStart,
+  handleFileUploadSuccess,
+  handleVideoUploadError,
+  handleVideoUploadStart,
+  handleVideoUploadSuccess,
+  uploadingFile,
+  uploadingVideo,
+} = useChatUploadState({
+  handleUploadError,
+  handleUploadStart,
+  handleUploadSuccess,
+});
 
 // 获取最后一条已读消息
 const messageReadListMap = computed(() => {
