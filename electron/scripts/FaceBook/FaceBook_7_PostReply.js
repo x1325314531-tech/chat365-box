@@ -23,7 +23,13 @@
   let styleReady = false;
   let observedDialog = null;
   let dialogWatchTimer = 0;
+  let dialogDisconnectTimer = 0;
   let composerKeySeq = 0;
+  const COMPOSER_EDITOR_SELECTORS = [
+    '[role="textbox"][contenteditable="true"][data-lexical-editor="true"]',
+    '[contenteditable="true"][data-lexical-editor="true"]',
+    '[role="textbox"][contenteditable="true"]',
+  ];
 
   const wait = (ms) =>
     new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -163,33 +169,110 @@
     return null;
   };
 
-  const getCommentDialog = () => {
-    const dialogs = Array.from(
-      document.querySelectorAll(
-        '[aria-modal="true"][role="dialog"], [role="dialog"][aria-modal="true"]',
+  const isVisibleNode = (node) => {
+    if (!node || !document.contains(node)) return false;
+    try {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      return node.getClientRects().length > 0;
+    } catch (_) {
+      return true;
+    }
+  };
+
+  const isCommentPopupDialog = (dialog) => {
+    if (!dialog) return false;
+    if (dialog.querySelector('[role="article"] a[href*="comment_id="]')) {
+      return true;
+    }
+    const hasComposer = Boolean(
+      dialog.querySelector(
+        '[role="textbox"][contenteditable="true"], [contenteditable="true"][data-lexical-editor="true"]',
+      ) ||
+        dialog.querySelector(
+          '#focused-state-composer-submit, #unfocused-state-actions-list, [id*="state-actions-list"]',
+        ),
+    );
+    if (!hasComposer) return false;
+    if (
+      dialog.querySelector(
+        '[data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"], [data-ad-rendering-role="description"]',
+      )
+    ) {
+      return true;
+    }
+    const heading = dialog.querySelector(
+      'h2 [dir="auto"], h2 span[dir="auto"], [role="heading"] [dir="auto"]',
+    );
+    const headingText = String(heading?.textContent || '').trim();
+    const isPostHeading = /[''\u2019]s Post$|的帖子|的貼文|貼文$/i.test(headingText);
+    const hasClose = Boolean(
+      dialog.querySelector(
+        '[aria-label="Close"], [aria-label="关闭"], [aria-label="關閉"]',
       ),
     );
+    const hasProfile = Boolean(
+      dialog.querySelector('[data-ad-rendering-role="profile_name"]'),
+    );
+    if (hasClose && (hasProfile || isPostHeading)) return true;
+    if (hasProfile && isPostHeading) return true;
+    return false;
+  };
+
+  // 与 FaceBook_7_Post.findCommentPopupRoot 一致：弹窗出现即可挂 observer，不必等 Lexical。
+  const getCommentPopupRoot = () => {
+    const shared = ctx.findCommentPopupRoot?.();
+    if (shared && document.contains(shared)) return shared;
+    const dialogs = Array.from(
+      document.querySelectorAll(
+        '[aria-modal="true"][role="dialog"], [role="dialog"][aria-modal="true"], [role="dialog"]',
+      ),
+    );
+    const candidates = dialogs.filter(isCommentPopupDialog);
+    if (!candidates.length) return null;
+    const visible = candidates.filter(isVisibleNode);
+    let pool = visible.length ? visible : candidates;
+    const modalPool = pool.filter((d) => d.getAttribute('aria-modal') === 'true');
+    if (modalPool.length) pool = modalPool;
     return (
-      dialogs.find((dialog) => {
-        const hasEditor = dialog.querySelector(
-          '[role="textbox"][contenteditable="true"][data-lexical-editor="true"]',
-        );
-        if (!hasEditor) return false;
-        return Boolean(
-          dialog.querySelector(
-            'a[href*="comment_id="], [data-ad-rendering-role="story_message"], [data-commentid]',
-          ) || ctx.isFbCommentPopupOpen?.(),
-        );
-      }) || null
+      pool.sort((a, b) => {
+        const za = Number.parseInt(window.getComputedStyle(a).zIndex, 10) || 0;
+        const zb = Number.parseInt(window.getComputedStyle(b).zIndex, 10) || 0;
+        return zb - za;
+      })[0] || null
     );
   };
 
-  const getLexicalEditors = (dialog) =>
-    Array.from(
-      dialog?.querySelectorAll?.(
-        '[role="textbox"][contenteditable="true"][data-lexical-editor="true"]',
-      ) || [],
-    ).filter((editor) => document.contains(editor));
+  const getCommentDialog = () => getCommentPopupRoot();
+
+  const queryComposerEditors = (root) => {
+    if (!root) return [];
+    const seen = new Set();
+    const editors = [];
+    COMPOSER_EDITOR_SELECTORS.forEach((selector) => {
+      root.querySelectorAll(selector).forEach((editor) => {
+        if (!document.contains(editor) || seen.has(editor)) return;
+        seen.add(editor);
+        editors.push(editor);
+      });
+    });
+    return editors;
+  };
+
+  const getComposerEditors = (dialog) => {
+    const scoped = queryComposerEditors(dialog);
+    if (scoped.length) return scoped;
+    // 弹窗刚打开时 Lexical 可能挂在 dialog 外一层，再向父级找一次
+    let node = dialog?.parentElement;
+    for (let i = 0; i < 4 && node; i += 1) {
+      const outer = queryComposerEditors(node);
+      if (outer.length) return outer;
+      node = node.parentElement;
+    }
+    return [];
+  };
+
+  const getLexicalEditors = (dialog) => getComposerEditors(dialog);
 
   const getComposerRoot = (editor) => {
     if (!editor) return null;
@@ -312,20 +395,26 @@
       .trim();
 
   const getDialogPostTextNode = (dialog) => {
-    const nodes = Array.from(
-      dialog?.querySelectorAll?.(
-        '[data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]',
-      ) || [],
-    ).filter((node) => {
-      try {
-        const style = window.getComputedStyle(node);
-        if (style.display === 'none' || style.visibility === 'hidden') return false;
-        return node.getClientRects().length > 0;
-      } catch (_) {
-        return true;
-      }
-    });
-    return nodes[0] || null;
+    const selectorList = [
+      '[data-ad-rendering-role="story_message"]',
+      '[data-ad-comet-preview="message"]',
+      '[data-ad-rendering-role="description"]',
+    ];
+    for (const selector of selectorList) {
+      const nodes = Array.from(
+        dialog?.querySelectorAll?.(selector) || [],
+      ).filter((node) => {
+        try {
+          const style = window.getComputedStyle(node);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+          return node.getClientRects().length > 0;
+        } catch (_) {
+          return true;
+        }
+      });
+      if (nodes[0]) return nodes[0];
+    }
+    return null;
   };
 
   const getOriginalPostText = (dialog) => {
@@ -684,11 +773,11 @@
       button.closest?.(`[${COMPOSER_ROW_ATTR}="1"]`) ||
       button.closest?.('[data-visualcompletion="ignore-dynamic"]') ||
       button.parentElement;
-    return (
-      row?.querySelector?.(
-        '[role="textbox"][contenteditable="true"][data-lexical-editor="true"]',
-      ) || null
-    );
+    for (const selector of COMPOSER_EDITOR_SELECTORS) {
+      const editor = row?.querySelector?.(selector);
+      if (editor) return editor;
+    }
+    return null;
   };
 
   // API 等待期间 FB 常会重挂 Lexical，必须用当前仍在文档里的编辑器。
@@ -896,8 +985,14 @@
     );
   };
 
-  const clearComposerResult = (editor, dialog) => {
+  const isComposerErrorResult = (editor, key = '') => {
+    const result = findComposerResultNode(editor, key);
+    return result?.getAttribute?.('data-error') === '1';
+  };
+
+  const clearComposerResult = (editor, dialog, { includeError = false } = {}) => {
     const key = dialog ? getComposerKey(editor, dialog) : '';
+    if (!includeError && isComposerErrorResult(editor, key)) return;
     const result = findComposerResultNode(editor, key);
     result?.remove();
     const anchor = getResultAnchor(editor);
@@ -1058,10 +1153,24 @@
     }
   };
 
+  const resolveComposerRow = (editor) => {
+    const inputBox = getComposerInputBox(editor);
+    if (!inputBox) return null;
+    return (
+      getComposerRow(editor) ||
+      getComposerOuterRow(editor) ||
+      inputBox.closest('[data-visualcompletion="ignore-dynamic"]') ||
+      inputBox.parentElement
+    );
+  };
+
   const ensureAiButton = (editor, dialog) => {
     if (!editor || !dialog) return;
     const inputBox = getComposerInputBox(editor);
-    const row = getComposerRow(editor);
+    const row =
+      resolveComposerRow(editor) ||
+      inputBox?.parentElement ||
+      editor.parentElement;
     if (!inputBox || !row) return;
     editor.setAttribute(COMPOSER_MARK_ATTR, '1');
     row.setAttribute(COMPOSER_ROW_ATTR, '1');
@@ -1071,7 +1180,12 @@
       (node) => node.getAttribute?.(BUTTON_HOST_ATTR) === '1',
     );
     let button = host?.querySelector?.(`[${BUTTON_ATTR}="1"]`);
-    const alreadyWired = Boolean(host && button && host.parentElement === row);
+    const alreadyWired = Boolean(
+      host &&
+        button &&
+        host.parentElement === row &&
+        document.contains(button),
+    );
 
     if (!alreadyWired) {
       inputBox.style.setProperty('flex', '1 1 auto', 'important');
@@ -1153,7 +1267,7 @@
       );
     if (misplaced) placeResultBelowOuter(editor, misplaced);
 
-    // 发送成功后输入框会被清空，此时自动隐藏译文。
+    // 发送成功后输入框会被清空，此时自动隐藏译文（错误提示保留，直到用户再次操作）。
     if (isComposerEmpty(editor)) {
       clearComposerResult(editor, dialog);
       return;
@@ -1161,24 +1275,60 @@
 
     const key = getComposerKey(editor, dialog);
     const hasResult = Boolean(findComposerResultNode(editor, key));
+    if (isComposerErrorResult(editor, key)) return;
     if (resultByComposerKey.has(key) && !hasResult) {
       const saved = resultByComposerKey.get(key);
       renderResult(editor, saved ? `译文：${saved}` : '译文：');
     }
   };
 
+  const editorNeedsAiButton = (editor, dialog) => {
+    const row =
+      resolveComposerRow(editor) ||
+      getComposerInputBox(editor)?.parentElement ||
+      editor.parentElement;
+    const button = row?.querySelector?.(`[${BUTTON_ATTR}="1"]`);
+    return !button || !document.contains(button);
+  };
+
   const renderPostReplyUi = () => {
     ensureStyle();
-    const dialog = getCommentDialog();
-    bindDialogObserver(dialog);
+    const dialog = getCommentPopupRoot();
+    if (dialog) {
+      window.clearTimeout(dialogDisconnectTimer);
+      bindDialogObserver(dialog);
+      ensureRootObserverWhilePopup();
+    } else {
+      scheduleDialogObserverDisconnect();
+    }
     if (!dialog) return;
+    const editors = getComposerEditors(dialog);
+    if (!editors.length) {
+      bindComposerShellWatch(dialog);
+      return;
+    }
     syncEmptyComposerResults(dialog);
-    getLexicalEditors(dialog).forEach((editor) => ensureAiButton(editor, dialog));
+    editors.forEach((editor) => ensureAiButton(editor, dialog));
   };
 
   const scheduleRender = () => {
     window.clearTimeout(renderTimer);
-    renderTimer = window.setTimeout(renderPostReplyUi, 160);
+    renderTimer = window.setTimeout(renderPostReplyUi, 80);
+  };
+
+  const scheduleRenderBurst = () => {
+    scheduleRender();
+    [200, 400, 800, 1200, 2000, 3200, 5000, 8000, 12000].forEach((delay) => {
+      window.setTimeout(renderPostReplyUi, delay);
+    });
+  };
+
+  const scheduleDialogObserverDisconnect = () => {
+    window.clearTimeout(dialogDisconnectTimer);
+    dialogDisconnectTimer = window.setTimeout(() => {
+      if (getCommentPopupRoot()) return;
+      disconnectDialogObserver();
+    }, 800);
   };
 
   const disconnectDialogObserver = () => {
@@ -1200,7 +1350,7 @@
       window._state_fb_.postAiReplyObserver = observer;
     }
     if (!dialog || !document.contains(dialog)) {
-      disconnectDialogObserver();
+      scheduleDialogObserverDisconnect();
       return;
     }
     if (observedDialog === dialog) return;
@@ -1214,19 +1364,143 @@
     observedDialog = dialog;
   };
 
-  // 无弹窗时用轻量轮询探测打开；有弹窗后改挂 dialog observer。
+  // 弹窗打开期间监听 document 子树，Lexical 晚挂载时补注入；关闭后自动断开。
+  const ensureRootObserverWhilePopup = () => {
+    if (!getCommentPopupRoot()) return;
+    if (window._state_fb_?.postAiReplyRootObserver) return;
+    const observer = new MutationObserver(() => {
+      if (!getCommentPopupRoot()) {
+        try {
+          observer.disconnect();
+        } catch (_) {}
+        if (window._state_fb_?.postAiReplyRootObserver === observer) {
+          window._state_fb_.postAiReplyRootObserver = null;
+        }
+        return;
+      }
+      scheduleRender();
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+    window._state_fb_.postAiReplyRootObserver = observer;
+  };
+
+  // 未聚焦评论框时 Lexical 可能尚未挂载，监听 composer 区域点击/聚焦后补注入。
+  const bindComposerShellWatch = (dialog) => {
+    if (!dialog || window._state_fb_?.postAiReplyShellWatchDialog === dialog) {
+      return;
+    }
+    window._state_fb_.postAiReplyShellWatchDialog = dialog;
+    const kick = () => scheduleRenderBurst();
+    dialog.addEventListener('focusin', kick, true);
+    dialog.addEventListener('pointerdown', kick, true);
+    dialog.addEventListener(
+      'click',
+      (event) => {
+        const target =
+          event.target instanceof Element
+            ? event.target
+            : event.target?.parentElement;
+        if (
+          target?.closest?.(
+            '[contenteditable="true"], [role="textbox"], [data-visualcompletion="ignore-dynamic"], form',
+          )
+        ) {
+          kick();
+        }
+      },
+      true,
+    );
+  };
+
+  // 无弹窗时轻量轮询；弹窗已开但缺 AI 按钮时补注入。
   const ensureDialogWatcher = () => {
     if (dialogWatchTimer) return;
     dialogWatchTimer = window.setInterval(() => {
-      const dialog = getCommentDialog();
+      if (document.hidden) return;
+      const dialog = getCommentPopupRoot();
       if (dialog) {
-        if (observedDialog !== dialog) scheduleRender();
+        if (observedDialog !== dialog) {
+          bindDialogObserver(dialog);
+          ensureRootObserverWhilePopup();
+          scheduleRenderBurst();
+          return;
+        }
+        const editors = getComposerEditors(dialog);
+        if (!editors.length) {
+          bindComposerShellWatch(dialog);
+          return;
+        }
+        const missing = editors.some((editor) => editorNeedsAiButton(editor, dialog));
+        if (missing) scheduleRender();
         return;
       }
-      if (observedDialog) {
-        disconnectDialogObserver();
+      scheduleDialogObserverDisconnect();
+    }, 350);
+  };
+
+  const isCommentPopupEntryClick = (target) => {
+    if (!target) return false;
+    if (
+      target.closest(
+        '[data-ad-rendering-role="comment_button"], a[href*="comment_id="], [href*="/comments/"]',
+      )
+    ) {
+      return true;
+    }
+    const entryBtn = target.closest('[role="button"], [role="link"], a');
+    const entryAria = String(entryBtn?.getAttribute?.('aria-label') || '');
+    const entryText = String(entryBtn?.textContent || target.textContent || '').trim();
+    return (
+      /comment|评论|留言|回應|coment/i.test(entryAria) ||
+      /^(View more comments|查看更多评论|查看更多留言|檢視更多留言)/i.test(entryText)
+    );
+  };
+
+  const setupCommentPopupOpenListener = () => {
+    if (window._state_fb_?.postAiReplyPopupListenerBound) return;
+    window._state_fb_.postAiReplyPopupListenerBound = true;
+    document.addEventListener(
+      'click',
+      (event) => {
+        const target =
+          event.target instanceof Element
+            ? event.target
+            : event.target?.parentElement;
+        if (!target || !isCommentPopupEntryClick(target)) return;
+        scheduleRenderBurst();
+      },
+      true,
+    );
+  };
+
+  // 监听 body 下新增 dialog，避免弹窗挂载时漏掉首次注入。
+  const setupPopupBridgeObserver = () => {
+    if (window._state_fb_?.postAiReplyBridgeObserver) return;
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type !== 'childList') continue;
+        for (const node of mutation.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (
+            node.matches?.('[role="dialog"], [aria-modal="true"]') ||
+            node.querySelector?.('[role="dialog"], [aria-modal="true"]')
+          ) {
+            scheduleRenderBurst();
+            return;
+          }
+        }
       }
-    }, 800);
+    });
+    const attach = () => {
+      if (!document.body) return;
+      observer.observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.body) attach();
+    else document.addEventListener('DOMContentLoaded', attach, { once: true });
+    window._state_fb_.postAiReplyBridgeObserver = observer;
   };
 
   const captureReplyTarget = (event) => {
@@ -1246,6 +1520,7 @@
       article,
       commentId: getCommentId(article),
     };
+    scheduleRenderBurst();
   };
 
   const captureComposerSubmit = (event) => {
@@ -1261,7 +1536,9 @@
       editors[editors.length - 1];
     if (!editor) return;
     const clearIfEmpty = () => {
-      if (isComposerEmpty(editor)) clearComposerResult(editor, dialog);
+      if (isComposerEmpty(editor)) {
+        clearComposerResult(editor, dialog, { includeError: true });
+      }
     };
     window.setTimeout(clearIfEmpty, 200);
     window.setTimeout(clearIfEmpty, 800);
@@ -1269,13 +1546,32 @@
   };
 
   const setupPostReplyUi = () => {
-    renderPostReplyUi();
+    scheduleRenderBurst();
     if (!window._state_fb_?.postAiReplyTargetCapture) {
       document.addEventListener('click', captureReplyTarget, true);
       document.addEventListener('click', captureComposerSubmit, true);
       window._state_fb_.postAiReplyTargetCapture = true;
     }
+    setupCommentPopupOpenListener();
+    setupPopupBridgeObserver();
     ensureDialogWatcher();
+
+    if (!window._state_fb_?.postAiReplyBackupTimer) {
+      window._state_fb_.postAiReplyBackupTimer = window.setInterval(() => {
+        if (document.hidden) return;
+        if (ctx.isFbCommentPopupOpen?.() || getCommentPopupRoot()) {
+          renderPostReplyUi();
+        }
+      }, 2500);
+    }
+
+    ctx.addEventListenerOnRouteChange?.(() => {
+      scheduleRenderBurst();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) scheduleRenderBurst();
+    });
   };
 
   ctx.setupPostReplyUi = setupPostReplyUi;

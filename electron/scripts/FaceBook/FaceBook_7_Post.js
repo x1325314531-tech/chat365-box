@@ -1234,27 +1234,82 @@
     return false;
   };
 
+  const isVisiblePopupNode = (node) => {
+    if (!node || !document.contains(node)) return false;
+    try {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      return node.getClientRects().length > 0;
+    } catch (_) {
+      return true;
+    }
+  };
+
+  const hasCommentComposerInDialog = (dialog) =>
+    Boolean(
+      dialog.querySelector(
+        '[role="textbox"][contenteditable="true"], [contenteditable="true"][data-lexical-editor="true"]',
+      ) ||
+        dialog.querySelector(
+          '#focused-state-composer-submit, #unfocused-state-actions-list, [id*="state-actions-list"]',
+        ),
+    );
+
+  const hasPostPreviewInDialog = (dialog) =>
+    Boolean(
+      dialog.querySelector(
+        '[data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"], [data-ad-rendering-role="description"]',
+      ),
+    );
+
+  const isCommentPopupHeading = (dialog) => {
+    const heading = dialog.querySelector(
+      'h2 [dir="auto"], h2 span[dir="auto"], [role="heading"] [dir="auto"]',
+    );
+    const text = String(heading?.textContent || '').trim();
+    return /[''\u2019]s Post$|的帖子|的貼文|貼文$/i.test(text);
+  };
+
+  const isCommentPopupDialog = (dialog) => {
+    if (!dialog) return false;
+    if (dialog.querySelector('[role="article"] a[href*="comment_id="]')) {
+      return true;
+    }
+    if (!hasCommentComposerInDialog(dialog)) return false;
+    // 图文帖：story_message / description + 评论框
+    if (hasPostPreviewInDialog(dialog)) return true;
+    // 视频帖 / 零评论弹窗：无 story_message，但有 Close + 作者/标题 + 评论框
+    const hasClose = Boolean(
+      dialog.querySelector(
+        '[aria-label="Close"], [aria-label="关闭"], [aria-label="關閉"]',
+      ),
+    );
+    const hasProfile = Boolean(
+      dialog.querySelector('[data-ad-rendering-role="profile_name"]'),
+    );
+    if (hasClose && (hasProfile || isCommentPopupHeading(dialog))) return true;
+    if (hasProfile && isCommentPopupHeading(dialog)) return true;
+    return false;
+  };
+
   const findCommentPopupRoot = () => {
     const dialogs = Array.from(
       document.querySelectorAll(
         '[aria-modal="true"][role="dialog"], [role="dialog"][aria-modal="true"], [role="dialog"]',
       ),
     );
+    const candidates = dialogs.filter(isCommentPopupDialog);
+    if (!candidates.length) return null;
+    const visible = candidates.filter(isVisiblePopupNode);
+    let pool = visible.length ? visible : candidates;
+    const modalPool = pool.filter((d) => d.getAttribute('aria-modal') === 'true');
+    if (modalPool.length) pool = modalPool;
     return (
-      dialogs.find((dialog) => {
-        if (dialog.querySelector('[role="article"] a[href*="comment_id="]')) {
-          return true;
-        }
-        // 刚打开、评论尚未加载：原帖 + 评论输入框也可判定为评论弹窗
-        return Boolean(
-          dialog.querySelector(
-            '[data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"]',
-          ) &&
-            dialog.querySelector(
-              '[role="textbox"][contenteditable="true"], [contenteditable="true"][data-lexical-editor="true"]',
-            ),
-        );
-      }) || null
+      pool.sort((a, b) => {
+        const za = Number.parseInt(window.getComputedStyle(a).zIndex, 10) || 0;
+        const zb = Number.parseInt(window.getComputedStyle(b).zIndex, 10) || 0;
+        return zb - za;
+      })[0] || null
     );
   };
 
@@ -1946,6 +2001,7 @@
         if (isPostFeedPage()) renderSharedPostTranslations().catch(() => {});
         if (isPostFeedPage() || isCommentPopupOpen()) renderCommentTranslations().catch(() => {});
         renderProfileBioTranslation().catch(() => {});
+        ctx.renderFbPostReplyUi?.();
       };
       const hydrate = langHydratePromise;
       if (!hydrate) {
@@ -2050,8 +2106,9 @@
           ensurePostTranslationStyle();
           renderPostTranslations().catch(() => {});
           renderCommentTranslations().catch(() => {});
+          ctx.renderFbPostReplyUi?.();
         };
-        [800, 1600, 3200].forEach((delay) => window.setTimeout(renderPopup, delay));
+        [400, 800, 1600, 3200, 5000].forEach((delay) => window.setTimeout(renderPopup, delay));
       },
       true,
     );
@@ -2091,6 +2148,7 @@
     getAllSharedPostTargets().map((target) => target.sourceText);
   ctx.retranslateFbPost = retranslatePostArticle;
   ctx.isFbCommentPopupOpen = isCommentPopupOpen;
+  ctx.findCommentPopupRoot = findCommentPopupRoot;
   ctx.getFbPostTranslateChannel = () => REMOTE_TRANSLATE_CHANNEL;
 
   try {
