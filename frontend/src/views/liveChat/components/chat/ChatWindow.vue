@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="im-main">
     <template v-if="activeSession">
       <ChatHeader
@@ -127,7 +127,7 @@
     <div v-else class="chat-empty">
       <div class="empty-holder">
         <i class="el-icon-chat-line-round"></i>
-        <p>请选择左侧会话接入服务</p>
+        <p>璇烽€夋嫨宸︿晶浼氳瘽鎺ュ叆鏈嶅姟</p>
       </div>
     </div>
   </div>
@@ -155,11 +155,8 @@
 </template>
 
 <script setup>
-import { inject, toRefs, ref, onMounted, onBeforeUnmount } from 'vue';
+import { inject, toRefs, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
-import { EmojiIndex } from 'emoji-mart-vue-fast/src';
-import data from 'emoji-mart-vue-fast/data/all.json';
-import 'emoji-mart-vue-fast/css/emoji-mart.css';
 import ChatHeader from './ChatHeader.vue';
 import RemarkDialog from '../session/RemarkDialog.vue';
 import MessageList from './MessageList.vue';
@@ -171,11 +168,12 @@ import { useVoiceRecording } from '../../composables/useVoiceRecording';
 import { useChatFileDownload } from '../../composables/useChatFileDownload';
 import { useChatAudioPlayback } from '../../composables/useChatAudioPlayback';
 import { useChatUploadState } from '../../composables/useChatUploadState';
-import { useVisibleMessages } from '../../composables/useVisibleMessages';
 import { useChatConnectionStatus } from '../../composables/useChatConnectionStatus';
 import { useChatLanguageDisplay } from '../../composables/useChatLanguageDisplay';
 import { useChatReadReceipts } from '../../composables/useChatReadReceipts';
 import { useChatMessageMeta } from '../../composables/useChatMessageMeta';
+import { useChatScroll } from '../../composables/useChatScroll';
+import { useMessageInput } from '../../composables/useMessageInput';
 import {
   getDisplayAvatar,
   getDisplayName,
@@ -223,17 +221,26 @@ const {
   sendMsg, handleRetryMessage, handleTranslateImageMessage, getImageTranslationState
 } = ctx.methods;
 
-const messageListRefHolder = { value: null };
-const previewInput = ref(null);
-const emojiPickerVisible = ref(false);
-const emojiIndex = new EmojiIndex(data);
 const {
   handleMessageListScroll,
+  messageListRefHolder,
   visibleMessages,
-} = useVisibleMessages({
+} = useChatScroll({
   activeSession,
+  domRefs: ctx.domRefs,
   handleScroll,
   messages,
+});
+
+const {
+  emojiIndex,
+  emojiPickerVisible,
+  sendEmojiSticker,
+} = useMessageInput({
+  activeSession,
+  domRefs: ctx.domRefs,
+  messageText,
+  onWarning: (message) => ElMessage.warning(message),
 });
 
 const {
@@ -302,20 +309,9 @@ const getReaderDisplayName = (reader) => {
   return getDisplayName(reader, senderNameMap.value);
 };
 
-// 已读人头像：与群聊消息头像一致（绿色圆形 + 首字母）
+// 宸茶浜哄ご鍍忥細涓庣兢鑱婃秷鎭ご鍍忎竴鑷达紙缁胯壊鍦嗗舰 + 棣栧瓧姣嶏級
 const getReaderAvatarLabel = (reader) => {
   return getDisplayAvatar(reader, senderNameMap.value);
-};
-const sendEmojiSticker = (emoji) => {
-  if (!activeSession.value?.user2Id) {
-    ElMessage.warning('请先接入会话');
-    return;
-  }
-  const content = String(emoji?.native || emoji?.colons || emoji || '').trim();
-  messageText.value += content;
-  // if (!content) return;
-  // sendMsg(content, '0');
-  emojiPickerVisible.value = false;
 };
 
 const {
@@ -342,12 +338,6 @@ const { getMessageMeta } = useChatMessageMeta({
   userInfo,
   visibleMessages,
 });
-onMounted(() => {
-  if (ctx.domRefs) {
-    ctx.domRefs.messageList = messageListRefHolder;
-    ctx.domRefs.previewInput = previewInput;
-  }
-});
 
 onBeforeUnmount(() => {
   stopChatAudioMessage();
@@ -356,7 +346,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 主聊天区 */
+/* 涓昏亰澶╁尯 */
 .im-main {
   flex: 1;
   min-width: 0;
