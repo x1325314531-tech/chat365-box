@@ -443,6 +443,62 @@
     }
   };
 
+  /**
+   * 回复弹窗等独立场景获取原帖译文：
+   * 精确命中“帖子 + 原文 + 目标语言”缓存时直接返回，否则单独翻译。
+   */
+  const getOrTranslateTweetArticle = async (article) => {
+    if (!article || !document.contains(article)) {
+      return { success: false, msg: '帖子节点不存在' };
+    }
+    const sourceText = getTweetSourceText(article);
+    if (!sourceText) return { success: false, msg: '帖子内容为空' };
+    const messageKey = buildTweetTranslationKey(article, currentTargetLang);
+    const cached = getCachedTranslation(messageKey);
+    if (cached?.text) {
+      return {
+        success: true,
+        translated: cached.text,
+        provider: cached.provider,
+        cached: true,
+        messageKey,
+      };
+    }
+    if (translationPendingKeys.has(messageKey)) {
+      return { success: false, pending: true, msg: '帖子正在翻译' };
+    }
+
+    translationPendingKeys.add(messageKey);
+    try {
+      const result = await providerRegistry?.retryTranslateOne?.(sourceText, {
+        toLang: currentTargetLang,
+      });
+      const translated = String(result?.translated || '').trim();
+      if (!result?.success || !translated) {
+        return {
+          success: false,
+          msg: result?.msg || '帖子翻译失败',
+        };
+      }
+      setCachedTranslation(messageKey, translated, result.provider);
+      completedTranslationKeys.add(messageKey);
+      return {
+        success: true,
+        translated,
+        provider: result.provider,
+        cached: false,
+        messageKey,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        msg: String(error?.message || '帖子翻译异常'),
+      };
+    } finally {
+      translationPendingKeys.delete(messageKey);
+    }
+  };
+
   const collectPendingTweetJobs = ({ forceKeys = null, articles = null, forceRetranslate = false } = {}) => {
     const forceSet =
       forceKeys instanceof Set ? forceKeys : Array.isArray(forceKeys) ? new Set(forceKeys) : null;
@@ -1624,6 +1680,7 @@
   ctx.renderXProfileBioTranslation = renderProfileBioTranslation;
   ctx.renderXUserListBioTranslations = renderUserListBioTranslations;
   ctx.retryTranslateXPostTweet = retryTranslateTweetArticle;
+  ctx.getOrTranslateXTweetArticle = getOrTranslateTweetArticle;
   ctx.retryTranslateXNestedTweet = retryTranslateNestedTweet;
   ctx.retryTranslateXProfileBio = retryTranslateProfileBio;
   ctx.retryTranslateXUserListBio = retryTranslateUserListBio;

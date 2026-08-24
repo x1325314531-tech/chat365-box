@@ -68,6 +68,7 @@
       ctx.setupScriptGuideAutoReply?.();
     }
     ctx.setupPostTranslationUi?.();
+    ctx.setupPostReplyUi?.();
   }; 
 
   const startServicesWhenPageReady = () => {

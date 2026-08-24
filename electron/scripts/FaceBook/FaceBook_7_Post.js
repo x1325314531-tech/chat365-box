@@ -1,6 +1,7 @@
 /**
  * Facebook 帖子/评论翻译：首页 / 用户主页 / 搜索页 / 评论弹窗（role=dialog）。
- * 帖子：[data-ad-rendering-role="story_message"]；评论：[aria-label^="Comment by"][role="article"]。
+ * 帖子：[data-ad-rendering-role="story_message"]；
+ * 评论：含 comment_id / data-commentid 的 [role="article"]（不依赖界面语言 aria-label）。
  */
 (() => {
   const ctx = window.__chat365_fb_ctx;
@@ -93,6 +94,8 @@
   const RETRY_BTN_CLASS = '__chat365_fb_post_translate_retry_btn__';
   const SHARED_POST_BLOCK_ATTR = 'data-chat365-fb-shared-post-trans-block'; // 转发帖子译文块属性
   const SHARED_POST_KEY_ATTR = 'data-chat365-fb-shared-post-trans-key'; // 转发帖子翻译键属性
+  const COMMENT_BLOCK_ATTR = 'data-chat365-fb-comment-trans-block'; // 评论译文块属性
+  const COMMENT_KEY_ATTR = 'data-chat365-fb-comment-trans-key'; // 评论译文键属性
   const BATCH_SIZE = 20;
 
   const translationResultCache = new Map();
@@ -302,7 +305,8 @@
         display: block;
         width: 100%;
         margin-top: 8px;
-        padding-top: 8px;
+        margin-bottom: 5px;
+        padding: 8px 12px 0;
         font-size: 15px;
         line-height: 1.45;
         font-weight: 500;
@@ -327,6 +331,9 @@
       }
       .${TRANS_CLASS}.${RETRY_CLASS} {
         pointer-events: auto;
+      }
+      [${COMMENT_BLOCK_ATTR}="1"] > .${TRANS_CLASS} {
+        margin-bottom: 0;
       }
       .${RETRY_BTN_CLASS} {
         border: 0;
@@ -373,31 +380,88 @@
     return roots;
   };
 
-  /** 从帖子根容器内取正文文本节点 */
-  const getPostTextNode = (article) => {
-    // data-ad-comet-preview="message" 内的 span[dir="auto"]
-    const msgDiv = article?.querySelector?.('[data-ad-comet-preview="message"]');
-    if (!msgDiv) return null;
-    return msgDiv.querySelector('span[dir="auto"]') || msgDiv;
+  /** 给虚拟化帖子中的 story_message 评分，优先当前可见且有正文的节点。 */
+  const scorePostStoryNode = (node) => {
+    if (!node || !document.contains(node)) return -1000;
+    if (node.closest('[aria-hidden="true"]')) return -500;
+
+    let score = 0;
+    const text = String(node.textContent || '').trim();
+    if (text) score += Math.min(30, Math.ceil(text.length / 20));
+    if (node.querySelector('h1, h2, h3, h4, h5, h6')) score += 20;
+    if (node.querySelector('[data-ad-comet-preview="message"]')) score += 10;
+    try {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return -400;
+      if (node.getClientRects().length) score += 100;
+    } catch (_) {}
+    return score;
   };
 
-  /** 提取帖子纯文本（排除 See more / See less 可点击按钮）*/
-  const getPostSourceText = (article) => {
-    const textNode = getPostTextNode(article);
+  /** 从帖子根容器内取正文文本节点，兼容普通帖子和标题/多段落文章帖子。 */
+  const getPostTextNode = (article) => {
+    if (!article?.querySelectorAll) return null;
+
+    // Facebook 会复用虚拟列表容器，里面可能同时残留旧帖和当前文章。
+    // 必须先选择当前可见的 story_message，不能全局取第一个 message。
+    const storyNodes = Array.from(
+      article.querySelectorAll('[data-ad-rendering-role="story_message"]'),
+    );
+    storyNodes.sort(
+      (left, right) => scorePostStoryNode(right) - scorePostStoryNode(left),
+    );
+    const storyNode = storyNodes[0];
+    if (storyNode) return storyNode;
+
+    // 极少数旧版普通帖子没有 story_message，保留专用 message 容器回退。
+    const msgDiv = article.querySelector('[data-ad-comet-preview="message"]');
+    return msgDiv?.querySelector('span[dir="auto"]') || msgDiv || null;
+  };
+
+  /** 判断 Facebook 多语言“展开/收起”控件文本。 */
+  const isPostExpandControlText = (text) =>
+    /^(See\s+(more|less)|展开(全文|更多)?|收起|查看更多|顯示更多|顯示較少|Show\s+more|Show\s+less|Voir\s+plus|Ver\s+m[aá]s)$/i.test(
+      String(text || '').trim(),
+    );
+
+  /** 将 DOM 中的标题、段落和换行转换成适合翻译的结构化纯文本。 */
+  const getStructuredPostText = (textNode) => {
     if (!textNode) return '';
     const clone = textNode.cloneNode(true);
-    // 移除译文块、隐藏元素、图标
-    clone.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"], [aria-hidden="true"], svg`).forEach((n) => n.remove());
-    // 移除 "See more" / "See less" 可点击节点（role="button" 或 role="link"，文本以 See 开头）
-    clone.querySelectorAll('[role="button"], [role="link"], a').forEach((n) => {
-      const t = String(n.textContent || '').trim();
-      if (/^See\s+(more|less)$/i.test(t)) n.remove();
+
+    // 只处理克隆节点，不影响原页面的“展开全文”等交互。
+    clone
+      .querySelectorAll(
+        `[${TRANS_BLOCK_ATTR}="1"], [${SHARED_POST_BLOCK_ATTR}="1"], [aria-hidden="true"], svg`,
+      )
+      .forEach((node) => node.remove());
+    clone.querySelectorAll('[role="button"], [role="link"], a').forEach((node) => {
+      const text = String(node.textContent || '').trim();
+      if (isPostExpandControlText(text)) node.remove();
     });
+    clone.querySelectorAll('img[alt]').forEach((image) => {
+      const alt = String(image.getAttribute('alt') || '').trim();
+      image.replaceWith(alt ? document.createTextNode(alt) : '');
+    });
+    clone.querySelectorAll('br').forEach((node) => {
+      node.replaceWith(document.createTextNode('\n'));
+    });
+    clone
+      .querySelectorAll('h1, h2, h3, h4, h5, h6, p, li, blockquote, section, article, div')
+      .forEach((node) => node.appendChild(document.createTextNode('\n')));
+
     return String(clone.textContent || '')
       .replace(/\u200b/g, '')
-      .replace(/\s+\n/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
+      .replace(/\u00a0/g, ' ')
+      .replace(/[ \t]*\n[ \t]*/g, '\n')
+      .replace(/\n{2,}/g, '\n')
+      .replace(/[ \t]{2,}/g, ' ')
       .trim();
+  };
+
+  /** 提取帖子纯文本（排除 See more / See less，但保留原按钮功能）。 */
+  const getPostSourceText = (article) => {
+    return getStructuredPostText(getPostTextNode(article));
   };
 
   /** 找帖子 story_fbid（用于稳定 key） */
@@ -426,19 +490,24 @@
     return textNode?.parentElement || textNode || article;
   };
 
-  const removeTranslationBlock = (article) => {
-    article?.querySelectorAll?.(`[${TRANS_BLOCK_ATTR}="1"]`).forEach((node) => node.remove());
+  const removeTranslationBlock = (article, blockAttr = TRANS_BLOCK_ATTR) => {
+    article?.querySelectorAll?.(`[${blockAttr}="1"]`).forEach((node) => node.remove());
   };
 
   /** 节点被 Facebook 复用时：旧译文还在但原文已变，需要重翻 */
-  const hasFreshTranslationBlock = (article, messageKey) => {
-    const block = article?.querySelector?.(`[${TRANS_BLOCK_ATTR}="1"]`);
+  const hasFreshTranslationBlock = (
+    article,
+    messageKey,
+    blockAttr = TRANS_BLOCK_ATTR,
+    keyAttr = TRANS_KEY_ATTR,
+  ) => {
+    const block = article?.querySelector?.(`[${blockAttr}="1"]`);
     if (!block) return false;
     const oldKey = String(
-      article.getAttribute(TRANS_KEY_ATTR) || block.getAttribute(TRANS_KEY_ATTR) || '',
+      article.getAttribute(TRANS_KEY_ATTR) || block.getAttribute(keyAttr) || '',
     ).trim();
     if (oldKey && oldKey === messageKey) return true;
-    removeTranslationBlock(article);
+    removeTranslationBlock(article, blockAttr);
     article.removeAttribute(TRANS_DONE_ATTR);
     return false;
   };
@@ -473,10 +542,12 @@
     messageKey,
     getTextNode = getPostTextNode,
     provider = 'microsoft',
+    blockAttr = TRANS_BLOCK_ATTR,
+    keyAttr = TRANS_KEY_ATTR,
   ) => {
     const wrapper = document.createElement('div');
-    wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
-    wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
+    wrapper.setAttribute(blockAttr, '1');
+    wrapper.setAttribute(keyAttr, messageKey);
 
     const line = document.createElement('div');
     line.className = `${TRANS_CLASS} ${getTranslationProviderClass(provider)}`;
@@ -499,11 +570,16 @@
     host,
     messageKey,
     reasonText = '',
-    { getTextNode = getPostTextNode, onRetry = retryTranslatePostArticle } = {},
+    {
+      getTextNode = getPostTextNode,
+      onRetry = retryTranslatePostArticle,
+      blockAttr = TRANS_BLOCK_ATTR,
+      keyAttr = TRANS_KEY_ATTR,
+    } = {},
   ) => {
     const wrapper = document.createElement('div');
-    wrapper.setAttribute(TRANS_BLOCK_ATTR, '1');
-    wrapper.setAttribute(TRANS_KEY_ATTR, messageKey);
+    wrapper.setAttribute(blockAttr, '1');
+    wrapper.setAttribute(keyAttr, messageKey);
     const line = document.createElement('div');
     line.className = `${TRANS_CLASS} ${RETRY_CLASS}`;
     const btn = document.createElement('button');
@@ -644,6 +720,8 @@
       resolveHost = resolvePostTranslationHost,
       getTextNode = getPostTextNode,
       onRetry = retryTranslatePostArticle,
+      blockAttr = TRANS_BLOCK_ATTR,
+      keyAttr = TRANS_KEY_ATTR,
     } = {},
   ) => {
     const normalizedProvider = normalizeTranslateProvider(provider);
@@ -651,19 +729,33 @@
       const { article, messageKey } = job;
       if (myEpoch !== translateEpoch) return;
       if (!article || !document.contains(article)) return;
-      if (article.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
+      if (article.querySelector(`[${blockAttr}="1"]`)) return;
 
       const translated = String(translatedList[index] || '').trim();
       const host = resolveHost(article);
       if (!translated) {
-        insertRetryBlock(article, host, messageKey, '翻译失败', { getTextNode, onRetry });
+        insertRetryBlock(article, host, messageKey, '翻译失败', {
+          getTextNode,
+          onRetry,
+          blockAttr,
+          keyAttr,
+        });
         return;
       }
 
       setCachedTranslation(messageKey, translated, normalizedProvider);
       completedTranslationKeys.add(messageKey);
       article.setAttribute(TRANS_DONE_ATTR, '1');
-      insertTranslationBlock(article, host, translated, messageKey, getTextNode, normalizedProvider);
+      insertTranslationBlock(
+        article,
+        host,
+        translated,
+        messageKey,
+        getTextNode,
+        normalizedProvider,
+        blockAttr,
+        keyAttr,
+      );
     });
   };
 
@@ -767,10 +859,33 @@
       container = container.parentElement;
     }
     return {
+      kind: 'blockquote',
       article: article || blockquote,
       blockquote,
       container: container || blockquote,
       textNode: lineNodes[lineNodes.length - 1],
+      sharedIndex,
+      sourceText,
+    };
+  };
+
+  // 将转发卡片内独立的 story_message 构建为翻译目标。
+  const buildNestedSharedStoryTarget = (
+    storyNode,
+    article,
+    sharedIndex = 0,
+  ) => {
+    if (!storyNode || !document.contains(storyNode)) return null;
+    if (storyNode.closest('[aria-hidden="true"], [role="dialog"]')) return null;
+    const sourceText = getStructuredPostText(storyNode);
+    if (!sourceText) return null;
+    return {
+      kind: 'nested_story',
+      article: article || storyNode,
+      // 沿用该字段作为异步任务的稳定 DOM 锚点。
+      blockquote: storyNode,
+      container: storyNode,
+      textNode: storyNode,
       sharedIndex,
       sourceText,
     };
@@ -808,6 +923,7 @@
     const postArticles = getPostArticles();
     const ownerIndexes = new Map();
     const targets = [];
+    const seenAnchors = new WeakSet();
     document.querySelectorAll('blockquote').forEach((blockquote) => {
       const owner = findSharedPostOwner(blockquote, postArticles);
       const sharedIndex = ownerIndexes.get(owner) || 0;
@@ -815,13 +931,45 @@
       if (!target) return;
       ownerIndexes.set(owner, sharedIndex + 1);
       targets.push(target);
+      seenAnchors.add(blockquote);
+    });
+
+    // 新版 Facebook 转发卡片不一定使用 blockquote，而是嵌套独立的
+    // story_message。外层正文由普通帖子流程翻译，其余可见正文作为转发帖翻译。
+    postArticles.forEach((article) => {
+      const primaryStory = getPostTextNode(article);
+      const storyNodes = Array.from(
+        article.querySelectorAll('[data-ad-rendering-role="story_message"]'),
+      );
+      storyNodes.forEach((storyNode) => {
+        if (storyNode === primaryStory || seenAnchors.has(storyNode)) return;
+        // 虚拟列表中会残留不可见旧帖，只处理当前有布局的嵌套卡片。
+        if (scorePostStoryNode(storyNode) < 100) return;
+        const sharedIndex = ownerIndexes.get(article) || 0;
+        const target = buildNestedSharedStoryTarget(
+          storyNode,
+          article,
+          sharedIndex,
+        );
+        if (!target) return;
+        ownerIndexes.set(article, sharedIndex + 1);
+        targets.push(target);
+        seenAnchors.add(storyNode);
+      });
     });
     return targets;
   };
 
-  // 在异步翻译后重新解析同一个 blockquote 目标。
+  // 在异步翻译后重新解析同一个转发目标。
   const refreshSharedPostTarget = (target) => {
     if (target?.blockquote && document.contains(target.blockquote)) {
+      if (target.kind === 'nested_story') {
+        return buildNestedSharedStoryTarget(
+          target.blockquote,
+          target.article,
+          target.sharedIndex,
+        );
+      }
       return buildSharedPostTarget(
         target.blockquote,
         target.article,
@@ -837,7 +985,7 @@
   const buildSharedPostTranslationKey = (target, toLang) => {
     const storyId = getPostStoryId(target.article);
     const parentKey = storyId || `${getPostFeedPageKind()}|${target.sharedIndex}`;
-    return `${getSessionKey()}|shared_post|${parentKey}|${target.sharedIndex}|${toLang}|${target.sourceText}`;
+    return `${getSessionKey()}|shared_post|${target.kind || 'blockquote'}|${parentKey}|${target.sharedIndex}|${toLang}|${target.sourceText}`;
   };
 
   // 删除单个转发卡片已有的译文块。
@@ -1065,131 +1213,136 @@
     document
       .querySelectorAll(`[${SHARED_POST_BLOCK_ATTR}="1"]`)
       .forEach((node) => node.remove());
+    document
+      .querySelectorAll(`[${COMMENT_BLOCK_ATTR}="1"]`)
+      .forEach((node) => node.remove());
     document.querySelectorAll(`[${TRANS_DONE_ATTR}="1"]`).forEach((node) => node.removeAttribute(TRANS_DONE_ATTR));
   };
 
-  /* ---------- 评论翻译（评论弹窗，三页通用）---------- */
+  /* ---------- 评论翻译（帖子内评论与评论弹窗通用）---------- */
 
-  const findCommentPopupTitleNode = () => {
-    const candidates = document.querySelectorAll(
+  /** 评论文章：用 comment_id / data-commentid，不依赖 “Comment by” 等界面语言。 */
+  const isCommentArticle = (node) => {
+    if (!(node instanceof Element)) return false;
+    if (node.getAttribute('role') !== 'article') return false;
+    // 主帖有 story_message；评论没有
+    if (node.querySelector('[data-ad-rendering-role="story_message"]')) return false;
+    if (node.hasAttribute('data-commentid')) return true;
+    const wrap = node.closest('[data-commentid]');
+    if (wrap && wrap !== node) return true;
+    if (node.querySelector('a[href*="comment_id="]')) return true;
+    return false;
+  };
+
+  const isVisiblePopupNode = (node) => {
+    if (!node || !document.contains(node)) return false;
+    try {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      return node.getClientRects().length > 0;
+    } catch (_) {
+      return true;
+    }
+  };
+
+  const hasCommentComposerInDialog = (dialog) =>
+    Boolean(
+      dialog.querySelector(
+        '[role="textbox"][contenteditable="true"], [contenteditable="true"][data-lexical-editor="true"]',
+      ) ||
+        dialog.querySelector(
+          '#focused-state-composer-submit, #unfocused-state-actions-list, [id*="state-actions-list"]',
+        ),
+    );
+
+  const hasPostPreviewInDialog = (dialog) =>
+    Boolean(
+      dialog.querySelector(
+        '[data-ad-rendering-role="story_message"], [data-ad-comet-preview="message"], [data-ad-rendering-role="description"]',
+      ),
+    );
+
+  const isCommentPopupHeading = (dialog) => {
+    const heading = dialog.querySelector(
       'h2 [dir="auto"], h2 span[dir="auto"], [role="heading"] [dir="auto"]',
     );
-    const matches = [];
-    for (const el of candidates) {
-      const text = String(el.textContent || '').trim();
-      if (/^[^'"]+(?:'|\u2019s)\s*Post$/i.test(text)) matches.push(el);
-    }
-    for (const el of matches) {
-      let node = el.parentElement;
-      for (let i = 0; i < 12 && node; i += 1) {
-        if (node.querySelector('[aria-label="Close"]')) return el;
-        node = node.parentElement;
-      }
-    }
-    return matches[matches.length - 1] || null;
+    const text = String(heading?.textContent || '').trim();
+    return /[''\u2019]s Post$|的帖子|的貼文|貼文$/i.test(text);
   };
 
-  const findPopupCloseButton = () => {
-    const titleNode = findCommentPopupTitleNode();
-    if (titleNode) {
-      let node = titleNode.parentElement;
-      for (let i = 0; i < 20 && node; i += 1) {
-        const closeInNode = Array.from(node.querySelectorAll('[aria-label="Close"]'))
-          .find((el) => node.contains(el));
-        if (closeInNode) return closeInNode;
-        node = node.parentElement;
-      }
+  const isCommentPopupDialog = (dialog) => {
+    if (!dialog) return false;
+    if (dialog.querySelector('[role="article"] a[href*="comment_id="]')) {
+      return true;
     }
-    const closeButtons = Array.from(document.querySelectorAll('[aria-label="Close"]'));
-    return closeButtons[closeButtons.length - 1] || null;
-  };
-
-  const findWriteCommentNode = () =>
-    document.querySelector(
-      '[aria-label*="Write a comment" i], [placeholder*="Write a comment" i], [aria-label*="写评论" i]',
+    if (!hasCommentComposerInDialog(dialog)) return false;
+    // 图文帖：story_message / description + 评论框
+    if (hasPostPreviewInDialog(dialog)) return true;
+    // 视频帖 / 零评论弹窗：无 story_message，但有 Close + 作者/标题 + 评论框
+    const hasClose = Boolean(
+      dialog.querySelector(
+        '[aria-label="Close"], [aria-label="关闭"], [aria-label="關閉"]',
+      ),
     );
-
-  const findLowestCommonAncestor = (nodeA, nodeB) => {
-    if (!nodeA || !nodeB) return null;
-    const ancestors = new Set();
-    let node = nodeA;
-    while (node) {
-      ancestors.add(node);
-      node = node.parentElement;
-    }
-    node = nodeB;
-    while (node) {
-      if (ancestors.has(node)) return node;
-      node = node.parentElement;
-    }
-    return null;
+    const hasProfile = Boolean(
+      dialog.querySelector('[data-ad-rendering-role="profile_name"]'),
+    );
+    if (hasClose && (hasProfile || isCommentPopupHeading(dialog))) return true;
+    if (hasProfile && isCommentPopupHeading(dialog)) return true;
+    return false;
   };
 
-  /** 取 Close 与首条评论的公共祖先作为弹窗内容区；禁止读 innerHTML（信息流变大后会卡死页面） */
-  const findPopupRootFromClose = () => {
-    const closeBtn = findPopupCloseButton();
-    const firstComment = document.querySelector('[role="article"][aria-label^="Comment by"]');
-    if (!closeBtn || !firstComment) return null;
-    const lca = findLowestCommonAncestor(closeBtn, firstComment);
-    if (!lca || lca === document.documentElement || lca === document.body) return null;
-    return lca;
-  };
-
-  /** 评论弹窗根节点：兼容 role=dialog 包裹 / 评论不在 dialog 内等情况 */
   const findCommentPopupRoot = () => {
-    for (const el of document.querySelectorAll('[role="dialog"], [aria-modal="true"]')) {
-      if (el.querySelector('[role="article"][aria-label^="Comment by"]')) return el;
-    }
-
-    const rootFromClose = findPopupRootFromClose();
-    if (rootFromClose?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return rootFromClose;
-
-    const writeComment = findWriteCommentNode();
-    const closeBtn = findPopupCloseButton();
-    if (closeBtn && writeComment) {
-      const lca = findLowestCommonAncestor(closeBtn, writeComment);
-      if (lca?.querySelector?.('[role="article"][aria-label^="Comment by"]')) return lca;
-    }
-
-    return null;
+    const dialogs = Array.from(
+      document.querySelectorAll(
+        '[aria-modal="true"][role="dialog"], [role="dialog"][aria-modal="true"], [role="dialog"]',
+      ),
+    );
+    const candidates = dialogs.filter(isCommentPopupDialog);
+    if (!candidates.length) return null;
+    const visible = candidates.filter(isVisiblePopupNode);
+    let pool = visible.length ? visible : candidates;
+    const modalPool = pool.filter((d) => d.getAttribute('aria-modal') === 'true');
+    if (modalPool.length) pool = modalPool;
+    return (
+      pool.sort((a, b) => {
+        const za = Number.parseInt(window.getComputedStyle(a).zIndex, 10) || 0;
+        const zb = Number.parseInt(window.getComputedStyle(b).zIndex, 10) || 0;
+        return zb - za;
+      })[0] || null
+    );
   };
 
-  const isCommentPopupOpen = () => {
-    if (document.querySelector(
-      '[role="dialog"] [role="article"][aria-label^="Comment by"], [aria-modal="true"] [role="article"][aria-label^="Comment by"]',
-    )) return true;
-    const hasComments = document.querySelector('[role="article"][aria-label^="Comment by"]');
-    if (!hasComments) return false;
-    const hasClose = document.querySelector('[aria-label="Close"]');
-    if (!hasClose) return false;
-    return !!(findWriteCommentNode() || findCommentPopupTitleNode());
+  const isCommentPopupOpen = () => Boolean(findCommentPopupRoot());
+
+  const getCommentArticleNodes = (scope = document) => {
+    const root = scope || document;
+    return Array.from(root.querySelectorAll('[role="article"]')).filter(
+      (node) => root.contains(node) && isCommentArticle(node),
+    );
+  };
+
+  // 信息流虚拟列表会保留旧评论 DOM，只翻译当前可见评论。
+  const isVisibleFeedComment = (article) => {
+    if (!article || article.closest('[aria-hidden="true"], [role="dialog"], [aria-modal="true"]')) {
+      return false;
+    }
+    try {
+      const style = window.getComputedStyle(article);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      return article.getClientRects().length > 0;
+    } catch (_) {
+      return true;
+    }
   };
 
   const getCommentArticles = () => {
-    if (!isCommentPopupOpen()) return [];
-
-    const closeBtn = findPopupCloseButton();
-    const popupRoot = findPopupRootFromClose() || findCommentPopupRoot();
-    const articles = [];
-    const seen = new WeakSet();
-
-    const pushComment = (node) => {
-      if (!node || !document.contains(node) || seen.has(node)) return;
-      seen.add(node);
-      articles.push(node);
-    };
-
-    if (closeBtn && popupRoot) {
-      document.querySelectorAll('[role="article"][aria-label^="Comment by"]').forEach((node) => {
-        const lca = findLowestCommonAncestor(closeBtn, node);
-        if (lca === popupRoot) pushComment(node);
-      });
-      if (articles.length) return articles;
+    const popupRoot = findCommentPopupRoot();
+    if (popupRoot) {
+      return getCommentArticleNodes(popupRoot);
     }
-
-    const scope = popupRoot || document;
-    scope.querySelectorAll('[role="article"][aria-label^="Comment by"]').forEach(pushComment);
-    return articles;
+    if (!isPostFeedPage()) return [];
+    return getCommentArticleNodes(document).filter(isVisibleFeedComment);
   };
 
   /**
@@ -1211,7 +1364,7 @@
 
     const dirAutos = Array.from(article.querySelectorAll('div[dir="auto"]')).filter((el) => {
       const text = String(el.textContent || '').trim();
-      return !!text && !/^See\s+(more|less)$/i.test(text);
+      return !!text && !isPostExpandControlText(text);
     });
     return dirAutos[0] || null;
   };
@@ -1225,12 +1378,16 @@
   const stripSeeMoreLessNodes = (root) => {
     root.querySelectorAll('[role="button"], [role="link"], a').forEach((node) => {
       const text = String(node.textContent || '').trim();
-      if (/^See\s+(more|less)$/i.test(text)) node.remove();
+      if (isPostExpandControlText(text)) node.remove();
     });
   };
 
   const normalizeCommentTextClone = (clone) => {
-    clone.querySelectorAll(`[${TRANS_BLOCK_ATTR}="1"], [aria-hidden="true"], svg`).forEach((n) => n.remove());
+    clone
+      .querySelectorAll(
+        `[${TRANS_BLOCK_ATTR}="1"], [${COMMENT_BLOCK_ATTR}="1"], [aria-hidden="true"], svg`,
+      )
+      .forEach((node) => node.remove());
     stripSeeMoreLessNodes(clone);
     clone.querySelectorAll('img[alt]').forEach((img) => {
       const alt = String(img.getAttribute('alt') || '').trim();
@@ -1309,7 +1466,7 @@
     const messageKey = buildCommentTranslationKey(article, currentTargetLang);
     if (translationPendingKeys.has(messageKey)) return;
 
-    removeTranslationBlock(article);
+    removeTranslationBlock(article, COMMENT_BLOCK_ATTR);
     article.removeAttribute(TRANS_DONE_ATTR);
     translationPendingKeys.add(messageKey);
 
@@ -1327,13 +1484,24 @@
         completedTranslationKeys.add(messageKey);
         article.setAttribute(TRANS_KEY_ATTR, messageKey);
         article.setAttribute(TRANS_DONE_ATTR, '1');
-        insertTranslationBlock(article, host, translated, messageKey, getCommentTextNode, result.provider);
+        insertTranslationBlock(
+          article,
+          host,
+          translated,
+          messageKey,
+          getCommentTextNode,
+          result.provider,
+          COMMENT_BLOCK_ATTR,
+          COMMENT_KEY_ATTR,
+        );
         return;
       }
 
       insertRetryBlock(article, host, messageKey, result?.msg || '翻译失败', {
         getTextNode: getCommentTextNode,
         onRetry: retryTranslateCommentArticle,
+        blockAttr: COMMENT_BLOCK_ATTR,
+        keyAttr: COMMENT_KEY_ATTR,
       });
     } catch (error) {
       if (myEpoch !== translateEpoch) return;
@@ -1341,6 +1509,8 @@
       insertRetryBlock(article, host, messageKey, String(error?.message || '翻译异常'), {
         getTextNode: getCommentTextNode,
         onRetry: retryTranslateCommentArticle,
+        blockAttr: COMMENT_BLOCK_ATTR,
+        keyAttr: COMMENT_KEY_ATTR,
       });
     } finally {
       translationPendingKeys.delete(messageKey);
@@ -1356,7 +1526,7 @@
       if (!article || !document.contains(article)) return;
       if (forceRetranslate) {
         clearCommentTranslationCache(article);
-        removeTranslationBlock(article);
+        removeTranslationBlock(article, COMMENT_BLOCK_ATTR);
         article.removeAttribute(TRANS_DONE_ATTR);
       }
 
@@ -1367,7 +1537,17 @@
       const messageKey = buildCommentTranslationKey(article, currentTargetLang);
       article.setAttribute(TRANS_KEY_ATTR, messageKey);
 
-      if (!forceRetranslate && hasFreshTranslationBlock(article, messageKey)) return;
+      if (
+        !forceRetranslate &&
+        hasFreshTranslationBlock(
+          article,
+          messageKey,
+          COMMENT_BLOCK_ATTR,
+          COMMENT_KEY_ATTR,
+        )
+      ) {
+        return;
+      }
 
       if (!forceRetranslate && completedTranslationKeys.has(messageKey) && translationResultCache.has(messageKey)) {
         const cached = getCachedTranslation(messageKey);
@@ -1380,6 +1560,8 @@
             messageKey,
             getCommentTextNode,
             cached.provider,
+            COMMENT_BLOCK_ATTR,
+            COMMENT_KEY_ATTR,
           );
         }
         return;
@@ -1391,7 +1573,7 @@
   };
 
   const renderCommentTranslations = async ({ articles = null, forceRetranslate = false } = {}) => {
-    if (!isCommentPopupOpen()) return;
+    if (!isCommentPopupOpen() && !isPostFeedPage()) return;
     const cfg = await fetchTranslateConfigNew();
     if (!isReceiveAutoTranslateEnabled(cfg)) return;
 
@@ -1419,10 +1601,17 @@
           const reason = String(error?.message || '翻译异常').trim();
           console.error('[FaceBook_7_Post] comment batch translate failed:', error);
           chunk.forEach((job) => {
-            if (!document.contains(job.article) || job.article.querySelector(`[${TRANS_BLOCK_ATTR}="1"]`)) return;
+            if (
+              !document.contains(job.article) ||
+              job.article.querySelector(`[${COMMENT_BLOCK_ATTR}="1"]`)
+            ) {
+              return;
+            }
             insertRetryBlock(job.article, resolveCommentTranslationHost(job.article), job.messageKey, reason, {
               getTextNode: getCommentTextNode,
               onRetry: retryTranslateCommentArticle,
+              blockAttr: COMMENT_BLOCK_ATTR,
+              keyAttr: COMMENT_KEY_ATTR,
             });
           });
           chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
@@ -1434,12 +1623,14 @@
           resolveHost: resolveCommentTranslationHost,
           getTextNode: getCommentTextNode,
           onRetry: retryTranslateCommentArticle,
+          blockAttr: COMMENT_BLOCK_ATTR,
+          keyAttr: COMMENT_KEY_ATTR,
         });
         chunk.forEach((job) => translationPendingKeys.delete(job.messageKey));
       }
     } finally {
       if (!isForcedSingle) commentBatchRunning = false;
-      if (isCommentPopupOpen()) {
+      if (isCommentPopupOpen() || isPostFeedPage()) {
         const pending = collectPendingCommentJobs();
         if (pending.length) renderCommentTranslations().catch(() => {});
       }
@@ -1469,8 +1660,10 @@
     for (const detailList of detailLists) {
       if (
         detailList.closest(
-          '[data-ad-rendering-role="story_message"], [role="article"][aria-label^="Comment by"], [role="dialog"]',
-        )
+          '[data-ad-rendering-role="story_message"], [role="dialog"], [aria-modal="true"]',
+        ) ||
+        (detailList.closest('[role="article"]') &&
+          isCommentArticle(detailList.closest('[role="article"]')))
       ) {
         continue;
       }
@@ -1751,7 +1944,7 @@
     if (window._state_fb_?.postShowMoreListenerBound) return;
     (window._state_fb_ = window._state_fb_ || {}).postShowMoreListenerBound = true;
 
-    // Facebook "See more" 是 role="button" 内含文本 "See more"
+    // Facebook 多语言“展开全文”控件点击后，重新提取完整正文并翻译。
     document.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : event.target?.parentElement;
       if (!target) return;
@@ -1759,9 +1952,11 @@
       const btn = target.closest('[role="button"]');
       if (!btn) return;
       const btnText = String(btn.textContent || '').trim();
-      if (!btnText.startsWith('See more') && !btnText.startsWith('See mor')) return;
+      if (!isPostExpandControlText(btnText)) return;
 
-      const commentArticle = btn.closest('[role="article"][aria-label^="Comment by"]');
+      const roleArticle = btn.closest('[role="article"]');
+      const commentArticle =
+        roleArticle && isCommentArticle(roleArticle) ? roleArticle : null;
       if (commentArticle) {
         window.setTimeout(() => {
           retryTranslateCommentArticle(commentArticle).catch(() => {});
@@ -1804,8 +1999,9 @@
       const doRender = () => {
         if (isPostFeedPage() || isCommentPopupOpen()) renderPostTranslations().catch(() => {});
         if (isPostFeedPage()) renderSharedPostTranslations().catch(() => {});
-        if (isCommentPopupOpen()) renderCommentTranslations().catch(() => {});
+        if (isPostFeedPage() || isCommentPopupOpen()) renderCommentTranslations().catch(() => {});
         renderProfileBioTranslation().catch(() => {});
+        ctx.renderFbPostReplyUi?.();
       };
       const hydrate = langHydratePromise;
       if (!hydrate) {
@@ -1894,16 +2090,25 @@
         const target = event.target instanceof Element ? event.target : event.target?.parentElement;
         if (!target) return;
         const isCommentEntry = target.closest(
-          '[data-ad-rendering-role="comment_button"], [aria-label*="comment" i][role="button"], [aria-label*="Comment" i][role="link"]',
+          '[data-ad-rendering-role="comment_button"], a[href*="comment_id="], [href*="/comments/"]',
         );
-        const isViewMoreComments = /view more comments/i.test(String(target.textContent || '').trim());
-        if (!isCommentEntry && !isViewMoreComments) return;
+        const entryBtn = target.closest('[role="button"], [role="link"], a');
+        const entryAria = String(entryBtn?.getAttribute?.('aria-label') || '');
+        const entryText = String(entryBtn?.textContent || target.textContent || '').trim();
+        // aria/文案仅作补充；主路径已用 comment_button / comment_id
+        const isCommentByLabel =
+          /comment|评论|留言|回應|coment/i.test(entryAria) ||
+          /^(View more comments|查看更多评论|查看更多留言|檢視更多留言)/i.test(
+            entryText,
+          );
+        if (!isCommentEntry && !isCommentByLabel) return;
         const renderPopup = () => {
           ensurePostTranslationStyle();
           renderPostTranslations().catch(() => {});
           renderCommentTranslations().catch(() => {});
+          ctx.renderFbPostReplyUi?.();
         };
-        [800, 1600, 3200].forEach((delay) => window.setTimeout(renderPopup, delay));
+        [400, 800, 1600, 3200, 5000].forEach((delay) => window.setTimeout(renderPopup, delay));
       },
       true,
     );
@@ -1936,11 +2141,14 @@
   ctx.retryTranslateFbSharedPost = retryTranslateSharedPost;
   ctx.retryTranslateFbComment = retryTranslateCommentArticle;
   ctx.retryTranslateFbProfileBio = retryTranslateProfileBio;
+  ctx.getFbPostSourceTexts = () =>
+    getPostArticles().map((article) => getPostSourceText(article)).filter(Boolean);
   ctx.getFbProfileBioSourceText = () => findProfileBioTarget()?.sourceText || '';
   ctx.getFbSharedPostSourceTexts = () =>
     getAllSharedPostTargets().map((target) => target.sourceText);
   ctx.retranslateFbPost = retranslatePostArticle;
   ctx.isFbCommentPopupOpen = isCommentPopupOpen;
+  ctx.findCommentPopupRoot = findCommentPopupRoot;
   ctx.getFbPostTranslateChannel = () => REMOTE_TRANSLATE_CHANNEL;
 
   try {
